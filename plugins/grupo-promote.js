@@ -1,192 +1,354 @@
-// 📂 plugins/grupo-promote.js
-// 👑 PROMOVER USUARIO A ADMINISTRADOR
-// 🛡️ Permisos + Historial + Compatibilidad
+/**
+ * 📂 plugins/grupo-promote.js
+ * 👑 WHATSAPP-BOT — PROMOTE V2
+ *
+ * Permisos + Historial + PN/LID
+ * Sin duplicación de avisos con evento.js
+ */
+
+const REGISTRO = Symbol.for('whatsapp-bot.adminActions')
+
+// ============================================================
+// NORMALIZAR IDENTIDADES
 // ============================================================
 
-let handler = async (m, { conn, isAdmin, isBotAdmin, isOwner }) => {
+function normalizeJid(value) {
+    let jid = String(value || '')
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
 
-  // ==========================================================
-  // 🏢 VALIDAR GRUPO
-  // ==========================================================
+    if (/^\+?\d+$/.test(jid)) {
+        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+    }
 
-  if (!m.isGroup) {
-    return m.reply(
-      '❌ Este comando solo funciona en grupos.'
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
+}
+
+// ============================================================
+// OBTENER IDENTIDADES PN / LID
+// ============================================================
+
+async function obtenerIdentidades(conn, valores) {
+    const ids = new Set(
+        valores.map(normalizeJid).filter(Boolean)
     )
-  }
 
-  // ==========================================================
-  // 🛡️ VALIDAR PERMISOS
-  // ==========================================================
+    const repository = conn.signalRepository || {}
+    const mapping = repository.lidMapping
 
-  if (!isAdmin && !isOwner) {
-    return m.reply(
-      '❌ Solo los administradores o propietarios pueden usar este comando.'
-    )
-  }
+    if (!mapping) return [...ids]
 
-  if (!isBotAdmin) {
-    return m.reply(
-      '❌ Necesito ser administrador para promover usuarios.'
-    )
-  }
+    for (const jid of [...ids]) {
+        try {
+            let resultado = null
 
-  // ==========================================================
-  // 👤 IDENTIFICAR USUARIO
-  // ==========================================================
+            if (
+                jid.endsWith('@lid') &&
+                typeof mapping.getPNForLID === 'function'
+            ) {
+                resultado = await mapping.getPNForLID(jid)
+            }
 
-  const user =
-    (m.mentionedJid && m.mentionedJid[0]) ||
-    (m.quoted && m.quoted.sender)
+            if (
+                jid.endsWith('@s.whatsapp.net') &&
+                typeof mapping.getLIDForPN === 'function'
+            ) {
+                resultado = await mapping.getLIDForPN(jid)
 
-  if (!user) {
-    return m.reply(
-      '⚠️ Mencioná o respondé al usuario que deseas promover.'
-    )
-  }
+                if (/^\d+$/.test(String(resultado))) {
+                    resultado += '@lid'
+                }
+            }
 
-  try {
+            const normalizado = normalizeJid(resultado)
 
-    // ========================================================
-    // 📡 OBTENER INFORMACIÓN DEL GRUPO
-    // ========================================================
+            if (normalizado) {
+                ids.add(normalizado)
+            }
 
-    const metadata = await conn.groupMetadata(m.chat)
+        } catch (error) {}
+    }
 
-    const normalizeJid = jid =>
-      String(jid || '').replace(/:\d+(?=@)/g, '')
+    return [...ids]
+}
 
-    const target = normalizeJid(user)
+// ============================================================
+// REGISTRAR ACCIÓN TEMPORAL
+// ============================================================
 
-    const participant = (metadata.participants || []).find(p => {
-      const ids = [p.id, p.jid, p.lid].filter(Boolean)
-      return ids.some(id => normalizeJid(id) === target)
+function registrarAccion(conn, grupo, ids) {
+    if (!(global[REGISTRO] instanceof Map)) {
+        global[REGISTRO] = new Map()
+    }
+
+    const acciones = global[REGISTRO]
+
+    for (const [clave, accion] of acciones) {
+        if (accion.vence <= Date.now()) {
+            acciones.delete(clave)
+        }
+    }
+
+    const clave = Symbol('promote')
+
+    acciones.set(clave, {
+        conn,
+        grupo,
+        tipo: 29,
+        ids,
+        vence: Date.now() + 30000
     })
 
-    if (!participant) {
-      return m.reply(
-        '❌ No pude encontrar al usuario entre los participantes del grupo.'
-      )
+    const timer = setTimeout(() => {
+        acciones.delete(clave)
+    }, 30000)
+
+    timer.unref()
+
+    return function cancelar() {
+        clearTimeout(timer)
+        acciones.delete(clave)
     }
+}
 
-    if (participant.admin) {
-      return m.reply(
-        'ℹ️ Este usuario ya es administrador del grupo.'
-      )
-    }
+// ============================================================
+// HISTORIAL
+// ============================================================
 
-    // ========================================================
-    // 👑 PROMOVER USUARIO
-    // ========================================================
-
-    await conn.groupParticipantsUpdate(
-      m.chat,
-      [user],
-      'promote'
-    )
-
-    // ========================================================
-    // 📝 REGISTRAR HISTORIAL
-    // ========================================================
-
+function registrarHistorial(m, user, isOwner) {
     try {
-      if (global.db && global.db.data) {
+        if (!global.db || !global.db.data) return
 
-        // Inicializar la base de datos de chats
         if (!global.db.data.chats) {
-          global.db.data.chats = {}
+            global.db.data.chats = {}
         }
 
-        // Inicializar el grupo
         if (!global.db.data.chats[m.chat]) {
-          global.db.data.chats[m.chat] = {}
+            global.db.data.chats[m.chat] = {}
         }
 
-        const chatData = global.db.data.chats[m.chat]
+        const chat = global.db.data.chats[m.chat]
 
-        // Respetar configuración del registro
-        if (chatData.adminLog !== false) {
+        if (chat.adminLog === false) return
 
-          if (!Array.isArray(chatData.adminHistory)) {
-            chatData.adminHistory = []
-          }
+        if (!Array.isArray(chat.adminHistory)) {
+            chat.adminHistory = []
+        }
 
-          chatData.adminHistory.push({
+        chat.adminHistory.push({
             fecha: new Date().toLocaleString('es-UY', {
-              timeZone: 'America/Montevideo',
-              hour12: false
+                timeZone: 'America/Montevideo',
+                hour12: false
             }),
             actor: m.sender,
             target: user,
             action: 'promovió a admin (por comando)',
             rango: isOwner ? '👑 DUEÑO' : '🛡️ ADMIN'
-          })
+        })
 
-          // Mantener los últimos 20 registros
-          if (chatData.adminHistory.length > 20) {
-            chatData.adminHistory =
-              chatData.adminHistory.slice(-20)
-          }
-        }
-      }
+        chat.adminHistory = chat.adminHistory.slice(-20)
 
-    } catch (dbError) {
-      console.error(
-        '[PROMOTE-HISTORY]',
-        dbError
-      )
-    }
-
-    // ========================================================
-    // 📤 CONFIRMAR PROMOCIÓN
-    // ========================================================
-
-    let nombre = 'Usuario'
-
-    try {
-      nombre = await conn.getName(user) || nombre
-    } catch {}
-
-    const texto =
-      '╭━━━〔 👑 〕━━━╮\n' +
-      '   *NUEVO ADMINISTRADOR*\n' +
-      '╰━━━━━━━━━━━━━━╯\n\n' +
-      `👤 *Usuario:* ${nombre}\n` +
-      `📌 *Mención:* @${user.split('@')[0]}\n` +
-      `🛡️ *Promovido por:* ${m.pushName || 'Administrador'}\n\n` +
-      '✅ Usuario promovido correctamente.'
-
-    return await conn.sendMessage(
-      m.chat,
-      {
-        text: texto,
-        mentions: [user]
-      },
-      {
-        quoted: m
-      }
-    )
-
-  } catch (e) {
-
-    console.error('[GRUPO-PROMOTE]', e)
-
-    return m.reply(
-      '❌ Error al intentar promover al usuario. Verificá los permisos del bot e intentá nuevamente.'
-    )
-  }
+    } catch (error) {}
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+    m,
+    {
+        conn,
+        isAdmin,
+        isBotAdmin,
+        isOwner,
+        isROwner
+    }
+) => {
+
+    if (!m.isGroup) return
+
+    const owner = Boolean(isOwner || isROwner)
+
+    // Validar permisos.
+
+    if (!isAdmin && !owner) {
+        return m.reply(
+            '❌ Solo los administradores o propietarios pueden usar este comando.'
+        )
+    }
+
+    if (!isBotAdmin) {
+        return m.reply(
+            '❌ Necesito ser administrador para promover usuarios.'
+        )
+    }
+
+    // Identificar usuario.
+
+    const user = normalizeJid(
+        (m.mentionedJid && m.mentionedJid[0]) ||
+        (m.quoted && m.quoted.sender)
+    )
+
+    if (!user) {
+        return m.reply(
+            '⚠️ Mencioná o respondé al usuario que querés promover.'
+        )
+    }
+
+    try {
+        const metadata = await conn.groupMetadata(m.chat)
+
+        const participants = metadata.participants || []
+
+        const identidades = await obtenerIdentidades(
+            conn,
+            [user]
+        )
+
+        const participant = participants.find(p => {
+            const ids = [
+                p.id,
+                p.jid,
+                p.lid,
+                p.phoneNumber,
+                p.pn
+            ].map(normalizeJid).filter(Boolean)
+
+            return ids.some(id =>
+                identidades.includes(id)
+            )
+        })
+
+        if (!participant) {
+            return m.reply(
+                '❌ No encontré al usuario en el grupo.'
+            )
+        }
+
+        if (participant.admin) {
+            return m.reply(
+                'ℹ️ Este usuario ya es administrador.'
+            )
+        }
+
+        const target =
+            normalizeJid(participant.id) ||
+            normalizeJid(participant.jid) ||
+            normalizeJid(participant.lid) ||
+            user
+
+        const ids = await obtenerIdentidades(
+            conn,
+            [
+                user,
+                target,
+                participant.id,
+                participant.jid,
+                participant.lid,
+                participant.phoneNumber,
+                participant.pn
+            ]
+        )
+
+        // Registrar antes de promover.
+        // evento.js ignorará esta acción.
+
+        const cancelar = registrarAccion(
+            conn,
+            m.chat,
+            ids
+        )
+
+        try {
+            const resultado = await conn.groupParticipantsUpdate(
+                m.chat,
+                [target],
+                'promote'
+            )
+
+            if (
+                Array.isArray(resultado) &&
+                resultado.some(item =>
+                    item &&
+                    item.status !== undefined &&
+                    String(item.status) !== '200'
+                )
+            ) {
+                throw new Error('Promoción rechazada')
+            }
+
+        } catch (error) {
+            cancelar()
+            throw error
+        }
+
+        // Guardar historial.
+
+        registrarHistorial(
+            m,
+            target,
+            owner
+        )
+
+        // Obtener nombre.
+
+        let nombre = 'Usuario'
+
+        try {
+            nombre = await conn.getName(target) || nombre
+        } catch (error) {}
+
+        const mencion = '@' + target.split('@')[0]
+
+        const texto = [
+            '╭━━━〔 👑 〕━━━╮',
+            '   *NUEVO ADMINISTRADOR*',
+            '╰━━━━━━━━━━━━━━╯',
+            '',
+            `👤 *Usuario:* ${nombre}`,
+            `📌 *Mención:* ${mencion}`,
+            `🛡️ *Promovido por:* ${m.pushName || 'Administrador'}`,
+            '',
+            '✅ Usuario promovido correctamente.'
+        ].join('\n')
+
+        return await conn.sendMessage(
+            m.chat,
+            {
+                text: texto,
+                mentions: [target]
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {
+        return m.reply(
+            '❌ No se pudo completar la promoción. Verificá los permisos y el estado del usuario.'
+        )
+    }
+}
+
+// ============================================================
+// CONFIGURACIÓN
 // ============================================================
 
 handler.help = ['p']
 handler.tags = ['group']
 handler.command = ['p']
+
 handler.group = true
 handler.admin = false
 handler.botAdmin = true
+handler.owner = false
 handler.rowner = false
+handler.limit = false
+handler.register = false
 
 export default handler

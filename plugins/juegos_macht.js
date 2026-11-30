@@ -1,506 +1,1543 @@
-// 📂 plugins/match.js
-// 💘 Sistema MATCH — FelixCat_Bot
+/**
+ * WHATSAPP-BOT — MATCH ULTRA V2
+ * Cupid Edition
+ *
+ * Solo imágenes
+ * Fotos de perfil
+ * Match individual y grupal
+ * Protección PN / LID
+ * Sin registros de consola
+ */
 
-console.log('[Plugin] match.js cargado')
+import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas'
+import { createRequire } from 'node:module'
+import { randomInt } from 'node:crypto'
+import axios from 'axios'
 
-// ============================================================
-// 🎯 HANDLER
-// ============================================================
+const require = createRequire(import.meta.url)
 
-const handler = async (m, { conn, args, command }) => {
+const CONFIG = {
+    nombre: 'WHATSAPP-BOT',
+    version: '2.0 ULTRA',
+    maxConcurrent: 2,
+    parejasPorImagen: 8,
+    timeoutFoto: 5000,
+    maxFoto: 3 * 1024 * 1024,
 
-  try {
-
-    // ========================================================
-    // 👥 SOLO GRUPOS
-    // ========================================================
-
-    if (!m.isGroup)
-      return m.reply(
-        '❌ Este comando solo funciona en grupos.'
-      )
-
-    // ========================================================
-    // 🎮 COMPROBAR GAMES
-    // ========================================================
-
-    const chat =
-      global.db?.data?.chats?.[m.chat]
-
-    if (
-      chat &&
-      chat.games === false
-    ) {
-      return
-    }
-
-    // ========================================================
-    // 📋 METADATA DEL GRUPO
-    // ========================================================
-
-    const metadata =
-      await conn.groupMetadata(m.chat)
-
-    if (!metadata)
-      return m.reply(
-        '❌ No pude obtener los datos del grupo.'
-      )
-
-    const groupName =
-      metadata.subject || 'este grupo'
-
-    // ========================================================
-    // 👥 PARTICIPANTES
-    // ========================================================
-
-    let participants =
-      (metadata.participants || [])
-        .map(p =>
-          p.id ||
-          p.jid ||
-          p.lid
-        )
-        .filter(Boolean)
-
-    // ========================================================
-    // 🤖 BOT
-    // ========================================================
-
-    const botJid =
-      conn.user?.id
-        ? conn.decodeJid
-          ? conn.decodeJid(conn.user.id)
-          : conn.user.id
-        : null
-
-    const botNumber =
-      botJid
-        ? botJid
-            .split('@')[0]
-            .split(':')[0]
-        : null
-
-    // ========================================================
-    // 👑 OWNERS
-    // ========================================================
-
-    const owners = [
-      '59898719147',
-      '59896026646'
+    ownersProtegidos: [
+        '59898719147',
+        '59896026646'
     ]
+}
 
-    // ========================================================
-    // 🛡 FILTRAR BOT Y OWNERS
-    // ========================================================
+const procesando = new Set()
 
-    participants =
-      participants.filter(jid => {
+let FUENTE = 'sans-serif'
 
-        const numero =
-          String(jid)
-            .split('@')[0]
-            .split(':')[0]
-            .replace(/\D/g, '')
-
-        if (!numero)
-          return false
-
-        if (
-          botNumber &&
-          numero === botNumber
-        ) {
-          return false
-        }
-
-        if (
-          owners.includes(numero)
-        ) {
-          return false
-        }
-
-        return true
-      })
-
-    // ========================================================
-    // 👥 MÍNIMO
-    // ========================================================
-
-    if (participants.length < 2) {
-
-      return m.reply(
-        '❌ No hay suficientes participantes para hacer un match.'
-      )
-    }
-
-    // ========================================================
-    // 🎲 RANDOM
-    // ========================================================
-
-    const pickRandom = array =>
-      array[
-        Math.floor(
-          Math.random() * array.length
-        )
-      ]
-
-    // ========================================================
-    // 📊 PORCENTAJE
-    // ========================================================
-
-    const porcentaje = () =>
-      Math.floor(
-        Math.random() * 101
-      )
-
-    // ========================================================
-    // 💘 FRASES
-    // ========================================================
-
-    const frases = [
-
-      '💘 *El destino los ha unido.*',
-
-      '❤️ *El amor está en el aire.*',
-
-      '💞 *Una pareja que haría historia.*',
-
-      '💖 *Cupido hizo de las suyas.*',
-
-      '💝 *Romance felino detectado.*'
-
-    ]
-
-    // ========================================================
-    // 💘 COMANDO
-    // ========================================================
-
-    const cmd =
-      String(command || '')
-        .trim()
-        .toLowerCase()
-
-    // ========================================================
-    // 💘 MATCH ALL
-    // ========================================================
-
-    if (
-      args?.[0] &&
-      String(args[0])
-        .toLowerCase() === 'all'
-    ) {
-
-      // 🎲 Mezclar participantes
-      participants =
-        [...participants]
-          .sort(
-            () => Math.random() - 0.5
-          )
-
-      let msg =
-        `💘 *MATCH GENERAL EN ${groupName.toUpperCase()}* 💘\n\n`
-
-      const mentions = []
-
-      let numeroPareja = 1
-
-      // ======================================================
-      // 💞 CREAR PAREJAS
-      // ======================================================
-
-      for (
-        let i = 0;
-        i < participants.length;
-        i += 2
-      ) {
-
-        const p1 =
-          participants[i]
-
-        const p2 =
-          participants[i + 1]
-
-        // ====================================================
-        // 💞 PAREJA COMPLETA
-        // ====================================================
-
-        if (p2) {
-
-          const pct =
-            porcentaje()
-
-          msg +=
-            `╭━━━〔 💞 PAREJA ${numeroPareja} 〕━━━⬣\n` +
-            `👤 @${p1.split('@')[0]}\n` +
-            `❤️ @${p2.split('@')[0]}\n` +
-            `💘 Compatibilidad: *${pct}%*\n` +
-            `╰━━━━━━━━━━━━━━━━⬣\n\n`
-
-          mentions.push(
-            p1,
-            p2
-          )
-
-          numeroPareja++
-
-        }
-
-        // ====================================================
-        // 😿 PARTICIPANTE SIN PAREJA
-        // ====================================================
-
-        else {
-
-          msg +=
-            `╭━━━〔 😿 SIN PAREJA 〕━━━⬣\n` +
-            `👤 @${p1.split('@')[0]}\n` +
-            `💔 Se quedó sin pareja esta ronda.\n` +
-            `╰━━━━━━━━━━━━━━━━⬣\n\n`
-
-          mentions.push(
-            p1
-          )
-        }
-      }
-
-      // ======================================================
-      // 💘 FRASE FINAL
-      // ======================================================
-
-      msg +=
-        pickRandom(frases)
-
-      // ======================================================
-      // 💘 REACCIÓN
-      // ======================================================
-
-      await conn.sendMessage(
-        m.chat,
-        {
-          react: {
-            text: '💘',
-            key: m.key
-          }
-        }
-      )
-
-      // ======================================================
-      // 📤 ENVIAR RESULTADO
-      // ======================================================
-
-      return conn.sendMessage(
-        m.chat,
-        {
-          text: msg,
-          mentions
-        },
-        {
-          quoted: m
-        }
-      )
-    }
-
-    // ========================================================
-    // 💞 MATCH @USUARIO
-    // ========================================================
-
-    const mentioned =
-      Array.isArray(m.mentionedJid) &&
-      m.mentionedJid.length
-        ? (
-            conn.decodeJid
-              ? conn.decodeJid(
-                  m.mentionedJid[0]
-                )
-              : m.mentionedJid[0]
-          )
-        : null
-
-    if (mentioned) {
-
-      const author =
-        conn.decodeJid
-          ? conn.decodeJid(m.sender)
-          : m.sender
-
-      // ======================================================
-      // 🚫 NO HACER MATCH CONSIGO MISMO
-      // ======================================================
-
-      if (
-        author === mentioned
-      ) {
-
-        return conn.reply(
-          m.chat,
-          '😂 No podés hacer match con vos mismo.',
-          m
-        )
-      }
-
-      const pct =
-        porcentaje()
-
-      const msg =
-        `💞 *MATCH ENTRE USUARIOS EN ${groupName}* 💞\n\n` +
-        `@${author.split('@')[0]} ❤️ @${mentioned.split('@')[0]} — *${pct}% compatibles*\n\n` +
-        pickRandom(frases)
-
-      // ======================================================
-      // 💘 REACCIÓN
-      // ======================================================
-
-      await conn.sendMessage(
-        m.chat,
-        {
-          react: {
-            text: '💘',
-            key: m.key
-          }
-        }
-      )
-
-      // ======================================================
-      // 📤 ENVIAR RESULTADO
-      // ======================================================
-
-      return conn.sendMessage(
-        m.chat,
-        {
-          text: msg,
-          mentions: [
-            author,
-            mentioned
-          ]
-        },
-        {
-          quoted: m
-        }
-      )
-    }
-
-    // ========================================================
-    // 💘 MATCH NORMAL
-    // ========================================================
-
-    const author =
-      conn.decodeJid
-        ? conn.decodeJid(m.sender)
-        : m.sender
-
-    const pool =
-      participants.filter(
-        p =>
-          p !== author
-      )
-
-    if (pool.length < 2) {
-
-      return m.reply(
-        '❌ No hay suficientes personas para hacer un match.'
-      )
-    }
-
-    // ========================================================
-    // 🎲 ELEGIR PRIMERA PERSONA
-    // ========================================================
-
-    const p1 =
-      pickRandom(pool)
-
-    // ========================================================
-    // 🎲 ELEGIR SEGUNDA PERSONA
-    // ========================================================
-
-    const posibles =
-      pool.filter(
-        p =>
-          p !== p1
-      )
-
-    const p2 =
-      pickRandom(posibles)
-
-    // ========================================================
-    // 📊 PORCENTAJE
-    // ========================================================
-
-    const pct =
-      porcentaje()
-
-    // ========================================================
-    // 💘 MENSAJE
-    // ========================================================
-
-    const msg =
-      `💞 *MATCH ALEATORIO EN ${groupName}* 💞\n\n` +
-      `@${p1.split('@')[0]} ❤️ @${p2.split('@')[0]} — *${pct}% compatibles*\n\n` +
-      pickRandom(frases)
-
-    // ========================================================
-    // 💘 REACCIÓN
-    // ========================================================
-
-    await conn.sendMessage(
-      m.chat,
-      {
-        react: {
-          text: '💘',
-          key: m.key
-        }
-      }
+try {
+    const font = require.resolve(
+        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
-    // ========================================================
-    // 📤 ENVIAR RESULTADO
-    // ========================================================
+    if (GlobalFonts.registerFromPath(font, 'MatchRoboto')) {
+        FUENTE = 'MatchRoboto'
+    }
+} catch {}
 
-    return conn.sendMessage(
-      m.chat,
-      {
-        text: msg,
-        mentions: [
-          p1,
-          p2
+// ============================================================
+// FRASES Y CLASIFICACIONES
+// ============================================================
+
+const NIVELES = [
+    {
+        min: 95,
+        rango: 'ALMAS GEMELAS',
+        color: '#FFD700',
+        frases: [
+            '¡Cupido encontró su obra maestra!',
+            'Una conexión de otro universo',
+            'El destino hizo de las suyas',
+            '¡Match nivel legendario!',
+            'Una historia digna de película'
         ]
-      },
-      {
-        quoted: m
-      }
+    },
+    {
+        min: 80,
+        rango: 'MATCH PERFECTO',
+        color: '#FF69B4',
+        frases: [
+            '¡Cupido hizo de las suyas!',
+            'El amor está en el aire',
+            'Una dupla que haría historia',
+            'Demasiada química para este grupo',
+            'Una combinación espectacular'
+        ]
+    },
+    {
+        min: 65,
+        rango: 'GRAN CONEXIÓN',
+        color: '#F472B6',
+        frases: [
+            'Hay una conexión interesante',
+            'El destino está haciendo pruebas',
+            'Una dupla con mucho potencial',
+            'Cupido está trabajando horas extras',
+            'Una combinación bastante especial'
+        ]
+    },
+    {
+        min: 50,
+        rango: 'BUENA QUÍMICA',
+        color: '#C084FC',
+        frases: [
+            'Mitad suerte, mitad destino',
+            'Una dupla bastante interesante',
+            'Cupido sigue haciendo cálculos',
+            'La historia recién comienza',
+            'Una conexión inesperada'
+        ]
+    },
+    {
+        min: 35,
+        rango: 'EN DESARROLLO',
+        color: '#A78BFA',
+        frases: [
+            'Cupido necesita practicar',
+            'La conexión sigue cargando',
+            'Todavía quedan capítulos',
+            'El universo está pensando',
+            'Match en construcción'
+        ]
+    },
+    {
+        min: 20,
+        rango: 'CONEXIÓN MISTERIOSA',
+        color: '#818CF8',
+        frases: [
+            'Cupido perdió la puntería',
+            'El destino necesita actualizarse',
+            'La conexión está en mantenimiento',
+            'Una combinación inesperada',
+            'El radar necesita calibración'
+        ]
+    },
+    {
+        min: 0,
+        rango: 'AMISTAD EDITION',
+        color: '#94A3B8',
+        frases: [
+            'Cupido se tomó vacaciones',
+            '¡La amistad también vale oro!',
+            'El destino tiene otros planes',
+            'Error 404: Cupido no encontrado',
+            'Mejor una buena amistad'
+        ]
+    }
+]
+
+function obtenerNivel(porcentaje) {
+
+    const nivel = NIVELES.find(
+        item => porcentaje >= item.min
     )
 
-  } catch (error) {
-
-    console.error(
-      '❌ Error en match.js:',
-      error
-    )
-
-    return m.reply(
-      '❌ Ocurrió un error ejecutando el comando .match'
-    )
-  }
+    return {
+        rango: nivel.rango,
+        color: nivel.color,
+        frase: nivel.frases[
+            randomInt(nivel.frases.length)
+        ]
+    }
 }
 
 // ============================================================
-// 📌 CONFIGURACIÓN DEL PLUGIN
+// NORMALIZACIÓN DE IDENTIDADES
 // ============================================================
 
+function normalizarJid(jid) {
+
+    if (!jid) return ''
+
+    return String(jid)
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+}
+
+function jidValido(jid) {
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(
+        normalizarJid(jid)
+    )
+}
+
+async function obtenerIdentidades(conn, valores) {
+
+    const ids = new Set()
+
+    for (const valor of valores) {
+
+        const id = normalizarJid(valor)
+
+        if (jidValido(id)) {
+            ids.add(id)
+        }
+    }
+
+    const repository =
+        conn.signalRepository || {}
+
+    const mapping =
+        repository.lidMapping
+
+    if (!mapping) return ids
+
+    for (const id of [...ids]) {
+
+        try {
+
+            if (
+                id.endsWith('@lid') &&
+                typeof mapping.getPNForLID === 'function'
+            ) {
+
+                const pn =
+                    await mapping.getPNForLID(id)
+
+                if (jidValido(pn)) {
+                    ids.add(normalizarJid(pn))
+                }
+            }
+
+            if (
+                id.endsWith('@s.whatsapp.net') &&
+                typeof mapping.getLIDForPN === 'function'
+            ) {
+
+                const lid =
+                    await mapping.getLIDForPN(id)
+
+                if (jidValido(lid)) {
+                    ids.add(normalizarJid(lid))
+                }
+            }
+
+        } catch {}
+    }
+
+    return ids
+}
+
+function coinciden(a, b) {
+
+    for (const id of a) {
+
+        if (b.has(id)) return true
+    }
+
+    return false
+}
+
+// ============================================================
+// OWNERS PROTEGIDOS
+// ============================================================
+
+async function obtenerProtegidos(conn) {
+
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : []
+
+    const valores = [
+        ...CONFIG.ownersProtegidos
+    ]
+
+    for (const owner of owners) {
+
+        const valor = Array.isArray(owner)
+            ? owner[0]
+            : owner
+
+        if (valor) valores.push(valor)
+    }
+
+    const ids = []
+
+    for (const valor of valores) {
+
+        let id = String(valor).trim()
+
+        if (!id.includes('@')) {
+
+            id = id.replace(/\D/g, '')
+
+            if (!id) continue
+
+            id += '@s.whatsapp.net'
+        }
+
+        ids.push(id)
+    }
+
+    return obtenerIdentidades(conn, ids)
+}
+
+// ============================================================
+// PARTICIPANTES DEL GRUPO
+// ============================================================
+
+async function obtenerParticipantes(conn, metadata) {
+
+    const protegidos =
+        await obtenerProtegidos(conn)
+
+    const usuarioBot = conn.user || {}
+
+    const botIds =
+        await obtenerIdentidades(conn, [
+            usuarioBot.id,
+            usuarioBot.lid,
+            usuarioBot.phoneNumber
+        ])
+
+    const resultado = []
+
+    for (const p of metadata.participants || []) {
+
+        const jid = normalizarJid(
+            p.id || p.jid || p.lid || p.phoneNumber
+        )
+
+        if (!jidValido(jid)) continue
+
+        const ids =
+            await obtenerIdentidades(conn, [
+                jid,
+                p.id,
+                p.jid,
+                p.lid,
+                p.phoneNumber
+            ])
+
+        if (coinciden(ids, botIds)) continue
+
+        const duplicado = resultado.find(
+            item => coinciden(item.ids, ids)
+        )
+
+        if (duplicado) {
+
+            for (const id of ids) {
+                duplicado.ids.add(id)
+            }
+
+            duplicado.protegido =
+                coinciden(duplicado.ids, protegidos)
+
+            continue
+        }
+
+        resultado.push({
+            jid,
+            ids,
+            protegido: coinciden(ids, protegidos),
+            nombre: p.notify || p.name || ''
+        })
+    }
+
+    return resultado
+}
+
+// ============================================================
+// MEZCLAR PARTICIPANTES
+// ============================================================
+
+function mezclar(array) {
+
+    const resultado = [...array]
+
+    for (
+        let i = resultado.length - 1;
+        i > 0;
+        i--
+    ) {
+
+        const j = randomInt(i + 1)
+
+        const temporal = resultado[i]
+
+        resultado[i] = resultado[j]
+        resultado[j] = temporal
+    }
+
+    return resultado
+}
+
+// ============================================================
+// OBTENER NOMBRE
+// ============================================================
+
+async function obtenerNombre(conn, participante) {
+
+    let nombre = participante.nombre || ''
+
+    if (!nombre) {
+
+        try {
+
+            if (typeof conn.getName === 'function') {
+
+                const resultado =
+                    await conn.getName(participante.jid)
+
+                if (resultado) {
+                    nombre = String(resultado)
+                }
+            }
+
+        } catch {}
+    }
+
+    nombre = String(nombre)
+        .replace(/[\r\n\t]/g, ' ')
+        .trim()
+        .slice(0, 40)
+
+    // Evitar mostrar identificadores LID como nombres.
+
+    if (
+        !nombre ||
+        /^\+?[\d\s-]+$/.test(nombre) ||
+        nombre.includes('@lid')
+    ) {
+        nombre = 'Participante'
+    }
+
+    return nombre
+}
+
+// ============================================================
+// OBTENER FOTO DE PERFIL
+// ============================================================
+
+async function obtenerFoto(conn, participante) {
+
+    try {
+
+        if (
+            typeof conn.profilePictureUrl !== 'function'
+        ) {
+            return null
+        }
+
+        const url = await conn.profilePictureUrl(
+            participante.jid,
+            'image'
+        )
+
+        if (
+            !url ||
+            !String(url).startsWith('https://')
+        ) {
+            return null
+        }
+
+        const respuesta = await axios.get(url, {
+            responseType: 'arraybuffer',
+            timeout: CONFIG.timeoutFoto,
+            maxContentLength: CONFIG.maxFoto,
+            maxBodyLength: CONFIG.maxFoto,
+            maxRedirects: 0
+        })
+
+        const buffer = Buffer.from(respuesta.data)
+
+        if (
+            !buffer.length ||
+            buffer.length > CONFIG.maxFoto
+        ) {
+            return null
+        }
+
+        return await loadImage(buffer)
+
+    } catch {
+
+        return null
+    }
+}
+
+// ============================================================
+// UTILIDADES CANVAS
+// ============================================================
+
+function rectangulo(ctx, x, y, w, h, r) {
+
+    r = Math.min(r, w / 2, h / 2)
+
+    ctx.beginPath()
+
+    ctx.moveTo(x + r, y)
+
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+
+    ctx.arcTo(x, y + h, x, y, r)
+
+    ctx.arcTo(x, y, x + w, y, r)
+
+    ctx.closePath()
+}
+
+function texto(
+    ctx,
+    contenido,
+    x,
+    y,
+    size,
+    color,
+    ancho = 850
+) {
+
+    contenido = String(contenido)
+
+    ctx.font = `bold ${size}px ${FUENTE}`
+
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+
+    while (
+        ctx.measureText(contenido).width > ancho &&
+        size > 12
+    ) {
+
+        size -= 2
+
+        ctx.font = `bold ${size}px ${FUENTE}`
+    }
+
+    ctx.fillStyle = color
+
+    ctx.fillText(
+        contenido,
+        x,
+        y,
+        ancho
+    )
+}
+
+// ============================================================
+// CORAZÓN VECTORIAL
+// ============================================================
+
+function corazon(
+    ctx,
+    x,
+    y,
+    size,
+    color,
+    alpha = 1
+) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.scale(
+        size / 100,
+        size / 100
+    )
+
+    ctx.globalAlpha = alpha
+
+    ctx.beginPath()
+
+    ctx.moveTo(0, 40)
+
+    ctx.bezierCurveTo(
+        -100, -25,
+        -45, -85,
+        0, -35
+    )
+
+    ctx.bezierCurveTo(
+        45, -85,
+        100, -25,
+        0, 40
+    )
+
+    ctx.closePath()
+
+    ctx.fillStyle = color
+
+    ctx.fill()
+
+    ctx.restore()
+}
+
+// ============================================================
+// FONDO ROMÁNTICO
+// ============================================================
+
+function dibujarFondo(ctx, W, H) {
+
+    const fondo = ctx.createLinearGradient(
+        0, 0, W, H
+    )
+
+    fondo.addColorStop(0, '#12081D')
+    fondo.addColorStop(0.5, '#45142F')
+    fondo.addColorStop(1, '#18091F')
+
+    ctx.fillStyle = fondo
+
+    ctx.fillRect(0, 0, W, H)
+
+    const brillo = ctx.createRadialGradient(
+        W / 2, H / 3, 0,
+        W / 2, H / 3, 650
+    )
+
+    brillo.addColorStop(0, '#FF408130')
+    brillo.addColorStop(1, '#FF408100')
+
+    ctx.fillStyle = brillo
+
+    ctx.fillRect(0, 0, W, H)
+
+    const colores = [
+        '#FF4081',
+        '#F9A8D4',
+        '#C084FC',
+        '#FDA4AF'
+    ]
+
+    for (let i = 0; i < 160; i++) {
+
+        ctx.globalAlpha =
+            randomInt(10, 45) / 100
+
+        ctx.fillStyle =
+            colores[randomInt(colores.length)]
+
+        ctx.beginPath()
+
+        ctx.arc(
+            randomInt(W),
+            randomInt(H),
+            randomInt(1, 6),
+            0,
+            Math.PI * 2
+        )
+
+        ctx.fill()
+    }
+
+    ctx.globalAlpha = 1
+
+    for (let i = 0; i < 35; i++) {
+
+        corazon(
+            ctx,
+            randomInt(W),
+            randomInt(H),
+            randomInt(15, 60),
+            colores[randomInt(colores.length)],
+            0.10
+        )
+    }
+
+    rectangulo(
+        ctx,
+        25, 25,
+        W - 50,
+        H - 50,
+        40
+    )
+
+    ctx.strokeStyle = '#F472B6'
+
+    ctx.lineWidth = 4
+
+    ctx.stroke()
+}
+
+// ============================================================
+// AVATAR CIRCULAR
+// ============================================================
+
+function dibujarAvatar(
+    ctx,
+    imagen,
+    nombre,
+    x,
+    y,
+    radio
+) {
+
+    ctx.save()
+
+    ctx.beginPath()
+
+    ctx.arc(
+        x, y,
+        radio,
+        0,
+        Math.PI * 2
+    )
+
+    ctx.clip()
+
+    if (imagen) {
+
+        const size = Math.min(
+            imagen.width,
+            imagen.height
+        )
+
+        const sx =
+            (imagen.width - size) / 2
+
+        const sy =
+            (imagen.height - size) / 2
+
+        ctx.drawImage(
+            imagen,
+            sx, sy,
+            size, size,
+            x - radio,
+            y - radio,
+            radio * 2,
+            radio * 2
+        )
+
+    } else {
+
+        const fondo =
+            ctx.createLinearGradient(
+                x - radio,
+                y - radio,
+                x + radio,
+                y + radio
+            )
+
+        fondo.addColorStop(0, '#7C3AED')
+        fondo.addColorStop(1, '#DB2777')
+
+        ctx.fillStyle = fondo
+
+        ctx.fillRect(
+            x - radio,
+            y - radio,
+            radio * 2,
+            radio * 2
+        )
+
+        const iniciales = nombre
+            .split(/\s+/)
+            .slice(0, 2)
+            .map(p => p.charAt(0))
+            .join('')
+            .toUpperCase()
+
+        texto(
+            ctx,
+            iniciales || '?',
+            x,
+            y,
+            radio * 0.85,
+            '#FFFFFF',
+            radio * 1.6
+        )
+    }
+
+    ctx.restore()
+
+    ctx.beginPath()
+
+    ctx.arc(
+        x, y,
+        radio + 4,
+        0,
+        Math.PI * 2
+    )
+
+    ctx.strokeStyle = '#F9A8D4'
+
+    ctx.lineWidth = 5
+
+    ctx.shadowColor = '#FF4081'
+
+    ctx.shadowBlur = 20
+
+    ctx.stroke()
+
+    ctx.shadowBlur = 0
+}
+
+// ============================================================
+// BARRA DE COMPATIBILIDAD
+// ============================================================
+
+function dibujarBarra(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    porcentaje
+) {
+
+    rectangulo(ctx, x, y, w, h, h / 2)
+
+    ctx.fillStyle = '#FFFFFF18'
+
+    ctx.fill()
+
+    const ancho = w * porcentaje / 100
+
+    if (ancho <= 0) return
+
+    const gradiente =
+        ctx.createLinearGradient(
+            x, y,
+            x + w, y
+        )
+
+    gradiente.addColorStop(0, '#EC4899')
+    gradiente.addColorStop(0.5, '#FF4081')
+    gradiente.addColorStop(1, '#F9A8D4')
+
+    rectangulo(
+        ctx,
+        x, y,
+        ancho, h,
+        h / 2
+    )
+
+    ctx.fillStyle = gradiente
+
+    ctx.fill()
+}
+
+// ============================================================
+// TARJETA INDIVIDUAL
+// ============================================================
+
+function crearImagenMatch(
+    nombre1,
+    nombre2,
+    foto1,
+    foto2,
+    porcentaje,
+    grupo
+) {
+
+    const W = 1000
+    const H = 1150
+
+    const canvas = createCanvas(W, H)
+
+    const ctx = canvas.getContext('2d')
+
+    const nivel = obtenerNivel(porcentaje)
+
+    dibujarFondo(ctx, W, H)
+
+    // Encabezado.
+
+    corazon(
+        ctx,
+        500, 90,
+        90,
+        '#FF4081'
+    )
+
+    texto(
+        ctx,
+        'MATCH ULTRA',
+        500, 190, 75,
+        '#FFFFFF'
+    )
+
+    texto(
+        ctx,
+        'CUPID EDITION',
+        500, 245, 28,
+        '#F9A8D4'
+    )
+
+    texto(
+        ctx,
+        grupo,
+        500, 290, 24,
+        '#E9D5FF',
+        800
+    )
+
+    // Fotos de perfil.
+
+    dibujarAvatar(
+        ctx,
+        foto1,
+        nombre1,
+        255, 475,
+        140
+    )
+
+    dibujarAvatar(
+        ctx,
+        foto2,
+        nombre2,
+        745, 475,
+        140
+    )
+
+    // Corazón central.
+
+    ctx.shadowColor = '#FF4081'
+    ctx.shadowBlur = 30
+
+    corazon(
+        ctx,
+        500, 475,
+        130,
+        '#FF4081'
+    )
+
+    ctx.shadowBlur = 0
+
+    // Nombres.
+
+    texto(
+        ctx,
+        nombre1,
+        255, 655, 35,
+        '#FFFFFF',
+        400
+    )
+
+    texto(
+        ctx,
+        nombre2,
+        745, 655, 35,
+        '#FFFFFF',
+        400
+    )
+
+    // Porcentaje.
+
+    texto(
+        ctx,
+        `${porcentaje}%`,
+        500, 765, 115,
+        '#FFFFFF'
+    )
+
+    texto(
+        ctx,
+        'COMPATIBILIDAD',
+        500, 835, 26,
+        '#F9A8D4'
+    )
+
+    dibujarBarra(
+        ctx,
+        100, 875,
+        800, 32,
+        porcentaje
+    )
+
+    // Clasificación.
+
+    rectangulo(
+        ctx,
+        180, 935,
+        640, 55,
+        25
+    )
+
+    ctx.fillStyle = nivel.color + '25'
+
+    ctx.fill()
+
+    ctx.strokeStyle = nivel.color
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    texto(
+        ctx,
+        nivel.rango,
+        500, 962, 30,
+        nivel.color,
+        600
+    )
+
+    // Frase.
+
+    texto(
+        ctx,
+        nivel.frase,
+        500, 1030, 32,
+        '#FFFFFF',
+        850
+    )
+
+    // Pie.
+
+    texto(
+        ctx,
+        'WHATSAPP-BOT • CUPID EDITION',
+        500, 1080, 22,
+        '#F9A8D4'
+    )
+
+    texto(
+        ctx,
+        'Compatibilidad aleatoria • Solo diversión',
+        500, 1107, 17,
+        '#CBD5E1'
+    )
+
+    return canvas.toBuffer('image/png')
+}
+
+// ============================================================
+// TARJETA DE MATCH GENERAL
+// ============================================================
+
+function crearImagenGeneral(
+    parejas,
+    grupo,
+    pagina,
+    totalPaginas,
+    totalParejas,
+    sinPareja
+) {
+
+    const W = 1000
+
+    const H =
+        350 +
+        parejas.length * 155 +
+        (sinPareja ? 120 : 0)
+
+    const canvas = createCanvas(W, H)
+
+    const ctx = canvas.getContext('2d')
+
+    dibujarFondo(ctx, W, H)
+
+    corazon(
+        ctx,
+        500, 75,
+        70,
+        '#FF4081'
+    )
+
+    texto(
+        ctx,
+        'MATCH GENERAL',
+        500, 150, 60,
+        '#FFFFFF'
+    )
+
+    texto(
+        ctx,
+        grupo,
+        500, 205, 30,
+        '#F9A8D4',
+        850
+    )
+
+    texto(
+        ctx,
+        `${totalParejas} parejas • Página ${pagina}/${totalPaginas}`,
+        500, 250, 24,
+        '#E9D5FF'
+    )
+
+    parejas.forEach((pareja, i) => {
+
+        const y = 290 + i * 155
+
+        const nivel =
+            obtenerNivel(pareja.porcentaje)
+
+        rectangulo(
+            ctx,
+            65, y,
+            870, 140,
+            20
+        )
+
+        ctx.fillStyle = '#FFFFFF12'
+
+        ctx.fill()
+
+        ctx.strokeStyle = '#F472B640'
+
+        ctx.lineWidth = 2
+
+        ctx.stroke()
+
+        texto(
+            ctx,
+            `PAREJA ${pareja.numero}`,
+            500, y + 23, 20,
+            '#F9A8D4'
+        )
+
+        texto(
+            ctx,
+            pareja.nombre1,
+            265, y + 60, 28,
+            '#FFFFFF',
+            340
+        )
+
+        corazon(
+            ctx,
+            500, y + 60,
+            40,
+            '#FF4081'
+        )
+
+        texto(
+            ctx,
+            pareja.nombre2,
+            735, y + 60, 28,
+            '#FFFFFF',
+            340
+        )
+
+        dibujarBarra(
+            ctx,
+            120, y + 100,
+            650, 18,
+            pareja.porcentaje
+        )
+
+        texto(
+            ctx,
+            `${pareja.porcentaje}%`,
+            850, y + 109, 30,
+            nivel.color,
+            110
+        )
+    })
+
+    if (sinPareja) {
+
+        const y =
+            290 + parejas.length * 155
+
+        rectangulo(
+            ctx,
+            65, y,
+            870, 100,
+            20
+        )
+
+        ctx.fillStyle = '#FFFFFF12'
+
+        ctx.fill()
+
+        texto(
+            ctx,
+            'SIN PAREJA ESTA RONDA',
+            500, y + 25, 22,
+            '#F9A8D4'
+        )
+
+        texto(
+            ctx,
+            sinPareja,
+            500, y + 65, 32,
+            '#FFFFFF',
+            800
+        )
+    }
+
+    texto(
+        ctx,
+        'WHATSAPP-BOT • CUPID EDITION',
+        500, H - 48, 20,
+        '#F9A8D4'
+    )
+
+    texto(
+        ctx,
+        'Resultados aleatorios',
+        500, H - 30, 15,
+        '#CBD5E1'
+    )
+
+    return canvas.toBuffer('image/png')
+}
+
+// ============================================================
+// ENVIAR MATCH INDIVIDUAL
+// ============================================================
+
+async function enviarMatch(
+    conn,
+    m,
+    p1,
+    p2,
+    grupo
+) {
+
+    const [
+        nombre1,
+        nombre2,
+        foto1,
+        foto2
+    ] = await Promise.all([
+        obtenerNombre(conn, p1),
+        obtenerNombre(conn, p2),
+        obtenerFoto(conn, p1),
+        obtenerFoto(conn, p2)
+    ])
+
+    const porcentaje = randomInt(0, 101)
+
+    const imagen = crearImagenMatch(
+        nombre1,
+        nombre2,
+        foto1,
+        foto2,
+        porcentaje,
+        grupo
+    )
+
+    await conn.sendMessage(
+        m.chat,
+        {
+            image: imagen
+        },
+        {
+            quoted: m
+        }
+    )
+}
+
+// ============================================================
+// MATCH ALL
+// ============================================================
+
+async function enviarMatchGeneral(
+    conn,
+    m,
+    participantes,
+    grupo
+) {
+
+    const lista = mezclar(participantes)
+
+    const parejas = []
+
+    let sinPareja = null
+
+    for (
+        let i = 0;
+        i < lista.length;
+        i += 2
+    ) {
+
+        const p1 = lista[i]
+        const p2 = lista[i + 1]
+
+        if (!p2) {
+
+            sinPareja =
+                await obtenerNombre(conn, p1)
+
+            continue
+        }
+
+        const [
+            nombre1,
+            nombre2
+        ] = await Promise.all([
+            obtenerNombre(conn, p1),
+            obtenerNombre(conn, p2)
+        ])
+
+        parejas.push({
+            numero: parejas.length + 1,
+            nombre1,
+            nombre2,
+            porcentaje: randomInt(0, 101)
+        })
+    }
+
+    if (!parejas.length) return
+
+    const totalPaginas = Math.ceil(
+        parejas.length /
+        CONFIG.parejasPorImagen
+    )
+
+    for (
+        let pagina = 0;
+        pagina < totalPaginas;
+        pagina++
+    ) {
+
+        const inicio =
+            pagina * CONFIG.parejasPorImagen
+
+        const bloque = parejas.slice(
+            inicio,
+            inicio + CONFIG.parejasPorImagen
+        )
+
+        const ultima =
+            pagina === totalPaginas - 1
+
+        const imagen = crearImagenGeneral(
+            bloque,
+            grupo,
+            pagina + 1,
+            totalPaginas,
+            parejas.length,
+            ultima ? sinPareja : null
+        )
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                image: imagen
+            },
+            {
+                quoted: m
+            }
+        )
+
+        // Evitar enviar imágenes todas juntas.
+
+        if (!ultima) {
+
+            await new Promise(resolve =>
+                setTimeout(resolve, 1000)
+            )
+        }
+    }
+}
+
+// ============================================================
+// HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+    m,
+    { conn, args }
+) => {
+
+    if (!m.isGroup) return
+
+    if (
+        !String(m.chat || '').endsWith('@g.us')
+    ) {
+        return
+    }
+
+    const db = global.db
+
+    if (
+        !db ||
+        !db.data ||
+        !db.data.chats
+    ) {
+        return
+    }
+
+    const chat =
+        db.data.chats[m.chat] || {}
+
+    // Juegos desactivados: silencio total.
+
+    if (!chat.games) return
+
+    // Evitar ejecuciones simultáneas en el grupo.
+
+    if (procesando.has(m.chat)) return
+
+    if (
+        procesando.size >= CONFIG.maxConcurrent
+    ) {
+        return
+    }
+
+    procesando.add(m.chat)
+
+    try {
+
+        const metadata =
+            await conn.groupMetadata(m.chat)
+
+        if (!metadata) return
+
+        const grupo = String(
+            metadata.subject || 'Grupo'
+        ).slice(0, 80)
+
+        const participantes =
+            await obtenerParticipantes(
+                conn,
+                metadata
+            )
+
+        // Excluir owners de los sorteos aleatorios.
+
+        const disponibles =
+            participantes.filter(
+                p => !p.protegido
+            )
+
+        // ====================================================
+        // MATCH ALL
+        // ====================================================
+
+        if (
+            args &&
+            args[0] &&
+            String(args[0]).toLowerCase() === 'all'
+        ) {
+
+            if (disponibles.length < 2) return
+
+            await enviarMatchGeneral(
+                conn,
+                m,
+                disponibles,
+                grupo
+            )
+
+            return
+        }
+
+        // Identidad del autor.
+
+        const key = m.key || {}
+
+        const autorIds =
+            await obtenerIdentidades(conn, [
+                m.sender,
+                key.participant,
+                key.participantAlt
+            ])
+
+        const autor = participantes.find(
+            p => coinciden(p.ids, autorIds)
+        )
+
+        // ====================================================
+        // MATCH MENCIONADO O CITADO
+        // ====================================================
+
+        const objetivo =
+            (m.mentionedJid && m.mentionedJid[0]) ||
+            (m.quoted && m.quoted.sender)
+
+        if (objetivo) {
+
+            if (!autor) return
+
+            const objetivoIds =
+                await obtenerIdentidades(
+                    conn,
+                    [objetivo]
+                )
+
+            const participante =
+                participantes.find(
+                    p => coinciden(
+                        p.ids,
+                        objetivoIds
+                    )
+                )
+
+            if (!participante) return
+
+            // Evitar match consigo mismo.
+
+            if (
+                coinciden(
+                    autor.ids,
+                    participante.ids
+                )
+            ) {
+                return
+            }
+
+            await enviarMatch(
+                conn,
+                m,
+                autor,
+                participante,
+                grupo
+            )
+
+            return
+        }
+
+        // ====================================================
+        // MATCH ALEATORIO
+        // ====================================================
+
+        const pool = disponibles.filter(
+            p => !coinciden(p.ids, autorIds)
+        )
+
+        if (pool.length < 2) return
+
+        const seleccion = mezclar(pool)
+
+        await enviarMatch(
+            conn,
+            m,
+            seleccion[0],
+            seleccion[1],
+            grupo
+        )
+
+    } catch {
+
+        // Silencio total ante errores.
+
+    } finally {
+
+        procesando.delete(m.chat)
+    }
+}
+
+// ============================================================
+// CONFIGURACIÓN DEL PLUGIN
+// ============================================================
+
+handler.command = /^(match|macht)$/i
+
 handler.help = [
-  'match',
-  'match all',
-  'match @usuario'
+    'match',
+    'match all',
+    'match <@usuario>',
+    'macht'
 ]
 
 handler.tags = [
-  'fun',
-  'juego'
-]
-
-handler.command = [
-  'match',
-  'macht'
+    'fun',
+    'juego'
 ]
 
 handler.group = true
+handler.register = false
+handler.limit = false
+handler.admin = false
+handler.botAdmin = false
 
 export default handler

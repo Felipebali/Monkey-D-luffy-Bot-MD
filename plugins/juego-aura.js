@@ -1,12 +1,15 @@
 /**
- * WHATSAPP-BOT — AURA PRO ULTRA V2
- * Mystic Edition
+ * WHATSAPP-BOT — AURA PRO ULTRA V2.1
+ * Mystic Mention Edition
  *
  * 14 auras personalizadas
+ * 4 auras exclusivas para owners
  * 5 atributos de poder
  * 7 rangos de clasificación
  * Historial permanente
- * Solo imágenes
+ * Imagen con mención real
+ * Compatible con PN y LID
+ * Sin cooldown
  * Sin registros de consola
  */
 
@@ -22,7 +25,7 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.0 ULTRA',
+    version: '2.1 ULTRA',
     archivo: './database/aura.json',
     maxHistorial: 10,
     maxConcurrent: 3,
@@ -36,21 +39,14 @@ const procesando = new Set()
 let FUENTE = 'sans-serif'
 
 try {
-
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
-    if (
-        GlobalFonts.registerFromPath(
-            font,
-            'AuraRoboto'
-        )
-    ) {
+    if (GlobalFonts.registerFromPath(font, 'AuraRoboto')) {
         FUENTE = 'AuraRoboto'
     }
-
-} catch {}
+} catch (error) {}
 
 // ============================================================
 // BASE DE DATOS
@@ -144,6 +140,7 @@ function normalizarJid(jid = '') {
     return String(jid)
         .trim()
         .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
 }
 
 async function resolverIdentidad(conn, jid) {
@@ -175,7 +172,7 @@ async function resolverIdentidad(conn, jid) {
             }
         }
 
-    } catch {}
+    } catch (error) {}
 
     return id
 }
@@ -513,43 +510,24 @@ function clasificar(promedio) {
 const FRASES = [
 
     'Tu energía no pasa desapercibida.',
-
     'Hay algo diferente en tu aura.',
-
     'Tu energía parece venir de otro lugar.',
-
     'Definitivamente hay algo interesante en vos.',
-
     'Tu presencia tiene una energía especial.',
-
     'Misterioso, tranquilo y difícil de leer.',
-
     'Tu aura está por encima de lo normal.',
-
     'Mucha energía acumulada. Cuidado.',
-
     'Tu aura está bastante cargada hoy.',
-
     'Hay más en vos de lo que parece.',
-
     'Tu presencia destaca entre los demás.',
-
     'El universo esconde grandes misterios.',
-
     'Una nueva energía está despertando.',
-
     'El equilibrio es la clave del poder.',
-
     'Tu poder todavía puede evolucionar.',
-
     'Las estrellas parecen estar de tu lado.',
-
     'Una energía imposible de ignorar.',
-
     'El verdadero poder está por despertar.',
-
     'Tu aura tiene su propia historia.',
-
     'El misterio forma parte de tu poder.'
 ]
 
@@ -633,8 +611,7 @@ function texto(
 
     contenido = String(contenido)
 
-    ctx.font =
-        `bold ${size}px ${FUENTE}`
+    ctx.font = `bold ${size}px ${FUENTE}`
 
     ctx.textAlign = alineacion
     ctx.textBaseline = 'middle'
@@ -646,8 +623,7 @@ function texto(
 
         size -= 2
 
-        ctx.font =
-            `bold ${size}px ${FUENTE}`
+        ctx.font = `bold ${size}px ${FUENTE}`
     }
 
     ctx.fillStyle = color
@@ -671,8 +647,7 @@ function textoMultilinea(
     interlineado
 ) {
 
-    ctx.font =
-        `${size}px ${FUENTE}`
+    ctx.font = `${size}px ${FUENTE}`
 
     ctx.fillStyle = color
     ctx.textAlign = 'center'
@@ -720,13 +695,7 @@ function textoMultilinea(
     })
 }
 
-function circulo(
-    ctx,
-    x,
-    y,
-    radio,
-    color
-) {
+function circulo(ctx, x, y, radio, color) {
 
     ctx.beginPath()
 
@@ -849,7 +818,7 @@ function dibujarFondo(ctx, W, H, aura) {
 }
 
 // ============================================================
-// SÍMBOLOS VECTORIALES DE LAS AURAS
+// SÍMBOLOS VECTORIALES
 // ============================================================
 
 function dibujarSimbolo(
@@ -908,7 +877,6 @@ function dibujarSimbolo(
             ctx.fillStyle = aura.secundario
 
             ctx.beginPath()
-
             ctx.moveTo(0, -5)
 
             ctx.quadraticCurveTo(
@@ -1311,12 +1279,7 @@ function dibujarSimbolo(
 // CÍRCULO DE ENERGÍA
 // ============================================================
 
-function dibujarAura(
-    ctx,
-    aura,
-    x,
-    y
-) {
+function dibujarAura(ctx, aura, x, y) {
 
     ctx.save()
 
@@ -1549,7 +1512,7 @@ function crearImagen(
         aura.secundario
     )
 
-    // Nombre.
+    // Nombre del participante.
 
     rectangulo(
         ctx,
@@ -1721,16 +1684,17 @@ const handler = async (
     }
 ) => {
 
-    // Exclusivamente grupos.
+    // Exclusivamente en grupos.
 
     if (!m.isGroup) return
 
-    if (
-        !String(m.chat || '')
-            .endsWith('@g.us')
-    ) {
+    if (!String(m.chat || '').endsWith('@g.us')) {
         return
     }
+
+    // ========================================================
+    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // ========================================================
 
     const db = global.db
 
@@ -1749,6 +1713,10 @@ const handler = async (
 
     if (!chatData.games) return
 
+    // ========================================================
+    // CONTROL DE EJECUCIONES SIMULTÁNEAS
+    // ========================================================
+
     if (procesando.has(m.sender)) return
 
     if (
@@ -1762,8 +1730,10 @@ const handler = async (
 
     try {
 
-        // Prioridad original:
-        // mencionado > citado > autor.
+        // ====================================================
+        // OBTENER PARTICIPANTE
+        // Prioridad: mencionado > citado > autor.
+        // ====================================================
 
         const who =
             (m.mentionedJid && m.mentionedJid[0]) ||
@@ -1772,7 +1742,45 @@ const handler = async (
 
         if (!who) return
 
-        // Obtener nombre.
+        // ====================================================
+        // NORMALIZAR MENCIÓN PN / LID
+        // ====================================================
+
+        let jidMencion = normalizarJid(who)
+
+        if (typeof conn.decodeJid === 'function') {
+
+            try {
+
+                const decoded =
+                    await conn.decodeJid(who)
+
+                if (decoded) {
+
+                    const candidato =
+                        normalizarJid(decoded)
+
+                    if (
+                        /^\d+@(s\.whatsapp\.net|lid)$/
+                            .test(candidato)
+                    ) {
+                        jidMencion = candidato
+                    }
+                }
+
+            } catch (error) {}
+        }
+
+        if (
+            !/^\d+@(s\.whatsapp\.net|lid)$/
+                .test(jidMencion)
+        ) {
+            return
+        }
+
+        // ====================================================
+        // OBTENER NOMBRE
+        // ====================================================
 
         let nombre = 'Participante'
 
@@ -1790,18 +1798,27 @@ const handler = async (
                 }
             }
 
-        } catch {}
+        } catch (error) {}
 
         nombre = nombre
             .replace(/[\r\n\t]/g, ' ')
             .trim()
             .slice(0, 40)
 
-        if (!nombre) {
+        // Evitar mostrar números o LID en la imagen.
+
+        if (
+            !nombre ||
+            /^\+?[\d\s-]+$/.test(nombre) ||
+            nombre.includes('@lid') ||
+            nombre.includes('@s.whatsapp.net')
+        ) {
             nombre = 'Participante'
         }
 
-        // Verificar si el objetivo es owner.
+        // ====================================================
+        // COMPROBAR SI EL PARTICIPANTE ES OWNER
+        // ====================================================
 
         const owner =
             await comprobarOwner(
@@ -1812,7 +1829,9 @@ const handler = async (
                 isROwner
             )
 
-        // Auras disponibles.
+        // ====================================================
+        // SELECCIONAR AURA ALEATORIA
+        // ====================================================
 
         const lista = owner
 
@@ -1831,7 +1850,9 @@ const handler = async (
                 item => item.id === aura.id
             )
 
-        // Generar estadísticas.
+        // ====================================================
+        // GENERAR ESTADÍSTICAS
+        // ====================================================
 
         const {
             resultado,
@@ -1844,7 +1865,9 @@ const handler = async (
         const frase =
             FRASES[randomInt(FRASES.length)]
 
-        // Crear imagen.
+        // ====================================================
+        // GENERAR IMAGEN
+        // ====================================================
 
         const imagen = crearImagen(
             nombre,
@@ -1856,7 +1879,9 @@ const handler = async (
             especial
         )
 
-        // Registro compatible con la base original.
+        // ====================================================
+        // REGISTRO COMPATIBLE CON LA BASE ORIGINAL
+        // ====================================================
 
         const registro = {
 
@@ -1877,20 +1902,34 @@ const handler = async (
             fecha: new Date().toISOString()
         }
 
-        // Solo imagen.
-        // Sin caption ni reacciones.
+        // ====================================================
+        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // ====================================================
+
+        const mention =
+            '@' + jidMencion.split('@')[0]
+
+        // ====================================================
+        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,
             {
-                image: imagen
+                image: imagen,
+
+                caption: `${aura.emoji} ${mention}`,
+
+                mentions: [jidMencion]
             },
             {
                 quoted: m
             }
         )
 
-        // Guardar después de enviar correctamente.
+        // ====================================================
+        // GUARDAR HISTORIAL DESPUÉS DEL ENVÍO
+        // ====================================================
 
         try {
 
@@ -1899,11 +1938,13 @@ const handler = async (
                 registro
             )
 
-        } catch {}
+        } catch (error) {}
 
-    } catch {
+    } catch (error) {
 
         // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
 
     } finally {
 

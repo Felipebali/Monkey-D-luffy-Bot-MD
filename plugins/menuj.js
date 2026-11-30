@@ -65,8 +65,14 @@ let handler = async (m, { conn }) => {
 ┃ 🎯 *.trivia*
 ┃ └─ Preguntas de cultura general
 ┃
-┃ ✨ *.consejo*
-┃ └─ Consejo aleatorio
+┃ 💡 *.consejo*
+┃ └─ Recibí un consejo aleatorio.
+┃
+┃ 💌 *.consejo @usuario*
+┃ └─ Dedicale un consejo a alguien.
+┃
+┃ 📚 *.menuconsejo*
+┃ └─ 10 categorías y 100 consejos.
 ┃
 ┃ 💭 *.pensar <pregunta>*
 ┃ └─ Bola mágica

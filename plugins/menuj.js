@@ -12,7 +12,6 @@ let handler = async (m, { conn }) => {
     const gamesEnabled =
       chatSettings.games !== false
 
-
     // ========================================================
     // 🎮 ENCABEZADO
     // ========================================================
@@ -29,7 +28,6 @@ let handler = async (m, { conn }) => {
     }
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯`
-
 
     // ========================================================
     // 🟢 JUEGOS ACTIVADOS
@@ -72,6 +70,12 @@ let handler = async (m, { conn }) => {
 ┃
 ┃ 💭 *.pensar <pregunta>*
 ┃ └─ Bola mágica
+┃
+┃ 🔮 *.pregunta <pregunta>*
+┃ └─ Hacé cualquier pregunta
+┃    y el bot mencionará a
+┃    alguien del grupo al azar.
+┃    Alias: *.quien*
 ┃
 ┃ 🔢 *.numero*
 ┃ └─ Número aleatorio
@@ -166,7 +170,6 @@ let handler = async (m, { conn }) => {
 
     }
 
-
     // ========================================================
     // 📌 PIE DEL MENÚ
     // ========================================================
@@ -177,7 +180,6 @@ let handler = async (m, { conn }) => {
 ┃ 🎮 *MINI-JUEGOS*
 ┃ ⚡ ¡Elegí un comando y jugá!
 ╰━━━━━━━━━━━━━━━━━━━━╯`
-
 
     // ========================================================
     // 📤 ENVIAR
@@ -213,7 +215,6 @@ let handler = async (m, { conn }) => {
   }
 }
 
-
 // ============================================================
 // 📌 COMANDOS
 // ============================================================
@@ -224,7 +225,6 @@ handler.command = [
 ]
 
 handler.group = true
-
 
 // ============================================================
 // 📤 EXPORTAR

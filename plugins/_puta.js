@@ -1,10 +1,13 @@
 /**
- * WHATSAPP-BOT — PICARDÍA ULTRA V2
+ * WHATSAPP-BOT — PICARDÍA ULTRA V2.1
  * Fire & Pink Edition
  *
- * Solo imágenes
+ * Imagen con mención real
+ * Compatible con PN y LID
  * Sin cooldown
  * Sin registros de consola
+ * Exclusivamente en grupos
+ * Sin mensajes adicionales
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -24,7 +27,18 @@ try {
     if (GlobalFonts.registerFromPath(font, 'PicardiaRoboto')) {
         FUENTE = 'PicardiaRoboto'
     }
-} catch {}
+
+} catch (error) {}
+
+// ============================================================
+// CONFIGURACIÓN
+// ============================================================
+
+const CONFIG = {
+    width: 1000,
+    height: 1000,
+    maxConcurrent: 3
+}
 
 // ============================================================
 // TEMAS
@@ -37,6 +51,7 @@ const TEMAS = {
         principal: '#FF4500',
         secundario: '#FFD166',
         fondo: '#450D08',
+
         colores: [
             '#FF3030',
             '#FF4500',
@@ -51,6 +66,7 @@ const TEMAS = {
         principal: '#FF1493',
         secundario: '#E9A8FF',
         fondo: '#450B39',
+
         colores: [
             '#FF1493',
             '#FF46A8',
@@ -70,6 +86,7 @@ const NIVELES = [
     {
         min: 90,
         rango: 'NIVEL LEGENDARIO',
+
         frases: [
             '¡Leyenda de la picardía!',
             '¡El caos tiene nombre propio!',
@@ -80,6 +97,7 @@ const NIVELES = [
     {
         min: 75,
         rango: 'PICARDÍA EXTREMA',
+
         frases: [
             '¡Modo travesura activado!',
             'Demasiada picardía para este grupo.',
@@ -90,6 +108,7 @@ const NIVELES = [
     {
         min: 60,
         rango: 'MODO TRAVIESO',
+
         frases: [
             'La picardía viene de fábrica.',
             'Siempre con alguna ocurrencia.',
@@ -100,6 +119,7 @@ const NIVELES = [
     {
         min: 45,
         rango: 'PICARDÍA MODERADA',
+
         frases: [
             'Mitad tranquilidad, mitad travesura.',
             'Un equilibrio bastante interesante.',
@@ -110,6 +130,7 @@ const NIVELES = [
     {
         min: 30,
         rango: 'PICARDÍA BÁSICA',
+
         frases: [
             'Todavía está practicando.',
             'La travesura sigue en desarrollo.',
@@ -120,6 +141,7 @@ const NIVELES = [
     {
         min: 15,
         rango: 'MODO TRANQUILO',
+
         frases: [
             'La picardía está de vacaciones.',
             'Modo tranquilidad activado.',
@@ -130,6 +152,7 @@ const NIVELES = [
     {
         min: 0,
         rango: 'MODO ANGELICAL',
+
         frases: [
             'Error 404: picardía no encontrada.',
             'Hoy toca portarse bien.',
@@ -138,6 +161,10 @@ const NIVELES = [
     }
 ]
 
+// ============================================================
+// OBTENER NIVEL
+// ============================================================
+
 function obtenerNivel(porcentaje) {
 
     const nivel = NIVELES.find(
@@ -145,7 +172,9 @@ function obtenerNivel(porcentaje) {
     )
 
     return {
+
         rango: nivel.rango,
+
         frase: nivel.frases[
             randomInt(nivel.frases.length)
         ]
@@ -169,19 +198,29 @@ function texto(
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
+
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
 
     while (
         ctx.measureText(contenido).width > ancho &&
         size > 14
     ) {
+
         size -= 2
+
         ctx.font = `bold ${size}px ${FUENTE}`
     }
 
     ctx.fillStyle = color
-    ctx.fillText(contenido, x, y, ancho)
+
+    ctx.fillText(
+        contenido,
+        x,
+        y,
+        ancho
+    )
 }
 
 // ============================================================
@@ -193,11 +232,33 @@ function rectangulo(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
+
     ctx.moveTo(x + r, y)
-    ctx.arcTo(x + w, y, x + w, y + h, r)
-    ctx.arcTo(x + w, y + h, x, y + h, r)
-    ctx.arcTo(x, y + h, x, y, r)
-    ctx.arcTo(x, y, x + w, y, r)
+
+    ctx.arcTo(
+        x + w, y,
+        x + w, y + h,
+        r
+    )
+
+    ctx.arcTo(
+        x + w, y + h,
+        x, y + h,
+        r
+    )
+
+    ctx.arcTo(
+        x, y + h,
+        x, y,
+        r
+    )
+
+    ctx.arcTo(
+        x, y,
+        x + w, y,
+        r
+    )
+
     ctx.closePath()
 }
 
@@ -205,12 +266,20 @@ function rectangulo(ctx, x, y, w, h, r) {
 // LLAMA DECORATIVA
 // ============================================================
 
-function dibujarLlama(ctx, x, y, color, secundario) {
+function dibujarLlama(
+    ctx,
+    x,
+    y,
+    color,
+    secundario
+) {
 
     ctx.save()
+
     ctx.translate(x, y)
 
     ctx.shadowColor = color
+
     ctx.shadowBlur = 30
 
     ctx.beginPath()
@@ -237,9 +306,12 @@ function dibujarLlama(ctx, x, y, color, secundario) {
     ctx.closePath()
 
     ctx.fillStyle = color
+
     ctx.fill()
 
     ctx.shadowBlur = 0
+
+    // Llama interior.
 
     ctx.beginPath()
 
@@ -258,40 +330,60 @@ function dibujarLlama(ctx, x, y, color, secundario) {
     )
 
     ctx.fillStyle = secundario
+
     ctx.fill()
 
     ctx.restore()
 }
 
 // ============================================================
-// GENERAR IMAGEN
+// GENERAR IMAGEN PREMIUM
 // ============================================================
 
 function crearImagen(nombre, porcentaje, command) {
 
-    const W = 1000
-    const H = 1000
+    const W = CONFIG.width
+
+    const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
+
     const ctx = canvas.getContext('2d')
 
-    const tema = TEMAS[command] || TEMAS.puto
+    const tema =
+        TEMAS[command] || TEMAS.puto
+
     const nivel = obtenerNivel(porcentaje)
 
-    // Fondo.
+    // ========================================================
+    // FONDO DINÁMICO
+    // ========================================================
 
     const fondo = ctx.createRadialGradient(
         500, 400, 0,
         500, 400, 750
     )
 
-    fondo.addColorStop(0, tema.fondo)
-    fondo.addColorStop(1, '#100910')
+    fondo.addColorStop(
+        0,
+        tema.fondo
+    )
+
+    fondo.addColorStop(
+        1,
+        '#100910'
+    )
 
     ctx.fillStyle = fondo
-    ctx.fillRect(0, 0, W, H)
 
-    // Partículas decorativas.
+    ctx.fillRect(
+        0, 0,
+        W, H
+    )
+
+    // ========================================================
+    // PARTÍCULAS DECORATIVAS
+    // ========================================================
 
     for (let i = 0; i < 120; i++) {
 
@@ -299,7 +391,9 @@ function crearImagen(nombre, porcentaje, command) {
             randomInt(10, 55) / 100
 
         ctx.fillStyle =
-            tema.colores[randomInt(tema.colores.length)]
+            tema.colores[
+                randomInt(tema.colores.length)
+            ]
 
         ctx.beginPath()
 
@@ -316,7 +410,9 @@ function crearImagen(nombre, porcentaje, command) {
 
     ctx.globalAlpha = 1
 
-    // Marco exterior.
+    // ========================================================
+    // MARCO EXTERIOR
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -327,10 +423,14 @@ function crearImagen(nombre, porcentaje, command) {
     )
 
     ctx.strokeStyle = tema.principal
+
     ctx.lineWidth = 4
+
     ctx.stroke()
 
-    // Encabezado.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
     dibujarLlama(
         ctx,
@@ -342,44 +442,63 @@ function crearImagen(nombre, porcentaje, command) {
     texto(
         ctx,
         'PICARDÍA ULTRA',
-        500, 205, 65,
+        500, 205,
+        65,
         '#FFFFFF'
     )
 
     texto(
         ctx,
         tema.subtitulo,
-        500, 260, 26,
+        500, 260,
+        26,
         tema.secundario
     )
 
-    // Nombre.
+    // Nombre del participante.
 
     texto(
         ctx,
         nombre.toUpperCase(),
-        500, 325, 38,
+        500, 325,
+        38,
         '#FFFFFF',
         800
     )
 
-    // Medidor circular.
+    // ========================================================
+    // MEDIDOR CIRCULAR
+    // ========================================================
 
     const cx = 500
+
     const cy = 530
+
     const radio = 145
 
     ctx.beginPath()
-    ctx.arc(cx, cy, radio, 0, Math.PI * 2)
+
+    ctx.arc(
+        cx,
+        cy,
+        radio,
+        0,
+        Math.PI * 2
+    )
 
     ctx.fillStyle = '#100910'
+
     ctx.fill()
 
     ctx.strokeStyle = '#FFFFFF18'
+
     ctx.lineWidth = 22
+
     ctx.stroke()
 
-    // Progreso.
+    // ========================================================
+    // PROGRESO LUMINOSO
+    // ========================================================
 
     if (porcentaje > 0) {
 
@@ -388,8 +507,15 @@ function crearImagen(nombre, porcentaje, command) {
             650, 700
         )
 
-        gradiente.addColorStop(0, tema.principal)
-        gradiente.addColorStop(1, tema.secundario)
+        gradiente.addColorStop(
+            0,
+            tema.principal
+        )
+
+        gradiente.addColorStop(
+            1,
+            tema.secundario
+        )
 
         ctx.beginPath()
 
@@ -403,24 +529,31 @@ function crearImagen(nombre, porcentaje, command) {
         )
 
         ctx.strokeStyle = gradiente
+
         ctx.lineWidth = 22
+
         ctx.lineCap = 'round'
 
         ctx.shadowColor = tema.principal
+
         ctx.shadowBlur = 25
 
         ctx.stroke()
 
         ctx.shadowBlur = 0
+
         ctx.lineCap = 'butt'
     }
 
-    // Porcentaje.
+    // ========================================================
+    // PORCENTAJE PRINCIPAL
+    // ========================================================
 
     texto(
         ctx,
         `${porcentaje}%`,
-        500, 530, 100,
+        500, 530,
+        100,
         '#FFFFFF',
         260
     )
@@ -428,13 +561,17 @@ function crearImagen(nombre, porcentaje, command) {
     texto(
         ctx,
         'NIVEL DE PICARDÍA',
-        500, 720, 26,
+        500, 720,
+        26,
         tema.secundario
     )
 
-    // Barra segmentada.
+    // ========================================================
+    // BARRA SEGMENTADA
+    // ========================================================
 
     const total = 20
+
     const llenos = Math.round(
         porcentaje / 100 * total
     )
@@ -460,16 +597,21 @@ function crearImagen(nombre, porcentaje, command) {
         ctx.fill()
     }
 
-    // Clasificación.
+    // ========================================================
+    // CLASIFICACIÓN
+    // ========================================================
 
     texto(
         ctx,
         nivel.rango,
-        500, 825, 30,
+        500, 825,
+        30,
         tema.secundario
     )
 
-    // Frase.
+    // ========================================================
+    // FRASE PERSONALIZADA
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -479,33 +621,63 @@ function crearImagen(nombre, porcentaje, command) {
     )
 
     ctx.fillStyle = '#FFFFFF12'
+
     ctx.fill()
 
     texto(
         ctx,
         nivel.frase,
-        500, 885, 30,
+        500, 885,
+        30,
         '#FFFFFF',
         820
     )
 
-    // Pie de imagen.
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
 
     texto(
         ctx,
         'WHATSAPP-BOT • MINI JUEGOS',
-        500, 940, 20,
+        500, 940,
+        20,
         tema.secundario
     )
 
     texto(
         ctx,
         'Resultado aleatorio • Solo diversión',
-        500, 963, 15,
+        500, 963,
+        15,
         '#CBD5E1'
     )
 
     return canvas.toBuffer('image/png')
+}
+
+// ============================================================
+// NORMALIZAR JID — PN Y LID
+// ============================================================
+
+function normalizarJid(valor) {
+
+    if (!valor) return ''
+
+    const jid = String(valor)
+
+        .trim()
+
+        .replace(/:\d+@/, '@')
+
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
+
+        return ''
+    }
+
+    return jid
 }
 
 // ============================================================
@@ -514,15 +686,23 @@ function crearImagen(nombre, porcentaje, command) {
 
 const handler = async (m, { conn, command }) => {
 
+    // Exclusivamente en grupos.
+
     if (!m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
+
         return
     }
+
+    // ========================================================
+    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // ========================================================
 
     const db = global.db
 
     if (!db || !db.data || !db.data.chats) {
+
         return
     }
 
@@ -532,16 +712,25 @@ const handler = async (m, { conn, command }) => {
 
     if (!chat.games) return
 
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.sender)) return
-    if (procesando.size >= 3) return
+
+    if (procesando.size >= CONFIG.maxConcurrent) {
+
+        return
+    }
 
     procesando.add(m.sender)
 
     try {
 
+        // ====================================================
+        // OBTENER PARTICIPANTE
         // Prioridad: citado > mencionado > autor.
+        // ====================================================
 
         let who =
             (m.quoted && m.quoted.sender) ||
@@ -550,11 +739,27 @@ const handler = async (m, { conn, command }) => {
 
         if (!who) return
 
+        // Decodificar identidad.
+
         if (typeof conn.decodeJid === 'function') {
-            who = conn.decodeJid(who) || who
+
+            try {
+
+                who =
+                    await conn.decodeJid(who) || who
+
+            } catch (error) {}
         }
 
-        // Obtener nombre.
+        // Normalizar número normal o LID.
+
+        who = normalizarJid(who)
+
+        if (!who) return
+
+        // ====================================================
+        // OBTENER NOMBRE
+        // ====================================================
 
         let nombre = 'Participante'
 
@@ -566,16 +771,23 @@ const handler = async (m, { conn, command }) => {
                     await conn.getName(who)
 
                 if (resultado) {
+
                     nombre = String(resultado)
                 }
             }
 
-        } catch {}
+        } catch (error) {}
 
         nombre = nombre
+
             .replace(/[\r\n\t]/g, ' ')
+
             .trim()
+
             .slice(0, 40)
+
+        // Evitar mostrar números o identificadores LID
+        // dentro de la imagen.
 
         if (
             !nombre ||
@@ -583,36 +795,64 @@ const handler = async (m, { conn, command }) => {
             nombre.includes('@lid') ||
             nombre.includes('@s.whatsapp.net')
         ) {
+
             nombre = 'Participante'
         }
 
-        // Resultado aleatorio.
+        // ====================================================
+        // PORCENTAJE ALEATORIO
+        // ====================================================
 
         const porcentaje = randomInt(0, 101)
 
-        // Generar imagen.
+        const tipo = String(command).toLowerCase()
+
+        // ====================================================
+        // GENERAR IMAGEN PERSONALIZADA
+        // ====================================================
 
         const imagen = crearImagen(
             nombre,
             porcentaje,
-            String(command).toLowerCase()
+            tipo
         )
 
-        // Enviar exclusivamente la imagen.
+        // ====================================================
+        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // ====================================================
+
+        const mention = '@' + who.split('@')[0]
+
+        const emoji =
+            tipo === 'puta'
+                ? '💗'
+                : '🔥'
+
+        // ====================================================
+        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // ====================================================
 
         await conn.sendMessage(
+
             m.chat,
+
             {
-                image: imagen
+                image: imagen,
+
+                caption: `${emoji} ${mention}`,
+
+                mentions: [who]
             },
+
             {
                 quoted: m
             }
         )
 
-    } catch {
+    } catch (error) {
 
         // Silencio total ante errores.
+        // Sin registros ni mensajes adicionales.
 
     } finally {
 
@@ -621,12 +861,18 @@ const handler = async (m, { conn, command }) => {
 }
 
 // ============================================================
-// CONFIGURACIÓN
+// CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^(puto|puta)$/i
 
-handler.help = ['puto', 'puta']
+handler.help = [
+    'puto',
+    'puta',
+    'puto @usuario',
+    'puta @usuario'
+]
+
 handler.tags = ['fun', 'juego']
 
 handler.group = true

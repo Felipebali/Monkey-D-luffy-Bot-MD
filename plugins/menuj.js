@@ -77,6 +77,10 @@ let handler = async (m, { conn }) => {
 ┃    alguien del grupo al azar.
 ┃    Alias: *.quien*
 ┃
+┃ 🥠 *.fortuna*
+┃ └─ Abre una galleta y
+┃    descubre tu fortuna.
+┃
 ┃ 🔢 *.numero*
 ┃ └─ Número aleatorio
 ┃

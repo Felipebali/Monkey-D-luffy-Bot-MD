@@ -7,14 +7,13 @@
  * Cookies opcionales
  * Cooldown de 5 minutos
  * Owners y admins sin cooldown
- * Sin registros de consola
+ * Consola compacta
  */
 
 import yts from 'yt-search'
 import ytdlp from 'youtube-dl-exec'
 import ffmpeg from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
-
 import axios from 'axios'
 import sharp from 'sharp'
 
@@ -43,8 +42,9 @@ const COOLDOWN = 5 * 60 * 1000
 const MAX_DURATION = 7 * 60
 const MAX_SIZE = 25 * 1024 * 1024
 const MAX_CONCURRENT = 2
-
 const INTERVALO_AVISOS = 30 * 1000
+
+const PLAY_DEBUG = true
 
 const COOKIES_PATH = path.resolve(
     process.cwd(),
@@ -54,6 +54,33 @@ const COOKIES_PATH = path.resolve(
 const cooldowns = new Map()
 const processing = new Set()
 const avisosCooldown = new Map()
+
+// ============================================================
+// CONSOLA COMPACTA
+// ============================================================
+
+function limpiarLog(valor) {
+
+    return String(valor || '')
+        .replace(/[\x00-\x1F\x7F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 150)
+}
+
+function playLog(mensaje) {
+
+    if (!PLAY_DEBUG) return
+
+    console.log(`[PLAY] ${mensaje}`)
+}
+
+function playError(mensaje) {
+
+    if (!PLAY_DEBUG) return
+
+    console.error(`[PLAY] ${mensaje}`)
+}
 
 // ============================================================
 // FUENTE
@@ -111,10 +138,6 @@ const MENSAJES_COOLDOWN = [
     '¡Sos más insistente que una alarma! ⏰'
 
 ]
-
-// ============================================================
-// ELEGIR MENSAJE SIN REPETIR
-// ============================================================
 
 function mensajeCooldown(sender) {
 
@@ -261,43 +284,33 @@ async function obtenerCookies() {
 }
 
 // ============================================================
-// DESCARGAR AUDIO CON YT-DLP
+// DESCARGAR AUDIO
 // ============================================================
 
-async function descargarAudio(url, output) {
+async function descargarAudio(
+    url,
+    output,
+    title,
+    seconds
+) {
 
     const opciones = {
 
         format: 'bestaudio/best',
-
         extractAudio: true,
-
         audioFormat: 'mp3',
-
         audioQuality: '192K',
-
         ffmpegLocation: ffmpeg,
-
         jsRuntimes: `node:${process.execPath}`,
-
         output,
-
         noPlaylist: true,
-
         noWarnings: true,
-
         noProgress: true,
-
         noCacheDir: true,
-
         socketTimeout: 20,
-
         retries: 2,
-
         fragmentRetries: 2,
-
         maxFilesize: '50M',
-
         matchFilter: 'duration <= 420 & !is_live'
 
     }
@@ -308,17 +321,22 @@ async function descargarAudio(url, output) {
         opciones.cookies = cookies
     }
 
+    playLog(
+        `📥 ${limpiarLog(title)} | ` +
+        `${formatearDuracion(seconds)} | ` +
+        `${cookies ? 'Con cookies' : 'Sin cookies'}`
+    )
+
     await ytdlp(url, opciones, {
 
         timeout: 120000,
-
         killSignal: 'SIGKILL'
 
     })
 }
 
 // ============================================================
-// VALIDAR AUDIO REAL
+// VALIDAR AUDIO
 // ============================================================
 
 async function validarAudio(audioPath) {
@@ -340,25 +358,16 @@ async function validarAudio(audioPath) {
         ffprobe.path,
 
         [
-
             '-v', 'error',
-
             '-show_entries',
-
             'format=duration:stream=codec_name,codec_type',
-
             '-of', 'json',
-
             audioPath
-
         ],
 
         {
-
             timeout: 15000,
-
             maxBuffer: 1024 * 1024
-
         }
     )
 
@@ -369,31 +378,22 @@ async function validarAudio(audioPath) {
         : []
 
     const validAudio = streams.some(
-
         stream =>
             stream.codec_type === 'audio' &&
             stream.codec_name === 'mp3'
-
     )
 
     const audioDuration = Number(
-
         audioInfo.format
             ? audioInfo.format.duration || 0
             : 0
-
     )
 
     if (
-
         !validAudio ||
-
         !Number.isFinite(audioDuration) ||
-
         audioDuration <= 0 ||
-
         audioDuration > MAX_DURATION + 1
-
     ) {
 
         throw new Error(
@@ -402,11 +402,8 @@ async function validarAudio(audioPath) {
     }
 
     return {
-
         duration: audioDuration,
-
         size: stats.size
-
     }
 }
 
@@ -419,17 +416,11 @@ function rectangulo(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
-
     ctx.moveTo(x + r, y)
-
     ctx.arcTo(x + w, y, x + w, y + h, r)
-
     ctx.arcTo(x + w, y + h, x, y + h, r)
-
     ctx.arcTo(x, y + h, x, y, r)
-
     ctx.arcTo(x, y, x + w, y, r)
-
     ctx.closePath()
 }
 
@@ -438,7 +429,6 @@ function rectangulo(ctx, x, y, w, h, r) {
 // ============================================================
 
 function dibujarTexto(
-
     ctx,
     contenido,
     x,
@@ -447,7 +437,6 @@ function dibujarTexto(
     color,
     ancho = 800,
     align = 'left'
-
 ) {
 
     contenido = String(contenido || '')
@@ -455,16 +444,12 @@ function dibujarTexto(
         .trim()
 
     ctx.font = `bold ${size}px ${FUENTE}`
-
     ctx.textAlign = align
-
     ctx.textBaseline = 'middle'
 
     while (
-
         ctx.measureText(contenido).width > ancho &&
         size > 22
-
     ) {
 
         size -= 2
@@ -474,15 +459,13 @@ function dibujarTexto(
 
     if (ctx.measureText(contenido).width > ancho) {
 
-        let caracteres = Array.from(contenido)
+        const caracteres = Array.from(contenido)
 
         while (
-
             caracteres.length > 1 &&
             ctx.measureText(
                 caracteres.join('') + '…'
             ).width > ancho
-
         ) {
 
             caracteres.pop()
@@ -508,14 +491,13 @@ function formatearDuracion(seconds) {
     )
 
     const minutos = Math.floor(seconds / 60)
-
     const segundos = seconds % 60
 
     return `${minutos}:${String(segundos).padStart(2, '0')}`
 }
 
 // ============================================================
-// OBTENER MINIATURA DE YOUTUBE
+// MINIATURA DE YOUTUBE
 // ============================================================
 
 async function obtenerMiniatura(videoId) {
@@ -539,31 +521,22 @@ async function obtenerMiniatura(videoId) {
             const respuesta = await axios.get(url, {
 
                 responseType: 'arraybuffer',
-
                 timeout: 5000,
-
                 maxContentLength: 3 * 1024 * 1024,
-
                 maxRedirects: 0
 
             })
 
             return await sharp(
-
                 Buffer.from(respuesta.data),
-
                 {
                     limitInputPixels: 10000000
                 }
-
             )
 
                 .resize(600, 600, {
-
                     fit: 'cover',
-
                     position: 'centre'
-
                 })
 
                 .jpeg({
@@ -587,9 +560,7 @@ async function obtenerColores(buffer) {
     const defecto = {
 
         fondo: '#254E36',
-
         oscuro: '#101512',
-
         acento: '#39E981'
 
     }
@@ -599,7 +570,6 @@ async function obtenerColores(buffer) {
     try {
 
         const stats = await sharp(buffer).stats()
-
         const color = stats.dominant
 
         if (!color) return defecto
@@ -615,33 +585,21 @@ async function obtenerColores(buffer) {
         return {
 
             fondo: rgb(
-
                 r * 0.55 + 15,
-
                 g * 0.55 + 15,
-
                 b * 0.55 + 15
-
             ),
 
             oscuro: rgb(
-
                 r * 0.12 + 8,
-
                 g * 0.12 + 8,
-
                 b * 0.12 + 8
-
             ),
 
             acento: rgb(
-
                 r * 0.45 + 140,
-
                 g * 0.45 + 140,
-
                 b * 0.45 + 140
-
             )
 
         }
@@ -659,13 +617,11 @@ async function obtenerColores(buffer) {
 function dibujarDisco(ctx, x, y, size, color) {
 
     const cx = x + size / 2
-
     const cy = y + size / 2
 
     rectangulo(ctx, x, y, size, size, 30)
 
     ctx.fillStyle = '#252525'
-
     ctx.fill()
 
     ctx.beginPath()
@@ -679,7 +635,6 @@ function dibujarDisco(ctx, x, y, size, color) {
     )
 
     ctx.fillStyle = '#101010'
-
     ctx.fill()
 
     for (let i = 1; i <= 8; i++) {
@@ -687,23 +642,15 @@ function dibujarDisco(ctx, x, y, size, color) {
         ctx.beginPath()
 
         ctx.arc(
-
             cx,
-
             cy,
-
             size * 0.12 + i * size * 0.035,
-
             0,
-
             Math.PI * 2
-
         )
 
         ctx.strokeStyle = '#FFFFFF18'
-
         ctx.lineWidth = 2
-
         ctx.stroke()
     }
 
@@ -718,15 +665,11 @@ function dibujarDisco(ctx, x, y, size, color) {
     )
 
     ctx.fillStyle = color
-
     ctx.fill()
 
     ctx.beginPath()
-
     ctx.arc(cx, cy, 8, 0, Math.PI * 2)
-
     ctx.fillStyle = '#101010'
-
     ctx.fill()
 }
 
@@ -739,33 +682,21 @@ function dibujarControles(ctx, color) {
     const y = 955
 
     ctx.fillStyle = '#FFFFFF'
-
     ctx.strokeStyle = '#FFFFFF'
-
     ctx.lineWidth = 5
-
     ctx.lineCap = 'round'
-
     ctx.lineJoin = 'round'
 
     // Aleatorio.
 
     ctx.beginPath()
-
     ctx.moveTo(135, y - 20)
-
     ctx.lineTo(180, y + 20)
-
     ctx.moveTo(135, y + 20)
-
     ctx.lineTo(180, y - 20)
-
     ctx.lineTo(166, y - 20)
-
     ctx.moveTo(180, y - 20)
-
     ctx.lineTo(180, y - 6)
-
     ctx.stroke()
 
     // Anterior.
@@ -773,83 +704,52 @@ function dibujarControles(ctx, color) {
     ctx.fillRect(280, y - 25, 8, 50)
 
     ctx.beginPath()
-
     ctx.moveTo(330, y - 25)
-
     ctx.lineTo(290, y)
-
     ctx.lineTo(330, y + 25)
-
     ctx.closePath()
-
     ctx.fill()
 
     // Botón principal.
 
     ctx.beginPath()
-
     ctx.arc(450, y, 58, 0, Math.PI * 2)
-
     ctx.fillStyle = color
-
     ctx.fill()
 
     ctx.beginPath()
-
     ctx.moveTo(433, y - 28)
-
     ctx.lineTo(478, y)
-
     ctx.lineTo(433, y + 28)
-
     ctx.closePath()
-
     ctx.fillStyle = '#101010'
-
     ctx.fill()
 
     // Siguiente.
 
     ctx.fillStyle = '#FFFFFF'
-
     ctx.fillRect(612, y - 25, 8, 50)
 
     ctx.beginPath()
-
     ctx.moveTo(570, y - 25)
-
     ctx.lineTo(610, y)
-
     ctx.lineTo(570, y + 25)
-
     ctx.closePath()
-
     ctx.fill()
 
     // Repetición.
 
     ctx.beginPath()
-
     ctx.moveTo(720, y - 15)
-
     ctx.lineTo(765, y - 15)
-
     ctx.lineTo(753, y - 27)
-
     ctx.moveTo(765, y - 15)
-
     ctx.lineTo(753, y - 3)
-
     ctx.moveTo(765, y + 15)
-
     ctx.lineTo(720, y + 15)
-
     ctx.lineTo(732, y + 3)
-
     ctx.moveTo(720, y + 15)
-
     ctx.lineTo(732, y + 27)
-
     ctx.stroke()
 }
 
@@ -858,20 +758,16 @@ function dibujarControles(ctx, color) {
 // ============================================================
 
 async function crearTarjetaMusical(
-
     video,
     title,
     channel,
     audioDuration
-
 ) {
 
     const W = 900
-
     const H = 1100
 
     const canvas = createCanvas(W, H)
-
     const ctx = canvas.getContext('2d')
 
     const miniatura = await obtenerMiniatura(
@@ -889,79 +785,53 @@ async function crearTarjetaMusical(
     )
 
     fondo.addColorStop(0, colores.fondo)
-
     fondo.addColorStop(0.55, colores.oscuro)
-
     fondo.addColorStop(1, '#101010')
 
     ctx.fillStyle = fondo
-
     ctx.fillRect(0, 0, W, H)
 
     // Resplandor superior.
 
     const luz = ctx.createRadialGradient(
-
         450, 250, 0,
-
         450, 250, 550
-
     )
 
     luz.addColorStop(0, '#FFFFFF15')
-
     luz.addColorStop(1, '#FFFFFF00')
 
     ctx.fillStyle = luz
-
     ctx.fillRect(0, 0, W, H)
 
     // Encabezado.
 
     ctx.beginPath()
-
     ctx.arc(50, 55, 7, 0, Math.PI * 2)
-
     ctx.fillStyle = colores.acento
-
     ctx.fill()
 
     dibujarTexto(
-
         ctx,
-
         'PLAY MUSIC ULTRA',
-
         70, 55, 25,
-
         '#FFFFFF',
-
         600
-
     )
 
     dibujarTexto(
-
         ctx,
-
         'MP3 AUDIO',
-
         850, 55, 21,
-
         colores.acento,
-
         180,
-
         'right'
-
     )
 
     // Portada musical.
 
     const px = 200
-
     const py = 105
-
     const ps = 500
 
     let portada = null
@@ -987,25 +857,17 @@ async function crearTarjetaMusical(
         )
 
         ctx.shadowColor = '#000000'
-
         ctx.shadowBlur = 35
-
         ctx.fillStyle = '#101010'
-
         ctx.fill()
 
         ctx.shadowBlur = 0
-
         ctx.clip()
 
         ctx.drawImage(
-
             portada,
-
             px, py,
-
             ps, ps
-
         )
 
         ctx.restore()
@@ -1013,48 +875,31 @@ async function crearTarjetaMusical(
     } else {
 
         dibujarDisco(
-
             ctx,
-
             px, py,
-
             ps,
-
             colores.acento
-
         )
     }
 
     // Título.
 
     dibujarTexto(
-
         ctx,
-
         title,
-
         50, 665, 48,
-
         '#FFFFFF',
-
         800
-
     )
 
     // Canal o artista.
 
     dibujarTexto(
-
         ctx,
-
         channel,
-
         50, 720, 29,
-
         '#FFFFFFAA',
-
         800
-
     )
 
     // Onda musical decorativa.
@@ -1064,63 +909,40 @@ async function crearTarjetaMusical(
     for (let i = 0; i < barras; i++) {
 
         const altura =
-
             12 + Math.abs(
-
                 Math.sin(i * 1.78) *
                 Math.cos(i * 0.19)
-
             ) * 70
 
         rectangulo(
-
             ctx,
-
             50 + i * 8,
-
             800 - altura / 2,
-
             4.5,
-
             altura,
-
             2
-
         )
 
         ctx.fillStyle = colores.acento
-
         ctx.fill()
     }
 
     // Duración.
 
     dibujarTexto(
-
         ctx,
-
         '0:00',
-
         50, 860, 23,
-
         '#FFFFFF99'
-
     )
 
     dibujarTexto(
-
         ctx,
-
         formatearDuracion(audioDuration),
-
         850, 860, 23,
-
         '#FFFFFF99',
-
         200,
-
         'right'
-
     )
 
     // Controles decorativos.
@@ -1133,49 +955,30 @@ async function crearTarjetaMusical(
     // Pie de imagen.
 
     dibujarTexto(
-
         ctx,
-
         'WHATSAPP-BOT',
-
         450, 1045, 22,
-
         '#FFFFFFAA',
-
         800,
-
         'center'
-
     )
 
     dibujarTexto(
-
         ctx,
-
         'MP3  •  192 KBPS',
-
         450, 1075, 18,
-
         colores.acento,
-
         800,
-
         'center'
-
     )
 
     return sharp(
-
         canvas.toBuffer('image/png')
-
     )
 
         .jpeg({
-
             quality: 88,
-
             mozjpeg: true
-
         })
 
         .toBuffer()
@@ -1188,19 +991,12 @@ async function crearTarjetaMusical(
 const handler = async (m, {
 
     conn,
-
     args = [],
-
     text,
-
     usedPrefix = '.',
-
     command = 'play',
-
     isAdmin,
-
     isOwner,
-
     isROwner
 
 }) => {
@@ -1214,17 +1010,13 @@ const handler = async (m, {
     }
 
     const query = String(
-
         text || args.join(' ')
-
     ).trim()
 
     if (!query) {
 
         return m.reply(
-
             `🎧 Usá ${usedPrefix}${command} <canción o enlace>`
-
         )
     }
 
@@ -1233,23 +1025,18 @@ const handler = async (m, {
     // Owners y admins sin cooldown.
 
     const privileged = Boolean(
-
         isAdmin ||
-
         isOwner ||
-
         isROwner ||
-
         m.fromMe ||
-
         (m.key && m.key.fromMe)
-
     )
 
-    // Control de cooldown.
+    // ========================================================
+    // COOLDOWN Y ANTISPAM
+    // ========================================================
 
     const remaining =
-
         (cooldowns.get(sender) || 0) - Date.now()
 
     if (!privileged && remaining > 0) {
@@ -1257,15 +1044,10 @@ const handler = async (m, {
         const ultimoAviso =
             avisosCooldown.get(sender)
 
-        // Protección antispam.
-
         if (
-
             ultimoAviso &&
-
             Date.now() - ultimoAviso.fecha <
                 INTERVALO_AVISOS
-
         ) {
 
             return react(conn, m, '⏳')
@@ -1284,11 +1066,8 @@ const handler = async (m, {
         const mensaje = mensajeCooldown(sender)
 
         return m.reply(
-
             `${mensaje}\n\n` +
-
             `⏳ Esperá ${minutes}m ${secs}s.`
-
         )
     }
 
@@ -1312,22 +1091,26 @@ const handler = async (m, {
 
     let tempDir = null
 
+    const inicio = Date.now()
+
     try {
 
         await react(conn, m, '🎧')
 
-        // Buscar canción.
+        // ====================================================
+        // BUSCAR CANCIÓN
+        // ====================================================
+
+        playLog(
+            `🔎 Buscando: ${limpiarLog(query)}`
+        )
 
         const video = await searchVideo(query)
 
         if (
-
             !video ||
-
             !video.videoId ||
-
             !/^[a-zA-Z0-9_-]{11}$/.test(video.videoId)
-
         ) {
 
             throw new Error(
@@ -1342,12 +1125,10 @@ const handler = async (m, {
             String(video.title || 'Audio')
 
         const channel =
-
             (
                 video.author &&
                 video.author.name
             ) ||
-
             (
                 typeof video.author === 'string'
                     ? video.author
@@ -1355,28 +1136,25 @@ const handler = async (m, {
             )
 
         const seconds = Number(
-
             video.seconds ||
-
             (
                 video.duration
                     ? video.duration.seconds
                     : 0
             ) ||
-
             0
-
         )
 
-        // Comprobar duración.
+        // ====================================================
+        // COMPROBAR DURACIÓN
+        // ====================================================
 
         if (
-
             !Number.isFinite(seconds) ||
-
             seconds <= 0
-
         ) {
+
+            playError('❌ Duración no disponible.')
 
             await react(conn, m, '❌')
 
@@ -1387,6 +1165,8 @@ const handler = async (m, {
 
         if (seconds > MAX_DURATION) {
 
+            playError('❌ El video supera los 7 minutos.')
+
             await react(conn, m, '❌')
 
             return m.reply(
@@ -1394,7 +1174,9 @@ const handler = async (m, {
             )
         }
 
-        // Comprobar dependencias.
+        // ====================================================
+        // COMPROBAR DEPENDENCIAS
+        // ====================================================
 
         if (!ffmpeg || !ffprobe || !ffprobe.path) {
 
@@ -1404,43 +1186,39 @@ const handler = async (m, {
         }
 
         await fs.access(ffmpeg)
-
         await fs.access(ffprobe.path)
 
-        // Crear carpeta temporal.
+        // ====================================================
+        // ARCHIVOS TEMPORALES
+        // ====================================================
 
         tempDir = await fs.mkdtemp(
-
             path.join(
-
                 os.tmpdir(),
-
                 'whatsapp-play-'
-
             )
         )
 
         const output = path.join(
-
             tempDir,
-
             'audio.%(ext)s'
-
         )
 
         const audioPath = path.join(
-
             tempDir,
-
             'audio.mp3'
-
         )
 
-        // Descargar y convertir.
+        // ====================================================
+        // DESCARGAR Y VALIDAR AUDIO
+        // ====================================================
 
-        await descargarAudio(url, output)
-
-        // Validar MP3.
+        await descargarAudio(
+            url,
+            output,
+            title,
+            seconds
+        )
 
         const audioInfo = await validarAudio(
             audioPath
@@ -1460,35 +1238,27 @@ const handler = async (m, {
         try {
 
             const tarjeta = await crearTarjetaMusical(
-
                 video,
-
                 title,
-
                 channel,
-
                 audioDuration
-
             )
 
             await conn.sendMessage(
-
                 m.chat,
-
                 {
                     image: tarjeta
                 },
-
                 {
                     quoted: m
                 }
-
             )
 
         } catch {
 
-            // Si falla la tarjeta, enviar igualmente el MP3.
-
+            playError(
+                '⚠️ Falló la tarjeta. Enviando solo MP3.'
+            )
         }
 
         // ====================================================
@@ -1504,30 +1274,22 @@ const handler = async (m, {
             .slice(0, 100)
 
         await conn.sendMessage(
-
             m.chat,
-
             {
-
                 audio: buffer,
-
                 mimetype: 'audio/mpeg',
-
                 fileName: `${fileName || 'audio'}.mp3`,
-
                 ptt: false,
-
                 seconds: Math.round(audioDuration)
-
             },
-
             {
                 quoted: m
             }
-
         )
 
-        // Guardar cooldown después del envío exitoso.
+        // ====================================================
+        // GUARDAR COOLDOWN
+        // ====================================================
 
         if (!privileged) {
 
@@ -1551,41 +1313,49 @@ const handler = async (m, {
             }
         }
 
+        // ====================================================
+        // RESULTADO COMPACTO EN CONSOLA
+        // ====================================================
+
+        const peso = (
+            audioInfo.size / 1024 / 1024
+        ).toFixed(2)
+
+        const tiempo = (
+            (Date.now() - inicio) / 1000
+        ).toFixed(1)
+
+        playLog(
+            `✅ Enviado | ${peso} MB | ${tiempo}s`
+        )
+
         await react(conn, m, '✅')
 
     } catch (error) {
 
-        // Manejo de errores sin registros de consola.
+        // ====================================================
+        // MANEJO DE ERRORES
+        // ====================================================
 
         const detail = String(
-
             error.stderr ||
-
             error.message ||
-
             error
-
         )
 
         const authError =
-
             /sign in|not a bot|captcha|cookies|authentication/i.test(detail)
 
         const status = error.output
-
             ? error.output.statusCode
-
             : error.statusCode
 
-        // Ignorar conexión cerrada.
-
         if (
-
             Number(status) === 428 ||
-
             /connection closed/i.test(detail)
-
         ) {
+
+            playError('⚠️ Conexión cerrada.')
 
             return
         }
@@ -1595,74 +1365,78 @@ const handler = async (m, {
         let message =
             '❌ No se pudo descargar el audio.'
 
-        if (authError) {
+        if (
+            /ENOSPC|no space left/i.test(detail)
+        ) {
+
+            message =
+                '❌ Servidor sin espacio disponible.'
+
+        } else if (authError) {
 
             message =
                 '❌ YouTube requiere autenticación.'
 
         } else if (
-
-            /ENOENT|ffmpeg|ffprobe|python/i.test(detail)
-
-        ) {
-
-            message =
-                '❌ Error de dependencias.'
-
-        } else if (
-
             /timeout|ETIMEDOUT|timed out/i.test(detail)
-
         ) {
 
             message =
                 '❌ La descarga tardó demasiado.'
 
         } else if (
-
             /403|429|too many requests/i.test(detail)
-
         ) {
 
             message =
                 '❌ YouTube limitó las descargas.'
 
         } else if (
-
             /no se encontró|video no encontrado/i.test(detail)
-
         ) {
 
             message =
                 '❌ Canción no encontrada.'
 
         } else if (
-
             /private video|video unavailable/i.test(detail)
-
         ) {
 
             message =
                 '❌ Video no disponible.'
 
         } else if (
-
             /copyright/i.test(detail)
-
         ) {
 
             message =
                 '❌ Contenido restringido.'
 
         } else if (
-
-            /ENOSPC|no space left/i.test(detail)
-
+            /ENOENT|ffmpeg|ffprobe|python/i.test(detail)
         ) {
 
             message =
-                '❌ Servidor sin espacio disponible.'
+                '❌ Error de dependencias.'
+
+        } else if (
+            /Audio vacío o demasiado grande/i.test(detail)
+        ) {
+
+            message =
+                '❌ Audio vacío o demasiado grande.'
+
+        } else if (
+            /El MP3 generado no es válido/i.test(detail)
+        ) {
+
+            message =
+                '❌ El MP3 generado no es válido.'
         }
+
+        // Una sola línea de error.
+
+        playError(message)
 
         try {
 
@@ -1672,17 +1446,21 @@ const handler = async (m, {
 
     } finally {
 
-        // Limpieza automática.
+        // ====================================================
+        // LIMPIEZA AUTOMÁTICA
+        // ====================================================
 
         if (tempDir) {
 
             await fs.rm(tempDir, {
-
                 recursive: true,
-
                 force: true
+            }).catch(() => {
 
-            }).catch(() => {})
+                playError(
+                    '⚠️ No se pudieron eliminar los temporales.'
+                )
+            })
         }
 
         processing.delete(sender)
@@ -1694,21 +1472,13 @@ const handler = async (m, {
 // ============================================================
 
 handler.help = [
-
     'play <canción>',
-
     'mp3 <canción>',
-
     'ytmp3 <canción>',
-
     'ytaudio <canción>',
-
     'playaudio <canción>',
-
     'audio <canción>',
-
     'musica <canción>'
-
 ]
 
 handler.tags = ['downloader']
@@ -1721,5 +1491,7 @@ handler.register = false
 handler.limit = false
 handler.admin = false
 handler.botAdmin = false
+
+playLog('🎧 Music Ultra V2 activo')
 
 export default handler

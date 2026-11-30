@@ -1,9 +1,8 @@
 /**
- * WHATSAPP-BOT — PLAY MUSIC ULTRA V2.1
- * INTEGRATED EDITION
+ * WHATSAPP-BOT — PLAY MUSIC ULTRA V2
+ * PREMIUM EDITION
  *
- * Portada y audio en un mensaje
- * Modo original disponible
+ * Tarjeta musical dinámica
  * MP3 192 kbps
  * Cookies opcionales
  * Cooldown de 5 minutos
@@ -46,11 +45,6 @@ const MAX_CONCURRENT = 2
 const INTERVALO_AVISOS = 30 * 1000
 
 const PLAY_DEBUG = true
-
-// true  = portada y audio integrados.
-// false = imagen y audio separados.
-
-const PLAY_INTEGRADO = true
 
 const COOKIES_PATH = path.resolve(
     process.cwd(),
@@ -101,11 +95,10 @@ try {
     )
 
     if (GlobalFonts.registerFromPath(font, 'PlayMusicRoboto')) {
-
         FUENTE = 'PlayMusicRoboto'
     }
 
-} catch (error) {}
+} catch {}
 
 // ============================================================
 // MENSAJES DE COOLDOWN
@@ -168,14 +161,12 @@ function mensajeCooldown(sender) {
     const timer = setTimeout(() => {
 
         if (avisosCooldown.get(sender) === aviso) {
-
             avisosCooldown.delete(sender)
         }
 
     }, COOLDOWN)
 
     if (typeof timer.unref === 'function') {
-
         timer.unref()
     }
 
@@ -191,14 +182,13 @@ async function react(conn, m, emoji) {
     try {
 
         await conn.sendMessage(m.chat, {
-
             react: {
                 text: emoji,
                 key: m.key
             }
         })
 
-    } catch (error) {}
+    } catch {}
 }
 
 // ============================================================
@@ -210,7 +200,6 @@ function getVideoId(input = '') {
     const text = String(input).trim()
 
     if (/^[\w-]{11}$/.test(text)) {
-
         return text
     }
 
@@ -229,7 +218,6 @@ function getVideoId(input = '') {
         const match = text.match(pattern)
 
         if (match && match[1]) {
-
             return match[1]
         }
     }
@@ -252,7 +240,6 @@ async function searchVideo(query) {
         })
 
         if (video && video.videoId === id) {
-
             return video
         }
 
@@ -266,7 +253,6 @@ async function searchVideo(query) {
         Array.isArray(results.videos) &&
         results.videos.length
     ) {
-
         return results.videos[0]
     }
 
@@ -284,7 +270,6 @@ async function obtenerCookies() {
         const stats = await fs.stat(COOKIES_PATH)
 
         if (!stats.isFile() || stats.size === 0) {
-
             return null
         }
 
@@ -292,7 +277,7 @@ async function obtenerCookies() {
 
         return COOKIES_PATH
 
-    } catch (error) {
+    } catch {
 
         return null
     }
@@ -333,7 +318,6 @@ async function descargarAudio(
     const cookies = await obtenerCookies()
 
     if (cookies) {
-
         opciones.cookies = cookies
     }
 
@@ -519,7 +503,6 @@ function formatearDuracion(seconds) {
 async function obtenerMiniatura(videoId) {
 
     if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-
         return null
     }
 
@@ -562,7 +545,7 @@ async function obtenerMiniatura(videoId) {
 
                 .toBuffer()
 
-        } catch (error) {}
+        } catch {}
     }
 
     return null
@@ -621,7 +604,7 @@ async function obtenerColores(buffer) {
 
         }
 
-    } catch (error) {
+    } catch {
 
         return defecto
     }
@@ -859,7 +842,7 @@ async function crearTarjetaMusical(
 
             portada = await loadImage(miniatura)
 
-        } catch (error) {}
+        } catch {}
     }
 
     if (portada) {
@@ -1002,176 +985,6 @@ async function crearTarjetaMusical(
 }
 
 // ============================================================
-// PREPARAR PORTADA INTEGRADA
-// ============================================================
-
-async function prepararPortada(tarjeta) {
-
-    if (!tarjeta) return null
-
-    try {
-
-        return await sharp(tarjeta)
-
-            .resize(600, 600, {
-
-                fit: 'contain',
-                background: '#101010'
-
-            })
-
-            .jpeg({
-
-                quality: 80,
-                mozjpeg: true
-
-            })
-
-            .toBuffer()
-
-    } catch (error) {
-
-        return null
-    }
-}
-
-// ============================================================
-// ENVIAR MÚSICA — INTEGRADO / ORIGINAL
-// ============================================================
-
-async function enviarMusica(
-    conn,
-    m,
-    video,
-    title,
-    channel,
-    url,
-    buffer,
-    audioDuration
-) {
-
-    let tarjeta = null
-
-    try {
-
-        tarjeta = await crearTarjetaMusical(
-            video,
-            title,
-            channel,
-            audioDuration
-        )
-
-    } catch (error) {
-
-        playError('⚠️ Falló la portada musical.')
-    }
-
-    const fileName = title
-        .replace(/[\\/:*?"<>|\r\n]/g, '')
-        .trim()
-        .slice(0, 100)
-
-    const mensajeAudio = {
-
-        audio: buffer,
-        mimetype: 'audio/mpeg',
-        fileName: `${fileName || 'audio'}.mp3`,
-        ptt: false,
-        seconds: Math.round(audioDuration)
-
-    }
-
-    // ========================================================
-    // MODO INTEGRADO
-    // ========================================================
-
-    if (PLAY_INTEGRADO) {
-
-        const portada = await prepararPortada(
-            tarjeta
-        )
-
-        if (portada) {
-
-            mensajeAudio.contextInfo = {
-
-                externalAdReply: {
-
-                    title: title,
-
-                    body:
-                        `${channel} • ` +
-                        `${formatearDuracion(audioDuration)} • MP3`,
-
-                    mediaType: 1,
-
-                    thumbnail: portada,
-
-                    sourceUrl: url,
-
-                    renderLargerThumbnail: true,
-
-                    showAdAttribution: false
-
-                }
-            }
-
-        } else if (tarjeta) {
-
-            playError(
-                '⚠️ Portada integrada no disponible.'
-            )
-        }
-
-        // Un único mensaje con el audio y su portada.
-
-        await conn.sendMessage(
-            m.chat,
-            mensajeAudio,
-            {
-                quoted: m
-            }
-        )
-
-        return
-    }
-
-    // ========================================================
-    // MODO ORIGINAL
-    // ========================================================
-
-    if (tarjeta) {
-
-        try {
-
-            await conn.sendMessage(
-                m.chat,
-                {
-                    image: tarjeta
-                },
-                {
-                    quoted: m
-                }
-            )
-
-        } catch (error) {
-
-            playError(
-                '⚠️ Falló la tarjeta. Enviando MP3.'
-            )
-        }
-    }
-
-    await conn.sendMessage(
-        m.chat,
-        mensajeAudio,
-        {
-            quoted: m
-        }
-    )
-}
-
-// ============================================================
 // HANDLER PRINCIPAL
 // ============================================================
 
@@ -1193,7 +1006,6 @@ const handler = async (m, {
     if (!m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
-
         return
     }
 
@@ -1342,9 +1154,7 @@ const handler = async (m, {
             seconds <= 0
         ) {
 
-            playError(
-                '❌ Duración no disponible.'
-            )
+            playError('❌ Duración no disponible.')
 
             await react(conn, m, '❌')
 
@@ -1355,9 +1165,7 @@ const handler = async (m, {
 
         if (seconds > MAX_DURATION) {
 
-            playError(
-                '❌ El video supera los 7 minutos.'
-            )
+            playError('❌ El video supera los 7 minutos.')
 
             await react(conn, m, '❌')
 
@@ -1424,18 +1232,59 @@ const handler = async (m, {
         )
 
         // ====================================================
-        // ENVIAR PORTADA Y AUDIO
+        // TARJETA MUSICAL SIN CAPTION
         // ====================================================
 
-        await enviarMusica(
-            conn,
-            m,
-            video,
-            title,
-            channel,
-            url,
-            buffer,
-            audioDuration
+        try {
+
+            const tarjeta = await crearTarjetaMusical(
+                video,
+                title,
+                channel,
+                audioDuration
+            )
+
+            await conn.sendMessage(
+                m.chat,
+                {
+                    image: tarjeta
+                },
+                {
+                    quoted: m
+                }
+            )
+
+        } catch {
+
+            playError(
+                '⚠️ Falló la tarjeta. Enviando solo MP3.'
+            )
+        }
+
+        // ====================================================
+        // ENVIAR AUDIO MP3
+        // ====================================================
+
+        const fileName = title
+
+            .replace(/[\\/:*?"<>|\r\n]/g, '')
+
+            .trim()
+
+            .slice(0, 100)
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                audio: buffer,
+                mimetype: 'audio/mpeg',
+                fileName: `${fileName || 'audio'}.mp3`,
+                ptt: false,
+                seconds: Math.round(audioDuration)
+            },
+            {
+                quoted: m
+            }
         )
 
         // ====================================================
@@ -1514,7 +1363,7 @@ const handler = async (m, {
         await react(conn, m, '❌')
 
         let message =
-            '❌ No se pudo descargar o enviar el audio.'
+            '❌ No se pudo descargar el audio.'
 
         if (
             /ENOSPC|no space left/i.test(detail)
@@ -1583,7 +1432,6 @@ const handler = async (m, {
 
             message =
                 '❌ El MP3 generado no es válido.'
-
         }
 
         // Una sola línea de error.
@@ -1594,7 +1442,7 @@ const handler = async (m, {
 
             await m.reply(message)
 
-        } catch (replyError) {}
+        } catch {}
 
     } finally {
 
@@ -1605,10 +1453,8 @@ const handler = async (m, {
         if (tempDir) {
 
             await fs.rm(tempDir, {
-
                 recursive: true,
                 force: true
-
             }).catch(() => {
 
                 playError(
@@ -1626,7 +1472,6 @@ const handler = async (m, {
 // ============================================================
 
 handler.help = [
-
     'play <canción>',
     'mp3 <canción>',
     'ytmp3 <canción>',
@@ -1634,7 +1479,6 @@ handler.help = [
     'playaudio <canción>',
     'audio <canción>',
     'musica <canción>'
-
 ]
 
 handler.tags = ['downloader']
@@ -1648,8 +1492,6 @@ handler.limit = false
 handler.admin = false
 handler.botAdmin = false
 
-playLog(
-    `🎧 Music Ultra V2.1 | ${PLAY_INTEGRADO ? 'Integrado' : 'Original'}`
-)
+playLog('🎧 Music Ultra V2 activo')
 
 export default handler

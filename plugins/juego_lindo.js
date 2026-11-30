@@ -1,16 +1,19 @@
 /**
- * WHATSAPP-BOT — TEST DE BELLEZA ULTRA V2
- * Love Edition
+ * WHATSAPP-BOT — TEST DE BELLEZA ULTRA V2.1
+ * Love Mention Edition
  *
  * .lindo
  * .linda
  * .lindo @usuario
  * .linda @usuario
  *
- * Solo imágenes
- * Sin caption
+ * Imagen con mención real
+ * Compatible con PN y LID
+ * Sin cooldown
  * Sin reacciones
  * Sin registros de consola
+ * Exclusivamente en grupos
+ * Sin mensajes adicionales
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -18,27 +21,19 @@ import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
-
 const procesando = new Set()
 
 let FUENTE = 'sans-serif'
 
 try {
-
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
-    if (
-        GlobalFonts.registerFromPath(
-            font,
-            'BellezaRoboto'
-        )
-    ) {
+    if (GlobalFonts.registerFromPath(font, 'BellezaRoboto')) {
         FUENTE = 'BellezaRoboto'
     }
-
-} catch {}
+} catch (error) {}
 
 // ============================================================
 // CONFIGURACIÓN
@@ -46,7 +41,7 @@ try {
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.0 ULTRA',
+    version: '2.1 ULTRA',
     width: 1000,
     height: 1100,
     maxConcurrent: 3
@@ -59,19 +54,14 @@ const CONFIG = {
 const TEMAS = {
 
     lindo: {
-
         titulo: 'TEST DE LINDO',
-
         subtitulo: 'FACHERO EDITION',
 
         fondo1: '#050B18',
-
         fondo2: '#102B50',
-
         fondo3: '#080F24',
 
         principal: '#38BDF8',
-
         secundario: '#FFD166',
 
         colores: [
@@ -85,19 +75,14 @@ const TEMAS = {
     },
 
     linda: {
-
         titulo: 'TEST DE LINDA',
-
         subtitulo: 'BEAUTY EDITION',
 
         fondo1: '#19091E',
-
         fondo2: '#48143D',
-
         fondo3: '#260D35',
 
         principal: '#FF4DA6',
-
         secundario: '#F5BFFF',
 
         colores: [
@@ -343,6 +328,10 @@ function rectangulo(ctx, x, y, w, h, r) {
     ctx.closePath()
 }
 
+// ============================================================
+// TEXTO ADAPTABLE
+// ============================================================
+
 function texto(
     ctx,
     contenido,
@@ -368,8 +357,7 @@ function texto(
 
         size -= 2
 
-        ctx.font =
-            `bold ${size}px ${FUENTE}`
+        ctx.font = `bold ${size}px ${FUENTE}`
     }
 
     ctx.fillStyle = color
@@ -460,6 +448,7 @@ function estrella(
                 : radio * 0.25
 
         const px = Math.cos(angulo) * r
+
         const py = Math.sin(angulo) * r
 
         if (i === 0) {
@@ -664,7 +653,7 @@ function dibujarFondo(ctx, W, H, tema) {
 }
 
 // ============================================================
-// GENERAR IMAGEN
+// GENERAR IMAGEN PREMIUM
 // ============================================================
 
 function crearImagen(
@@ -676,6 +665,7 @@ function crearImagen(
     const tema = TEMAS[tipo]
 
     const W = CONFIG.width
+
     const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
@@ -689,7 +679,9 @@ function crearImagen(
         tema
     )
 
-    // Degradado principal.
+    // ========================================================
+    // DEGRADADO PRINCIPAL
+    // ========================================================
 
     const gradiente =
         ctx.createLinearGradient(
@@ -704,7 +696,9 @@ function crearImagen(
         )
     })
 
-    // Marco exterior.
+    // ========================================================
+    // MARCO EXTERIOR
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -720,7 +714,9 @@ function crearImagen(
 
     ctx.stroke()
 
-    // Corona principal.
+    // ========================================================
+    // CORONA PRINCIPAL
+    // ========================================================
 
     corona(
         ctx,
@@ -746,7 +742,9 @@ function crearImagen(
         0.8
     )
 
-    // Título.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
     texto(
         ctx,
@@ -762,7 +760,9 @@ function crearImagen(
         tema.secundario
     )
 
-    // Nombre del participante.
+    // ========================================================
+    // NOMBRE DEL PARTICIPANTE
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -788,7 +788,9 @@ function crearImagen(
     // ========================================================
 
     const cx = 500
+
     const cy = 585
+
     const radio = 150
 
     // Círculo decorativo exterior.
@@ -826,7 +828,9 @@ function crearImagen(
 
     ctx.stroke()
 
-    // Progreso luminoso.
+    // ========================================================
+    // PROGRESO LUMINOSO
+    // ========================================================
 
     if (porcentaje > 0) {
 
@@ -854,9 +858,13 @@ function crearImagen(
         ctx.stroke()
 
         ctx.shadowBlur = 0
+
+        ctx.lineCap = 'butt'
     }
 
-    // Porcentaje central.
+    // ========================================================
+    // PORCENTAJE CENTRAL
+    // ========================================================
 
     texto(
         ctx,
@@ -988,50 +996,69 @@ function crearImagen(
 }
 
 // ============================================================
+// NORMALIZAR JID — PN Y LID
+// ============================================================
+
+function normalizarJid(valor) {
+
+    if (!valor) return ''
+
+    const jid = String(valor)
+
+        .trim()
+
+        .replace(/:\d+@/, '@')
+
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
+
+        return ''
+    }
+
+    return jid
+}
+
+// ============================================================
 // HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (
-    m,
-    { conn, command }
-) => {
+const handler = async (m, { conn, command }) => {
 
-    // Exclusivamente grupos.
+    // Exclusivamente en grupos.
 
     if (!m.isGroup) return
 
-    if (
-        !String(m.chat || '')
-            .endsWith('@g.us')
-    ) {
+    if (!String(m.chat || '').endsWith('@g.us')) {
+
         return
     }
+
+    // ========================================================
+    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // ========================================================
 
     const db = global.db
 
-    if (
-        !db ||
-        !db.data ||
-        !db.data.chats
-    ) {
+    if (!db || !db.data || !db.data.chats) {
+
         return
     }
 
-    const chatData =
-        db.data.chats[m.chat] || {}
+    const chatData = db.data.chats[m.chat] || {}
 
     // Juegos desactivados: silencio total.
 
     if (!chatData.games) return
 
-    // Evitar solicitudes simultáneas.
+    // ========================================================
+    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.sender)) return
 
-    if (
-        procesando.size >=
-        CONFIG.maxConcurrent
-    ) {
+    if (procesando.size >= CONFIG.maxConcurrent) {
+
         return
     }
 
@@ -1039,23 +1066,50 @@ const handler = async (
 
     try {
 
-        // Prioridad:
-        // citado > mencionado > autor.
+        // ====================================================
+        // OBTENER PARTICIPANTE
+        // Prioridad: citado > mencionado > autor.
+        // ====================================================
 
-        const who =
+        let who =
             (m.quoted && m.quoted.sender) ||
             (m.mentionedJid && m.mentionedJid[0]) ||
             m.sender
 
         if (!who) return
 
+        // Decodificar identidad.
+
+        if (typeof conn.decodeJid === 'function') {
+
+            try {
+
+                const decoded =
+                    await conn.decodeJid(who)
+
+                if (normalizarJid(decoded)) {
+
+                    who = decoded
+                }
+
+            } catch (error) {}
+        }
+
+        // Normalizar número normal o LID.
+
+        who = normalizarJid(who)
+
+        if (!who) return
+
+        // ====================================================
+        // OBTENER NOMBRE
+        // ====================================================
+
         let nombre = 'Participante'
 
         try {
 
-            if (
-                typeof conn.getName === 'function'
-            ) {
+            if (typeof conn.getName === 'function') {
 
                 const resultado =
                     await conn.getName(who)
@@ -1066,30 +1120,48 @@ const handler = async (
                 }
             }
 
-        } catch {}
+        } catch (error) {}
 
         nombre = nombre
+
             .replace(/[\r\n\t]/g, ' ')
+
             .trim()
+
             .slice(0, 40)
 
-        if (!nombre) {
+        // Evitar mostrar números o identificadores LID
+        // dentro de la imagen.
+
+        if (
+            !nombre ||
+            /^\+?[\d\s-]+$/.test(nombre) ||
+            nombre.includes('@lid') ||
+            nombre.includes('@s.whatsapp.net')
+        ) {
 
             nombre = 'Participante'
         }
 
-        // Determinar diseño.
+        // ====================================================
+        // SELECCIONAR DISEÑO
+        // ====================================================
 
         const tipo = /^linda$/i.test(command)
+
             ? 'linda'
+
             : 'lindo'
 
-        // Porcentaje completamente aleatorio.
+        // ====================================================
+        // PORCENTAJE ALEATORIO
+        // ====================================================
 
-        const porcentaje =
-            randomInt(0, 101)
+        const porcentaje = randomInt(0, 101)
 
-        // Generar tarjeta.
+        // ====================================================
+        // GENERAR IMAGEN PERSONALIZADA
+        // ====================================================
 
         const imagen = crearImagen(
             nombre,
@@ -1097,21 +1169,42 @@ const handler = async (
             tipo
         )
 
-        // Enviar únicamente la imagen.
+        // ====================================================
+        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // ====================================================
+
+        const mention = '@' + who.split('@')[0]
+
+        const emoji =
+            tipo === 'linda'
+                ? '💗'
+                : '😎'
+
+        // ====================================================
+        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // ====================================================
 
         await conn.sendMessage(
+
             m.chat,
+
             {
-                image: imagen
+                image: imagen,
+
+                caption: `${emoji} ${mention}`,
+
+                mentions: [who]
             },
+
             {
                 quoted: m
             }
         )
 
-    } catch {
+    } catch (error) {
 
         // Silencio total ante errores.
+        // Sin registros ni mensajes adicionales.
 
     } finally {
 
@@ -1128,14 +1221,11 @@ handler.command = /^(lindo|linda)$/i
 handler.help = [
     'lindo',
     'linda',
-    'lindo <@usuario>',
-    'linda <@usuario>'
+    'lindo @usuario',
+    'linda @usuario'
 ]
 
-handler.tags = [
-    'fun',
-    'juego'
-]
+handler.tags = ['fun', 'juego']
 
 handler.group = true
 handler.register = false

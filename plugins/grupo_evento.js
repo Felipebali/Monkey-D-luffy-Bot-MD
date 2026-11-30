@@ -1,61 +1,124 @@
-
 /**
  * 📂 plugins/evento.js
- * ✨ FELIXCAT-BOT — DETECTOR DE EVENTOS DE GRUPO
- * ⚙️ Activar/desactivar | LID/JID | Avisos premium
+ * ✨ WHATSAPP-BOT — EVENTOS V2
+ *
+ * Smart Detection Edition
  *
  * Detecta:
- * • Cambio de nombre, foto, enlace y descripción
- * • Cambios en los permisos del grupo
- * • Grupo cerrado/abierto para mensajes (tipo 26)
- * • Promociones y degradaciones
+ * - Cambio de nombre
+ * - Cambio de foto
+ * - Cambio de enlace
+ * - Cambio de descripción
+ * - Cambio de permisos
+ * - Apertura y cierre del grupo
+ * - Promociones manuales
+ * - Degradaciones manuales
+ *
+ * Ignora:
+ * - Acciones propias del bot
+ * - Promociones mediante .p
+ * - Degradaciones mediante .d
+ *
+ * Compatible con PN/LID
+ * Sin mensajes privados
+ * Sin registros de consola
  */
 
-// ============================================================
-// 🗃️ CACHÉ LID/JID
-// ============================================================
+const REGISTRO = Symbol.for('whatsapp-bot.adminActions')
 
 const lidCache = new Map()
 
+const CONFIG = {
+    maxCache: 5000,
+    timeout: 5000
+}
+
 // ============================================================
-// 🔧 UTILIDADES
+// NORMALIZAR IDENTIDADES
 // ============================================================
 
-function normalizeJid(jid = '') {
-    return String(jid || '')
+function normalizeJid(value) {
+    let jid = String(value || '')
         .trim()
-        .replace(/:\d+(?=@)/g, '')
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?\d+$/.test(jid)) {
+        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+    }
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
 }
+
+// ============================================================
+// TIMEOUT
+// ============================================================
+
+async function conTimeout(promesa, tiempo = CONFIG.timeout) {
+    let timer
+
+    try {
+        return await Promise.race([
+            promesa,
+            new Promise((resolve, reject) => {
+                timer = setTimeout(() => {
+                    reject(new Error('Timeout'))
+                }, tiempo)
+            })
+        ])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+// ============================================================
+// MENCIONES
+// ============================================================
 
 function getTag(jid) {
     const id = normalizeJid(jid)
 
-    if (!id || !id.includes('@')) return null
+    if (!id) return null
 
     return '@' + id.split('@')[0]
 }
 
 function getMentions(ids = []) {
     return [...new Set(
-        ids
-            .filter(Boolean)
-            .map(normalizeJid)
-            .filter(id => id.includes('@'))
+        ids.map(normalizeJid).filter(Boolean)
     )]
 }
 
-function getText(value, fallback = 'No disponible') {
-    if (Array.isArray(value)) value = value[0]
+// ============================================================
+// TEXTO SEGURO
+// ============================================================
 
-    if (value === undefined || value === null || value === '') {
+function getText(value, fallback = 'No disponible') {
+    if (Array.isArray(value)) {
+        value = value[0]
+    }
+
+    if (
+        value === undefined ||
+        value === null ||
+        value === ''
+    ) {
         return fallback
     }
 
     return String(value)
 }
 
+// ============================================================
+// BASE DE DATOS
+// ============================================================
+
 function getGroupData(m) {
-    if (!global.db || !global.db.data) return null
+    if (!global.db || !global.db.data) {
+        return null
+    }
 
     if (!global.db.data.chats) {
         global.db.data.chats = {}
@@ -69,7 +132,126 @@ function getGroupData(m) {
 }
 
 // ============================================================
-// 🆔 RESOLVER JID / LID
+// CACHÉ
+// ============================================================
+
+function guardarCache(jid, ids) {
+    lidCache.delete(jid)
+
+    lidCache.set(jid, {
+        ids,
+        vence: Date.now() + 300000
+    })
+
+    if (lidCache.size > CONFIG.maxCache) {
+        lidCache.delete(
+            lidCache.keys().next().value
+        )
+    }
+}
+
+// ============================================================
+// RESOLVER IDENTIDADES PN / LID
+// ============================================================
+
+async function obtenerIdentidades(conn, valores) {
+    const ids = new Set(
+        valores.map(normalizeJid).filter(Boolean)
+    )
+
+    const repository = conn.signalRepository || {}
+    const mapping = repository.lidMapping
+
+    for (const jid of [...ids]) {
+        const cache = lidCache.get(jid)
+
+        if (cache && cache.vence > Date.now()) {
+            cache.ids.forEach(id => ids.add(id))
+            continue
+        }
+
+        const encontrados = new Set([jid])
+
+        if (mapping) {
+            try {
+                let resultado = null
+
+                if (
+                    jid.endsWith('@lid') &&
+                    typeof mapping.getPNForLID === 'function'
+                ) {
+                    resultado = await conTimeout(
+                        mapping.getPNForLID(jid),
+                        1500
+                    )
+                }
+
+                if (
+                    jid.endsWith('@s.whatsapp.net') &&
+                    typeof mapping.getLIDForPN === 'function'
+                ) {
+                    resultado = await conTimeout(
+                        mapping.getLIDForPN(jid),
+                        1500
+                    )
+
+                    if (/^\d+$/.test(String(resultado))) {
+                        resultado += '@lid'
+                    }
+                }
+
+                const normalizado = normalizeJid(resultado)
+
+                if (normalizado) {
+                    encontrados.add(normalizado)
+                    ids.add(normalizado)
+                }
+
+            } catch (error) {}
+        }
+
+        if (encontrados.size > 1) {
+            guardarCache(
+                jid,
+                [...encontrados]
+            )
+        }
+    }
+
+    return [...ids]
+}
+
+// ============================================================
+// IDENTIDADES DEL BOT
+// ============================================================
+
+async function obtenerBotIds(conn) {
+    const bot = conn.user || {}
+
+    return obtenerIdentidades(
+        conn,
+        [
+            bot.id,
+            bot.jid,
+            bot.lid,
+            bot.phoneNumber,
+            bot.pn
+        ]
+    )
+}
+
+// ============================================================
+// COMPARAR IDENTIDADES
+// ============================================================
+
+function coinciden(ids1, ids2) {
+    return ids1.some(id =>
+        ids2.includes(id)
+    )
+}
+
+// ============================================================
+// RESOLVER USUARIO PARA MENCIÓN
 // ============================================================
 
 async function resolveUserId(id, conn, chat) {
@@ -77,85 +259,192 @@ async function resolveUserId(id, conn, chat) {
 
     if (!input) return null
 
-    if (lidCache.has(input)) {
-        return lidCache.get(input)
-    }
-
-    if (!input.includes('@')) {
-        return `${input}@s.whatsapp.net`
-    }
-
-    if (!input.endsWith('@lid')) {
-        return input
-    }
+    const ids = await obtenerIdentidades(
+        conn,
+        [input]
+    )
 
     try {
-        const metadata = await conn.groupMetadata(chat)
-        const participants = metadata?.participants || []
+        const metadata = await conTimeout(
+            conn.groupMetadata(chat)
+        )
+
+        const participants =
+            metadata.participants || []
 
         const participant = participants.find(p => {
-            const ids = [p.id, p.jid, p.lid]
-                .filter(Boolean)
-                .map(normalizeJid)
+            const pids = [
+                p.id,
+                p.jid,
+                p.lid,
+                p.phoneNumber,
+                p.pn
+            ].map(normalizeJid).filter(Boolean)
 
-            return ids.includes(input)
+            return coinciden(
+                ids,
+                pids
+            )
         })
 
         if (participant) {
-            const phoneJid = [
-                participant.phoneNumber,
-                participant.jid,
-                participant.id
-            ]
-                .filter(Boolean)
-                .map(normalizeJid)
-                .find(jid => jid.endsWith('@s.whatsapp.net'))
-
-            if (phoneJid) {
-                lidCache.set(input, phoneJid)
-                return phoneJid
-            }
+            return (
+                normalizeJid(participant.id) ||
+                normalizeJid(participant.jid) ||
+                normalizeJid(participant.lid) ||
+                input
+            )
         }
 
-        // Intentar resolver LID mediante el mapeo disponible en Baileys.
-        const mapping = conn.signalRepository?.lidMapping
+    } catch (error) {}
 
-        if (typeof mapping?.getPNForLID === 'function') {
-            const phoneJid = await mapping.getPNForLID(input)
-
-            if (phoneJid) {
-                const resolved = normalizeJid(phoneJid)
-                lidCache.set(input, resolved)
-                return resolved
-            }
-        }
-    } catch (error) {
-        console.error('[EVENTO-LID]', error)
-    }
-
-    // Conservar el LID si no se pudo resolver.
     return input
 }
 
 // ============================================================
-// ⚙️ COMANDO .EVENTO
+// EXTRAER OBJETIVOS DEL EVENTO
 // ============================================================
 
-const handler = async function (m, { conn, isAdmin, isOwner }) {
-    if (!m.isGroup) {
-        return m.reply('❌ Este comando solo funciona en grupos.')
+function obtenerObjetivos(params) {
+    const ids = []
+
+    for (const value of params) {
+        if (typeof value === 'string') {
+            const jid = normalizeJid(value)
+
+            if (jid) {
+                ids.push(jid)
+            }
+        }
+
+        if (value && typeof value === 'object') {
+            const valores = [
+                value.id,
+                value.jid,
+                value.lid,
+                value.phoneNumber,
+                value.pn
+            ]
+
+            valores.forEach(valor => {
+                const jid = normalizeJid(valor)
+
+                if (jid) {
+                    ids.push(jid)
+                }
+            })
+        }
     }
 
-    if (!isAdmin && !isOwner && !m.isOwner) {
+    return [...new Set(ids)]
+}
+
+// ============================================================
+// IGNORAR ACCIONES DE .P Y .D
+// ============================================================
+
+async function ignorarAccionComando(
+    conn,
+    grupo,
+    tipo,
+    objetivos,
+    actorIds,
+    botIds
+) {
+    if (tipo !== 29 && tipo !== 30) {
+        return false
+    }
+
+    const acciones = global[REGISTRO]
+
+    if (!(acciones instanceof Map)) {
+        return false
+    }
+
+    // Si el autor está identificado y no es el bot,
+    // conservar la notificación de la acción manual.
+
+    if (
+        actorIds.length &&
+        !coinciden(actorIds, botIds)
+    ) {
+        return false
+    }
+
+    const candidatos = []
+
+    for (const [clave, accion] of acciones) {
+        if (accion.vence <= Date.now()) {
+            acciones.delete(clave)
+            continue
+        }
+
+        if (accion.conn !== conn) continue
+        if (accion.grupo !== grupo) continue
+        if (accion.tipo !== tipo) continue
+
+        candidatos.push([clave, accion])
+    }
+
+    if (!candidatos.length) {
+        return false
+    }
+
+    const ids = await obtenerIdentidades(
+        conn,
+        objetivos
+    )
+
+    for (const [clave, accion] of candidatos) {
+        if (accion.vence <= Date.now()) {
+            acciones.delete(clave)
+            continue
+        }
+
+        if (!acciones.has(clave)) continue
+
+        if (coinciden(ids, accion.ids)) {
+            acciones.delete(clave)
+            return true
+        }
+    }
+
+    return false
+}
+
+// ============================================================
+// COMANDO .EVENTO
+// ============================================================
+
+const handler = async function (
+    m,
+    {
+        conn,
+        isAdmin,
+        isOwner,
+        isROwner
+    }
+) {
+
+    if (!m.isGroup) return
+
+    if (
+        !isAdmin &&
+        !isOwner &&
+        !isROwner &&
+        !m.isOwner
+    ) {
         return m.reply(
-            '🛡️ Solo los administradores o propietarios del bot pueden cambiar esta configuración.'
+            '🛡️ Solo los administradores o propietarios pueden cambiar esta configuración.'
         )
     }
 
     const chat = getGroupData(m)
 
     if (!chat) {
-        return m.reply('❌ No se pudo acceder a la base de datos.')
+        return m.reply(
+            '❌ No se pudo acceder a la base de datos.'
+        )
     }
 
     chat.detect = chat.detect !== true
@@ -164,298 +453,433 @@ const handler = async function (m, { conn, isAdmin, isOwner }) {
         ? '🟢 ACTIVADO'
         : '🔴 DESACTIVADO'
 
-    const mensaje = `
-╭━━━〔 ⚙️ 〕━━━╮
-   *SISTEMA DE EVENTOS*
-╰━━━━━━━━━━━━━━╯
-
-📡 *Estado:* ${estado}
-
-${chat.detect
-    ? '✅ Se notificarán los cambios detectados en el grupo.'
-    : '🔕 Las notificaciones de eventos están desactivadas.'}
-
-👤 *Configurado por:* ${m.pushName || 'Administrador'}
-`.trim()
+    const mensaje = [
+        '╭━━━〔 ⚙️ 〕━━━╮',
+        '   *SISTEMA DE EVENTOS*',
+        '╰━━━━━━━━━━━━━━╯',
+        '',
+        `📡 *Estado:* ${estado}`,
+        '',
+        chat.detect
+            ? '✅ Se notificarán los cambios del grupo.'
+            : '🔕 Notificaciones desactivadas.',
+        '',
+        chat.detect
+            ? '🛡️ Las acciones propias del bot serán ignoradas.'
+            : '',
+        '',
+        `👤 *Configurado por:* ${m.pushName || 'Administrador'}`
+    ].join('\n').trim()
 
     return conn.sendMessage(
         m.chat,
-        { text: mensaje },
-        { quoted: m }
+        {
+            text: mensaje
+        },
+        {
+            quoted: m
+        }
     )
 }
 
+// ============================================================
+// CONFIGURACIÓN
+// ============================================================
+
 handler.command = ['evento']
+handler.help = ['evento']
+handler.tags = ['group']
+
 handler.group = true
 handler.admin = false
+handler.owner = false
 handler.rowner = false
+handler.botAdmin = false
+handler.register = false
+handler.limit = false
 
 // ============================================================
-// 📡 DETECTOR DE EVENTOS
+// DETECTOR PRINCIPAL
 // ============================================================
 
 handler.before = async function (m, { conn }) {
-    if (!m.isGroup || !m.messageStubType) return
 
-    const chat = global.db?.data?.chats?.[m.chat]
-
-    if (!chat || chat.detect !== true) return
-
-    // --------------------------------------------------------
-    // 🤖 BOT PRINCIPAL DEL GRUPO
-    // --------------------------------------------------------
-
-    const primaryBot = chat.primaryBot
-
-    if (
-        primaryBot &&
-        normalizeJid(conn.user?.id) !== normalizeJid(primaryBot)
-    ) {
+    if (!m.isGroup || !m.messageStubType) {
         return
     }
-
-    // --------------------------------------------------------
-    // 🛡️ EVITAR EVENTOS PROPIOS DEL BOT
-    // --------------------------------------------------------
-
-    const botJid = normalizeJid(conn.user?.id)
-    const actorRaw = m.participant || m.sender || null
-
-    if (
-        actorRaw &&
-        normalizeJid(actorRaw) === botJid
-    ) {
-        return
-    }
-
-    // --------------------------------------------------------
-    // 📋 DATOS DEL EVENTO
-    // --------------------------------------------------------
 
     const type = Number(m.messageStubType)
-    const params = m.messageStubParameters || []
 
-    // Registro temporal para verificar los parámetros reales de Baileys.
-    if (type === 26) {
-        console.log('[EVENTO-26]', {
-            tipo: type,
-            parametros: params,
-            grupo: m.chat
-        })
+    const permitidos = [
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        29,
+        30
+    ]
+
+    if (!permitidos.includes(type)) {
+        return
     }
 
-    const targetRaw = params.find(value =>
-        typeof value === 'string' &&
-        (value.includes('@') || /^\d{5,20}$/.test(value))
-    )
-
-    const actor = actorRaw
-        ? await resolveUserId(actorRaw, conn, m.chat)
-        : null
-
-    const target = targetRaw
-        ? await resolveUserId(targetRaw, conn, m.chat)
-        : null
-
-    const actorTag = getTag(actor) || 'Un administrador'
-    const targetTag = getTag(target) || 'Un participante'
-
-    const mentions = getMentions([actor, target])
-
-    const subject = params[0]
-    const safeSubject = getText(subject, 'Sin información')
-
-    const header =
-        '╭━━━〔 ✨ 〕━━━╮\n' +
-        '   *EVENTO DEL GRUPO*\n' +
-        '╰━━━━━━━━━━━━━━╯\n\n'
-
-    let message = null
-    let sendOptions = {}
-
-    // ========================================================
-    // 📝 21 — CAMBIO DE NOMBRE
-    // ========================================================
-
-    if (type === 21) {
-        message =
-            header +
-            '📝 *NOMBRE DEL GRUPO ACTUALIZADO*\n\n' +
-            `👤 *Realizado por:* ${actorTag}\n` +
-            `🏷️ *Nuevo nombre:* ${safeSubject}`
+    if (!global.db || !global.db.data) {
+        return
     }
 
-    // ========================================================
-    // 🖼️ 22 — CAMBIO DE FOTO
-    // ========================================================
+    const chats = global.db.data.chats || {}
+    const chat = chats[m.chat]
 
-    else if (type === 22) {
-        message =
-            header +
-            '🖼️ *FOTO DEL GRUPO ACTUALIZADA*\n\n' +
-            `📸 *Realizado por:* ${actorTag}`
-
-        try {
-            const pp = await conn.profilePictureUrl(m.chat, 'image')
-
-            if (pp) {
-                sendOptions = {
-                    image: { url: pp },
-                    caption: message,
-                    mentions
-                }
-            }
-        } catch (error) {
-            console.error('[EVENTO-FOTO]', error)
-        }
+    if (!chat || chat.detect !== true) {
+        return
     }
-
-    // ========================================================
-    // 🔗 23 — ENLACE DEL GRUPO ACTUALIZADO
-    // ========================================================
-
-    else if (type === 23) {
-        message =
-            header +
-            '🔗 *ENLACE DEL GRUPO ACTUALIZADO*\n\n' +
-            `👤 *Realizado por:* ${actorTag}\n\n` +
-            'ℹ️ El enlace de invitación del grupo fue renovado.'
-    }
-
-    // ========================================================
-    // 📄 24 — DESCRIPCIÓN ACTUALIZADA
-    // ========================================================
-
-    else if (type === 24) {
-        message =
-            header +
-            '📄 *DESCRIPCIÓN ACTUALIZADA*\n\n' +
-            `✏️ *Realizado por:* ${actorTag}\n` +
-            `📝 *Información:* ${safeSubject}`
-    }
-
-    // ========================================================
-    // ⚙️ 25 — PERMISOS PARA EDITAR INFORMACIÓN
-    // ========================================================
-
-    else if (type === 25) {
-        const setting = String(subject || '').toLowerCase()
-
-        let permission =
-            'Se modificó la configuración de información del grupo.'
-
-        if (setting === 'on') {
-            permission =
-                'Solo los administradores pueden editar la información del grupo.'
-        } else if (setting === 'off') {
-            permission =
-                'Todos los participantes pueden editar la información del grupo.'
-        }
-
-        message =
-            header +
-            '⚙️ *CONFIGURACIÓN MODIFICADA*\n\n' +
-            `👤 *Realizado por:* ${actorTag}\n` +
-            `🛡️ *Detalle:* ${permission}`
-    }
-
-    // ========================================================
-    // 🔒 26 — CERRAR / ABRIR EL GRUPO PARA MENSAJES
-    // ========================================================
-
-    else if (type === 26) {
-        // Los valores habituales de Baileys para este cambio son on/off.
-        // Se revisan todos los parámetros por si el valor no está en params[0].
-        const values = params.map(value =>
-            String(value ?? '').trim().toLowerCase()
-        )
-
-        const cerrado = values.some(value =>
-            ['on', 'true', 'announcement', 'locked'].includes(value)
-        )
-
-        const abierto = values.some(value =>
-            ['off', 'false', 'not_announcement', 'unlocked'].includes(value)
-        )
-
-        if (cerrado) {
-            message =
-                header +
-                '🔒 *GRUPO CERRADO PARA MENSAJES*\n\n' +
-                `👤 *Realizado por:* ${actorTag}\n\n` +
-                '🛡️ Solo los administradores pueden enviar mensajes.'
-        } else if (abierto) {
-            message =
-                header +
-                '🔓 *GRUPO ABIERTO PARA MENSAJES*\n\n' +
-                `👤 *Realizado por:* ${actorTag}\n\n` +
-                '💬 Todos los participantes pueden enviar mensajes.'
-        } else {
-            // Si Baileys devuelve otro valor, lo deja registrado en consola.
-            console.log(
-                '[EVENTO-26] No se reconoció el estado:',
-                values
-            )
-            return
-        }
-    }
-
-    // ========================================================
-    // 👑 29 — PROMOCIÓN
-    // ========================================================
-
-    else if (type === 29) {
-        message =
-            header +
-            '👑 *NUEVO ADMINISTRADOR*\n\n' +
-            `🎖️ *Usuario:* ${targetTag}\n` +
-            `🛡️ *Acción realizada por:* ${actorTag}\n\n` +
-            '✅ Se detectó una promoción a administrador.'
-    }
-
-    // ========================================================
-    // ⚠️ 30 — DEGRADACIÓN
-    // ========================================================
-
-    else if (type === 30) {
-        message =
-            header +
-            '⚠️ *ADMINISTRADOR DEGRADADO*\n\n' +
-            `👤 *Usuario:* ${targetTag}\n` +
-            `🛡️ *Acción realizada por:* ${actorTag}\n\n` +
-            'ℹ️ Se detectó la retirada de permisos de administrador.'
-    }
-
-    // ========================================================
-    // 🚫 IGNORAR EVENTOS NO CONTEMPLADOS
-    // ========================================================
-
-    if (!message) return
-
-    // ========================================================
-    // 📤 ENVIAR NOTIFICACIÓN
-    // ========================================================
 
     try {
-        const payload = sendOptions.caption
-            ? sendOptions
-            : {
-                text: message,
-                mentions
+
+        // ====================================================
+        // BOT PRINCIPAL
+        // ====================================================
+
+        const botIds = await obtenerBotIds(conn)
+
+        if (chat.primaryBot) {
+            const primaryIds = await obtenerIdentidades(
+                conn,
+                [chat.primaryBot]
+            )
+
+            if (!coinciden(botIds, primaryIds)) {
+                return
+            }
+        }
+
+        // ====================================================
+        // DATOS DEL EVENTO
+        // ====================================================
+
+        const key = m.key || {}
+
+        const params = Array.isArray(m.messageStubParameters)
+            ? m.messageStubParameters
+            : []
+
+        const actorRaw =
+            m.participant ||
+            key.participant ||
+            m.sender ||
+            null
+
+        const actorIds = await obtenerIdentidades(
+            conn,
+            [
+                actorRaw,
+                key.participant,
+                key.participantAlt
+            ]
+        )
+
+        const objetivos =
+            type === 29 || type === 30
+                ? obtenerObjetivos(params)
+                : []
+
+        // ====================================================
+        // IGNORAR .P Y .D
+        // ====================================================
+
+        const ignorar = await ignorarAccionComando(
+            conn,
+            m.chat,
+            type,
+            objetivos,
+            actorIds,
+            botIds
+        )
+
+        if (ignorar) {
+            return
+        }
+
+        // ====================================================
+        // IGNORAR ACCIONES PROPIAS DEL BOT
+        // ====================================================
+
+        if (m.fromMe || key.fromMe) {
+            return
+        }
+
+        if (coinciden(actorIds, botIds)) {
+            return
+        }
+
+        // ====================================================
+        // RESOLVER MENCIONES
+        // ====================================================
+
+        const actor = actorRaw
+            ? await resolveUserId(
+                actorRaw,
+                conn,
+                m.chat
+            )
+            : null
+
+        const targets = []
+
+        for (const objetivo of objetivos) {
+            const target = await resolveUserId(
+                objetivo,
+                conn,
+                m.chat
+            )
+
+            if (target && !targets.includes(target)) {
+                targets.push(target)
+            }
+        }
+
+        const actorTag =
+            getTag(actor) ||
+            'Un administrador'
+
+        const targetTag =
+            targets.map(getTag).filter(Boolean).join(', ') ||
+            'Un participante'
+
+        const mentions = getMentions([
+            actor,
+            ...targets
+        ])
+
+        const subject = params[0]
+
+        const safeSubject = getText(
+            subject,
+            'Sin información'
+        )
+
+        const header =
+            '╭━━━〔 ✨ 〕━━━╮\n' +
+            '   *EVENTO DEL GRUPO*\n' +
+            '╰━━━━━━━━━━━━━━╯\n\n'
+
+        let message = null
+        let sendOptions = null
+
+        // ====================================================
+        // 21 — CAMBIO DE NOMBRE
+        // ====================================================
+
+        if (type === 21) {
+            message =
+                header +
+                '📝 *NOMBRE DEL GRUPO ACTUALIZADO*\n\n' +
+                `👤 *Realizado por:* ${actorTag}\n` +
+                `🏷️ *Nuevo nombre:* ${safeSubject}`
+        }
+
+        // ====================================================
+        // 22 — CAMBIO DE FOTO
+        // ====================================================
+
+        else if (type === 22) {
+            message =
+                header +
+                '🖼️ *FOTO DEL GRUPO ACTUALIZADA*\n\n' +
+                `📸 *Realizado por:* ${actorTag}`
+
+            try {
+                const pp = await conTimeout(
+                    conn.profilePictureUrl(
+                        m.chat,
+                        'image'
+                    )
+                )
+
+                if (pp) {
+                    sendOptions = {
+                        image: {
+                            url: pp
+                        },
+                        caption: message,
+                        mentions
+                    }
+                }
+
+            } catch (error) {}
+        }
+
+        // ====================================================
+        // 23 — CAMBIO DE ENLACE
+        // ====================================================
+
+        else if (type === 23) {
+            message =
+                header +
+                '🔗 *ENLACE DEL GRUPO ACTUALIZADO*\n\n' +
+                `👤 *Realizado por:* ${actorTag}\n\n` +
+                'ℹ️ El enlace de invitación fue renovado.'
+        }
+
+        // ====================================================
+        // 24 — CAMBIO DE DESCRIPCIÓN
+        // ====================================================
+
+        else if (type === 24) {
+            message =
+                header +
+                '📄 *DESCRIPCIÓN ACTUALIZADA*\n\n' +
+                `✏️ *Realizado por:* ${actorTag}\n` +
+                `📝 *Información:* ${safeSubject}`
+        }
+
+        // ====================================================
+        // 25 — PERMISOS DE INFORMACIÓN
+        // ====================================================
+
+        else if (type === 25) {
+
+            const setting = String(subject || '')
+                .trim()
+                .toLowerCase()
+
+            let permission =
+                'Se modificó la configuración del grupo.'
+
+            if (setting === 'on') {
+                permission =
+                    'Solo los administradores pueden editar la información.'
+
+            } else if (setting === 'off') {
+                permission =
+                    'Todos los participantes pueden editar la información.'
             }
 
-        return await conn.sendMessage(
-            m.chat,
-            payload,
-            { quoted: m }
-        )
-    } catch (error) {
-        console.error('[EVENTO-SEND]', error)
-    }
-}
+            message =
+                header +
+                '⚙️ *CONFIGURACIÓN MODIFICADA*\n\n' +
+                `👤 *Realizado por:* ${actorTag}\n` +
+                `🛡️ *Detalle:* ${permission}`
+        }
 
-// ============================================================
-// 📤 EXPORTAR
-// ============================================================
+        // ====================================================
+        // 26 — ABRIR / CERRAR GRUPO
+        // ====================================================
+
+        else if (type === 26) {
+
+            const values = params.map(value =>
+                String(
+                    value === null || value === undefined
+                        ? ''
+                        : value
+                )
+                    .trim()
+                    .toLowerCase()
+            )
+
+            const cerrado = values.some(value =>
+                [
+                    'on',
+                    'true',
+                    'announcement',
+                    'locked'
+                ].includes(value)
+            )
+
+            const abierto = values.some(value =>
+                [
+                    'off',
+                    'false',
+                    'not_announcement',
+                    'unlocked'
+                ].includes(value)
+            )
+
+            if (cerrado && !abierto) {
+                message =
+                    header +
+                    '🔒 *GRUPO CERRADO PARA MENSAJES*\n\n' +
+                    `👤 *Realizado por:* ${actorTag}\n\n` +
+                    '🛡️ Solo los administradores pueden enviar mensajes.'
+
+            } else if (abierto && !cerrado) {
+                message =
+                    header +
+                    '🔓 *GRUPO ABIERTO PARA MENSAJES*\n\n' +
+                    `👤 *Realizado por:* ${actorTag}\n\n` +
+                    '💬 Todos los participantes pueden enviar mensajes.'
+
+            } else {
+                return
+            }
+        }
+
+        // ====================================================
+        // 29 — PROMOCIÓN MANUAL
+        // ====================================================
+
+        else if (type === 29) {
+            message =
+                header +
+                '👑 *NUEVO ADMINISTRADOR*\n\n' +
+                `🎖️ *Usuario:* ${targetTag}\n` +
+                `🛡️ *Promovido por:* ${actorTag}\n\n` +
+                '✅ Se otorgaron permisos de administrador.'
+        }
+
+        // ====================================================
+        // 30 — DEGRADACIÓN MANUAL
+        // ====================================================
+
+        else if (type === 30) {
+            message =
+                header +
+                '⚠️ *ADMINISTRADOR DEGRADADO*\n\n' +
+                `👤 *Usuario:* ${targetTag}\n` +
+                `🛡️ *Degradado por:* ${actorTag}\n\n` +
+                'ℹ️ Se retiraron los permisos de administrador.'
+        }
+
+        // ====================================================
+        // IGNORAR EVENTOS DESCONOCIDOS
+        // ====================================================
+
+        if (!message) return
+
+        // ====================================================
+        // ENVIAR NOTIFICACIÓN
+        // ====================================================
+
+        if (sendOptions) {
+            try {
+                await conn.sendMessage(
+                    m.chat,
+                    sendOptions,
+                    {
+                        quoted: m
+                    }
+                )
+
+                return
+
+            } catch (error) {}
+        }
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text: message,
+                mentions
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
 
 export default handler

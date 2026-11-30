@@ -1,186 +1,1586 @@
-// 📂 plugins/enemigo.js
-// ⚔️ Juego de enemigos — FelixCat-Bot
+/**
+ * WHATSAPP-BOT — ENEMIGOS ULTRA V2
+ * Battle Edition
+ *
+ * Solo imágenes
+ * Fotos de perfil
+ * Protección de owners
+ * Compatible con PN y LID
+ * Sin registros de consola
+ */
 
-let handler = async (m, { conn, participants }) => {
-  try {
+import {
+    createCanvas,
+    loadImage,
+    GlobalFonts
+} from '@napi-rs/canvas'
 
-    // ============================================================
-    // 🎮 COMPROBAR JUEGOS
-    // ============================================================
+import { createRequire } from 'node:module'
+import { randomInt } from 'node:crypto'
+import axios from 'axios'
 
-    const chat = global.db?.data?.chats?.[m.chat] || {}
+const require = createRequire(import.meta.url)
 
-    if (chat.games === false) {
-      return conn.sendMessage(m.chat, {
-        text:
-          '🎮 *Los mini-juegos están desactivados en este grupo.*\n\n' +
-          '🔓 Usa *.juegos* para activarlos.'
-      })
-    }
+const CONFIG = {
+    nombre: 'WHATSAPP-BOT',
+    version: '2.0 ULTRA',
+    width: 1000,
+    height: 1150,
+    maxConcurrent: 3,
+    timeoutFoto: 5000,
+    maxFoto: 3 * 1024 * 1024,
 
-    // ============================================================
-    // 👥 PARTICIPANTES
-    // ============================================================
-
-    if (!participants || participants.length < 2) {
-      return conn.sendMessage(m.chat, {
-        text:
-          '👥 *No hay suficientes participantes.*\n\n' +
-          'Se necesitan al menos *2 personas* para iniciar un duelo.'
-      })
-    }
-
-    // Limpiar participantes
-    const lista = participants
-      .filter(p => p?.id)
-      .filter(p => !String(p.id).includes('status@broadcast'))
-
-    if (lista.length < 2) {
-      return conn.sendMessage(m.chat, {
-        text: '❌ No se pudieron obtener suficientes participantes.'
-      })
-    }
-
-    // ============================================================
-    // 🎲 SELECCIONAR DOS RIVALES
-    // ============================================================
-
-    const random1 = Math.floor(Math.random() * lista.length)
-
-    let random2
-    do {
-      random2 = Math.floor(Math.random() * lista.length)
-    } while (random2 === random1)
-
-    const user1 = conn.decodeJid
-      ? conn.decodeJid(lista[random1].id)
-      : lista[random1].id
-
-    const user2 = conn.decodeJid
-      ? conn.decodeJid(lista[random2].id)
-      : lista[random2].id
-
-    const nombre1 = `@${user1.split('@')[0]}`
-    const nombre2 = `@${user2.split('@')[0]}`
-
-    // ============================================================
-    // ⚔️ FRASES
-    // ============================================================
-
-    const frases = [
-      '⚔️ Dos rivales acaban de encontrarse.',
-      '🔥 La tensión entre estos dos acaba de subir al máximo.',
-      '💢 Parece que hay cuentas pendientes entre ellos.',
-      '🥊 El duelo está servido. Solo uno puede quedar arriba.',
-      '🚨 ¡Alerta de rivalidad! El grupo acaba de presenciar un enfrentamiento.',
-      '💥 Dos voluntades chocan en un duelo legendario.',
-      '😈 El destino decidió enfrentarlos sin previo aviso.',
-      '⚡ La rivalidad acaba de comenzar.',
-      '🏹 Dos contrincantes, un solo enfrentamiento.',
-      '☠️ Hoy el grupo tiene nuevos enemigos declarados.'
+    ownersProtegidos: [
+        '59898719147',
+        '59896026646'
     ]
+}
 
-    const frase =
-      frases[Math.floor(Math.random() * frases.length)]
+const procesando = new Set()
 
-    // ============================================================
-    // 🏆 MENSAJES FINALES
-    // ============================================================
+let FUENTE = 'sans-serif'
 
-    const mensajes = [
-`╭━━━〔 ⚔️ *ENEMIGOS* 〕━━━╮
-┃
-┃ 👤 ${nombre1}
-┃        ⚔️ VS ⚔️
-┃ 👤 ${nombre2}
-┃
-┣━━━━━━━━━━━━━━━━━━
-┃
-┃ ${frase}
-┃
-╰━━━━━━━━━━━━━━━━━━╯`,
+try {
 
-`╭━━━〔 💥 *DUELO ACTIVADO* 〕━━━╮
-┃
-┃ 🔥 ${nombre1}
-┃
-┃          🆚
-┃
-┃ ⚡ ${nombre2}
-┃
-┣━━━━━━━━━━━━━━━━━━
-┃
-┃ 🎯 *Resultado:* El destino decidirá.
-┃
-┃ ${frase}
-╰━━━━━━━━━━━━━━━━━━╯`,
-
-`╭━━━〔 🥊 *RIVALIDAD* 〕━━━╮
-┃
-┃ 🥇 ${nombre1}
-┃
-┃       ⚔️
-┃
-┃ 🥈 ${nombre2}
-┃
-┣━━━━━━━━━━━━━━━━━━
-┃
-┃ 🚨 ¡Que comience el enfrentamiento!
-┃
-┃ ${frase}
-╰━━━━━━━━━━━━━━━━━━╯`
-    ]
-
-    const text =
-      mensajes[Math.floor(Math.random() * mensajes.length)]
-
-    // ============================================================
-    // 📤 ENVIAR
-    // ============================================================
-
-    await conn.sendMessage(
-      m.chat,
-      {
-        text,
-        mentions: [user1, user2]
-      }
+    const font = require.resolve(
+        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
-  } catch (e) {
+    if (
+        GlobalFonts.registerFromPath(
+            font,
+            'BattleRoboto'
+        )
+    ) {
+        FUENTE = 'BattleRoboto'
+    }
 
-    console.error('❌ Error en enemigo:', e)
+} catch {}
 
-    await conn.sendMessage(m.chat, {
-      text:
-        '❌ *Ocurrió un error al generar el duelo.*\n\n' +
-        'Inténtalo nuevamente.'
-    })
-  }
+// ============================================================
+// TEMAS PERSONALIZADOS
+// ============================================================
+
+const TEMAS = [
+
+    {
+        titulo: 'ENEMIGOS ULTRA',
+        subtitulo: 'FIRE VS ICE',
+        izquierda: '#FF3030',
+        derecha: '#38BDF8',
+        fondo1: '#500C17',
+        fondo2: '#0B2850',
+        dorado: '#FFD166'
+    },
+
+    {
+        titulo: 'DUELO ULTRA',
+        subtitulo: 'LEGENDARY BATTLE',
+        izquierda: '#FF8C00',
+        derecha: '#A855F7',
+        fondo1: '#451A03',
+        fondo2: '#2E1065',
+        dorado: '#FACC15'
+    },
+
+    {
+        titulo: 'RIVALES ULTRA',
+        subtitulo: 'NEON BATTLE',
+        izquierda: '#FF0080',
+        derecha: '#00E5FF',
+        fondo1: '#500724',
+        fondo2: '#083344',
+        dorado: '#FFFFFF'
+    }
+]
+
+// ============================================================
+// FRASES Y NIVELES
+// ============================================================
+
+const NIVELES = [
+
+    {
+        min: 95,
+        rango: 'RIVALIDAD LEGENDARIA',
+        color: '#FFD700',
+        frases: [
+            '¡Dos leyendas, un solo enfrentamiento!',
+            'El duelo que todos estaban esperando',
+            'Una batalla digna de la historia',
+            'Dos titanes en la misma arena',
+            'El universo acaba de desbloquear un duelo'
+        ]
+    },
+
+    {
+        min: 80,
+        rango: 'DUELO ÉPICO',
+        color: '#FF4545',
+        frases: [
+            'La competencia acaba de subir de nivel',
+            '¡Que comience el duelo legendario!',
+            'Dos rivales con mucho potencial',
+            'La arena está lista para el desafío',
+            'Este enfrentamiento promete espectáculo'
+        ]
+    },
+
+    {
+        min: 65,
+        rango: 'RIVALES DE ÉLITE',
+        color: '#FF8C00',
+        frases: [
+            'El destino los puso frente a frente',
+            'Dos contrincantes, un desafío',
+            'La competencia está servida',
+            'Una rivalidad de otro nivel',
+            'El grupo acaba de desbloquear una batalla'
+        ]
+    },
+
+    {
+        min: 50,
+        rango: 'DUELO INTENSO',
+        color: '#FACC15',
+        frases: [
+            'La competencia recién comienza',
+            'Ninguno quiere perder esta ronda',
+            'Dos jugadores en la misma arena',
+            'El resultado todavía es un misterio',
+            'El destino decidirá esta partida'
+        ]
+    },
+
+    {
+        min: 35,
+        rango: 'RIVALIDAD MODERADA',
+        color: '#A78BFA',
+        frases: [
+            'Una competencia bastante interesante',
+            'Los rivales están calentando motores',
+            'El duelo sigue en entrenamiento',
+            'Todavía quedan muchas rondas',
+            'Una batalla con final inesperado'
+        ]
+    },
+
+    {
+        min: 20,
+        rango: 'RIVALES PRINCIPIANTES',
+        color: '#38BDF8',
+        frases: [
+            'Modo entrenamiento activado',
+            'El duelo necesita una actualización',
+            'La competencia se está cargando',
+            'Dos principiantes en la arena',
+            'El enfrentamiento está en desarrollo'
+        ]
+    },
+
+    {
+        min: 5,
+        rango: 'RIVALIDAD EN PAUSA',
+        color: '#60A5FA',
+        frases: [
+            'Se olvidaron de cómo competir',
+            'El duelo quedó para mañana',
+            'La arena está en mantenimiento',
+            'Los rivales necesitan un descanso',
+            'Modo batalla en ahorro de energía'
+        ]
+    },
+
+    {
+        min: 0,
+        rango: 'TREGUA ACTIVADA',
+        color: '#4ADE80',
+        frases: [
+            'Mejor que se sienten a tomar mate',
+            'Error 404: rivalidad no encontrada',
+            'La batalla terminó antes de comenzar',
+            'Se hicieron amigos antes del duelo',
+            'El enfrentamiento se tomó vacaciones'
+        ]
+    }
+]
+
+function obtenerNivel(porcentaje) {
+
+    const nivel = NIVELES.find(
+        item => porcentaje >= item.min
+    )
+
+    return {
+        rango: nivel.rango,
+        color: nivel.color,
+        frase: nivel.frases[
+            randomInt(nivel.frases.length)
+        ]
+    }
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// NORMALIZAR IDENTIDADES
 // ============================================================
 
-handler.command = [
-  'enemigo',
-  'enemigos',
-  'rival',
-  'rivales',
-  'duelo'
+function normalizarJid(jid) {
+
+    if (!jid) return ''
+
+    return String(jid)
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+}
+
+function jidValido(jid) {
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(
+        normalizarJid(jid)
+    )
+}
+
+async function obtenerIdentidades(conn, valores) {
+
+    const ids = new Set()
+
+    for (const valor of valores) {
+
+        const id = normalizarJid(valor)
+
+        if (jidValido(id)) {
+            ids.add(id)
+        }
+    }
+
+    const repository =
+        conn.signalRepository || {}
+
+    const mapping =
+        repository.lidMapping
+
+    if (!mapping) return ids
+
+    for (const id of [...ids]) {
+
+        try {
+
+            if (
+                id.endsWith('@lid') &&
+                typeof mapping.getPNForLID === 'function'
+            ) {
+
+                const pn =
+                    await mapping.getPNForLID(id)
+
+                if (jidValido(pn)) {
+                    ids.add(normalizarJid(pn))
+                }
+            }
+
+            if (
+                id.endsWith('@s.whatsapp.net') &&
+                typeof mapping.getLIDForPN === 'function'
+            ) {
+
+                const lid =
+                    await mapping.getLIDForPN(id)
+
+                if (jidValido(lid)) {
+                    ids.add(normalizarJid(lid))
+                }
+            }
+
+        } catch {}
+    }
+
+    return ids
+}
+
+function coinciden(a, b) {
+
+    for (const id of a) {
+
+        if (b.has(id)) return true
+    }
+
+    return false
+}
+
+// ============================================================
+// PROTEGER OWNERS
+// ============================================================
+
+async function obtenerProtegidos(conn) {
+
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : []
+
+    const valores = [
+        ...CONFIG.ownersProtegidos
+    ]
+
+    for (const owner of owners) {
+
+        const valor = Array.isArray(owner)
+            ? owner[0]
+            : owner
+
+        if (valor) valores.push(valor)
+    }
+
+    const ids = []
+
+    for (const valor of valores) {
+
+        let id = String(valor).trim()
+
+        if (!id.includes('@')) {
+
+            id = id.replace(/\D/g, '')
+
+            if (!id) continue
+
+            id += '@s.whatsapp.net'
+        }
+
+        ids.push(id)
+    }
+
+    const bot = conn.user || {}
+
+    ids.push(
+        bot.id,
+        bot.lid,
+        bot.phoneNumber
+    )
+
+    return obtenerIdentidades(conn, ids)
+}
+
+// ============================================================
+// OBTENER PARTICIPANTES
+// ============================================================
+
+async function obtenerParticipantes(
+    conn,
+    participantes
+) {
+
+    const protegidos =
+        await obtenerProtegidos(conn)
+
+    const resultado = []
+
+    for (const p of participantes || []) {
+
+        if (!p) continue
+
+        const jid = normalizarJid(
+            p.id ||
+            p.jid ||
+            p.lid ||
+            p.phoneNumber
+        )
+
+        if (!jidValido(jid)) continue
+
+        const ids =
+            await obtenerIdentidades(conn, [
+                jid,
+                p.id,
+                p.jid,
+                p.lid,
+                p.phoneNumber
+            ])
+
+        const duplicado = resultado.find(
+            item => coinciden(item.ids, ids)
+        )
+
+        if (duplicado) {
+
+            for (const id of ids) {
+                duplicado.ids.add(id)
+            }
+
+            duplicado.protegido =
+                coinciden(
+                    duplicado.ids,
+                    protegidos
+                )
+
+            continue
+        }
+
+        resultado.push({
+            jid,
+            ids,
+            protegido: coinciden(ids, protegidos),
+            nombre: p.notify || p.name || ''
+        })
+    }
+
+    return resultado.filter(
+        p => !p.protegido
+    )
+}
+
+// ============================================================
+// OBTENER NOMBRE
+// ============================================================
+
+async function obtenerNombre(conn, participante) {
+
+    let nombre = participante.nombre || ''
+
+    if (!nombre) {
+
+        try {
+
+            if (
+                typeof conn.getName === 'function'
+            ) {
+
+                const resultado =
+                    await conn.getName(
+                        participante.jid
+                    )
+
+                if (resultado) {
+                    nombre = String(resultado)
+                }
+            }
+
+        } catch {}
+    }
+
+    nombre = String(nombre)
+        .replace(/[\r\n\t]/g, ' ')
+        .trim()
+        .slice(0, 40)
+
+    if (
+        !nombre ||
+        /^\+?[\d\s-]+$/.test(nombre) ||
+        nombre.includes('@lid') ||
+        nombre.includes('@s.whatsapp.net')
+    ) {
+        nombre = 'Participante'
+    }
+
+    return nombre
+}
+
+// ============================================================
+// OBTENER FOTO DE PERFIL
+// ============================================================
+
+async function obtenerFoto(conn, participante) {
+
+    try {
+
+        if (
+            typeof conn.profilePictureUrl !== 'function'
+        ) {
+            return null
+        }
+
+        const url = await conn.profilePictureUrl(
+            participante.jid,
+            'image'
+        )
+
+        if (!url) return null
+
+        const direccion = new URL(url)
+
+        const host = direccion.hostname
+
+        if (
+            direccion.protocol !== 'https:' ||
+            direccion.username ||
+            direccion.password ||
+            direccion.port
+        ) {
+            return null
+        }
+
+        // Solo servidores de WhatsApp y Meta.
+
+        if (
+            !host.endsWith('.whatsapp.net') &&
+            !host.endsWith('.fbcdn.net') &&
+            !host.endsWith('.whatsapp.com')
+        ) {
+            return null
+        }
+
+        const respuesta = await axios.get(url, {
+
+            responseType: 'arraybuffer',
+
+            timeout: CONFIG.timeoutFoto,
+
+            maxContentLength: CONFIG.maxFoto,
+
+            maxBodyLength: CONFIG.maxFoto,
+
+            maxRedirects: 0
+        })
+
+        const buffer =
+            Buffer.from(respuesta.data)
+
+        if (
+            !buffer.length ||
+            buffer.length > CONFIG.maxFoto
+        ) {
+            return null
+        }
+
+        return await loadImage(buffer)
+
+    } catch {
+
+        return null
+    }
+}
+
+// ============================================================
+// RECTÁNGULO REDONDEADO
+// ============================================================
+
+function rectangulo(ctx, x, y, w, h, r) {
+
+    r = Math.min(r, w / 2, h / 2)
+
+    ctx.beginPath()
+
+    ctx.moveTo(x + r, y)
+
+    ctx.arcTo(
+        x + w, y,
+        x + w, y + h,
+        r
+    )
+
+    ctx.arcTo(
+        x + w, y + h,
+        x, y + h,
+        r
+    )
+
+    ctx.arcTo(
+        x, y + h,
+        x, y,
+        r
+    )
+
+    ctx.arcTo(
+        x, y,
+        x + w, y,
+        r
+    )
+
+    ctx.closePath()
+}
+
+// ============================================================
+// TEXTO ADAPTABLE
+// ============================================================
+
+function texto(
+    ctx,
+    contenido,
+    x,
+    y,
+    size,
+    color,
+    ancho = 850
+) {
+
+    contenido = String(contenido)
+
+    ctx.font = `bold ${size}px ${FUENTE}`
+
+    ctx.textAlign = 'center'
+
+    ctx.textBaseline = 'middle'
+
+    while (
+        ctx.measureText(contenido).width > ancho &&
+        size > 14
+    ) {
+
+        size -= 2
+
+        ctx.font =
+            `bold ${size}px ${FUENTE}`
+    }
+
+    ctx.fillStyle = color
+
+    ctx.fillText(
+        contenido,
+        x,
+        y,
+        ancho
+    )
+}
+
+// ============================================================
+// RAYOS DECORATIVOS
+// ============================================================
+
+function rayo(ctx, x, y, size, color, alpha = 1) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.scale(size / 100, size / 100)
+
+    ctx.globalAlpha = alpha
+
+    ctx.beginPath()
+
+    ctx.moveTo(15, -70)
+    ctx.lineTo(-45, 5)
+    ctx.lineTo(-5, 5)
+    ctx.lineTo(-25, 70)
+    ctx.lineTo(45, -15)
+    ctx.lineTo(5, -15)
+
+    ctx.closePath()
+
+    ctx.fillStyle = color
+
+    ctx.fill()
+
+    ctx.restore()
+}
+
+// ============================================================
+// FONDO BATTLE
+// ============================================================
+
+function dibujarFondo(ctx, W, H, tema) {
+
+    const fondo = ctx.createLinearGradient(
+        0, 0, W, H
+    )
+
+    fondo.addColorStop(0, tema.fondo1)
+    fondo.addColorStop(0.45, '#110B18')
+    fondo.addColorStop(0.55, '#080F20')
+    fondo.addColorStop(1, tema.fondo2)
+
+    ctx.fillStyle = fondo
+
+    ctx.fillRect(0, 0, W, H)
+
+    // Resplandor de ambos rivales.
+
+    const luces = [
+        {
+            x: 150,
+            y: 450,
+            color: tema.izquierda
+        },
+        {
+            x: 850,
+            y: 450,
+            color: tema.derecha
+        }
+    ]
+
+    for (const luz of luces) {
+
+        const brillo =
+            ctx.createRadialGradient(
+                luz.x, luz.y, 0,
+                luz.x, luz.y, 500
+            )
+
+        brillo.addColorStop(
+            0,
+            luz.color + '45'
+        )
+
+        brillo.addColorStop(
+            1,
+            luz.color + '00'
+        )
+
+        ctx.fillStyle = brillo
+
+        ctx.fillRect(0, 0, W, H)
+    }
+
+    // Partículas de energía.
+
+    for (let i = 0; i < 200; i++) {
+
+        const x = randomInt(W)
+
+        const y = randomInt(H)
+
+        ctx.globalAlpha =
+            randomInt(10, 65) / 100
+
+        ctx.fillStyle =
+            x < W / 2
+                ? tema.izquierda
+                : tema.derecha
+
+        ctx.beginPath()
+
+        ctx.arc(
+            x,
+            y,
+            randomInt(1, 7),
+            0,
+            Math.PI * 2
+        )
+
+        ctx.fill()
+    }
+
+    ctx.globalAlpha = 1
+
+    // Rayos pequeños.
+
+    for (let i = 0; i < 30; i++) {
+
+        const x = randomInt(W)
+
+        rayo(
+            ctx,
+            x,
+            randomInt(H),
+            randomInt(15, 70),
+            x < W / 2
+                ? tema.izquierda
+                : tema.derecha,
+            0.12
+        )
+    }
+
+    // Rayo central.
+
+    rayo(
+        ctx,
+        500,
+        500,
+        450,
+        '#FFFFFF',
+        0.05
+    )
+
+    // Marco luminoso.
+
+    const marco =
+        ctx.createLinearGradient(
+            0, 0, W, 0
+        )
+
+    marco.addColorStop(
+        0,
+        tema.izquierda
+    )
+
+    marco.addColorStop(
+        0.5,
+        tema.dorado
+    )
+
+    marco.addColorStop(
+        1,
+        tema.derecha
+    )
+
+    rectangulo(
+        ctx,
+        25, 25,
+        W - 50,
+        H - 50,
+        40
+    )
+
+    ctx.strokeStyle = marco
+
+    ctx.lineWidth = 5
+
+    ctx.stroke()
+}
+
+// ============================================================
+// AVATAR CIRCULAR
+// ============================================================
+
+function dibujarAvatar(
+    ctx,
+    imagen,
+    nombre,
+    x,
+    y,
+    radio,
+    color
+) {
+
+    // Resplandor exterior.
+
+    ctx.beginPath()
+
+    ctx.arc(
+        x,
+        y,
+        radio + 18,
+        0,
+        Math.PI * 2
+    )
+
+    ctx.strokeStyle = color + '35'
+
+    ctx.lineWidth = 8
+
+    ctx.stroke()
+
+    ctx.save()
+
+    ctx.beginPath()
+
+    ctx.arc(
+        x,
+        y,
+        radio,
+        0,
+        Math.PI * 2
+    )
+
+    ctx.clip()
+
+    if (imagen) {
+
+        const size = Math.min(
+            imagen.width,
+            imagen.height
+        )
+
+        const sx =
+            (imagen.width - size) / 2
+
+        const sy =
+            (imagen.height - size) / 2
+
+        ctx.drawImage(
+            imagen,
+            sx, sy,
+            size, size,
+            x - radio,
+            y - radio,
+            radio * 2,
+            radio * 2
+        )
+
+    } else {
+
+        const fondo =
+            ctx.createLinearGradient(
+                x - radio,
+                y - radio,
+                x + radio,
+                y + radio
+            )
+
+        fondo.addColorStop(
+            0,
+            '#111827'
+        )
+
+        fondo.addColorStop(
+            1,
+            color
+        )
+
+        ctx.fillStyle = fondo
+
+        ctx.fillRect(
+            x - radio,
+            y - radio,
+            radio * 2,
+            radio * 2
+        )
+
+        const iniciales = nombre
+            .split(/\s+/)
+            .slice(0, 2)
+            .map(p => p.charAt(0))
+            .join('')
+            .toUpperCase()
+
+        texto(
+            ctx,
+            iniciales || '?',
+            x,
+            y,
+            radio * 0.85,
+            '#FFFFFF',
+            radio * 1.6
+        )
+    }
+
+    ctx.restore()
+
+    // Borde de energía.
+
+    ctx.beginPath()
+
+    ctx.arc(
+        x,
+        y,
+        radio + 4,
+        0,
+        Math.PI * 2
+    )
+
+    ctx.strokeStyle = color
+
+    ctx.lineWidth = 7
+
+    ctx.shadowColor = color
+
+    ctx.shadowBlur = 30
+
+    ctx.stroke()
+
+    ctx.shadowBlur = 0
+}
+
+// ============================================================
+// MEDIDOR DE RIVALIDAD
+// ============================================================
+
+function dibujarMedidor(
+    ctx,
+    porcentaje,
+    tema
+) {
+
+    const total = 24
+
+    const llenos = Math.round(
+        porcentaje / 100 * total
+    )
+
+    for (let i = 0; i < total; i++) {
+
+        const x = 80 + i * 35
+
+        rectangulo(
+            ctx,
+            x,
+            855,
+            28,
+            38,
+            6
+        )
+
+        let color
+
+        if (i < 8) {
+
+            color = tema.izquierda
+
+        } else if (i < 16) {
+
+            color = tema.dorado
+
+        } else {
+
+            color = tema.derecha
+        }
+
+        ctx.fillStyle =
+            i < llenos
+                ? color
+                : '#FFFFFF18'
+
+        if (i < llenos) {
+
+            ctx.shadowColor = color
+
+            ctx.shadowBlur = 10
+        }
+
+        ctx.fill()
+
+        ctx.shadowBlur = 0
+    }
+}
+
+// ============================================================
+// GENERAR TARJETA DE ENFRENTAMIENTO
+// ============================================================
+
+function crearImagen(
+    nombre1,
+    nombre2,
+    foto1,
+    foto2,
+    porcentaje,
+    grupo,
+    tema
+) {
+
+    const W = CONFIG.width
+
+    const H = CONFIG.height
+
+    const canvas = createCanvas(W, H)
+
+    const ctx = canvas.getContext('2d')
+
+    const nivel = obtenerNivel(porcentaje)
+
+    dibujarFondo(
+        ctx,
+        W,
+        H,
+        tema
+    )
+
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
+
+    rayo(
+        ctx,
+        500,
+        90,
+        65,
+        tema.dorado
+    )
+
+    texto(
+        ctx,
+        tema.titulo,
+        500, 180, 72,
+        '#FFFFFF'
+    )
+
+    texto(
+        ctx,
+        tema.subtitulo,
+        500, 235, 28,
+        tema.dorado
+    )
+
+    texto(
+        ctx,
+        grupo,
+        500, 280, 24,
+        '#CBD5E1',
+        850
+    )
+
+    // ========================================================
+    // AVATARES
+    // ========================================================
+
+    dibujarAvatar(
+        ctx,
+        foto1,
+        nombre1,
+        250,
+        465,
+        135,
+        tema.izquierda
+    )
+
+    dibujarAvatar(
+        ctx,
+        foto2,
+        nombre2,
+        750,
+        465,
+        135,
+        tema.derecha
+    )
+
+    // ========================================================
+    // SÍMBOLO VS
+    // ========================================================
+
+    ctx.save()
+
+    ctx.shadowColor = tema.dorado
+
+    ctx.shadowBlur = 30
+
+    ctx.font =
+        `italic bold 120px ${FUENTE}`
+
+    ctx.textAlign = 'center'
+
+    ctx.textBaseline = 'middle'
+
+    ctx.strokeStyle = '#080B14'
+
+    ctx.lineWidth = 10
+
+    ctx.strokeText(
+        'VS',
+        500,
+        465
+    )
+
+    ctx.fillStyle = tema.dorado
+
+    ctx.fillText(
+        'VS',
+        500,
+        465
+    )
+
+    ctx.restore()
+
+    // ========================================================
+    // NOMBRES
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        65, 625,
+        370, 65,
+        18
+    )
+
+    ctx.fillStyle =
+        tema.izquierda + '25'
+
+    ctx.fill()
+
+    ctx.strokeStyle =
+        tema.izquierda
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    texto(
+        ctx,
+        nombre1,
+        250, 657, 32,
+        '#FFFFFF',
+        340
+    )
+
+    rectangulo(
+        ctx,
+        565, 625,
+        370, 65,
+        18
+    )
+
+    ctx.fillStyle =
+        tema.derecha + '25'
+
+    ctx.fill()
+
+    ctx.strokeStyle =
+        tema.derecha
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    texto(
+        ctx,
+        nombre2,
+        750, 657, 32,
+        '#FFFFFF',
+        340
+    )
+
+    // ========================================================
+    // PORCENTAJE
+    // ========================================================
+
+    texto(
+        ctx,
+        `${porcentaje}%`,
+        500, 760, 110,
+        '#FFFFFF'
+    )
+
+    texto(
+        ctx,
+        'NIVEL DE RIVALIDAD',
+        500, 825, 26,
+        '#CBD5E1'
+    )
+
+    dibujarMedidor(
+        ctx,
+        porcentaje,
+        tema
+    )
+
+    // ========================================================
+    // CLASIFICACIÓN
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        130, 925,
+        740, 60,
+        22
+    )
+
+    ctx.fillStyle =
+        nivel.color + '25'
+
+    ctx.fill()
+
+    ctx.strokeStyle =
+        nivel.color
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    texto(
+        ctx,
+        nivel.rango,
+        500, 955, 30,
+        nivel.color,
+        690
+    )
+
+    // ========================================================
+    // FRASE
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        65, 1005,
+        870, 60,
+        18
+    )
+
+    ctx.fillStyle = '#FFFFFF12'
+
+    ctx.fill()
+
+    texto(
+        ctx,
+        nivel.frase,
+        500, 1035, 30,
+        '#FFFFFF',
+        820
+    )
+
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
+
+    texto(
+        ctx,
+        'WHATSAPP-BOT • BATTLE EDITION',
+        500, 1090, 22,
+        tema.dorado
+    )
+
+    texto(
+        ctx,
+        'Simulación aleatoria • Solo diversión',
+        500, 1117, 17,
+        '#94A3B8'
+    )
+
+    return canvas.toBuffer('image/png')
+}
+
+// ============================================================
+// SELECCIONAR DOS RIVALES
+// ============================================================
+
+function seleccionarRivales(lista) {
+
+    if (lista.length < 2) return null
+
+    const indice1 =
+        randomInt(lista.length)
+
+    let indice2 =
+        randomInt(lista.length - 1)
+
+    if (indice2 >= indice1) {
+        indice2++
+    }
+
+    return [
+        lista[indice1],
+        lista[indice2]
+    ]
+}
+
+// ============================================================
+// HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+    m,
+    { conn, participants }
+) => {
+
+    // Exclusivamente grupos.
+
+    if (!m.isGroup) return
+
+    if (
+        !String(m.chat || '')
+            .endsWith('@g.us')
+    ) {
+        return
+    }
+
+    const db = global.db
+
+    if (
+        !db ||
+        !db.data ||
+        !db.data.chats
+    ) {
+        return
+    }
+
+    const chat =
+        db.data.chats[m.chat] || {}
+
+    // Juegos desactivados: silencio total.
+
+    if (!chat.games) return
+
+    // Evitar ejecuciones simultáneas.
+
+    if (procesando.has(m.chat)) return
+
+    if (
+        procesando.size >=
+        CONFIG.maxConcurrent
+    ) {
+        return
+    }
+
+    procesando.add(m.chat)
+
+    try {
+
+        // Obtener metadata.
+
+        let metadata = null
+
+        try {
+
+            metadata =
+                await conn.groupMetadata(m.chat)
+
+        } catch {}
+
+        const grupo = String(
+            (metadata && metadata.subject) ||
+            'Grupo'
+        ).slice(0, 80)
+
+        const miembros =
+            (metadata && metadata.participants) ||
+            participants ||
+            []
+
+        // Filtrar bot, owners y duplicados.
+
+        const lista =
+            await obtenerParticipantes(
+                conn,
+                miembros
+            )
+
+        if (lista.length < 2) return
+
+        // Identificar al autor.
+
+        const key = m.key || {}
+
+        const autorIds =
+            await obtenerIdentidades(
+                conn,
+                [
+                    m.sender,
+                    key.participant,
+                    key.participantAlt
+                ]
+            )
+
+        // Mención o mensaje citado.
+
+        const objetivo =
+            (m.mentionedJid && m.mentionedJid[0]) ||
+            (m.quoted && m.quoted.sender)
+
+        let rival1
+        let rival2
+
+        if (objetivo) {
+
+            const objetivoIds =
+                await obtenerIdentidades(
+                    conn,
+                    [objetivo]
+                )
+
+            rival1 = lista.find(
+                p => coinciden(
+                    p.ids,
+                    autorIds
+                )
+            )
+
+            rival2 = lista.find(
+                p => coinciden(
+                    p.ids,
+                    objetivoIds
+                )
+            )
+
+            if (!rival1 || !rival2) return
+
+            if (
+                coinciden(
+                    rival1.ids,
+                    rival2.ids
+                )
+            ) {
+                return
+            }
+
+        } else {
+
+            // Enfrentamiento aleatorio.
+
+            const rivales =
+                seleccionarRivales(lista)
+
+            if (!rivales) return
+
+            rival1 = rivales[0]
+
+            rival2 = rivales[1]
+        }
+
+        // Obtener nombres y fotos.
+
+        const [
+            nombre1,
+            nombre2,
+            foto1,
+            foto2
+        ] = await Promise.all([
+
+            obtenerNombre(
+                conn,
+                rival1
+            ),
+
+            obtenerNombre(
+                conn,
+                rival2
+            ),
+
+            obtenerFoto(
+                conn,
+                rival1
+            ),
+
+            obtenerFoto(
+                conn,
+                rival2
+            )
+        ])
+
+        // Porcentaje aleatorio.
+
+        const porcentaje =
+            randomInt(0, 101)
+
+        // Tema aleatorio.
+
+        const tema =
+            TEMAS[randomInt(TEMAS.length)]
+
+        // Generar imagen.
+
+        const imagen = crearImagen(
+            nombre1,
+            nombre2,
+            foto1,
+            foto2,
+            porcentaje,
+            grupo,
+            tema
+        )
+
+        // Enviar exclusivamente la imagen.
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                image: imagen
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch {
+
+        // Silencio total ante errores.
+
+    } finally {
+
+        procesando.delete(m.chat)
+    }
+}
+
+// ============================================================
+// CONFIGURACIÓN DEL PLUGIN
+// ============================================================
+
+handler.command =
+    /^(enemigo|enemigos|rival|rivales|duelo)$/i
+
+handler.help = [
+    'enemigo',
+    'enemigos',
+    'rival',
+    'rivales',
+    'duelo',
+    'duelo <@usuario>'
 ]
 
 handler.tags = [
-  'fun',
-  'juego'
-]
-
-handler.help = [
-  'enemigo',
-  'rival',
-  'duelo'
+    'fun',
+    'juego'
 ]
 
 handler.group = true
+handler.register = false
+handler.limit = false
+handler.admin = false
+handler.botAdmin = false
 
 export default handler

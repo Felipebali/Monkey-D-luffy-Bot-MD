@@ -1,212 +1,362 @@
-// 📂 plugins/grupo-demote.js
-// 🛡️ DEGRADAR ADMINISTRADOR
-// 👥 Permisos + Historial + Compatibilidad
+/**
+ * 📂 plugins/grupo-demote.js
+ * 🛡️ WHATSAPP-BOT — DEMOTE V2
+ *
+ * Permisos + Historial + PN/LID
+ * Sin duplicación de avisos con evento.js
+ */
+
+const REGISTRO = Symbol.for('whatsapp-bot.adminActions')
+
+// ============================================================
+// NORMALIZAR IDENTIDADES
 // ============================================================
 
-let handler = async (m, { conn, isAdmin, isBotAdmin, isOwner }) => {
+function normalizeJid(value) {
+    let jid = String(value || '')
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
 
-  // ==========================================================
-  // 🏢 VALIDAR GRUPO
-  // ==========================================================
+    if (/^\+?\d+$/.test(jid)) {
+        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+    }
 
-  if (!m.isGroup) {
-    return m.reply(
-      '❌ Este comando solo funciona en grupos.'
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
+}
+
+// ============================================================
+// OBTENER IDENTIDADES PN / LID
+// ============================================================
+
+async function obtenerIdentidades(conn, valores) {
+    const ids = new Set(
+        valores.map(normalizeJid).filter(Boolean)
     )
-  }
 
-  // ==========================================================
-  // 🛡️ VALIDAR PERMISOS
-  // ==========================================================
+    const repository = conn.signalRepository || {}
+    const mapping = repository.lidMapping
 
-  if (!isAdmin && !isOwner) {
-    return m.reply(
-      '❌ Solo los administradores o propietarios pueden usar este comando.'
-    )
-  }
+    if (!mapping) return [...ids]
 
-  if (!isBotAdmin) {
-    return m.reply(
-      '❌ Necesito ser administrador para degradar usuarios.'
-    )
-  }
+    for (const jid of [...ids]) {
+        try {
+            let resultado = null
 
-  // ==========================================================
-  // 👤 IDENTIFICAR USUARIO
-  // ==========================================================
+            if (
+                jid.endsWith('@lid') &&
+                typeof mapping.getPNForLID === 'function'
+            ) {
+                resultado = await mapping.getPNForLID(jid)
+            }
 
-  const user =
-    (m.mentionedJid && m.mentionedJid[0]) ||
-    (m.quoted && m.quoted.sender)
+            if (
+                jid.endsWith('@s.whatsapp.net') &&
+                typeof mapping.getLIDForPN === 'function'
+            ) {
+                resultado = await mapping.getLIDForPN(jid)
 
-  if (!user) {
-    return m.reply(
-      '⚠️ Mencioná o respondé al usuario que deseas degradar.'
-    )
-  }
+                if (/^\d+$/.test(String(resultado))) {
+                    resultado += '@lid'
+                }
+            }
 
-  try {
+            const normalizado = normalizeJid(resultado)
 
-    // ========================================================
-    // 📡 OBTENER INFORMACIÓN DEL GRUPO
-    // ========================================================
+            if (normalizado) {
+                ids.add(normalizado)
+            }
 
-    const metadata = await conn.groupMetadata(m.chat)
+        } catch (error) {}
+    }
 
-    const normalizeJid = jid =>
-      String(jid || '').replace(/:\d+(?=@)/g, '')
+    return [...ids]
+}
 
-    const target = normalizeJid(user)
+// ============================================================
+// REGISTRAR ACCIÓN TEMPORAL
+// ============================================================
 
-    const participants = metadata.participants || []
+function registrarAccion(conn, grupo, ids) {
+    if (!(global[REGISTRO] instanceof Map)) {
+        global[REGISTRO] = new Map()
+    }
 
-    const participant = participants.find(p => {
-      const ids = [p.id, p.jid, p.lid].filter(Boolean)
+    const acciones = global[REGISTRO]
 
-      return ids.some(
-        id => normalizeJid(id) === target
-      )
+    for (const [clave, accion] of acciones) {
+        if (accion.vence <= Date.now()) {
+            acciones.delete(clave)
+        }
+    }
+
+    const clave = Symbol('demote')
+
+    acciones.set(clave, {
+        conn,
+        grupo,
+        tipo: 30,
+        ids,
+        vence: Date.now() + 30000
     })
 
-    if (!participant) {
-      return m.reply(
-        '❌ No pude encontrar al usuario entre los participantes del grupo.'
-      )
+    const timer = setTimeout(() => {
+        acciones.delete(clave)
+    }, 30000)
+
+    timer.unref()
+
+    return function cancelar() {
+        clearTimeout(timer)
+        acciones.delete(clave)
     }
+}
 
-    // ========================================================
-    // 🛡️ VALIDAR ESTADO ACTUAL
-    // ========================================================
+// ============================================================
+// HISTORIAL
+// ============================================================
 
-    if (!participant.admin) {
-      return m.reply(
-        'ℹ️ Este usuario no es administrador del grupo.'
-      )
-    }
-
-    // Evitar intentar degradar al propietario del grupo
-    if (participant.admin === 'superadmin') {
-      return m.reply(
-        '⛔ No se puede degradar al propietario del grupo mediante este comando.'
-      )
-    }
-
-    // ========================================================
-    // ⚙️ DEGRADAR USUARIO
-    // ========================================================
-
-    await conn.groupParticipantsUpdate(
-      m.chat,
-      [user],
-      'demote'
-    )
-
-    // ========================================================
-    // 📝 REGISTRAR HISTORIAL
-    // ========================================================
-
+function registrarHistorial(m, user, isOwner) {
     try {
+        if (!global.db || !global.db.data) return
 
-      if (global.db && global.db.data) {
-
-        // Inicializar base de datos de chats
         if (!global.db.data.chats) {
-          global.db.data.chats = {}
+            global.db.data.chats = {}
         }
 
-        // Inicializar información del grupo
         if (!global.db.data.chats[m.chat]) {
-          global.db.data.chats[m.chat] = {}
+            global.db.data.chats[m.chat] = {}
         }
 
-        const chatData = global.db.data.chats[m.chat]
+        const chat = global.db.data.chats[m.chat]
 
-        // Respetar configuración del historial
-        if (chatData.adminLog !== false) {
+        if (chat.adminLog === false) return
 
-          if (!Array.isArray(chatData.adminHistory)) {
-            chatData.adminHistory = []
-          }
+        if (!Array.isArray(chat.adminHistory)) {
+            chat.adminHistory = []
+        }
 
-          chatData.adminHistory.push({
+        chat.adminHistory.push({
             fecha: new Date().toLocaleString('es-UY', {
-              timeZone: 'America/Montevideo',
-              hour12: false
+                timeZone: 'America/Montevideo',
+                hour12: false
             }),
             actor: m.sender,
             target: user,
             action: 'degradó de administrador (por comando)',
             rango: isOwner ? '👑 DUEÑO' : '🛡️ ADMIN'
-          })
+        })
 
-          // Conservar los últimos 20 registros
-          if (chatData.adminHistory.length > 20) {
-            chatData.adminHistory =
-              chatData.adminHistory.slice(-20)
-          }
-        }
-      }
+        chat.adminHistory = chat.adminHistory.slice(-20)
 
-    } catch (dbError) {
-      console.error(
-        '[DEMOTE-HISTORY]',
-        dbError
-      )
-    }
-
-    // ========================================================
-    // 📤 CONFIRMAR ACCIÓN
-    // ========================================================
-
-    let nombre = 'Usuario'
-
-    try {
-      nombre = await conn.getName(user) || nombre
-    } catch {}
-
-    const texto =
-      '╭━━━〔 🛡️ 〕━━━╮\n' +
-      '   *ADMINISTRADOR DEGRADADO*\n' +
-      '╰━━━━━━━━━━━━━━╯\n\n' +
-      `👤 *Usuario:* ${nombre}\n` +
-      `📌 *Mención:* @${user.split('@')[0]}\n` +
-      `🛡️ *Acción realizada por:* ${m.pushName || 'Administrador'}\n\n` +
-      '✅ El usuario ya no tiene permisos de administrador.'
-
-    return await conn.sendMessage(
-      m.chat,
-      {
-        text: texto,
-        mentions: [user]
-      },
-      {
-        quoted: m
-      }
-    )
-
-  } catch (e) {
-
-    console.error(
-      '[GRUPO-DEMOTE]',
-      e
-    )
-
-    return m.reply(
-      '❌ Error al intentar degradar al usuario. Verificá los permisos del bot e intentá nuevamente.'
-    )
-  }
+    } catch (error) {}
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+    m,
+    {
+        conn,
+        isAdmin,
+        isBotAdmin,
+        isOwner,
+        isROwner
+    }
+) => {
+
+    if (!m.isGroup) return
+
+    const owner = Boolean(isOwner || isROwner)
+
+    // Validar permisos.
+
+    if (!isAdmin && !owner) {
+        return m.reply(
+            '❌ Solo los administradores o propietarios pueden usar este comando.'
+        )
+    }
+
+    if (!isBotAdmin) {
+        return m.reply(
+            '❌ Necesito ser administrador para degradar usuarios.'
+        )
+    }
+
+    // Identificar usuario.
+
+    const user = normalizeJid(
+        (m.mentionedJid && m.mentionedJid[0]) ||
+        (m.quoted && m.quoted.sender)
+    )
+
+    if (!user) {
+        return m.reply(
+            '⚠️ Mencioná o respondé al usuario que querés degradar.'
+        )
+    }
+
+    try {
+        const metadata = await conn.groupMetadata(m.chat)
+
+        const participants = metadata.participants || []
+
+        const identidades = await obtenerIdentidades(
+            conn,
+            [user]
+        )
+
+        const participant = participants.find(p => {
+            const ids = [
+                p.id,
+                p.jid,
+                p.lid,
+                p.phoneNumber,
+                p.pn
+            ].map(normalizeJid).filter(Boolean)
+
+            return ids.some(id =>
+                identidades.includes(id)
+            )
+        })
+
+        if (!participant) {
+            return m.reply(
+                '❌ No encontré al usuario en el grupo.'
+            )
+        }
+
+        if (!participant.admin) {
+            return m.reply(
+                'ℹ️ Este usuario no es administrador.'
+            )
+        }
+
+        // Proteger al propietario del grupo.
+
+        if (participant.admin === 'superadmin') {
+            return m.reply(
+                '⛔ No se puede degradar al propietario del grupo.'
+            )
+        }
+
+        const target =
+            normalizeJid(participant.id) ||
+            normalizeJid(participant.jid) ||
+            normalizeJid(participant.lid) ||
+            user
+
+        const ids = await obtenerIdentidades(
+            conn,
+            [
+                user,
+                target,
+                participant.id,
+                participant.jid,
+                participant.lid,
+                participant.phoneNumber,
+                participant.pn
+            ]
+        )
+
+        // Registrar antes de degradar.
+        // evento.js ignorará esta acción.
+
+        const cancelar = registrarAccion(
+            conn,
+            m.chat,
+            ids
+        )
+
+        try {
+            const resultado = await conn.groupParticipantsUpdate(
+                m.chat,
+                [target],
+                'demote'
+            )
+
+            if (
+                Array.isArray(resultado) &&
+                resultado.some(item =>
+                    item &&
+                    item.status !== undefined &&
+                    String(item.status) !== '200'
+                )
+            ) {
+                throw new Error('Degradación rechazada')
+            }
+
+        } catch (error) {
+            cancelar()
+            throw error
+        }
+
+        // Guardar historial.
+
+        registrarHistorial(
+            m,
+            target,
+            owner
+        )
+
+        // Obtener nombre.
+
+        let nombre = 'Usuario'
+
+        try {
+            nombre = await conn.getName(target) || nombre
+        } catch (error) {}
+
+        const mencion = '@' + target.split('@')[0]
+
+        const texto = [
+            '╭━━━〔 🛡️ 〕━━━╮',
+            '   *ADMINISTRADOR DEGRADADO*',
+            '╰━━━━━━━━━━━━━━╯',
+            '',
+            `👤 *Usuario:* ${nombre}`,
+            `📌 *Mención:* ${mencion}`,
+            `🛡️ *Acción realizada por:* ${m.pushName || 'Administrador'}`,
+            '',
+            '✅ El usuario ya no tiene permisos de administrador.'
+        ].join('\n')
+
+        return await conn.sendMessage(
+            m.chat,
+            {
+                text: texto,
+                mentions: [target]
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {
+        return m.reply(
+            '❌ No se pudo completar la degradación. Verificá los permisos y el estado del usuario.'
+        )
+    }
+}
+
+// ============================================================
+// CONFIGURACIÓN
 // ============================================================
 
 handler.help = ['d']
 handler.tags = ['group']
 handler.command = ['d']
+
 handler.group = true
 handler.admin = false
 handler.botAdmin = true
+handler.owner = false
 handler.rowner = false
+handler.limit = false
+handler.register = false
 
 export default handler

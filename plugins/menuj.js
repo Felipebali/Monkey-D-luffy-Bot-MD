@@ -145,8 +145,12 @@ let handler = async (m, { conn }) => {
 ┃ 😂 *.puto <@usuario>*
 ┃ └─ Comando divertido
 ┃
-┃ 🎉 *.sortear [premio]*
-┃ └─ Sortea participantes
+┃ 🎉 *.sortear <premio>*
+┃ └─ Sortea un ganador.
+┃
+┃ 🏆 *.sortear 3 | <premio>*
+┃ └─ Sortea varios ganadores.
+┃    Exclusivo para owners.
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯`
 

@@ -1,11 +1,13 @@
 /**
- * WHATSAPP-BOT — MATCH ULTRA V2.1
- * Cupid Mention Edition
+ * WHATSAPP-BOT — MATCH ULTRA V2.2
+ * Cupid Everyone Edition
  *
  * Imagen con menciones reales
  * Fotos de perfil
  * Match individual y grupal
- * Protección PN / LID
+ * Owners incluidos
+ * Administradores incluidos
+ * Compatible con PN / LID
  * Sin cooldown
  * Sin reacciones
  * Sin registros de consola
@@ -24,18 +26,17 @@ import axios from 'axios'
 
 const require = createRequire(import.meta.url)
 
+// ============================================================
+// CONFIGURACIÓN
+// ============================================================
+
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.1 ULTRA',
+    version: '2.2 ULTRA',
     maxConcurrent: 2,
     parejasPorImagen: 8,
     timeoutFoto: 5000,
-    maxFoto: 3 * 1024 * 1024,
-
-    ownersProtegidos: [
-        '59898719147',
-        '59896026646'
-    ]
+    maxFoto: 3 * 1024 * 1024
 }
 
 const procesando = new Set()
@@ -52,7 +53,7 @@ try {
         FUENTE = 'MatchRoboto'
     }
 
-} catch {}
+} catch (error) {}
 
 // ============================================================
 // FRASES Y CLASIFICACIONES
@@ -168,10 +169,29 @@ function normalizarJid(jid) {
 
     if (!jid) return ''
 
-    return String(jid)
+    if (typeof jid === 'object') {
+
+        jid =
+            jid.id ||
+            jid.jid ||
+            jid.phoneNumber ||
+            jid.lid ||
+            ''
+    }
+
+    jid = String(jid)
         .trim()
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?[\d\s-]+$/.test(jid)) {
+
+        jid =
+            jid.replace(/\D/g, '') +
+            '@s.whatsapp.net'
+    }
+
+    return jid
 }
 
 function jidValido(jid) {
@@ -180,6 +200,10 @@ function jidValido(jid) {
         normalizarJid(jid)
     )
 }
+
+// ============================================================
+// OBTENER IDENTIDADES PN / LID
+// ============================================================
 
 async function obtenerIdentidades(conn, valores) {
 
@@ -190,7 +214,6 @@ async function obtenerIdentidades(conn, valores) {
         const id = normalizarJid(valor)
 
         if (jidValido(id)) {
-
             ids.add(id)
         }
     }
@@ -201,9 +224,26 @@ async function obtenerIdentidades(conn, valores) {
     const mapping =
         repository.lidMapping
 
-    if (!mapping) return ids
-
     for (const id of [...ids]) {
+
+        try {
+
+            if (typeof conn.decodeJid === 'function') {
+
+                const decoded =
+                    await conn.decodeJid(id)
+
+                if (jidValido(decoded)) {
+
+                    ids.add(
+                        normalizarJid(decoded)
+                    )
+                }
+            }
+
+        } catch (error) {}
+
+        if (!mapping) continue
 
         try {
 
@@ -217,7 +257,9 @@ async function obtenerIdentidades(conn, valores) {
 
                 if (jidValido(pn)) {
 
-                    ids.add(normalizarJid(pn))
+                    ids.add(
+                        normalizarJid(pn)
+                    )
                 }
             }
 
@@ -231,11 +273,13 @@ async function obtenerIdentidades(conn, valores) {
 
                 if (jidValido(lid)) {
 
-                    ids.add(normalizarJid(lid))
+                    ids.add(
+                        normalizarJid(lid)
+                    )
                 }
             }
 
-        } catch {}
+        } catch (error) {}
     }
 
     return ids
@@ -286,51 +330,8 @@ function crearMencion(jid) {
 
     if (!jidValido(jid)) return ''
 
-    return '@' + normalizarJid(jid).split('@')[0]
-}
-
-// ============================================================
-// OWNERS PROTEGIDOS
-// ============================================================
-
-async function obtenerProtegidos(conn) {
-
-    const owners = Array.isArray(global.owner)
-        ? global.owner
-        : []
-
-    const valores = [
-        ...CONFIG.ownersProtegidos
-    ]
-
-    for (const owner of owners) {
-
-        const valor = Array.isArray(owner)
-            ? owner[0]
-            : owner
-
-        if (valor) valores.push(valor)
-    }
-
-    const ids = []
-
-    for (const valor of valores) {
-
-        let id = String(valor).trim()
-
-        if (!id.includes('@')) {
-
-            id = id.replace(/\D/g, '')
-
-            if (!id) continue
-
-            id += '@s.whatsapp.net'
-        }
-
-        ids.push(id)
-    }
-
-    return obtenerIdentidades(conn, ids)
+    return '@' +
+        normalizarJid(jid).split('@')[0]
 }
 
 // ============================================================
@@ -339,30 +340,37 @@ async function obtenerProtegidos(conn) {
 
 async function obtenerParticipantes(conn, metadata) {
 
-    const protegidos =
-        await obtenerProtegidos(conn)
-
     const usuarioBot = conn.user || {}
 
-    const botIds =
-        await obtenerIdentidades(conn, [
-            usuarioBot.id,
-            usuarioBot.lid,
-            usuarioBot.phoneNumber
-        ])
+    const botIds = await obtenerIdentidades(conn, [
+        usuarioBot.id,
+        usuarioBot.jid,
+        usuarioBot.lid,
+        usuarioBot.phoneNumber
+    ])
 
     const resultado = []
 
-    for (const p of metadata.participants || []) {
+    const miembros = Array.isArray(
+        metadata.participants
+    )
+        ? metadata.participants
+        : []
 
-        const jid = normalizarJid(
-            p.id ||
-            p.jid ||
-            p.lid ||
+    for (const p of miembros) {
+
+        if (!p) continue
+
+        const jid = [
+            p.id,
+            p.jid,
+            p.lid,
             p.phoneNumber
-        )
+        ]
+            .map(normalizarJid)
+            .find(jidValido)
 
-        if (!jidValido(jid)) continue
+        if (!jid) continue
 
         const ids =
             await obtenerIdentidades(conn, [
@@ -373,37 +381,50 @@ async function obtenerParticipantes(conn, metadata) {
                 p.phoneNumber
             ])
 
+        // Excluir únicamente al bot.
+        // Owners y administradores incluidos.
+
         if (coinciden(ids, botIds)) continue
 
-        const duplicado = resultado.find(
-            item => coinciden(item.ids, ids)
-        )
-
-        if (duplicado) {
-
-            for (const id of ids) {
-
-                duplicado.ids.add(id)
-            }
-
-            duplicado.protegido =
-                coinciden(
-                    duplicado.ids,
-                    protegidos
-                )
-
-            continue
-        }
-
-        resultado.push({
+        const persona = {
             jid,
             ids,
-            protegido: coinciden(ids, protegidos),
             nombre: p.notify || p.name || ''
-        })
+        }
+
+        // Unificar participantes duplicados por PN/LID.
+
+        for (
+            let i = resultado.length - 1;
+            i >= 0;
+            i--
+        ) {
+
+            const anterior = resultado[i]
+
+            if (!coinciden(anterior.ids, persona.ids)) {
+                continue
+            }
+
+            for (const id of anterior.ids) {
+
+                persona.ids.add(id)
+            }
+
+            if (!persona.nombre) {
+
+                persona.nombre = anterior.nombre
+            }
+
+            resultado.splice(i, 1)
+        }
+
+        resultado.push(persona)
     }
 
-    return resultado
+    return resultado.filter(
+        p => !coinciden(p.ids, botIds)
+    )
 }
 
 // ============================================================
@@ -447,7 +468,9 @@ async function obtenerNombre(conn, participante) {
             if (typeof conn.getName === 'function') {
 
                 const resultado =
-                    await conn.getName(participante.jid)
+                    await conn.getName(
+                        participante.jid
+                    )
 
                 if (resultado) {
 
@@ -455,7 +478,7 @@ async function obtenerNombre(conn, participante) {
                 }
             }
 
-        } catch {}
+        } catch (error) {}
     }
 
     nombre = String(nombre)
@@ -514,8 +537,6 @@ async function obtenerFoto(conn, participante) {
             return null
         }
 
-        // Permitir únicamente servidores de WhatsApp y Meta.
-
         const dominios = [
             'whatsapp.net',
             'whatsapp.com',
@@ -555,7 +576,7 @@ async function obtenerFoto(conn, participante) {
 
         return await loadImage(buffer)
 
-    } catch {
+    } catch (error) {
 
         return null
     }
@@ -809,7 +830,7 @@ function dibujarAvatar(
 
     ctx.clip()
 
-    if (imagen) {
+    if (imagen && imagen.width && imagen.height) {
 
         const size = Math.min(
             imagen.width,
@@ -1167,7 +1188,7 @@ function crearImagenGeneral(
     const W = 1000
 
     const H =
-        350 +
+        390 +
         parejas.length * 155 +
         (sinPareja ? 120 : 0)
 
@@ -1359,6 +1380,8 @@ async function enviarMatch(
 
     if (jid1 === jid2) return
 
+    if (coinciden(p1.ids, p2.ids)) return
+
     const [
         nombre1,
         nombre2,
@@ -1377,14 +1400,32 @@ async function enviarMatch(
 
     const porcentaje = randomInt(0, 101)
 
-    const imagen = crearImagenMatch(
-        nombre1,
-        nombre2,
-        foto1,
-        foto2,
-        porcentaje,
-        grupo
-    )
+    let imagen
+
+    try {
+
+        imagen = crearImagenMatch(
+            nombre1,
+            nombre2,
+            foto1,
+            foto2,
+            porcentaje,
+            grupo
+        )
+
+    } catch (error) {
+
+        // Reintentar sin fotos de perfil.
+
+        imagen = crearImagenMatch(
+            nombre1,
+            nombre2,
+            null,
+            null,
+            porcentaje,
+            grupo
+        )
+    }
 
     // ========================================================
     // MENCIONES REALES
@@ -1422,6 +1463,8 @@ async function enviarMatchGeneral(
     participantes,
     grupo
 ) {
+
+    // Todos pueden participar, incluidos los owners.
 
     const lista = mezclar(
         participantes.filter(
@@ -1485,6 +1528,8 @@ async function enviarMatchGeneral(
         if (!jidValido(jid2)) continue
 
         if (jid1 === jid2) continue
+
+        if (coinciden(p1.ids, p2.ids)) continue
 
         parejas.push({
 
@@ -1595,7 +1640,7 @@ async function enviarMatchGeneral(
         }
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIONES EN UN ÚNICO MENSAJE
+        // ENVIAR IMAGEN Y MENCIONES
         // ====================================================
 
         await conn.sendMessage(
@@ -1629,10 +1674,17 @@ async function enviarMatchGeneral(
 
 const handler = async (
     m,
-    { conn, args }
+    {
+        conn,
+        args,
+        participants,
+        groupMetadata
+    }
 ) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
     if (!m.isGroup) return
 
@@ -1661,9 +1713,10 @@ const handler = async (
     const chat =
         db.data.chats[m.chat] || {}
 
-    // Juegos desactivados: silencio total.
+    // Solo bloquear cuando los juegos
+    // están desactivados expresamente.
 
-    if (!chat.games) return
+    if (chat.games === false) return
 
     // ========================================================
     // EVITAR EJECUCIONES SIMULTÁNEAS
@@ -1686,8 +1739,30 @@ const handler = async (
         // OBTENER METADATA DEL GRUPO
         // ====================================================
 
-        const metadata =
-            await conn.groupMetadata(m.chat)
+        let metadata = groupMetadata || null
+
+        if (
+            !metadata ||
+            !Array.isArray(metadata.participants) ||
+            !metadata.participants.length
+        ) {
+
+            if (
+                Array.isArray(participants) &&
+                participants.length
+            ) {
+
+                metadata = {
+                    ...(metadata || {}),
+                    participants
+                }
+
+            } else {
+
+                metadata =
+                    await conn.groupMetadata(m.chat)
+            }
+        }
 
         if (!metadata) return
 
@@ -1695,18 +1770,24 @@ const handler = async (
             metadata.subject || 'Grupo'
         ).slice(0, 80)
 
-        const participantes =
+        const miembros =
             await obtenerParticipantes(
                 conn,
                 metadata
             )
 
-        // Excluir owners de los sorteos aleatorios.
+        // ====================================================
+        // TODOS LOS PARTICIPANTES PUEDEN JUGAR
+        // ====================================================
 
-        const disponibles =
-            participantes.filter(
-                p => !p.protegido
-            )
+        // No se excluyen owners.
+        // No se excluyen administradores.
+        // No se excluye al autor.
+        // Únicamente se excluye al bot.
+
+        const disponibles = [...miembros]
+
+        if (disponibles.length < 2) return
 
         // ====================================================
         // MATCH ALL
@@ -1717,8 +1798,6 @@ const handler = async (
             args[0] &&
             String(args[0]).toLowerCase() === 'all'
         ) {
-
-            if (disponibles.length < 2) return
 
             await enviarMatchGeneral(
                 conn,
@@ -1731,45 +1810,67 @@ const handler = async (
         }
 
         // ====================================================
-        // IDENTIFICAR AL AUTOR
-        // ====================================================
-
-        const key = m.key || {}
-
-        const autorIds =
-            await obtenerIdentidades(conn, [
-                m.sender,
-                key.participant,
-                key.participantAlt
-            ])
-
-        const autor = participantes.find(
-            p => coinciden(
-                p.ids,
-                autorIds
-            )
-        )
-
-        // ====================================================
         // MATCH MENCIONADO O CITADO
         // ====================================================
 
-        const objetivo =
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            (m.quoted && m.quoted.sender)
+        const mencionado =
+            m.mentionedJid &&
+            m.mentionedJid[0]
+
+        const citado =
+            m.quoted &&
+            m.quoted.sender
+
+        const objetivo = mencionado || citado
 
         if (objetivo) {
 
+            // Identificar al autor únicamente
+            // cuando se realiza un match directo.
+
+            const key = m.key || {}
+
+            const autorIds =
+                await obtenerIdentidades(conn, [
+                    m.sender,
+                    key.participant,
+                    key.participantAlt
+                ])
+
+            const autor = miembros.find(
+                p => coinciden(
+                    p.ids,
+                    autorIds
+                )
+            )
+
             if (!autor) return
+
+            const valoresObjetivo = [objetivo]
+
+            if (!mencionado && m.quoted) {
+
+                valoresObjetivo.push(
+                    m.quoted.participantAlt
+                )
+
+                if (m.quoted.key) {
+
+                    valoresObjetivo.push(
+                        m.quoted.key.participant,
+                        m.quoted.key.participantAlt
+                    )
+                }
+            }
 
             const objetivoIds =
                 await obtenerIdentidades(
                     conn,
-                    [objetivo]
+                    valoresObjetivo
                 )
 
             const participante =
-                participantes.find(
+                miembros.find(
                     p => coinciden(
                         p.ids,
                         objetivoIds
@@ -1790,6 +1891,8 @@ const handler = async (
                 return
             }
 
+            // Owners y administradores permitidos.
+
             await enviarMatch(
                 conn,
                 m,
@@ -1805,16 +1908,10 @@ const handler = async (
         // MATCH ALEATORIO
         // ====================================================
 
-        const pool = disponibles.filter(
-            p => !coinciden(
-                p.ids,
-                autorIds
-            )
-        )
+        // Todos tienen las mismas probabilidades.
+        // El autor también puede salir seleccionado.
 
-        if (pool.length < 2) return
-
-        const seleccion = mezclar(pool)
+        const seleccion = mezclar(disponibles)
 
         await enviarMatch(
             conn,
@@ -1824,7 +1921,7 @@ const handler = async (
             grupo
         )
 
-    } catch {
+    } catch (error) {
 
         // Silencio total ante errores.
         // Sin registros de consola.
@@ -1847,7 +1944,8 @@ handler.help = [
     'match all',
     'match @usuario',
     'macht',
-    'macht all'
+    'macht all',
+    'macht @usuario'
 ]
 
 handler.tags = [

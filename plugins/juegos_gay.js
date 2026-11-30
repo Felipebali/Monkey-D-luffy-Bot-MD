@@ -1,11 +1,14 @@
 /**
- * WHATSAPP-BOT — TEST GAY ULTRA V2
- * Rainbow Premium Edition
+ * WHATSAPP-BOT — TEST GAY ULTRA V2.1
+ * Rainbow Mention Edition
  *
- * Solo imágenes
- * Sin caption
+ * Imagen con mención real
+ * Compatible con PN y LID
+ * Sin cooldown
  * Sin reacciones
  * Sin registros de consola
+ * Exclusivamente en grupos
+ * Sin mensajes adicionales
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -36,7 +39,7 @@ try {
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.0 ULTRA',
+    version: '2.1 ULTRA',
     width: 1000,
     height: 1150,
     maxConcurrent: 3
@@ -153,6 +156,27 @@ function obtenerResultado(porcentaje) {
 }
 
 // ============================================================
+// NORMALIZAR JID — PN Y LID
+// ============================================================
+
+function normalizarJid(jid) {
+
+    if (!jid) return ''
+
+    return String(jid)
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+}
+
+function jidValido(jid) {
+
+    return /^\d+@(s\.whatsapp\.net|lid)$/.test(
+        normalizarJid(jid)
+    )
+}
+
+// ============================================================
 // UTILIDADES CANVAS
 // ============================================================
 
@@ -190,6 +214,10 @@ function rectangulo(ctx, x, y, w, h, r) {
 
     ctx.closePath()
 }
+
+// ============================================================
+// TEXTO ADAPTABLE
+// ============================================================
 
 function texto(
     ctx,
@@ -236,11 +264,10 @@ function texto(
 
 function crearArcoiris(ctx, x1, y1, x2, y2) {
 
-    const gradiente =
-        ctx.createLinearGradient(
-            x1, y1,
-            x2, y2
-        )
+    const gradiente = ctx.createLinearGradient(
+        x1, y1,
+        x2, y2
+    )
 
     COLORES.forEach((color, i) => {
 
@@ -387,10 +414,9 @@ function dibujarBandera(ctx, x, y, w, h) {
 
 function dibujarFondo(ctx, W, H) {
 
-    const fondo =
-        ctx.createLinearGradient(
-            0, 0, W, H
-        )
+    const fondo = ctx.createLinearGradient(
+        0, 0, W, H
+    )
 
     fondo.addColorStop(0, '#080511')
 
@@ -433,11 +459,10 @@ function dibujarFondo(ctx, W, H) {
 
     for (const luz of luces) {
 
-        const brillo =
-            ctx.createRadialGradient(
-                luz.x, luz.y, 0,
-                luz.x, luz.y, 450
-            )
+        const brillo = ctx.createRadialGradient(
+            luz.x, luz.y, 0,
+            luz.x, luz.y, 450
+        )
 
         brillo.addColorStop(
             0,
@@ -534,12 +559,11 @@ function crearImagen(nombre, porcentaje) {
 
     dibujarFondo(ctx, W, H)
 
-    const arcoiris =
-        crearArcoiris(
-            ctx,
-            0, 0,
-            W, H
-        )
+    const arcoiris = crearArcoiris(
+        ctx,
+        0, 0,
+        W, H
+    )
 
     // ========================================================
     // MARCO EXTERIOR
@@ -867,12 +891,14 @@ const handler = async (m, { conn }) => {
 
     if (!m.isGroup) return
 
-    if (
-        !String(m.chat || '')
-            .endsWith('@g.us')
-    ) {
+    if (!String(m.chat || '').endsWith('@g.us')) {
+
         return
     }
+
+    // ========================================================
+    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // ========================================================
 
     const db = global.db
 
@@ -881,6 +907,7 @@ const handler = async (m, { conn }) => {
         !db.data ||
         !db.data.chats
     ) {
+
         return
     }
 
@@ -891,14 +918,14 @@ const handler = async (m, { conn }) => {
 
     if (!chatData.games) return
 
-    // Evitar solicitudes simultáneas.
+    // ========================================================
+    // EVITAR SOLICITUDES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.sender)) return
 
-    if (
-        procesando.size >=
-        CONFIG.maxConcurrent
-    ) {
+    if (procesando.size >= CONFIG.maxConcurrent) {
+
         return
     }
 
@@ -906,8 +933,10 @@ const handler = async (m, { conn }) => {
 
     try {
 
-        // Prioridad:
-        // citado > mencionado > autor.
+        // ====================================================
+        // SELECCIONAR PARTICIPANTE
+        // Prioridad: citado > mencionado > autor.
+        // ====================================================
 
         let who =
             (m.quoted && m.quoted.sender) ||
@@ -916,36 +945,39 @@ const handler = async (m, { conn }) => {
 
         if (!who) return
 
-        // Normalizar JID.
+        // ====================================================
+        // NORMALIZAR IDENTIDAD PN Y LID
+        // ====================================================
 
         try {
 
-            if (
-                typeof conn.decodeJid === 'function'
-            ) {
+            if (typeof conn.decodeJid === 'function') {
 
-                const jid =
-                    await conn.decodeJid(who)
+                const jid = await conn.decodeJid(who)
 
                 if (jid) {
+
                     who = jid
                 }
             }
 
         } catch {}
 
-        // Obtener nombre.
+        who = normalizarJid(who)
+
+        if (!jidValido(who)) return
+
+        // ====================================================
+        // OBTENER NOMBRE
+        // ====================================================
 
         let nombre = 'Participante'
 
         try {
 
-            if (
-                typeof conn.getName === 'function'
-            ) {
+            if (typeof conn.getName === 'function') {
 
-                const resultado =
-                    await conn.getName(who)
+                const resultado = await conn.getName(who)
 
                 if (resultado) {
 
@@ -960,30 +992,53 @@ const handler = async (m, { conn }) => {
             .trim()
             .slice(0, 40)
 
-        if (!nombre) {
+        // Evitar mostrar números o LID en la imagen.
+
+        if (
+            !nombre ||
+            /^\+?[\d\s-]+$/.test(nombre) ||
+            nombre.includes('@lid') ||
+            nombre.includes('@s.whatsapp.net')
+        ) {
 
             nombre = 'Participante'
         }
 
-        // Porcentaje completamente aleatorio.
+        // ====================================================
+        // PORCENTAJE COMPLETAMENTE ALEATORIO
+        // ====================================================
 
-        const porcentaje =
-            randomInt(0, 101)
+        const porcentaje = randomInt(0, 101)
 
-        // Generar imagen.
+        // ====================================================
+        // GENERAR IMAGEN
+        // ====================================================
 
         const imagen = crearImagen(
             nombre,
             porcentaje
         )
 
-        // Solo imagen.
-        // Sin caption ni reacciones.
+        // ====================================================
+        // PREPARAR MENCIÓN REAL
+        // ====================================================
+
+        const mention = '@' + who.split('@')[0]
+
+        // ====================================================
+        // ENVIAR IMAGEN CON MENCIÓN — IGUAL QUE SORTEAR
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,
             {
-                image: imagen
+                image: imagen,
+
+                caption: `🌈 ${mention}`,
+
+                mentions: [
+                    who
+                ]
             },
             {
                 quoted: m
@@ -993,6 +1048,8 @@ const handler = async (m, { conn }) => {
     } catch {
 
         // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
 
     } finally {
 
@@ -1008,7 +1065,7 @@ handler.command = /^gay$/i
 
 handler.help = [
     'gay',
-    'gay <@usuario>'
+    'gay @usuario'
 ]
 
 handler.tags = [

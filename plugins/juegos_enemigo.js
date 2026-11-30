@@ -1,6 +1,14 @@
 /**
- * WHATSAPP-BOT — ENEMIGOS ULTRA V2.2
- * Battle Mention Fix
+ * WHATSAPP-BOT — ENEMIGOS ULTRA V2.3
+ * Everyone Battle Edition
+ *
+ * Owners incluidos
+ * Administradores incluidos
+ * Menciones reales PN / LID
+ * Fotos de perfil
+ * Tres diseños aleatorios
+ * Sin cooldown
+ * Exclusivamente en grupos
  */
 
 import {
@@ -21,19 +29,14 @@ const require = createRequire(import.meta.url)
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.2 ULTRA',
+    version: '2.3 ULTRA',
     width: 1000,
     height: 1150,
     maxConcurrent: 3,
     timeoutFoto: 5000,
     timeoutDatos: 5000,
     maxFoto: 3 * 1024 * 1024,
-    debug: true,
-
-    ownersProtegidos: [
-        '59898719147',
-        '59896026646'
-    ]
+    debug: true
 }
 
 const procesando = new Set()
@@ -55,13 +58,14 @@ try {
 // ============================================================
 
 function debug(mensaje) {
+
     if (!CONFIG.debug) return
 
     console.error(
         '[ENEMIGOS]',
         String(mensaje)
             .replace(/[\r\n]/g, ' ')
-            .slice(0, 200)
+            .slice(0, 250)
     )
 }
 
@@ -69,18 +73,27 @@ function debug(mensaje) {
 // TIEMPO MÁXIMO DE ESPERA
 // ============================================================
 
-async function conTimeout(promesa, ms = CONFIG.timeoutDatos) {
+async function conTimeout(
+    promesa,
+    ms = CONFIG.timeoutDatos
+) {
 
     let timer
 
     try {
 
         return await Promise.race([
+
             Promise.resolve(promesa),
 
             new Promise((resolve, reject) => {
+
                 timer = setTimeout(() => {
-                    reject(new Error('Tiempo de espera agotado'))
+
+                    reject(
+                        new Error('Tiempo de espera agotado')
+                    )
+
                 }, ms)
             })
         ])
@@ -246,12 +259,14 @@ function obtenerNivel(porcentaje) {
     return {
         rango: nivel.rango,
         color: nivel.color,
-        frase: nivel.frases[randomInt(nivel.frases.length)]
+        frase: nivel.frases[
+            randomInt(nivel.frases.length)
+        ]
     }
 }
 
 // ============================================================
-// NORMALIZAR PN Y LID
+// NORMALIZAR IDENTIDADES PN / LID
 // ============================================================
 
 function normalizarJid(valor) {
@@ -260,14 +275,28 @@ function normalizarJid(valor) {
 
     if (typeof valor === 'object') {
 
-        valor =
-            valor.id ||
-            valor.jid ||
-            valor.number ||
-            valor.numero ||
-            valor.phoneNumber ||
-            valor.lid ||
-            ''
+        const candidatos = [
+            valor.id,
+            valor.jid,
+            valor.lid,
+            valor.phoneNumber,
+            valor.number,
+            valor.numero,
+            valor.pn
+        ]
+
+        for (const candidato of candidatos) {
+
+            if (typeof candidato !== 'string') {
+                continue
+            }
+
+            const jid = normalizarJid(candidato)
+
+            if (jid) return jid
+        }
+
+        return ''
     }
 
     let jid = String(valor)
@@ -277,10 +306,13 @@ function normalizarJid(valor) {
 
     if (/^\+?[\d\s-]+$/.test(jid)) {
 
-        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+        jid =
+            jid.replace(/\D/g, '') +
+            '@s.whatsapp.net'
     }
 
     if (!/^\d+@(lid|s\.whatsapp\.net)$/.test(jid)) {
+
         return ''
     }
 
@@ -288,6 +320,7 @@ function normalizarJid(valor) {
 }
 
 function jidValido(jid) {
+
     return Boolean(normalizarJid(jid))
 }
 
@@ -306,22 +339,31 @@ async function obtenerIdentidades(conn, valores) {
         if (jid) ids.add(jid)
     }
 
-    const repository = conn.signalRepository || {}
-    const mapping = repository.lidMapping
+    const repository =
+        conn.signalRepository || {}
+
+    const mapping =
+        repository.lidMapping
 
     await Promise.all(
+
         [...ids].map(async jid => {
+
+            // Resolver identidad normalizada.
 
             try {
 
-                if (typeof conn.decodeJid === 'function') {
+                if (
+                    typeof conn.decodeJid === 'function'
+                ) {
 
                     const decoded = await conTimeout(
                         conn.decodeJid(jid),
                         1500
                     )
 
-                    const id = normalizarJid(decoded)
+                    const id =
+                        normalizarJid(decoded)
 
                     if (id) ids.add(id)
                 }
@@ -329,6 +371,8 @@ async function obtenerIdentidades(conn, valores) {
             } catch (error) {}
 
             if (!mapping) return
+
+            // Resolver equivalencias PN / LID.
 
             try {
 
@@ -343,9 +387,16 @@ async function obtenerIdentidades(conn, valores) {
                         mapping.getPNForLID(jid),
                         1500
                     )
-                }
 
-                if (
+                    if (
+                        typeof resultado === 'string' &&
+                        /^\d+$/.test(resultado)
+                    ) {
+
+                        resultado += '@s.whatsapp.net'
+                    }
+
+                } else if (
                     jid.endsWith('@s.whatsapp.net') &&
                     typeof mapping.getLIDForPN === 'function'
                 ) {
@@ -354,9 +405,18 @@ async function obtenerIdentidades(conn, valores) {
                         mapping.getLIDForPN(jid),
                         1500
                     )
+
+                    if (
+                        typeof resultado === 'string' &&
+                        /^\d+$/.test(resultado)
+                    ) {
+
+                        resultado += '@lid'
+                    }
                 }
 
-                const id = normalizarJid(resultado)
+                const id =
+                    normalizarJid(resultado)
 
                 if (id) ids.add(id)
 
@@ -370,6 +430,7 @@ async function obtenerIdentidades(conn, valores) {
 function coinciden(a, b) {
 
     for (const id of a) {
+
         if (b.has(id)) return true
     }
 
@@ -377,53 +438,35 @@ function coinciden(a, b) {
 }
 
 // ============================================================
-// PROTECCIÓN DE OWNERS Y BOT
+// IDENTIFICAR ÚNICAMENTE AL BOT
 // ============================================================
 
-async function obtenerProtegidos(conn) {
-
-    const owners = Array.isArray(global.owner)
-        ? global.owner
-        : []
-
-    const valores = [...CONFIG.ownersProtegidos]
-
-    for (const owner of owners) {
-
-        const valor = Array.isArray(owner)
-            ? owner[0]
-            : owner
-
-        if (valor) valores.push(valor)
-    }
+async function obtenerIdentidadesBot(conn) {
 
     const bot = conn.user || {}
 
-    const [ownersIds, botIds] = await Promise.all([
+    return await obtenerIdentidades(conn, [
 
-        obtenerIdentidades(conn, valores),
+        bot.id,
+        bot.jid,
+        bot.lid,
+        bot.phoneNumber,
+        bot.pn
 
-        obtenerIdentidades(conn, [
-            bot.id,
-            bot.jid,
-            bot.lid,
-            bot.phoneNumber
-        ])
     ])
-
-    return {
-        ownersIds,
-        botIds
-    }
 }
 
 // ============================================================
 // OBTENER PARTICIPANTES
 // ============================================================
 
-async function obtenerParticipantes(conn, participantes) {
+async function obtenerParticipantes(
+    conn,
+    participantes
+) {
 
-    const protegidos = await obtenerProtegidos(conn)
+    const botIds =
+        await obtenerIdentidadesBot(conn)
 
     const resultado = []
 
@@ -431,13 +474,19 @@ async function obtenerParticipantes(conn, participantes) {
         ? participantes
         : []
 
-    // Procesamiento en pequeños lotes.
+    // Procesar en lotes para evitar sobrecargar el bot.
 
-    for (let i = 0; i < miembros.length; i += 20) {
+    for (
+        let i = 0;
+        i < miembros.length;
+        i += 20
+    ) {
 
-        const lote = miembros.slice(i, i + 20)
+        const lote =
+            miembros.slice(i, i + 20)
 
         const datos = await Promise.all(
+
             lote.map(async p => {
 
                 if (!p) return null
@@ -447,22 +496,32 @@ async function obtenerParticipantes(conn, participantes) {
                     normalizarJid(p.jid) ||
                     normalizarJid(p.lid) ||
                     normalizarJid(p.phoneNumber) ||
+                    normalizarJid(p.pn) ||
                     normalizarJid(p)
 
                 if (!jid) return null
 
-                const ids = await obtenerIdentidades(conn, [
-                    jid,
-                    p.id,
-                    p.jid,
-                    p.lid,
-                    p.phoneNumber
-                ])
+                const ids =
+                    await obtenerIdentidades(conn, [
+
+                        jid,
+                        p.id,
+                        p.jid,
+                        p.lid,
+                        p.phoneNumber,
+                        p.pn
+
+                    ])
 
                 return {
                     jid,
                     ids,
-                    nombre: p.notify || p.name || ''
+
+                    nombre:
+                        p.notify ||
+                        p.name ||
+                        p.verifiedName ||
+                        ''
                 }
             })
         )
@@ -471,22 +530,35 @@ async function obtenerParticipantes(conn, participantes) {
 
             if (!persona) continue
 
-            // Unificar identidades duplicadas.
+            // Unificar participantes duplicados.
 
-            for (let j = resultado.length - 1; j >= 0; j--) {
+            for (
+                let j = resultado.length - 1;
+                j >= 0;
+                j--
+            ) {
 
                 const anterior = resultado[j]
 
-                if (!coinciden(anterior.ids, persona.ids)) {
+                if (
+                    !coinciden(
+                        anterior.ids,
+                        persona.ids
+                    )
+                ) {
+
                     continue
                 }
 
                 for (const id of anterior.ids) {
+
                     persona.ids.add(id)
                 }
 
                 if (!persona.nombre) {
-                    persona.nombre = anterior.nombre
+
+                    persona.nombre =
+                        anterior.nombre
                 }
 
                 resultado.splice(j, 1)
@@ -496,21 +568,22 @@ async function obtenerParticipantes(conn, participantes) {
         }
     }
 
-    return resultado
-        .map(p => ({
-            ...p,
+    // ========================================================
+    // EXCLUIR ÚNICAMENTE AL BOT
+    // ========================================================
 
-            protegido: coinciden(
-                p.ids,
-                protegidos.ownersIds
-            ),
+    // NO se excluyen owners.
+    // NO se excluyen administradores.
+    // NO se excluye al autor.
 
-            esBot: coinciden(
-                p.ids,
-                protegidos.botIds
+    return resultado.filter(
+
+        participante =>
+            !coinciden(
+                participante.ids,
+                botIds
             )
-        }))
-        .filter(p => !p.esBot)
+    )
 }
 
 // ============================================================
@@ -525,13 +598,21 @@ async function obtenerNombre(conn, participante) {
 
         try {
 
-            if (typeof conn.getName === 'function') {
+            if (
+                typeof conn.getName === 'function'
+            ) {
 
                 const resultado = await conTimeout(
-                    conn.getName(participante.jid)
+
+                    conn.getName(
+                        participante.jid
+                    )
                 )
 
-                if (resultado) nombre = String(resultado)
+                if (resultado) {
+
+                    nombre = String(resultado)
+                }
             }
 
         } catch (error) {}
@@ -548,6 +629,7 @@ async function obtenerNombre(conn, participante) {
         nombre.includes('@lid') ||
         nombre.includes('@s.whatsapp.net')
     ) {
+
         nombre = 'Participante'
     }
 
@@ -562,15 +644,20 @@ async function obtenerFoto(conn, participante) {
 
     try {
 
-        if (typeof conn.profilePictureUrl !== 'function') {
+        if (
+            typeof conn.profilePictureUrl !== 'function'
+        ) {
+
             return null
         }
 
         const url = await conTimeout(
+
             conn.profilePictureUrl(
                 participante.jid,
                 'image'
             ),
+
             CONFIG.timeoutFoto
         )
 
@@ -586,6 +673,7 @@ async function obtenerFoto(conn, participante) {
             direccion.password ||
             direccion.port
         ) {
+
             return null
         }
 
@@ -596,6 +684,7 @@ async function obtenerFoto(conn, participante) {
         ]
 
         const permitido = dominios.some(
+
             dominio =>
                 host === dominio ||
                 host.endsWith('.' + dominio)
@@ -604,19 +693,26 @@ async function obtenerFoto(conn, participante) {
         if (!permitido) return null
 
         const respuesta = await axios.get(url, {
+
             responseType: 'arraybuffer',
+
             timeout: CONFIG.timeoutFoto,
+
             maxContentLength: CONFIG.maxFoto,
+
             maxBodyLength: CONFIG.maxFoto,
+
             maxRedirects: 0
         })
 
-        const buffer = Buffer.from(respuesta.data)
+        const buffer =
+            Buffer.from(respuesta.data)
 
         if (
             !buffer.length ||
             buffer.length > CONFIG.maxFoto
         ) {
+
             return null
         }
 
@@ -624,7 +720,7 @@ async function obtenerFoto(conn, participante) {
 
     } catch (error) {
 
-        // Si no tiene foto, se utilizan iniciales.
+        // Utilizar iniciales si no hay foto disponible.
 
         return null
     }
@@ -686,7 +782,9 @@ function texto(
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
+
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
 
     while (
@@ -701,30 +799,50 @@ function texto(
 
     ctx.fillStyle = color
 
-    ctx.fillText(contenido, x, y, ancho)
+    ctx.fillText(
+        contenido,
+        x,
+        y,
+        ancho
+    )
 }
 
 // ============================================================
 // RAYOS DECORATIVOS
 // ============================================================
 
-function rayo(ctx, x, y, size, color, alpha = 1) {
+function rayo(
+    ctx,
+    x,
+    y,
+    size,
+    color,
+    alpha = 1
+) {
 
     ctx.save()
 
     ctx.translate(x, y)
 
-    ctx.scale(size / 100, size / 100)
+    ctx.scale(
+        size / 100,
+        size / 100
+    )
 
     ctx.globalAlpha = alpha
 
     ctx.beginPath()
 
     ctx.moveTo(15, -70)
+
     ctx.lineTo(-45, 5)
+
     ctx.lineTo(-5, 5)
+
     ctx.lineTo(-25, 70)
+
     ctx.lineTo(45, -15)
+
     ctx.lineTo(5, -15)
 
     ctx.closePath()
@@ -742,14 +860,20 @@ function rayo(ctx, x, y, size, color, alpha = 1) {
 
 function dibujarFondo(ctx, W, H, tema) {
 
-    const fondo = ctx.createLinearGradient(0, 0, W, H)
+    const fondo = ctx.createLinearGradient(
+        0, 0, W, H
+    )
 
     fondo.addColorStop(0, tema.fondo1)
+
     fondo.addColorStop(0.45, '#110B18')
+
     fondo.addColorStop(0.55, '#080F20')
+
     fondo.addColorStop(1, tema.fondo2)
 
     ctx.fillStyle = fondo
+
     ctx.fillRect(0, 0, W, H)
 
     const luces = [
@@ -767,27 +891,41 @@ function dibujarFondo(ctx, W, H, tema) {
 
     for (const luz of luces) {
 
-        const brillo = ctx.createRadialGradient(
-            luz.x, luz.y, 0,
-            luz.x, luz.y, 500
+        const brillo =
+            ctx.createRadialGradient(
+
+                luz.x, luz.y, 0,
+
+                luz.x, luz.y, 500
+            )
+
+        brillo.addColorStop(
+            0,
+            luz.color + '45'
         )
 
-        brillo.addColorStop(0, luz.color + '45')
-        brillo.addColorStop(1, luz.color + '00')
+        brillo.addColorStop(
+            1,
+            luz.color + '00'
+        )
 
         ctx.fillStyle = brillo
 
         ctx.fillRect(0, 0, W, H)
     }
 
-    // Partículas de energía.
+    // ========================================================
+    // PARTÍCULAS DE ENERGÍA
+    // ========================================================
 
     for (let i = 0; i < 200; i++) {
 
         const x = randomInt(W)
+
         const y = randomInt(H)
 
-        ctx.globalAlpha = randomInt(10, 65) / 100
+        ctx.globalAlpha =
+            randomInt(10, 65) / 100
 
         ctx.fillStyle = x < W / 2
             ? tema.izquierda
@@ -808,7 +946,9 @@ function dibujarFondo(ctx, W, H, tema) {
 
     ctx.globalAlpha = 1
 
-    // Rayos pequeños.
+    // ========================================================
+    // RAYOS PEQUEÑOS
+    // ========================================================
 
     for (let i = 0; i < 30; i++) {
 
@@ -819,22 +959,46 @@ function dibujarFondo(ctx, W, H, tema) {
             x,
             randomInt(H),
             randomInt(15, 70),
+
             x < W / 2
                 ? tema.izquierda
                 : tema.derecha,
+
             0.12
         )
     }
 
-    rayo(ctx, 500, 500, 450, '#FFFFFF', 0.05)
+    rayo(
+        ctx,
+        500,
+        500,
+        450,
+        '#FFFFFF',
+        0.05
+    )
 
-    // Marco luminoso.
+    // ========================================================
+    // MARCO LUMINOSO
+    // ========================================================
 
-    const marco = ctx.createLinearGradient(0, 0, W, 0)
+    const marco = ctx.createLinearGradient(
+        0, 0, W, 0
+    )
 
-    marco.addColorStop(0, tema.izquierda)
-    marco.addColorStop(0.5, tema.dorado)
-    marco.addColorStop(1, tema.derecha)
+    marco.addColorStop(
+        0,
+        tema.izquierda
+    )
+
+    marco.addColorStop(
+        0.5,
+        tema.dorado
+    )
+
+    marco.addColorStop(
+        1,
+        tema.derecha
+    )
 
     rectangulo(
         ctx,
@@ -845,7 +1009,9 @@ function dibujarFondo(ctx, W, H, tema) {
     )
 
     ctx.strokeStyle = marco
+
     ctx.lineWidth = 5
+
     ctx.stroke()
 }
 
@@ -873,7 +1039,9 @@ function dibujarAvatar(
     )
 
     ctx.strokeStyle = color + '35'
+
     ctx.lineWidth = 8
+
     ctx.stroke()
 
     ctx.save()
@@ -889,15 +1057,22 @@ function dibujarAvatar(
 
     ctx.clip()
 
-    if (imagen && imagen.width && imagen.height) {
+    if (
+        imagen &&
+        imagen.width &&
+        imagen.height
+    ) {
 
         const size = Math.min(
             imagen.width,
             imagen.height
         )
 
-        const sx = (imagen.width - size) / 2
-        const sy = (imagen.height - size) / 2
+        const sx =
+            (imagen.width - size) / 2
+
+        const sy =
+            (imagen.height - size) / 2
 
         ctx.drawImage(
             imagen,
@@ -911,15 +1086,27 @@ function dibujarAvatar(
 
     } else {
 
-        const fondo = ctx.createLinearGradient(
-            x - radio,
-            y - radio,
-            x + radio,
-            y + radio
+        const fondo =
+            ctx.createLinearGradient(
+
+                x - radio,
+
+                y - radio,
+
+                x + radio,
+
+                y + radio
+            )
+
+        fondo.addColorStop(
+            0,
+            '#111827'
         )
 
-        fondo.addColorStop(0, '#111827')
-        fondo.addColorStop(1, color)
+        fondo.addColorStop(
+            1,
+            color
+        )
 
         ctx.fillStyle = fondo
 
@@ -960,8 +1147,11 @@ function dibujarAvatar(
     )
 
     ctx.strokeStyle = color
+
     ctx.lineWidth = 7
+
     ctx.shadowColor = color
+
     ctx.shadowBlur = 30
 
     ctx.stroke()
@@ -973,7 +1163,11 @@ function dibujarAvatar(
 // MEDIDOR DE RIVALIDAD
 // ============================================================
 
-function dibujarMedidor(ctx, porcentaje, tema) {
+function dibujarMedidor(
+    ctx,
+    porcentaje,
+    tema
+) {
 
     const total = 24
 
@@ -1016,6 +1210,7 @@ function dibujarMedidor(ctx, porcentaje, tema) {
         if (i < llenos) {
 
             ctx.shadowColor = color
+
             ctx.shadowBlur = 10
         }
 
@@ -1040,19 +1235,34 @@ function crearImagen(
 ) {
 
     const W = CONFIG.width
+
     const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
 
     const ctx = canvas.getContext('2d')
 
-    const nivel = obtenerNivel(porcentaje)
+    const nivel =
+        obtenerNivel(porcentaje)
 
-    dibujarFondo(ctx, W, H, tema)
+    dibujarFondo(
+        ctx,
+        W,
+        H,
+        tema
+    )
 
-    // Encabezado.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
-    rayo(ctx, 500, 90, 65, tema.dorado)
+    rayo(
+        ctx,
+        500,
+        90,
+        65,
+        tema.dorado
+    )
 
     texto(
         ctx,
@@ -1075,7 +1285,9 @@ function crearImagen(
         '#CBD5E1'
     )
 
-    // Avatares.
+    // ========================================================
+    // AVATARES
+    // ========================================================
 
     dibujarAvatar(
         ctx,
@@ -1097,38 +1309,65 @@ function crearImagen(
         tema.derecha
     )
 
-    // Símbolo VS.
+    // ========================================================
+    // SÍMBOLO VS
+    // ========================================================
 
     ctx.save()
 
     ctx.shadowColor = tema.dorado
+
     ctx.shadowBlur = 30
 
     ctx.font = `italic bold 120px ${FUENTE}`
 
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
 
     ctx.strokeStyle = '#080B14'
+
     ctx.lineWidth = 10
 
-    ctx.strokeText('VS', 500, 465)
+    ctx.strokeText(
+        'VS',
+        500,
+        465
+    )
 
     ctx.fillStyle = tema.dorado
 
-    ctx.fillText('VS', 500, 465)
+    ctx.fillText(
+        'VS',
+        500,
+        465
+    )
 
     ctx.restore()
 
-    // Nombre del primer rival.
+    // ========================================================
+    // NOMBRE DEL PRIMER RIVAL
+    // ========================================================
 
-    rectangulo(ctx, 65, 625, 370, 65, 18)
+    rectangulo(
+        ctx,
+        65,
+        625,
+        370,
+        65,
+        18
+    )
 
-    ctx.fillStyle = tema.izquierda + '25'
+    ctx.fillStyle =
+        tema.izquierda + '25'
+
     ctx.fill()
 
-    ctx.strokeStyle = tema.izquierda
+    ctx.strokeStyle =
+        tema.izquierda
+
     ctx.lineWidth = 2
+
     ctx.stroke()
 
     texto(
@@ -1139,15 +1378,29 @@ function crearImagen(
         340
     )
 
-    // Nombre del segundo rival.
+    // ========================================================
+    // NOMBRE DEL SEGUNDO RIVAL
+    // ========================================================
 
-    rectangulo(ctx, 565, 625, 370, 65, 18)
+    rectangulo(
+        ctx,
+        565,
+        625,
+        370,
+        65,
+        18
+    )
 
-    ctx.fillStyle = tema.derecha + '25'
+    ctx.fillStyle =
+        tema.derecha + '25'
+
     ctx.fill()
 
-    ctx.strokeStyle = tema.derecha
+    ctx.strokeStyle =
+        tema.derecha
+
     ctx.lineWidth = 2
+
     ctx.stroke()
 
     texto(
@@ -1158,7 +1411,9 @@ function crearImagen(
         340
     )
 
-    // Porcentaje.
+    // ========================================================
+    // PORCENTAJE
+    // ========================================================
 
     texto(
         ctx,
@@ -1174,17 +1429,35 @@ function crearImagen(
         '#CBD5E1'
     )
 
-    dibujarMedidor(ctx, porcentaje, tema)
+    dibujarMedidor(
+        ctx,
+        porcentaje,
+        tema
+    )
 
-    // Clasificación.
+    // ========================================================
+    // CLASIFICACIÓN
+    // ========================================================
 
-    rectangulo(ctx, 130, 925, 740, 60, 22)
+    rectangulo(
+        ctx,
+        130,
+        925,
+        740,
+        60,
+        22
+    )
 
-    ctx.fillStyle = nivel.color + '25'
+    ctx.fillStyle =
+        nivel.color + '25'
+
     ctx.fill()
 
-    ctx.strokeStyle = nivel.color
+    ctx.strokeStyle =
+        nivel.color
+
     ctx.lineWidth = 2
+
     ctx.stroke()
 
     texto(
@@ -1195,11 +1468,21 @@ function crearImagen(
         690
     )
 
-    // Frase personalizada.
+    // ========================================================
+    // FRASE
+    // ========================================================
 
-    rectangulo(ctx, 65, 1005, 870, 60, 18)
+    rectangulo(
+        ctx,
+        65,
+        1005,
+        870,
+        60,
+        18
+    )
 
     ctx.fillStyle = '#FFFFFF12'
+
     ctx.fill()
 
     texto(
@@ -1210,7 +1493,9 @@ function crearImagen(
         820
     )
 
-    // Pie de imagen.
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
 
     texto(
         ctx,
@@ -1230,18 +1515,24 @@ function crearImagen(
 }
 
 // ============================================================
-// SELECCIONAR DOS RIVALES
+// SELECCIONAR DOS RIVALES ALEATORIOS
 // ============================================================
 
 function seleccionarRivales(lista) {
 
-    if (lista.length < 2) return null
+    if (lista.length < 2) {
 
-    const indice1 = randomInt(lista.length)
+        return null
+    }
 
-    let indice2 = randomInt(lista.length - 1)
+    const indice1 =
+        randomInt(lista.length)
+
+    let indice2 =
+        randomInt(lista.length - 1)
 
     if (indice2 >= indice1) {
+
         indice2++
     }
 
@@ -1259,18 +1550,99 @@ function obtenerJidMencion(participante) {
 
     if (!participante) return ''
 
-    const jid = normalizarJid(participante.jid)
+    const jid = normalizarJid(
+        participante.jid
+    )
 
     if (jid) return jid
 
     for (const id of participante.ids || []) {
 
-        const normalizado = normalizarJid(id)
+        const normalizado =
+            normalizarJid(id)
 
-        if (normalizado) return normalizado
+        if (normalizado) {
+
+            return normalizado
+        }
     }
 
     return ''
+}
+
+// ============================================================
+// OBTENER METADATA Y PARTICIPANTES
+// ============================================================
+
+async function obtenerGrupo(
+    conn,
+    chatId,
+    groupMetadata,
+    participants
+) {
+
+    let metadata = groupMetadata || {}
+
+    let miembros = []
+
+    if (
+        Array.isArray(metadata.participants) &&
+        metadata.participants.length
+    ) {
+
+        miembros = metadata.participants
+
+    } else if (
+        Array.isArray(participants) &&
+        participants.length
+    ) {
+
+        miembros = participants
+    }
+
+    // Si no hay suficientes datos,
+    // solicitar metadata directamente.
+
+    if (miembros.length < 2) {
+
+        try {
+
+            const actualizada =
+                await conTimeout(
+
+                    conn.groupMetadata(chatId),
+
+                    8000
+                )
+
+            if (actualizada) {
+
+                metadata = actualizada
+
+                if (
+                    Array.isArray(
+                        actualizada.participants
+                    ) &&
+                    actualizada.participants.length
+                ) {
+
+                    miembros =
+                        actualizada.participants
+                }
+            }
+
+        } catch (error) {
+
+            debug(
+                'No se pudo actualizar la metadata'
+            )
+        }
+    }
+
+    return {
+        metadata,
+        miembros
+    }
 }
 
 // ============================================================
@@ -1282,17 +1654,20 @@ const handler = async (
     {
         conn,
         participants,
-        groupMetadata,
-        isOwner,
-        isROwner
+        groupMetadata
     }
 ) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
     if (!m.isGroup) return
 
-    if (!String(m.chat || '').endsWith('@g.us')) {
+    if (
+        !String(m.chat || '').endsWith('@g.us')
+    ) {
+
         return
     }
 
@@ -1311,7 +1686,7 @@ const handler = async (
 
     const chat = chats[m.chat] || {}
 
-    // Solo bloquear cuando están desactivados expresamente.
+    // Solo bloquear si están desactivados.
 
     if (chat.games === false) return
 
@@ -1319,9 +1694,15 @@ const handler = async (
     // CONTROL DE EJECUCIONES
     // ========================================================
 
-    if (procesando.has(m.chat)) return
+    if (procesando.has(m.chat)) {
 
-    if (procesando.size >= CONFIG.maxConcurrent) {
+        return
+    }
+
+    if (
+        procesando.size >= CONFIG.maxConcurrent
+    ) {
+
         return
     }
 
@@ -1332,193 +1713,254 @@ const handler = async (
     try {
 
         // ====================================================
-        // METADATA DEL GRUPO
+        // OBTENER GRUPO
         // ====================================================
 
         etapa = 'metadata'
 
-        let metadata = groupMetadata || null
+        const datosGrupo = await obtenerGrupo(
+            conn,
+            m.chat,
+            groupMetadata,
+            participants
+        )
 
-        let miembros = Array.isArray(participants)
-            ? participants
-            : []
+        let metadata =
+            datosGrupo.metadata
 
-        if (
-            metadata &&
-            Array.isArray(metadata.participants) &&
-            metadata.participants.length
-        ) {
-
-            miembros = metadata.participants
-        }
+        let miembros =
+            datosGrupo.miembros
 
         if (!miembros.length) {
 
+            debug(
+                'No se encontraron participantes'
+            )
+
+            return
+        }
+
+        // ====================================================
+        // OBTENER PARTICIPANTES ELEGIBLES
+        // ====================================================
+
+        etapa = 'participantes'
+
+        let lista = await obtenerParticipantes(
+            conn,
+            miembros
+        )
+
+        // Segundo intento con metadata actualizada.
+
+        if (lista.length < 2) {
+
             try {
 
-                metadata = await conTimeout(
-                    conn.groupMetadata(m.chat),
-                    8000
-                )
+                const actualizada =
+                    await conTimeout(
+
+                        conn.groupMetadata(m.chat),
+
+                        8000
+                    )
 
                 if (
-                    metadata &&
-                    Array.isArray(metadata.participants)
+                    actualizada &&
+                    Array.isArray(
+                        actualizada.participants
+                    ) &&
+                    actualizada.participants.length
                 ) {
 
-                    miembros = metadata.participants
+                    metadata = actualizada
+
+                    miembros =
+                        actualizada.participants
+
+                    lista =
+                        await obtenerParticipantes(
+                            conn,
+                            miembros
+                        )
                 }
 
             } catch (error) {
 
-                debug('No se pudo obtener la metadata')
+                debug(
+                    'No se pudo actualizar la lista'
+                )
             }
         }
 
-        if (!miembros.length) {
+        // ====================================================
+        // DIAGNÓSTICO DE PARTICIPANTES
+        // ====================================================
 
-            debug('No se encontraron participantes')
+        if (lista.length < 2) {
+
+            debug(
+                `Recibidos: ${miembros.length} | ` +
+                `Elegibles: ${lista.length} | ` +
+                'Owners incluidos'
+            )
 
             return
         }
 
         const grupo = String(
-            (metadata && metadata.subject) ||
-            'Grupo'
+            metadata.subject || 'Grupo'
         ).slice(0, 80)
 
         // ====================================================
-        // IDENTIDADES Y PARTICIPANTES
+        // DETECTAR MENCIÓN O MENSAJE CITADO
         // ====================================================
 
-        etapa = 'participantes'
+        const mencionado =
+            m.mentionedJid &&
+            m.mentionedJid[0]
 
-        const lista = await obtenerParticipantes(
-            conn,
-            miembros
-        )
-
-        // ====================================================
-        // IDENTIFICAR AUTOR
-        // ====================================================
-
-        etapa = 'autor'
-
-        const key = m.key || {}
-
-        const autorIds = await obtenerIdentidades(
-            conn,
-            [
-                m.sender,
-                key.participant,
-                key.participantAlt
-            ]
-        )
-
-        const autor = lista.find(
-            p => coinciden(p.ids, autorIds)
-        )
-
-        const autorEsOwner = Boolean(
-            isOwner ||
-            isROwner ||
-            (autor && autor.protegido)
-        )
-
-        // ====================================================
-        // MENCIÓN O MENSAJE CITADO
-        // ====================================================
+        const citado =
+            m.quoted &&
+            m.quoted.sender
 
         const objetivo =
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            (m.quoted && m.quoted.sender)
+            mencionado || citado
 
         let rival1
+
         let rival2
 
         etapa = 'seleccion'
 
+        // ====================================================
+        // DUELO DIRECTO
+        // ====================================================
+
         if (objetivo) {
 
-            const objetivoIds = await obtenerIdentidades(
-                conn,
-                [
-                    objetivo,
-                    m.quoted && m.quoted.participantAlt,
-                    m.quoted &&
-                    m.quoted.key &&
-                    m.quoted.key.participantAlt
-                ].slice(0, m.mentionedJid && m.mentionedJid.length ? 1 : 3)
-            )
+            const key = m.key || {}
 
-            rival1 = autor
+            const autorIds =
+                await obtenerIdentidades(conn, [
+
+                    m.sender,
+
+                    key.participant,
+
+                    key.participantAlt
+
+                ])
+
+            const valoresObjetivo = [
+                objetivo
+            ]
+
+            if (!mencionado && m.quoted) {
+
+                valoresObjetivo.push(
+                    m.quoted.participantAlt
+                )
+
+                if (m.quoted.key) {
+
+                    valoresObjetivo.push(
+
+                        m.quoted.key.participant,
+
+                        m.quoted.key.participantAlt
+                    )
+                }
+            }
+
+            const objetivoIds =
+                await obtenerIdentidades(
+
+                    conn,
+
+                    valoresObjetivo
+                )
+
+            rival1 = lista.find(
+
+                p => coinciden(
+                    p.ids,
+                    autorIds
+                )
+            )
 
             rival2 = lista.find(
-                p => coinciden(p.ids, objetivoIds)
+
+                p => coinciden(
+                    p.ids,
+                    objetivoIds
+                )
             )
 
-            // El autor puede participar voluntariamente,
-            // aunque sea owner.
+            // Todos pueden ser seleccionados.
+            // No existe protección de owners aquí.
 
             if (!rival1) {
 
-                debug('No se pudo identificar al autor')
+                debug(
+                    'No se pudo identificar al autor'
+                )
 
                 return
             }
 
             if (!rival2) {
 
-                debug('Objetivo inválido o excluido')
+                debug(
+                    'Objetivo no encontrado entre los participantes'
+                )
 
                 return
             }
 
-            // Proteger owners de menciones de terceros.
+            // Evitar enfrentarse consigo mismo.
 
-            if (rival2.protegido) {
+            if (
+                coinciden(
+                    rival1.ids,
+                    rival2.ids
+                )
+            ) {
 
-                debug('Objetivo protegido')
-
-                return
-            }
-
-            if (coinciden(rival1.ids, rival2.ids)) {
-
-                debug('No se permite un duelo consigo mismo')
+                debug(
+                    'No se permite un duelo consigo mismo'
+                )
 
                 return
             }
 
         } else {
 
-            // Sorteo aleatorio.
-            // Excluir siempre a los owners.
+            // =================================================
+            // DUELO ALEATORIO
+            // =================================================
 
-            const disponibles = lista.filter(p => {
+            // Todos los integrantes pueden salir.
+            // Incluidos owners, admins y autor.
+            // El bot ya fue excluido anteriormente.
 
-                if (p.protegido) return false
+            const disponibles = [...lista]
 
-                if (
-                    autorEsOwner &&
-                    coinciden(p.ids, autorIds)
-                ) {
-                    return false
-                }
-
-                return true
-            })
-
-            const rivales = seleccionarRivales(disponibles)
+            const rivales =
+                seleccionarRivales(disponibles)
 
             if (!rivales) {
 
-                debug('No hay dos participantes elegibles')
+                debug(
+                    `Recibidos: ${miembros.length} | ` +
+                    `Elegibles: ${disponibles.length}`
+                )
 
                 return
             }
 
             rival1 = rivales[0]
+
             rival2 = rivales[1]
         }
 
@@ -1528,8 +1970,11 @@ const handler = async (
 
         etapa = 'menciones'
 
-        const jid1 = obtenerJidMencion(rival1)
-        const jid2 = obtenerJidMencion(rival2)
+        const jid1 =
+            obtenerJidMencion(rival1)
+
+        const jid2 =
+            obtenerJidMencion(rival2)
 
         if (
             !jidValido(jid1) ||
@@ -1537,14 +1982,18 @@ const handler = async (
             jid1 === jid2
         ) {
 
-            debug('Identidades de mención inválidas')
+            debug(
+                'Identidades de mención inválidas'
+            )
 
             return
         }
 
-        const mention1 = '@' + jid1.split('@')[0]
+        const mention1 =
+            '@' + jid1.split('@')[0]
 
-        const mention2 = '@' + jid2.split('@')[0]
+        const mention2 =
+            '@' + jid2.split('@')[0]
 
         // ====================================================
         // OBTENER NOMBRES Y FOTOS
@@ -1559,22 +2008,36 @@ const handler = async (
             foto2
         ] = await Promise.all([
 
-            obtenerNombre(conn, rival1),
+            obtenerNombre(
+                conn,
+                rival1
+            ),
 
-            obtenerNombre(conn, rival2),
+            obtenerNombre(
+                conn,
+                rival2
+            ),
 
-            obtenerFoto(conn, rival1),
+            obtenerFoto(
+                conn,
+                rival1
+            ),
 
-            obtenerFoto(conn, rival2)
+            obtenerFoto(
+                conn,
+                rival2
+            )
         ])
 
         // ====================================================
         // PORCENTAJE Y TEMA
         // ====================================================
 
-        const porcentaje = randomInt(0, 101)
+        const porcentaje =
+            randomInt(0, 101)
 
-        const tema = TEMAS[randomInt(TEMAS.length)]
+        const tema =
+            TEMAS[randomInt(TEMAS.length)]
 
         // ====================================================
         // GENERAR IMAGEN
@@ -1598,9 +2061,11 @@ const handler = async (
 
         } catch (error) {
 
-            // Segundo intento sin fotografías.
+            // Reintentar sin fotografías.
 
-            debug('Reintentando imagen con iniciales')
+            debug(
+                'Reintentando imagen con iniciales'
+            )
 
             imagen = crearImagen(
                 nombre1,
@@ -1613,9 +2078,14 @@ const handler = async (
             )
         }
 
-        if (!Buffer.isBuffer(imagen) || !imagen.length) {
+        if (
+            !Buffer.isBuffer(imagen) ||
+            !imagen.length
+        ) {
 
-            throw new Error('Canvas devolvió una imagen vacía')
+            throw new Error(
+                'Canvas devolvió una imagen vacía'
+            )
         }
 
         // ====================================================
@@ -1625,17 +2095,21 @@ const handler = async (
         etapa = 'envio'
 
         await conn.sendMessage(
+
             m.chat,
+
             {
                 image: imagen,
 
-                caption: `⚔️ ${mention1} VS ${mention2}`,
+                caption:
+                    `⚔️ ${mention1} VS ${mention2}`,
 
                 mentions: [
                     jid1,
                     jid2
                 ]
             },
+
             {
                 quoted: m
             }
@@ -1665,6 +2139,7 @@ handler.help = [
     'enemigos',
     'enemigo @usuario',
     'rival',
+    'rival @usuario',
     'rivales',
     'duelo',
     'duelo @usuario'
@@ -1680,5 +2155,7 @@ handler.register = false
 handler.limit = false
 handler.admin = false
 handler.botAdmin = false
+handler.rowner = false
+handler.owner = false
 
 export default handler

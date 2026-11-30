@@ -1,15 +1,14 @@
 /**
  * 📂 plugins/sticker-audio.js
- * 🤖 whatsapp-bot — SOUND STICKER
+ * 🤖 WHATSAPP-BOT — SOUND STICKER V2
  *
- * 🎬 Video a sticker animado con sonido
- * 🔊 Audio integrado mediante protocolo WhatsApp
- * 🔗 Compatible con enlaces directos de YouTube
+ * 🎬 Sticker animado con sonido
+ * 🔊 Audio integrado
+ * 🔗 YouTube / Shorts / YouTube Music
+ * 📱 Videos enviados o citados
  * 👥 Solo grupos
  * ♾️ Sin cooldown
- * 🌐 Sin APIs externas
- *
- * ⚠️ Soporte experimental de stickers con audio.
+ * 🔑 Sin API Key
  */
 
 import {
@@ -38,11 +37,13 @@ const exec = promisify(execFile)
 
 const CONFIG = {
     maxDuration: 8,
+    maxYoutubeDuration: 420,
     maxInput: 25 * 1024 * 1024,
     maxSticker: 480 * 1024,
     maxAudio: 900 * 1024,
     maxConcurrent: 2,
     timeout: 120000,
+    downloadTimeout: 180000,
     size: 512
 }
 
@@ -78,7 +79,7 @@ async function react(conn, m, emoji) {
 
 function menu(prefix) {
     return `
-╭━━━〔 🔊 SOUND STICKER 〕━━━⬣
+╭━━━〔 🔊 SOUND STICKER V2 〕━━━⬣
 ┃
 ┃ 🎬 Video a sticker con sonido
 ┃
@@ -90,19 +91,27 @@ function menu(prefix) {
 ┃ 📌 Enviá un video con el texto:
 ┃ ${prefix}su
 ┃
-┃ 📌 También mediante YouTube:
+┃ 📌 Mediante YouTube:
 ┃ ${prefix}su enlace
+┃
+┃ 📌 Compatible con:
+┃ • YouTube
+┃ • YouTube Shorts
+┃ • YouTube Music
+┃ • Videos de WhatsApp
 ┃
 ┣━━━〔 INFORMACIÓN 〕━━━⬣
 ┃
-┃ ⏱️ Duración: primeros 8 segundos
+┃ ⏱️ Sticker: primeros 8 segundos
+┃ 🎬 YouTube: hasta 7 minutos
 ┃ 📦 Video máximo: 25 MB
 ┃ 🎨 Resolución: 512 × 512
 ┃ 🔊 Audio integrado
 ┃ ♾️ Sin cooldown
+┃ 🔑 Sin API Key
 ┃ ⚠️ Función experimental
 ┃
-╰━━━〔 WHATSAPP-BOT 〕━━━⬣
+╰━━━〔 🐼 WHATSAPP-BOT 〕━━━⬣
 `.trim()
 }
 
@@ -149,7 +158,6 @@ function campoNumero(numero, valor) {
 // ============================================================
 
 function identificarSticker(sticker) {
-
     if (
         !sticker ||
         !sticker.fileSha256 ||
@@ -212,15 +220,11 @@ function instalarParche() {
             )
         }
 
-        // Codificar el sticker original.
-
         const stickerOriginal = Buffer.from(
             proto.Message.StickerMessage
                 .encode(sticker)
                 .finish()
         )
-
-        // Codificar el audio original.
 
         const audioOriginal = Buffer.from(
             proto.Message.AudioMessage
@@ -228,38 +232,26 @@ function instalarParche() {
                 .finish()
         )
 
-        // Agregar los campos nuevos:
-        // 24 = 0
-        // 26 = AudioMessage
-
         const stickerConAudio = Buffer.concat([
             stickerOriginal,
             campoNumero(24, 0),
             campoBytes(26, audioOriginal)
         ])
 
-        // Message.stickerMessage = campo 26
-
         const mensajeInterno = campoBytes(
             26,
             stickerConAudio
         )
-
-        // FutureProofMessage.message = campo 1
 
         const wrapper = campoBytes(
             1,
             mensajeInterno
         )
 
-        // Message.audioStickerMessage = campo 134
-
         const soundSticker = campoBytes(
             134,
             wrapper
         )
-
-        // Conservar el resto de metadatos.
 
         const mensajeBase = Object.assign(
             {},
@@ -275,13 +267,12 @@ function instalarParche() {
             writer
         )
 
-        // Añadir protobuf al writer actual.
-        // Conserva también las codificaciones anidadas.
-
         if (
             typeof resultado._push !== 'function'
         ) {
-            throw new Error('WRITER_INCOMPATIBLE')
+            throw new Error(
+                'WRITER_INCOMPATIBLE'
+            )
         }
 
         resultado._push(
@@ -327,14 +318,27 @@ function instalarParche() {
 }
 
 // ============================================================
-// 🔍 VALIDAR YOUTUBE
+// 🔍 VALIDAR ENLACES DE YOUTUBE
 // ============================================================
 
 function obtenerYouTubeURL(texto) {
 
     try {
 
-        const url = new URL(texto)
+        const entrada = String(texto || '')
+            .trim()
+
+        const encontrado = entrada.match(
+            /https?:\/\/[^\s<>]+/i
+        )
+
+        const enlace = encontrado
+            ? encontrado[0]
+            : entrada
+
+        const url = new URL(
+            enlace.replace(/[),.!]+$/, '')
+        )
 
         if (
             url.protocol !== 'https:' ||
@@ -401,19 +405,23 @@ function obtenerYouTubeURL(texto) {
 }
 
 // ============================================================
-// 🍪 COMPROBAR COOKIES
+// 🍪 COOKIES OPCIONALES
 // ============================================================
 
 async function obtenerCookies() {
 
     try {
 
-        const stat = await fs.stat(COOKIES_PATH)
+        const stat = await fs.stat(
+            COOKIES_PATH
+        )
 
         if (
             stat.isFile() &&
             stat.size > 0
         ) {
+            await fs.access(COOKIES_PATH)
+
             return COOKIES_PATH
         }
 
@@ -423,7 +431,54 @@ async function obtenerCookies() {
 }
 
 // ============================================================
-// 📥 DESCARGAR VIDEO DE YOUTUBE
+// 🧹 LIMPIAR DESCARGAS INCOMPLETAS
+// ============================================================
+
+async function limpiarDescargas(folder) {
+
+    const archivos = await fs.readdir(folder)
+
+    for (const archivo of archivos) {
+
+        if (
+            archivo.startsWith('source.')
+        ) {
+            await fs.rm(
+                path.join(folder, archivo),
+                {
+                    force: true,
+                    recursive: true
+                }
+            )
+        }
+    }
+}
+
+// ============================================================
+// 🔒 SANITIZAR ERRORES
+// ============================================================
+
+function detalleError(error) {
+
+    return String(
+        error.stderr ||
+        error.message ||
+        error ||
+        'Error desconocido'
+    )
+        .replace(
+            /https?:\/\/[^\s]+/gi,
+            '[URL OCULTA]'
+        )
+        .replace(
+            /(?:cookie|authorization):[^\r\n]*/gi,
+            '[DATO OCULTO]'
+        )
+        .slice(0, 1800)
+}
+
+// ============================================================
+// 📥 YOUTUBE DOWNLOADER V2
 // ============================================================
 
 async function descargarEnlace(texto, folder) {
@@ -434,85 +489,342 @@ async function descargarEnlace(texto, folder) {
         throw new Error('INVALID_URL')
     }
 
-    const opciones = {
-
-        format:
-            'b[height<=480][ext=mp4]/' +
-            'bv[height<=480]+ba/' +
-            'b[height<=480]',
-
-        output: path.join(
-            folder,
-            'source.%(ext)s'
-        ),
-
-        mergeOutputFormat: 'mp4',
-
-        ffmpegLocation: ffmpeg,
-
-        jsRuntimes: `node:${process.execPath}`,
-
-        noPlaylist: true,
-
-        noWarnings: true,
-
-        noProgress: true,
-
-        socketTimeout: 15,
-
-        retries: 1,
-
-        fragmentRetries: 2,
-
-        maxFilesize: '25M',
-
-        matchFilter:
-            'duration <= 120 & !is_live'
-    }
-
     const cookies = await obtenerCookies()
+
+    const formatoCompleto =
+        'b[height<=480][ext=mp4][acodec!=none]/' +
+        'bv[height<=480][ext=mp4]+ba[ext=m4a]/' +
+        'bv[height<=480]+ba/' +
+        'b[height<=480][acodec!=none]'
+
+    const formatoLigero =
+        'b[height<=360][ext=mp4][acodec!=none]/' +
+        'bv[height<=360]+ba/' +
+        'b[height<=360][acodec!=none]'
+
+    const intentos = [
+
+        {
+            nombre: 'Descarga parcial sin cookies',
+            format: formatoCompleto,
+            parcial: true,
+            cookies: null
+        },
+
+        {
+            nombre: 'Descarga normal sin cookies',
+            format: formatoLigero,
+            parcial: false,
+            cookies: null
+        }
+    ]
 
     if (cookies) {
 
-        opciones.cookies = cookies
+        intentos.push({
 
-        console.log(
-            '[SU] Autenticación disponible.'
+            nombre: 'Descarga parcial con cookies',
+            format: formatoCompleto,
+            parcial: true,
+            cookies
+
+        })
+
+        intentos.push({
+
+            nombre: 'Descarga normal con cookies',
+            format: formatoLigero,
+            parcial: false,
+            cookies
+
+        })
+
+    } else {
+
+        intentos.push({
+
+            nombre: 'Formato alternativo sin cookies',
+            format: formatoCompleto,
+            parcial: false,
+            cookies: null
+
+        })
+    }
+
+    const inicio = Date.now()
+
+    let ultimoError = null
+
+    let requiereAutenticacion = false
+
+    let limiteDuracion = false
+
+    let archivoGrande = false
+
+    for (
+        let i = 0;
+        i < intentos.length;
+        i++
+    ) {
+
+        const restante =
+            CONFIG.downloadTimeout -
+            (Date.now() - inicio)
+
+        if (restante <= 0) {
+            break
+        }
+
+        const intento = intentos[i]
+
+        try {
+
+            await limpiarDescargas(folder)
+
+            const opciones = {
+
+                format: intento.format,
+
+                output: path.join(
+                    folder,
+                    'source.%(ext)s'
+                ),
+
+                mergeOutputFormat: 'mp4',
+
+                ffmpegLocation: ffmpeg,
+
+                jsRuntimes:
+                    `node:${process.execPath}`,
+
+                noPlaylist: true,
+
+                noProgress: true,
+
+                socketTimeout: 15,
+
+                retries: 1,
+
+                fragmentRetries: 2,
+
+                concurrentFragments: 2,
+
+                maxFilesize: '25M',
+
+                matchFilter:
+                    'duration <= ' +
+                    CONFIG.maxYoutubeDuration +
+                    ' & !is_live'
+            }
+
+            // Intentar descargar solamente
+            // los primeros ocho segundos.
+
+            if (intento.parcial) {
+
+                opciones.downloadSections =
+                    '*00:00:00-00:00:08'
+
+                opciones.forceKeyframesAtCuts =
+                    true
+            }
+
+            // Cookies únicamente como alternativa.
+
+            if (intento.cookies) {
+
+                opciones.cookies =
+                    intento.cookies
+            }
+
+            console.log(
+                `[SU-YOUTUBE] Intento ${i + 1}` +
+                `/${intentos.length} | ` +
+                intento.nombre
+            )
+
+            const resultado = await ytdlp(
+                url,
+                opciones,
+                {
+                    timeout: Math.min(
+                        restante,
+                        60000
+                    ),
+
+                    killSignal: 'SIGKILL'
+                }
+            )
+
+            const salida = String(
+                resultado || ''
+            )
+
+            if (
+                /does not pass filter|does not match filter/i
+                    .test(salida)
+            ) {
+                limiteDuracion = true
+
+                throw new Error(
+                    'YOUTUBE_DURATION'
+                )
+            }
+
+            const archivos =
+                await fs.readdir(folder)
+
+            const candidatos = archivos.filter(
+                nombre =>
+                    /^source\.(mp4|webm|mkv|mov)$/i
+                        .test(nombre)
+            )
+
+            if (!candidatos.length) {
+                throw new Error(
+                    'DOWNLOAD_FAILED'
+                )
+            }
+
+            for (const archivo of candidatos) {
+
+                const source = path.join(
+                    folder,
+                    archivo
+                )
+
+                const stat =
+                    await fs.stat(source)
+
+                if (!stat.size) {
+                    continue
+                }
+
+                if (
+                    stat.size > CONFIG.maxInput
+                ) {
+                    archivoGrande = true
+
+                    continue
+                }
+
+                // Validar que realmente tenga
+                // video y audio.
+
+                try {
+
+                    await analizarVideo(source)
+
+                } catch (error) {
+
+                    ultimoError = error
+
+                    console.error(
+                        '[SU-YOUTUBE] Archivo inválido:',
+                        detalleError(error)
+                    )
+
+                    continue
+                }
+
+                console.log(
+                    '[SU-YOUTUBE] Descarga correcta | ' +
+                    (stat.size / 1024 / 1024)
+                        .toFixed(2) +
+                    ' MB'
+                )
+
+                return source
+            }
+
+            throw new Error(
+                archivoGrande
+                    ? 'INPUT_TOO_LARGE'
+                    : 'DOWNLOAD_FAILED'
+            )
+
+        } catch (error) {
+
+            ultimoError = error
+
+            const detalle =
+                detalleError(error)
+
+            console.error(
+                `[SU-YOUTUBE] Intento ${i + 1}:`,
+                detalle
+            )
+
+            if (
+                /ENOSPC|no space left/i
+                    .test(detalle)
+            ) {
+                throw new Error('ENOSPC')
+            }
+
+            if (
+                /sign in|not a bot|login required|authentication/i
+                    .test(detalle)
+            ) {
+                requiereAutenticacion = true
+            }
+
+            if (
+                /YOUTUBE_DURATION|does not pass filter|does not match filter/i
+                    .test(detalle)
+            ) {
+                limiteDuracion = true
+            }
+
+            if (
+                /INPUT_TOO_LARGE|larger than max-filesize/i
+                    .test(detalle)
+            ) {
+                archivoGrande = true
+            }
+
+            if (
+                /video unavailable|private video|copyright claim/i
+                    .test(detalle)
+            ) {
+                throw new Error(
+                    'YOUTUBE_UNAVAILABLE'
+                )
+            }
+        }
+    }
+
+    await limpiarDescargas(folder)
+
+    if (limiteDuracion) {
+        throw new Error(
+            'YOUTUBE_DURATION'
         )
     }
 
-    console.log(
-        '[SU] Descargando video de YouTube.'
-    )
-
-    await ytdlp(url, opciones, {
-        timeout: CONFIG.timeout,
-        killSignal: 'SIGKILL'
-    })
-
-    const archivos = await fs.readdir(folder)
-
-    const archivo = archivos.find(nombre =>
-        /^source\.(mp4|webm|mkv|mov)$/i
-            .test(nombre)
-    )
-
-    if (!archivo) {
-        throw new Error('DOWNLOAD_FAILED')
+    if (requiereAutenticacion) {
+        throw new Error(
+            'YOUTUBE_AUTH'
+        )
     }
 
-    const source = path.join(folder, archivo)
-
-    const stat = await fs.stat(source)
-
-    if (
-        !stat.size ||
-        stat.size > CONFIG.maxInput
-    ) {
-        throw new Error('INPUT_TOO_LARGE')
+    if (archivoGrande) {
+        throw new Error(
+            'INPUT_TOO_LARGE'
+        )
     }
 
-    return source
+    if (ultimoError) {
+
+        console.error(
+            '[SU-YOUTUBE] Error final:',
+            detalleError(ultimoError)
+        )
+    }
+
+    throw new Error(
+        'YOUTUBE_DOWNLOAD_FAILED'
+    )
 }
 
 // ============================================================
@@ -574,13 +886,17 @@ async function descargarMedia(
 
     let buffer
 
-    if (typeof media.download === 'function') {
+    if (
+        typeof media.download === 'function'
+    ) {
 
         buffer = await media.download()
 
     } else if (
+
         typeof conn.downloadM === 'function' &&
         media.msg
+
     ) {
 
         buffer = await conn.downloadM(
@@ -678,6 +994,7 @@ async function analizarVideo(source) {
     }
 
     return {
+
         duration: Math.min(
             duration,
             CONFIG.maxDuration
@@ -705,10 +1022,15 @@ async function crearSticker(
     )
 
     const perfiles = [
+
         { fps: 15, quality: 75 },
+
         { fps: 12, quality: 65 },
+
         { fps: 10, quality: 50 },
+
         { fps: 8, quality: 40 },
+
         { fps: 6, quality: 25 }
     ]
 
@@ -719,6 +1041,7 @@ async function crearSticker(
         })
 
         const filtro = [
+
             `fps=${perfil.fps}`,
 
             'scale=512:512:' +
@@ -729,6 +1052,7 @@ async function crearSticker(
             'pad=512:512:' +
             '(ow-iw)/2:(oh-ih)/2:' +
             'color=black@0'
+
         ].join(',')
 
         await exec(
@@ -785,11 +1109,15 @@ async function crearSticker(
             continue
         }
 
-        const buffer = await fs.readFile(output)
+        const buffer =
+            await fs.readFile(output)
 
-        const metadata = await sharp(buffer, {
-            animated: true
-        }).metadata()
+        const metadata = await sharp(
+            buffer,
+            {
+                animated: true
+            }
+        ).metadata()
 
         if (
             metadata.format !== 'webp' ||
@@ -808,14 +1136,17 @@ async function crearSticker(
 
         const duracionWebp =
             Array.isArray(metadata.delay)
+
                 ? metadata.delay.reduce(
                     (total, value) =>
                         total + value,
                     0
                 ) / 1000
+
                 : info.duration
 
         return {
+
             buffer,
 
             duration:
@@ -825,7 +1156,9 @@ async function crearSticker(
         }
     }
 
-    throw new Error('STICKER_TOO_LARGE')
+    throw new Error(
+        'STICKER_TOO_LARGE'
+    )
 }
 
 // ============================================================
@@ -894,10 +1227,15 @@ async function crearAudio(
         throw new Error('INVALID_AUDIO')
     }
 
-    const buffer = await fs.readFile(output)
+    const buffer =
+        await fs.readFile(output)
 
     if (
-        buffer.toString('ascii', 0, 4) !== 'OggS'
+        buffer.toString(
+            'ascii',
+            0,
+            4
+        ) !== 'OggS'
     ) {
         throw new Error('INVALID_AUDIO')
     }
@@ -923,11 +1261,18 @@ async function enviarSoundSticker(
 ) {
 
     if (
-        typeof prepareWAMessageMedia !== 'function' ||
-        typeof conn.waUploadToServer !== 'function' ||
-        typeof conn.relayMessage !== 'function'
+        typeof prepareWAMessageMedia !==
+            'function' ||
+
+        typeof conn.waUploadToServer !==
+            'function' ||
+
+        typeof conn.relayMessage !==
+            'function'
     ) {
-        throw new Error('BAILEYS_INCOMPATIBLE')
+        throw new Error(
+            'BAILEYS_INCOMPATIBLE'
+        )
     }
 
     const estado = instalarParche()
@@ -957,7 +1302,9 @@ async function enviarSoundSticker(
         )
 
     if (!audioMedia.audioMessage) {
-        throw new Error('AUDIO_UPLOAD_FAILED')
+        throw new Error(
+            'AUDIO_UPLOAD_FAILED'
+        )
     }
 
     console.log(
@@ -978,26 +1325,32 @@ async function enviarSoundSticker(
         stickerMedia.stickerMessage
 
     if (!stickerMessage) {
-        throw new Error('STICKER_UPLOAD_FAILED')
+        throw new Error(
+            'STICKER_UPLOAD_FAILED'
+        )
     }
 
     stickerMessage.isAnimated = true
     stickerMessage.width = 512
     stickerMessage.height = 512
 
-    estado.pendientes.forEach((value, key) => {
+    estado.pendientes.forEach(
+        (value, key) => {
 
-        if (value.expires < Date.now()) {
-            estado.pendientes.delete(key)
+            if (value.expires < Date.now()) {
+                estado.pendientes.delete(key)
+            }
         }
-    })
+    )
 
     const id = identificarSticker(
         stickerMessage
     )
 
     if (!id) {
-        throw new Error('INVALID_STICKER_ID')
+        throw new Error(
+            'INVALID_STICKER_ID'
+        )
     }
 
     const pendiente = {
@@ -1018,9 +1371,6 @@ async function enviarSoundSticker(
 
     try {
 
-        // Se conserva stickerMessage para que
-        // Baileys detecte mediatype="sticker".
-
         await conn.relayMessage(
             m.chat,
             {
@@ -1030,7 +1380,9 @@ async function enviarSoundSticker(
         )
 
         if (!pendiente.encoded) {
-            throw new Error('ENCODE_NOT_TRIGGERED')
+            throw new Error(
+                'ENCODE_NOT_TRIGGERED'
+            )
         }
 
         console.log(
@@ -1044,7 +1396,7 @@ async function enviarSoundSticker(
 }
 
 // ============================================================
-// 🚨 ERRORES
+// 🚨 ERRORES PERSONALIZADOS
 // ============================================================
 
 function obtenerError(error) {
@@ -1070,24 +1422,61 @@ function obtenerError(error) {
         case 'INVALID_URL':
             return '⚠️ Ingresá un enlace válido de YouTube.'
 
+        case 'INVALID_DURATION':
+            return '❌ El video tiene una duración inválida.'
+
         case 'STICKER_TOO_LARGE':
             return '❌ No se pudo comprimir el sticker.'
+
+        case 'INVALID_AUDIO':
+            return '❌ No se pudo generar el audio.'
+
+        case 'ENOSPC':
+            return '❌ El servidor no tiene espacio disponible.'
+
+        case 'FFMPEG_MISSING':
+            return '❌ FFmpeg o FFprobe no están disponibles.'
+
+        case 'YOUTUBE_DURATION':
+            return '⚠️ El video supera los 7 minutos o es una transmisión en directo.'
+
+        case 'YOUTUBE_AUTH':
+            return '❌ YouTube requiere autenticación para descargar este video.'
+
+        case 'YOUTUBE_UNAVAILABLE':
+            return '❌ El video de YouTube no está disponible.'
+
+        case 'YOUTUBE_DOWNLOAD_FAILED':
+            return '❌ No pude descargar el video de YouTube. Probá con otro enlace o enviá el video directamente.'
 
         case 'WRITER_INCOMPATIBLE':
 
         case 'BAILEYS_INCOMPATIBLE':
 
         case 'ENCODE_NOT_TRIGGERED':
+
             return '⚠️ Tu versión de Baileys no es compatible con este método.'
 
         case 'DOWNLOAD_FAILED':
             return '❌ No se pudo descargar el video.'
+
+        case 'AUDIO_UPLOAD_FAILED':
+            return '❌ No se pudo subir el audio a WhatsApp.'
+
+        case 'STICKER_UPLOAD_FAILED':
+            return '❌ No se pudo subir el sticker a WhatsApp.'
     }
 
     if (
-        /sign in|not a bot|cookies/i.test(
-            mensaje
-        )
+        /ENOSPC|no space left/i
+            .test(mensaje)
+    ) {
+        return '❌ El servidor no tiene espacio disponible.'
+    }
+
+    if (
+        /sign in|not a bot|cookies/i
+            .test(mensaje)
     ) {
         return '❌ YouTube requiere autenticación.'
     }
@@ -1099,14 +1488,24 @@ function obtenerError(error) {
 // 🎯 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, {
-    conn,
-    text = '',
-    args = [],
-    usedPrefix = '.'
-}) => {
+const handler = async (
+    m,
+    {
+        conn,
+        text = '',
+        args = [],
+        usedPrefix = '.'
+    }
+) => {
 
     if (!m.isGroup) return
+
+    if (
+        !String(m.chat || '')
+            .endsWith('@g.us')
+    ) {
+        return
+    }
 
     const sender = m.sender
 
@@ -1114,11 +1513,16 @@ const handler = async (m, {
         text || args.join(' ') || ''
     ).trim()
 
-    let media
+    let media = null
 
     try {
 
-        media = obtenerMedia(m)
+        // Detectar el video citado únicamente
+        // cuando no se proporcionó un enlace.
+
+        if (!entrada) {
+            media = obtenerMedia(m)
+        }
 
     } catch (error) {
 
@@ -1141,6 +1545,21 @@ const handler = async (m, {
         )
     }
 
+    // Validar el enlace antes de iniciar
+    // el procesamiento.
+
+    if (
+        entrada &&
+        !obtenerYouTubeURL(entrada)
+    ) {
+
+        return conn.reply(
+            m.chat,
+            '⚠️ Ingresá un enlace válido de YouTube o citá un video.',
+            m
+        )
+    }
+
     if (processing.has(sender)) {
         return
     }
@@ -1158,7 +1577,9 @@ const handler = async (m, {
     try {
 
         if (!ffmpeg || !ffprobe.path) {
-            throw new Error('FFMPEG_MISSING')
+            throw new Error(
+                'FFMPEG_MISSING'
+            )
         }
 
         await react(conn, m, '🔊')
@@ -1174,12 +1595,20 @@ const handler = async (m, {
 
         if (entrada) {
 
+            console.log(
+                '[SU] Procesando enlace de YouTube.'
+            )
+
             source = await descargarEnlace(
                 entrada,
                 folder
             )
 
         } else {
+
+            console.log(
+                '[SU] Procesando video de WhatsApp.'
+            )
 
             source = await descargarMedia(
                 conn,
@@ -1221,24 +1650,13 @@ const handler = async (m, {
 
     } catch (error) {
 
-        const mensaje = String(
-            error.message || ''
-        )
-
-        // Evitar imprimir cookies o enlaces
-        // privados en la consola.
-
-        const seguro = mensaje
-            .replace(
-                /https?:\/\/[^\s]+/gi,
-                '[URL OCULTA]'
-            )
-            .slice(0, 1500)
-
         console.error(
             '[SU] ERROR:',
-            seguro
+            detalleError(error)
         )
+
+        // Evitar respuestas cuando la
+        // conexión de WhatsApp está cerrada.
 
         if (
             error.output &&
@@ -1249,11 +1667,15 @@ const handler = async (m, {
 
         await react(conn, m, '❌')
 
-        await conn.reply(
-            m.chat,
-            obtenerError(error),
-            m
-        )
+        try {
+
+            await conn.reply(
+                m.chat,
+                obtenerError(error),
+                m
+            )
+
+        } catch {}
 
     } finally {
 
@@ -1263,21 +1685,37 @@ const handler = async (m, {
 
             try {
 
-                await fs.rm(folder, {
-                    recursive: true,
-                    force: true
-                })
+                await fs.rm(
+                    folder,
+                    {
+                        recursive: true,
+                        force: true
+                    }
+                )
 
-            } catch {}
+                console.log(
+                    '[SU] Archivos temporales eliminados.'
+                )
+
+            } catch (error) {
+
+                console.error(
+                    '[SU] Error de limpieza:',
+                    detalleError(error)
+                )
+            }
         }
     }
 }
 
 // ============================================================
-// ⚙️ REGISTRO
+// ⚙️ REGISTRO DEL PLUGIN
 // ============================================================
 
-handler.help = ['su']
+handler.help = [
+    'su',
+    'su <enlace>'
+]
 
 handler.tags = ['sticker']
 
@@ -1289,5 +1727,9 @@ handler.register = false
 handler.limit = false
 handler.admin = false
 handler.botAdmin = false
+
+console.log(
+    '[SU V2] Sound Sticker cargado correctamente.'
+)
 
 export default handler

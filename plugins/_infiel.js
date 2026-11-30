@@ -1,64 +1,915 @@
-// 📂 plugins/juego-infiel.js
-let handler = async (m, { conn }) => {
-  try {
-    const chatData = global.db.data.chats[m.chat] || {};
+/**
+ * WHATSAPP-BOT — INFIEL ULTRA V2
+ * Dark Love Edition
+ *
+ * Solo imágenes
+ * Sin cooldown
+ * Sin spam
+ * Sin registros de consola
+ * Exclusivamente en grupos
+ */
 
-    // ⚠️ Verificar si los juegos están activados
-    if (!chatData.games) {
-      return await conn.sendMessage(
-        m.chat,
-        { text: '❌ Los mini-juegos están desactivados en este chat. Usa *.juegos* para activarlos.' },
-        { quoted: m }
-      );
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { createRequire } from 'node:module'
+import { randomInt } from 'node:crypto'
+
+const require = createRequire(import.meta.url)
+const procesando = new Set()
+
+// ============================================================
+// CONFIGURACIÓN
+// ============================================================
+
+const CONFIG = {
+    width: 1000,
+    height: 1100,
+    maxConcurrent: 3
+}
+
+const COLORES = {
+    principal: '#FF1744',
+    secundario: '#C026D3',
+    acento: '#FDA4AF',
+    fondo: '#481026',
+    oscuro: '#140910',
+    particulas: [
+        '#FF1744',
+        '#F43F5E',
+        '#EC4899',
+        '#C026D3',
+        '#FDA4AF'
+    ]
+}
+
+// ============================================================
+// FUENTE
+// ============================================================
+
+let FUENTE = 'sans-serif'
+
+try {
+
+    const font = require.resolve(
+        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
+    )
+
+    if (GlobalFonts.registerFromPath(font, 'InfielRoboto')) {
+        FUENTE = 'InfielRoboto'
     }
 
-    // Determinar objetivo
-    let who = m.quoted ? m.quoted.sender : (m.mentionedJid && m.mentionedJid[0]) || m.sender;
-    let simpleId = who.split("@")[0];
+} catch (error) {}
 
-    // Calcular porcentaje aleatorio
-    let porcentaje = Math.floor(Math.random() * 101);
+// ============================================================
+// CLASIFICACIONES Y FRASES
+// ============================================================
 
-    // Crear barra visual
-    const totalBars = 10;
-    const filledBars = Math.round(porcentaje / 10);
-    const bar = '💔'.repeat(filledBars) + '⬜'.repeat(totalBars - filledBars);
+const NIVELES = [
 
-    // Frases según porcentaje
-    let frase;
-    if (porcentaje >= 95) frase = '🔥 Infiel profesional, Netflix debería hacerte una serie.';
-    else if (porcentaje >= 80) frase = '💋 Sos un/a experto/a en mentir con una sonrisa.';
-    else if (porcentaje >= 65) frase = '😏 Te tiembla el pulso cuando te llega un mensaje a escondidas.';
-    else if (porcentaje >= 50) frase = '🤨 Dudoso/a... te tienta lo prohibido.';
-    else if (porcentaje >= 35) frase = '🙃 Sos fiel... pero con un par de recaídas emocionales.';
-    else if (porcentaje >= 20) frase = '😊 Bastante fiel, aunque las tentaciones te siguen.';
-    else if (porcentaje >= 5) frase = '😇 Totalmente fiel, ni un pensamiento traidor.';
-    else frase = '🗿 Santo/a canonizado/a de la fidelidad.';
+    {
+        min: 95,
+        rango: 'TENTACIÓN LEGENDARIA',
 
-    // Armar mensaje final
-    let msg = `
-💔 *TEST DE INFIDELIDAD 2.1* 💋
+        frases: [
 
-👤 *Usuario:* @${simpleId}
-📊 *Nivel de infiel:* ${porcentaje}%
+            '¡Cupido acaba de desinstalar WhatsApp!',
 
-${bar}
+            'Netflix quiere los derechos de esta novela.',
 
-💬 ${frase}
-`.trim();
+            '¡El drama desbloqueó su nivel máximo!',
 
-    // Enviar con mención clickeable
-    await conn.sendMessage(m.chat, { text: msg, mentions: [who] }, { quoted: m });
+            'Cupido presentó su renuncia definitiva.',
 
-  } catch (err) {
-    console.error(err);
-    return conn.reply(m.chat, '❌ Error ejecutando el comando .infiel', m);
-  }
-};
+            '¡Se desbloqueó el final secreto de la novela!'
 
-handler.help = ['infiel'];
-handler.tags = ['fun', 'juego'];
-handler.command = /^infiel$/i;
-handler.group = true;
+        ]
+    },
 
-export default handler; 
+    {
+        min: 80,
+        rango: 'TENTACIÓN SUPREMA',
+
+        frases: [
+
+            '¡Cupido necesita refuerzos!',
+
+            'Tenemos material para cinco temporadas.',
+
+            'El corazón activó el modo incógnito.',
+
+            'Cupido perdió el manual de instrucciones.',
+
+            '¡Que alguien llame al director de la novela!'
+
+        ]
+    },
+
+    {
+        min: 65,
+        rango: 'MODO TELENOVELA',
+
+        frases: [
+
+            'Falta la música dramática de fondo.',
+
+            'Cupido está improvisando el guion.',
+
+            'El corazón necesita una actualización.',
+
+            '¡Continuará en el próximo capítulo!',
+
+            'La novela viene con escenas eliminadas.'
+
+        ]
+    },
+
+    {
+        min: 50,
+        rango: 'CORAZÓN MISTERIOSO',
+
+        frases: [
+
+            'Cupido todavía está haciendo los cálculos.',
+
+            'Mitad romance, mitad misterio.',
+
+            'El corazón está recalculando la ruta.',
+
+            'La historia necesita otro capítulo.',
+
+            'Cupido tiene demasiadas pestañas abiertas.'
+
+        ]
+    },
+
+    {
+        min: 35,
+        rango: 'TENTACIÓN MODERADA',
+
+        frases: [
+
+            'El corazón sigue en mantenimiento.',
+
+            'Cupido mantiene la situación bajo control.',
+
+            'La novela está en pausa comercial.',
+
+            'El romanticismo necesita un reinicio.',
+
+            'Todavía queda batería para el amor.'
+
+        ]
+    },
+
+    {
+        min: 20,
+        rango: 'CORAZÓN TRANQUILO',
+
+        frases: [
+
+            'Cupido se fue a tomar unos mates.',
+
+            'Hoy no hay presupuesto para el drama.',
+
+            'El corazón funciona con normalidad.',
+
+            'Modo tranquilidad activado.',
+
+            'La novela fue suspendida por falta de drama.'
+
+        ]
+    },
+
+    {
+        min: 5,
+        rango: 'ESCUDO DE FIDELIDAD',
+
+        frases: [
+
+            '¡Protección romántica premium activada!',
+
+            'Cupido desbloqueó el escudo legendario.',
+
+            'Corazón blindado, edición especial.',
+
+            'El drama no tiene acceso al servidor.',
+
+            'Sistema romántico funcionando al máximo.'
+
+        ]
+    },
+
+    {
+        min: 0,
+        rango: 'FIDELIDAD LEGENDARIA',
+
+        frases: [
+
+            'Error 404: tentación no encontrada.',
+
+            '¡Cupido completó todas las misiones!',
+
+            'Modo corazón de acero desbloqueado.',
+
+            'El drama quedó fuera de servicio.',
+
+            '¡Cupido te entrega su medalla de oro!'
+
+        ]
+    }
+]
+
+function obtenerNivel(porcentaje) {
+
+    const nivel = NIVELES.find(
+        item => porcentaje >= item.min
+    )
+
+    return {
+
+        rango: nivel.rango,
+
+        frase: nivel.frases[
+            randomInt(nivel.frases.length)
+        ]
+
+    }
+}
+
+// ============================================================
+// RECTÁNGULOS REDONDEADOS
+// ============================================================
+
+function rectangulo(ctx, x, y, w, h, r) {
+
+    r = Math.min(r, w / 2, h / 2)
+
+    ctx.beginPath()
+
+    ctx.moveTo(x + r, y)
+
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+
+    ctx.arcTo(x, y + h, x, y, r)
+
+    ctx.arcTo(x, y, x + w, y, r)
+
+    ctx.closePath()
+}
+
+// ============================================================
+// TEXTO ADAPTABLE
+// ============================================================
+
+function texto(
+    ctx,
+    contenido,
+    x,
+    y,
+    size,
+    color,
+    ancho = 850
+) {
+
+    contenido = String(contenido || '')
+
+    ctx.font = `bold ${size}px ${FUENTE}`
+
+    ctx.textAlign = 'center'
+
+    ctx.textBaseline = 'middle'
+
+    while (
+        ctx.measureText(contenido).width > ancho &&
+        size > 16
+    ) {
+
+        size -= 2
+
+        ctx.font = `bold ${size}px ${FUENTE}`
+    }
+
+    ctx.fillStyle = color
+
+    ctx.fillText(contenido, x, y, ancho)
+}
+
+// ============================================================
+// CORAZÓN ROTO VECTORIAL
+// ============================================================
+
+function corazonRoto(ctx, x, y, size, brillo = true) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.scale(size / 100, size / 100)
+
+    const gradiente = ctx.createLinearGradient(
+        -60, -60,
+        60, 60
+    )
+
+    gradiente.addColorStop(0, COLORES.principal)
+
+    gradiente.addColorStop(1, COLORES.secundario)
+
+    ctx.fillStyle = gradiente
+
+    if (brillo) {
+
+        ctx.shadowColor = COLORES.principal
+
+        ctx.shadowBlur = 30
+    }
+
+    // Mitad izquierda.
+
+    ctx.beginPath()
+
+    ctx.moveTo(-5, 45)
+
+    ctx.bezierCurveTo(
+        -100, -10,
+        -55, -85,
+        -5, -30
+    )
+
+    ctx.lineTo(-18, -5)
+
+    ctx.lineTo(-2, 10)
+
+    ctx.lineTo(-15, 25)
+
+    ctx.closePath()
+
+    ctx.fill()
+
+    // Mitad derecha.
+
+    ctx.beginPath()
+
+    ctx.moveTo(7, 45)
+
+    ctx.bezierCurveTo(
+        100, -10,
+        55, -85,
+        7, -30
+    )
+
+    ctx.lineTo(-6, -5)
+
+    ctx.lineTo(10, 10)
+
+    ctx.lineTo(-3, 25)
+
+    ctx.closePath()
+
+    ctx.fill()
+
+    ctx.restore()
+}
+
+// ============================================================
+// PARTÍCULAS DECORATIVAS
+// ============================================================
+
+function dibujarParticulas(ctx, W, H) {
+
+    for (let i = 0; i < 150; i++) {
+
+        ctx.globalAlpha = randomInt(10, 45) / 100
+
+        ctx.fillStyle = COLORES.particulas[
+            randomInt(COLORES.particulas.length)
+        ]
+
+        ctx.beginPath()
+
+        ctx.arc(
+            randomInt(W),
+            randomInt(H),
+            randomInt(1, 6),
+            0,
+            Math.PI * 2
+        )
+
+        ctx.fill()
+    }
+
+    ctx.globalAlpha = 1
+
+    // Corazones decorativos de fondo.
+
+    for (let i = 0; i < 20; i++) {
+
+        ctx.globalAlpha = 0.07
+
+        corazonRoto(
+            ctx,
+            randomInt(50, W - 50),
+            randomInt(50, H - 50),
+            randomInt(20, 65),
+            false
+        )
+    }
+
+    ctx.globalAlpha = 1
+}
+
+// ============================================================
+// GENERAR IMAGEN PREMIUM
+// ============================================================
+
+function crearImagen(nombre, porcentaje) {
+
+    const W = CONFIG.width
+
+    const H = CONFIG.height
+
+    const canvas = createCanvas(W, H)
+
+    const ctx = canvas.getContext('2d')
+
+    const nivel = obtenerNivel(porcentaje)
+
+    // ========================================================
+    // FONDO
+    // ========================================================
+
+    const fondo = ctx.createRadialGradient(
+        500, 430, 0,
+        500, 430, 850
+    )
+
+    fondo.addColorStop(0, COLORES.fondo)
+
+    fondo.addColorStop(0.5, COLORES.oscuro)
+
+    fondo.addColorStop(1, '#090609')
+
+    ctx.fillStyle = fondo
+
+    ctx.fillRect(0, 0, W, H)
+
+    dibujarParticulas(ctx, W, H)
+
+    // ========================================================
+    // MARCO PREMIUM
+    // ========================================================
+
+    const marco = ctx.createLinearGradient(
+        0, 0, W, H
+    )
+
+    marco.addColorStop(0, COLORES.principal)
+
+    marco.addColorStop(1, COLORES.secundario)
+
+    rectangulo(
+        ctx,
+        25, 25,
+        W - 50,
+        H - 50,
+        40
+    )
+
+    ctx.strokeStyle = marco
+
+    ctx.lineWidth = 4
+
+    ctx.stroke()
+
+    rectangulo(
+        ctx,
+        37, 37,
+        W - 74,
+        H - 74,
+        30
+    )
+
+    ctx.strokeStyle = '#FFFFFF15'
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
+
+    corazonRoto(
+        ctx,
+        500, 120,
+        130
+    )
+
+    texto(
+        ctx,
+        'INFIEL ULTRA',
+        500, 225, 70,
+        '#FFFFFF'
+    )
+
+    texto(
+        ctx,
+        'DARK LOVE EDITION',
+        500, 280, 25,
+        COLORES.acento
+    )
+
+    // ========================================================
+    // NOMBRE DEL PARTICIPANTE
+    // ========================================================
+
+    texto(
+        ctx,
+        nombre.toUpperCase(),
+        500, 345, 38,
+        '#FFFFFF',
+        850
+    )
+
+    // ========================================================
+    // MEDIDOR CIRCULAR
+    // ========================================================
+
+    const cx = 500
+
+    const cy = 565
+
+    const radio = 155
+
+    // Anillos exteriores.
+
+    for (let i = 0; i < 3; i++) {
+
+        ctx.beginPath()
+
+        ctx.arc(
+            cx,
+            cy,
+            radio + 22 + i * 12,
+            0,
+            Math.PI * 2
+        )
+
+        ctx.strokeStyle = '#FFFFFF15'
+
+        ctx.lineWidth = 2
+
+        ctx.stroke()
+    }
+
+    // Fondo del medidor.
+
+    ctx.beginPath()
+
+    ctx.arc(
+        cx,
+        cy,
+        radio,
+        0,
+        Math.PI * 2
+    )
+
+    ctx.fillStyle = COLORES.oscuro
+
+    ctx.fill()
+
+    ctx.strokeStyle = '#FFFFFF18'
+
+    ctx.lineWidth = 24
+
+    ctx.stroke()
+
+    // Progreso luminoso.
+
+    if (porcentaje > 0) {
+
+        const progreso = ctx.createLinearGradient(
+            340, 400,
+            660, 730
+        )
+
+        progreso.addColorStop(
+            0,
+            COLORES.principal
+        )
+
+        progreso.addColorStop(
+            1,
+            COLORES.secundario
+        )
+
+        ctx.beginPath()
+
+        ctx.arc(
+            cx,
+            cy,
+            radio,
+            -Math.PI / 2,
+            -Math.PI / 2 +
+            Math.PI * 2 * porcentaje / 100
+        )
+
+        ctx.strokeStyle = progreso
+
+        ctx.lineWidth = 24
+
+        ctx.lineCap = 'round'
+
+        ctx.shadowColor = COLORES.principal
+
+        ctx.shadowBlur = 30
+
+        ctx.stroke()
+
+        ctx.shadowBlur = 0
+
+        ctx.lineCap = 'butt'
+    }
+
+    // ========================================================
+    // PORCENTAJE
+    // ========================================================
+
+    texto(
+        ctx,
+        `${porcentaje}%`,
+        500, 550, 105,
+        '#FFFFFF',
+        280
+    )
+
+    texto(
+        ctx,
+        'NIVEL DE TENTACIÓN',
+        500, 630, 23,
+        COLORES.acento,
+        280
+    )
+
+    // ========================================================
+    // BARRA SEGMENTADA
+    // ========================================================
+
+    const total = 20
+
+    const llenos = Math.round(
+        porcentaje / 100 * total
+    )
+
+    const coloresBarra = [
+
+        '#FF1744',
+
+        '#F43F5E',
+
+        '#EC4899',
+
+        '#D946EF',
+
+        '#C026D3'
+
+    ]
+
+    for (let i = 0; i < total; i++) {
+
+        rectangulo(
+            ctx,
+            100 + i * 40,
+            790,
+            32,
+            28,
+            6
+        )
+
+        ctx.fillStyle =
+            i < llenos
+                ? coloresBarra[Math.floor(i / 4)]
+                : '#FFFFFF18'
+
+        ctx.fill()
+    }
+
+    // ========================================================
+    // CLASIFICACIÓN
+    // ========================================================
+
+    texto(
+        ctx,
+        nivel.rango,
+        500, 875, 36,
+        COLORES.acento
+    )
+
+    // ========================================================
+    // FRASE ALEATORIA
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        65, 920,
+        870, 65,
+        20
+    )
+
+    ctx.fillStyle = '#FFFFFF12'
+
+    ctx.fill()
+
+    ctx.strokeStyle = '#FFFFFF20'
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    texto(
+        ctx,
+        nivel.frase,
+        500, 952, 28,
+        '#FFFFFF',
+        820
+    )
+
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
+
+    texto(
+        ctx,
+        'WHATSAPP-BOT • DARK LOVE',
+        500, 1020, 21,
+        COLORES.acento
+    )
+
+    texto(
+        ctx,
+        'Resultado aleatorio • Solo diversión',
+        500, 1048, 17,
+        '#94A3B8'
+    )
+
+    return canvas.toBuffer('image/png')
+}
+
+// ============================================================
+// HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (m, { conn }) => {
+
+    // Exclusivamente en grupos.
+
+    if (!m.isGroup) return
+
+    if (!String(m.chat || '').endsWith('@g.us')) {
+
+        return
+    }
+
+    // Comprobar juegos.
+
+    const db = global.db
+
+    if (!db || !db.data || !db.data.chats) {
+
+        return
+    }
+
+    const chat = db.data.chats[m.chat] || {}
+
+    // Juegos desactivados: silencio total.
+
+    if (!chat.games) return
+
+    // Evitar ejecuciones simultáneas.
+
+    if (procesando.has(m.sender)) return
+
+    if (procesando.size >= CONFIG.maxConcurrent) {
+
+        return
+    }
+
+    procesando.add(m.sender)
+
+    try {
+
+        // Prioridad:
+        // Citado > mencionado > autor.
+
+        let who =
+
+            (m.quoted && m.quoted.sender) ||
+
+            (m.mentionedJid && m.mentionedJid[0]) ||
+
+            m.sender
+
+        if (!who) return
+
+        // Decodificar JID.
+
+        if (typeof conn.decodeJid === 'function') {
+
+            who = await conn.decodeJid(who) || who
+        }
+
+        // Obtener nombre.
+
+        let nombre = 'Participante'
+
+        try {
+
+            if (typeof conn.getName === 'function') {
+
+                const resultado = await conn.getName(who)
+
+                if (resultado) {
+
+                    nombre = String(resultado)
+                }
+            }
+
+        } catch (error) {}
+
+        nombre = nombre
+
+            .replace(/[\r\n\t]/g, ' ')
+
+            .trim()
+
+            .slice(0, 40)
+
+        // Evitar mostrar números o identidades LID.
+
+        if (
+            !nombre ||
+
+            /^\+?[\d\s-]+$/.test(nombre) ||
+
+            nombre.includes('@lid') ||
+
+            nombre.includes('@s.whatsapp.net')
+        ) {
+
+            nombre = 'Participante'
+        }
+
+        // Porcentaje aleatorio entre 0 y 100.
+
+        const porcentaje = randomInt(0, 101)
+
+        // Generar imagen.
+
+        const imagen = crearImagen(
+            nombre,
+            porcentaje
+        )
+
+        // Enviar únicamente la imagen.
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                image: imagen
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {
+
+        // Sin spam ni registros de consola.
+
+    } finally {
+
+        procesando.delete(m.sender)
+    }
+}
+
+// ============================================================
+// CONFIGURACIÓN DEL PLUGIN
+// ============================================================
+
+handler.help = [
+    'infiel',
+    'infiel @usuario'
+]
+
+handler.tags = ['fun', 'juego']
+
+handler.command = /^infiel$/i
+
+handler.group = true
+handler.register = false
+handler.limit = false
+handler.admin = false
+handler.botAdmin = false
+
+export default handler

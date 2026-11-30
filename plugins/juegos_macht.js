@@ -1,15 +1,23 @@
 /**
- * WHATSAPP-BOT — MATCH ULTRA V2
- * Cupid Edition
+ * WHATSAPP-BOT — MATCH ULTRA V2.1
+ * Cupid Mention Edition
  *
- * Solo imágenes
+ * Imagen con menciones reales
  * Fotos de perfil
  * Match individual y grupal
  * Protección PN / LID
+ * Sin cooldown
+ * Sin reacciones
  * Sin registros de consola
+ * Exclusivamente en grupos
  */
 
-import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas'
+import {
+    createCanvas,
+    loadImage,
+    GlobalFonts
+} from '@napi-rs/canvas'
+
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 import axios from 'axios'
@@ -18,7 +26,7 @@ const require = createRequire(import.meta.url)
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.0 ULTRA',
+    version: '2.1 ULTRA',
     maxConcurrent: 2,
     parejasPorImagen: 8,
     timeoutFoto: 5000,
@@ -35,6 +43,7 @@ const procesando = new Set()
 let FUENTE = 'sans-serif'
 
 try {
+
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
@@ -42,6 +51,7 @@ try {
     if (GlobalFonts.registerFromPath(font, 'MatchRoboto')) {
         FUENTE = 'MatchRoboto'
     }
+
 } catch {}
 
 // ============================================================
@@ -180,6 +190,7 @@ async function obtenerIdentidades(conn, valores) {
         const id = normalizarJid(valor)
 
         if (jidValido(id)) {
+
             ids.add(id)
         }
     }
@@ -205,6 +216,7 @@ async function obtenerIdentidades(conn, valores) {
                     await mapping.getPNForLID(id)
 
                 if (jidValido(pn)) {
+
                     ids.add(normalizarJid(pn))
                 }
             }
@@ -218,6 +230,7 @@ async function obtenerIdentidades(conn, valores) {
                     await mapping.getLIDForPN(id)
 
                 if (jidValido(lid)) {
+
                     ids.add(normalizarJid(lid))
                 }
             }
@@ -236,6 +249,44 @@ function coinciden(a, b) {
     }
 
     return false
+}
+
+// ============================================================
+// PREPARAR MENCIONES REALES
+// ============================================================
+
+function obtenerJidMencion(participante) {
+
+    if (!participante) return ''
+
+    const jid = normalizarJid(
+        participante.jid
+    )
+
+    if (jidValido(jid)) {
+
+        return jid
+    }
+
+    for (const id of participante.ids || []) {
+
+        const normalizado =
+            normalizarJid(id)
+
+        if (jidValido(normalizado)) {
+
+            return normalizado
+        }
+    }
+
+    return ''
+}
+
+function crearMencion(jid) {
+
+    if (!jidValido(jid)) return ''
+
+    return '@' + normalizarJid(jid).split('@')[0]
 }
 
 // ============================================================
@@ -305,7 +356,10 @@ async function obtenerParticipantes(conn, metadata) {
     for (const p of metadata.participants || []) {
 
         const jid = normalizarJid(
-            p.id || p.jid || p.lid || p.phoneNumber
+            p.id ||
+            p.jid ||
+            p.lid ||
+            p.phoneNumber
         )
 
         if (!jidValido(jid)) continue
@@ -328,11 +382,15 @@ async function obtenerParticipantes(conn, metadata) {
         if (duplicado) {
 
             for (const id of ids) {
+
                 duplicado.ids.add(id)
             }
 
             duplicado.protegido =
-                coinciden(duplicado.ids, protegidos)
+                coinciden(
+                    duplicado.ids,
+                    protegidos
+                )
 
             continue
         }
@@ -367,6 +425,7 @@ function mezclar(array) {
         const temporal = resultado[i]
 
         resultado[i] = resultado[j]
+
         resultado[j] = temporal
     }
 
@@ -391,6 +450,7 @@ async function obtenerNombre(conn, participante) {
                     await conn.getName(participante.jid)
 
                 if (resultado) {
+
                     nombre = String(resultado)
                 }
             }
@@ -403,13 +463,15 @@ async function obtenerNombre(conn, participante) {
         .trim()
         .slice(0, 40)
 
-    // Evitar mostrar identificadores LID como nombres.
+    // Evitar mostrar números o identificadores.
 
     if (
         !nombre ||
         /^\+?[\d\s-]+$/.test(nombre) ||
-        nombre.includes('@lid')
+        nombre.includes('@lid') ||
+        nombre.includes('@s.whatsapp.net')
     ) {
+
         nombre = 'Participante'
     }
 
@@ -427,6 +489,7 @@ async function obtenerFoto(conn, participante) {
         if (
             typeof conn.profilePictureUrl !== 'function'
         ) {
+
             return null
         }
 
@@ -435,18 +498,48 @@ async function obtenerFoto(conn, participante) {
             'image'
         )
 
+        if (!url) return null
+
+        const direccion = new URL(url)
+
+        const host = direccion.hostname
+
         if (
-            !url ||
-            !String(url).startsWith('https://')
+            direccion.protocol !== 'https:' ||
+            direccion.username ||
+            direccion.password ||
+            direccion.port
         ) {
+
             return null
         }
 
+        // Permitir únicamente servidores de WhatsApp y Meta.
+
+        const dominios = [
+            'whatsapp.net',
+            'whatsapp.com',
+            'fbcdn.net'
+        ]
+
+        const permitido = dominios.some(
+            dominio =>
+                host === dominio ||
+                host.endsWith('.' + dominio)
+        )
+
+        if (!permitido) return null
+
         const respuesta = await axios.get(url, {
+
             responseType: 'arraybuffer',
+
             timeout: CONFIG.timeoutFoto,
+
             maxContentLength: CONFIG.maxFoto,
+
             maxBodyLength: CONFIG.maxFoto,
+
             maxRedirects: 0
         })
 
@@ -456,6 +549,7 @@ async function obtenerFoto(conn, participante) {
             !buffer.length ||
             buffer.length > CONFIG.maxFoto
         ) {
+
             return null
         }
 
@@ -479,13 +573,29 @@ function rectangulo(ctx, x, y, w, h, r) {
 
     ctx.moveTo(x + r, y)
 
-    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(
+        x + w, y,
+        x + w, y + h,
+        r
+    )
 
-    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(
+        x + w, y + h,
+        x, y + h,
+        r
+    )
 
-    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(
+        x, y + h,
+        x, y,
+        r
+    )
 
-    ctx.arcTo(x, y, x + w, y, r)
+    ctx.arcTo(
+        x, y,
+        x + w, y,
+        r
+    )
 
     ctx.closePath()
 }
@@ -505,6 +615,7 @@ function texto(
     ctx.font = `bold ${size}px ${FUENTE}`
 
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
 
     while (
@@ -587,7 +698,9 @@ function dibujarFondo(ctx, W, H) {
     )
 
     fondo.addColorStop(0, '#12081D')
+
     fondo.addColorStop(0.5, '#45142F')
+
     fondo.addColorStop(1, '#18091F')
 
     ctx.fillStyle = fondo
@@ -600,6 +713,7 @@ function dibujarFondo(ctx, W, H) {
     )
 
     brillo.addColorStop(0, '#FF408130')
+
     brillo.addColorStop(1, '#FF408100')
 
     ctx.fillStyle = brillo
@@ -612,6 +726,8 @@ function dibujarFondo(ctx, W, H) {
         '#C084FC',
         '#FDA4AF'
     ]
+
+    // Partículas decorativas.
 
     for (let i = 0; i < 160; i++) {
 
@@ -636,6 +752,8 @@ function dibujarFondo(ctx, W, H) {
 
     ctx.globalAlpha = 1
 
+    // Corazones decorativos.
+
     for (let i = 0; i < 35; i++) {
 
         corazon(
@@ -647,6 +765,8 @@ function dibujarFondo(ctx, W, H) {
             0.10
         )
     }
+
+    // Marco exterior.
 
     rectangulo(
         ctx,
@@ -723,6 +843,7 @@ function dibujarAvatar(
             )
 
         fondo.addColorStop(0, '#7C3AED')
+
         fondo.addColorStop(1, '#DB2777')
 
         ctx.fillStyle = fondo
@@ -789,7 +910,12 @@ function dibujarBarra(
     porcentaje
 ) {
 
-    rectangulo(ctx, x, y, w, h, h / 2)
+    rectangulo(
+        ctx,
+        x, y,
+        w, h,
+        h / 2
+    )
 
     ctx.fillStyle = '#FFFFFF18'
 
@@ -806,7 +932,9 @@ function dibujarBarra(
         )
 
     gradiente.addColorStop(0, '#EC4899')
+
     gradiente.addColorStop(0.5, '#FF4081')
+
     gradiente.addColorStop(1, '#F9A8D4')
 
     rectangulo(
@@ -835,6 +963,7 @@ function crearImagenMatch(
 ) {
 
     const W = 1000
+
     const H = 1150
 
     const canvas = createCanvas(W, H)
@@ -845,7 +974,9 @@ function crearImagenMatch(
 
     dibujarFondo(ctx, W, H)
 
-    // Encabezado.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
     corazon(
         ctx,
@@ -876,7 +1007,9 @@ function crearImagenMatch(
         800
     )
 
-    // Fotos de perfil.
+    // ========================================================
+    // FOTOS DE PERFIL
+    // ========================================================
 
     dibujarAvatar(
         ctx,
@@ -894,9 +1027,12 @@ function crearImagenMatch(
         140
     )
 
-    // Corazón central.
+    // ========================================================
+    // CORAZÓN CENTRAL
+    // ========================================================
 
     ctx.shadowColor = '#FF4081'
+
     ctx.shadowBlur = 30
 
     corazon(
@@ -908,7 +1044,9 @@ function crearImagenMatch(
 
     ctx.shadowBlur = 0
 
-    // Nombres.
+    // ========================================================
+    // NOMBRES
+    // ========================================================
 
     texto(
         ctx,
@@ -926,7 +1064,9 @@ function crearImagenMatch(
         400
     )
 
-    // Porcentaje.
+    // ========================================================
+    // PORCENTAJE
+    // ========================================================
 
     texto(
         ctx,
@@ -949,7 +1089,9 @@ function crearImagenMatch(
         porcentaje
     )
 
-    // Clasificación.
+    // ========================================================
+    // CLASIFICACIÓN
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -976,7 +1118,9 @@ function crearImagenMatch(
         600
     )
 
-    // Frase.
+    // ========================================================
+    // FRASE
+    // ========================================================
 
     texto(
         ctx,
@@ -986,7 +1130,9 @@ function crearImagenMatch(
         850
     )
 
-    // Pie.
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
 
     texto(
         ctx,
@@ -1060,6 +1206,10 @@ function crearImagenGeneral(
         '#E9D5FF'
     )
 
+    // ========================================================
+    // DIBUJAR PAREJAS
+    // ========================================================
+
     parejas.forEach((pareja, i) => {
 
         const y = 290 + i * 155
@@ -1130,6 +1280,10 @@ function crearImagenGeneral(
         )
     })
 
+    // ========================================================
+    // PARTICIPANTE SIN PAREJA
+    // ========================================================
+
     if (sinPareja) {
 
         const y =
@@ -1162,6 +1316,10 @@ function crearImagenGeneral(
         )
     }
 
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
+
     texto(
         ctx,
         'WHATSAPP-BOT • CUPID EDITION',
@@ -1180,7 +1338,7 @@ function crearImagenGeneral(
 }
 
 // ============================================================
-// ENVIAR MATCH INDIVIDUAL
+// ENVIAR MATCH INDIVIDUAL CON DOBLE MENCIÓN
 // ============================================================
 
 async function enviarMatch(
@@ -1191,15 +1349,29 @@ async function enviarMatch(
     grupo
 ) {
 
+    const jid1 = obtenerJidMencion(p1)
+
+    const jid2 = obtenerJidMencion(p2)
+
+    if (!jidValido(jid1)) return
+
+    if (!jidValido(jid2)) return
+
+    if (jid1 === jid2) return
+
     const [
         nombre1,
         nombre2,
         foto1,
         foto2
     ] = await Promise.all([
+
         obtenerNombre(conn, p1),
+
         obtenerNombre(conn, p2),
+
         obtenerFoto(conn, p1),
+
         obtenerFoto(conn, p2)
     ])
 
@@ -1214,10 +1386,25 @@ async function enviarMatch(
         grupo
     )
 
+    // ========================================================
+    // MENCIONES REALES
+    // ========================================================
+
+    const mention1 = crearMencion(jid1)
+
+    const mention2 = crearMencion(jid2)
+
     await conn.sendMessage(
         m.chat,
         {
-            image: imagen
+            image: imagen,
+
+            caption: `💘 ${mention1} ❤️ ${mention2}`,
+
+            mentions: [
+                jid1,
+                jid2
+            ]
         },
         {
             quoted: m
@@ -1226,7 +1413,7 @@ async function enviarMatch(
 }
 
 // ============================================================
-// MATCH ALL
+// MATCH ALL CON MENCIONES REALES
 // ============================================================
 
 async function enviarMatchGeneral(
@@ -1236,7 +1423,11 @@ async function enviarMatchGeneral(
     grupo
 ) {
 
-    const lista = mezclar(participantes)
+    const lista = mezclar(
+        participantes.filter(
+            p => jidValido(obtenerJidMencion(p))
+        )
+    )
 
     const parejas = []
 
@@ -1249,33 +1440,73 @@ async function enviarMatchGeneral(
     ) {
 
         const p1 = lista[i]
+
         const p2 = lista[i + 1]
+
+        // ====================================================
+        // PARTICIPANTE SIN PAREJA
+        // ====================================================
 
         if (!p2) {
 
-            sinPareja =
-                await obtenerNombre(conn, p1)
+            sinPareja = {
+
+                nombre: await obtenerNombre(
+                    conn,
+                    p1
+                ),
+
+                jid: obtenerJidMencion(p1)
+            }
 
             continue
         }
+
+        // ====================================================
+        // OBTENER NOMBRES
+        // ====================================================
 
         const [
             nombre1,
             nombre2
         ] = await Promise.all([
+
             obtenerNombre(conn, p1),
+
             obtenerNombre(conn, p2)
         ])
 
+        const jid1 = obtenerJidMencion(p1)
+
+        const jid2 = obtenerJidMencion(p2)
+
+        if (!jidValido(jid1)) continue
+
+        if (!jidValido(jid2)) continue
+
+        if (jid1 === jid2) continue
+
         parejas.push({
+
             numero: parejas.length + 1,
+
             nombre1,
+
             nombre2,
+
+            jid1,
+
+            jid2,
+
             porcentaje: randomInt(0, 101)
         })
     }
 
     if (!parejas.length) return
+
+    // ========================================================
+    // PAGINACIÓN
+    // ========================================================
 
     const totalPaginas = Math.ceil(
         parejas.length /
@@ -1299,26 +1530,89 @@ async function enviarMatchGeneral(
         const ultima =
             pagina === totalPaginas - 1
 
+        const nombreSinPareja =
+            ultima && sinPareja
+                ? sinPareja.nombre
+                : null
+
         const imagen = crearImagenGeneral(
             bloque,
             grupo,
             pagina + 1,
             totalPaginas,
             parejas.length,
-            ultima ? sinPareja : null
+            nombreSinPareja
         )
+
+        // ====================================================
+        // MENCIONAR ÚNICAMENTE A LOS DE ESTA IMAGEN
+        // ====================================================
+
+        const menciones = new Set()
+
+        const lineas = []
+
+        for (const pareja of bloque) {
+
+            menciones.add(pareja.jid1)
+
+            menciones.add(pareja.jid2)
+
+            const mention1 =
+                crearMencion(pareja.jid1)
+
+            const mention2 =
+                crearMencion(pareja.jid2)
+
+            lineas.push(
+                `💞 ${mention1} ❤️ ${mention2} — ${pareja.porcentaje}%`
+            )
+        }
+
+        // ====================================================
+        // CAPTION DEL MATCH GENERAL
+        // ====================================================
+
+        let caption =
+            `💘 *MATCH GENERAL*\n` +
+            `📄 Página ${pagina + 1}/${totalPaginas}\n\n` +
+            lineas.join('\n')
+
+        // Mencionar al participante sin pareja
+        // únicamente en la última página.
+
+        if (
+            ultima &&
+            sinPareja &&
+            jidValido(sinPareja.jid)
+        ) {
+
+            menciones.add(sinPareja.jid)
+
+            caption +=
+                `\n\n🥀 Sin pareja esta ronda:\n` +
+                crearMencion(sinPareja.jid)
+        }
+
+        // ====================================================
+        // ENVIAR IMAGEN Y MENCIONES EN UN ÚNICO MENSAJE
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,
             {
-                image: imagen
+                image: imagen,
+
+                caption,
+
+                mentions: [...menciones]
             },
             {
                 quoted: m
             }
         )
 
-        // Evitar enviar imágenes todas juntas.
+        // Evitar enviar todas las imágenes juntas.
 
         if (!ultima) {
 
@@ -1338,13 +1632,20 @@ const handler = async (
     { conn, args }
 ) => {
 
+    // Exclusivamente en grupos.
+
     if (!m.isGroup) return
 
     if (
         !String(m.chat || '').endsWith('@g.us')
     ) {
+
         return
     }
+
+    // ========================================================
+    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // ========================================================
 
     const db = global.db
 
@@ -1353,6 +1654,7 @@ const handler = async (
         !db.data ||
         !db.data.chats
     ) {
+
         return
     }
 
@@ -1363,19 +1665,26 @@ const handler = async (
 
     if (!chat.games) return
 
-    // Evitar ejecuciones simultáneas en el grupo.
+    // ========================================================
+    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.chat)) return
 
     if (
         procesando.size >= CONFIG.maxConcurrent
     ) {
+
         return
     }
 
     procesando.add(m.chat)
 
     try {
+
+        // ====================================================
+        // OBTENER METADATA DEL GRUPO
+        // ====================================================
 
         const metadata =
             await conn.groupMetadata(m.chat)
@@ -1421,7 +1730,9 @@ const handler = async (
             return
         }
 
-        // Identidad del autor.
+        // ====================================================
+        // IDENTIFICAR AL AUTOR
+        // ====================================================
 
         const key = m.key || {}
 
@@ -1433,7 +1744,10 @@ const handler = async (
             ])
 
         const autor = participantes.find(
-            p => coinciden(p.ids, autorIds)
+            p => coinciden(
+                p.ids,
+                autorIds
+            )
         )
 
         // ====================================================
@@ -1472,6 +1786,7 @@ const handler = async (
                     participante.ids
                 )
             ) {
+
                 return
             }
 
@@ -1491,7 +1806,10 @@ const handler = async (
         // ====================================================
 
         const pool = disponibles.filter(
-            p => !coinciden(p.ids, autorIds)
+            p => !coinciden(
+                p.ids,
+                autorIds
+            )
         )
 
         if (pool.length < 2) return
@@ -1509,6 +1827,8 @@ const handler = async (
     } catch {
 
         // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
 
     } finally {
 
@@ -1525,8 +1845,9 @@ handler.command = /^(match|macht)$/i
 handler.help = [
     'match',
     'match all',
-    'match <@usuario>',
-    'macht'
+    'match @usuario',
+    'macht',
+    'macht all'
 ]
 
 handler.tags = [

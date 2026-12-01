@@ -1,24 +1,26 @@
 /**
  * 📂 plugins/toimg.js
  *
- * RANDOM IMAGE ULTRA V3
- * Infinite Gallery Edition
+ * RANDOM IMAGE ULTRA V4
+ * Unlimited Search Edition
  *
- * ✓ Imágenes aleatorias
- * ✓ Múltiples categorías
- * ✓ Conversión de stickers PNG/JPEG
+ * ✓ Búsqueda libre de imágenes
+ * ✓ Sin categorías obligatorias
+ * ✓ Múltiples fuentes
+ * ✓ Imágenes sorpresa
+ * ✓ Repetir última búsqueda
+ * ✓ Conversión PNG/JPEG
  * ✓ 40 frases aleatorias
- * ✓ Fuentes alternativas
+ * ✓ Menciones PN/LID
  * ✓ Sin cooldown
  * ✓ Sin archivos temporales
  * ✓ Sin mensajes privados
- * ✓ Sin registros de consola
  * ✓ Disponible para todos
  */
 
 import axios from 'axios'
 import sharp from 'sharp'
-import { randomInt } from 'node:crypto'
+import { randomInt, createHash } from 'node:crypto'
 
 // ============================================================
 // CONFIGURACIÓN
@@ -26,186 +28,130 @@ import { randomInt } from 'node:crypto'
 
 const CONFIG = {
     maxConcurrent: 5,
-    timeout: 12000,
+    timeout: 10000,
     maxDownload: 8 * 1024 * 1024,
     maxPixels: 16000000,
     maxSize: 1280,
     calidad: 90,
     maxGrupos: 1000,
+    maxConsulta: 150,
+    maxIntentos: 8,
+    historialImagenes: 30,
     mostrarFrases: true,
-    permitirMemes: true
+    permitirMemes: true,
+    debug: false
 }
 
 const activos = new Set()
+
 const ultimasFrases = new Map()
-const ultimasCategorias = new Map()
-const ultimasImagenes = new Map()
+const ultimasBusquedas = new Map()
+const historialImagenes = new Map()
 
 // ============================================================
-// CATEGORÍAS
+// TEMÁTICAS SORPRESA
+// No limitan las búsquedas personalizadas.
 // ============================================================
 
-const CATEGORIAS = {
-
-    gato: {
-        nombre: 'GATOS',
-        emoji: '🐱',
-        alias: ['gato', 'gatos', 'cat', 'cats'],
-        tags: ['cat', 'kitten']
-    },
-
-    perro: {
-        nombre: 'PERROS',
-        emoji: '🐶',
-        alias: ['perro', 'perros', 'dog', 'dogs'],
-        tags: ['dog', 'puppy']
-    },
-
-    anime: {
-        nombre: 'ANIME',
-        emoji: '🌸',
-        alias: ['anime', 'manga', 'otaku'],
-        tags: []
-    },
-
-    paisaje: {
-        nombre: 'PAISAJES',
-        emoji: '🏞️',
-        alias: ['paisaje', 'paisajes', 'landscape'],
-        tags: ['landscape', 'scenery']
-    },
-
-    espacio: {
-        nombre: 'UNIVERSO',
-        emoji: '🌌',
-        alias: [
-            'espacio',
-            'universo',
-            'galaxia',
-            'space',
-            'cosmos'
-        ],
-        tags: ['galaxy', 'space', 'nebula']
-    },
-
-    auto: {
-        nombre: 'AUTOS',
-        emoji: '🏎️',
-        alias: [
-            'auto',
-            'autos',
-            'coche',
-            'coches',
-            'car',
-            'cars'
-        ],
-        tags: ['car', 'sportscar']
-    },
-
-    moto: {
-        nombre: 'MOTOCICLETAS',
-        emoji: '🏍️',
-        alias: [
-            'moto',
-            'motos',
-            'motocicleta',
-            'motorcycle'
-        ],
-        tags: ['motorcycle', 'motorbike']
-    },
-
-    meme: {
-        nombre: 'MEMES',
-        emoji: '😂',
-        alias: ['meme', 'memes', 'humor'],
-        tags: []
-    },
-
-    naturaleza: {
-        nombre: 'NATURALEZA',
-        emoji: '🌿',
-        alias: [
-            'naturaleza',
-            'nature',
-            'bosque',
-            'forest'
-        ],
-        tags: ['nature', 'forest', 'waterfall']
-    },
-
-    ciudad: {
-        nombre: 'CIUDADES',
-        emoji: '🌆',
-        alias: ['ciudad', 'ciudades', 'city'],
-        tags: ['city', 'architecture']
-    },
-
-    playa: {
-        nombre: 'PLAYAS',
-        emoji: '🏖️',
-        alias: ['playa', 'playas', 'beach', 'mar'],
-        tags: ['beach', 'ocean']
-    },
-
-    montaña: {
-        nombre: 'MONTAÑAS',
-        emoji: '🏔️',
-        alias: [
-            'montaña',
-            'montañas',
-            'montana',
-            'montanas',
-            'mountain'
-        ],
-        tags: ['mountain', 'alps']
-    },
-
-    oscuro: {
-        nombre: 'DARK AESTHETIC',
-        emoji: '🖤',
-        alias: [
-            'oscuro',
-            'dark',
-            'aesthetic',
-            'estetica',
-            'estética'
-        ],
-        tags: ['dark', 'night', 'moon']
-    },
-
-    flores: {
-        nombre: 'FLORES',
-        emoji: '🌹',
-        alias: ['flor', 'flores', 'rosas', 'flowers'],
-        tags: ['flower', 'rose']
-    },
-
-    lluvia: {
-        nombre: 'DÍAS DE LLUVIA',
-        emoji: '🌧️',
-        alias: ['lluvia', 'rain', 'tormenta'],
-        tags: ['rain', 'rainy']
-    },
-
-    atardecer: {
-        nombre: 'ATARDECERES',
-        emoji: '🌅',
-        alias: [
-            'atardecer',
-            'atardeceres',
-            'sunset',
-            'amanecer'
-        ],
-        tags: ['sunset', 'sunrise']
-    }
-}
+const SORPRESAS = [
+    'gatos',
+    'perros',
+    'zorros',
+    'lobos',
+    'leones',
+    'tigres',
+    'panteras',
+    'águilas',
+    'búhos',
+    'mariposas',
+    'delfines',
+    'ballenas',
+    'tiburones',
+    'animales salvajes',
+    'paisajes',
+    'montañas',
+    'bosques',
+    'cascadas',
+    'playas',
+    'océanos',
+    'islas tropicales',
+    'desiertos',
+    'volcanes',
+    'auroras boreales',
+    'atardeceres',
+    'cielos estrellados',
+    'galaxias',
+    'nebulosas',
+    'planetas',
+    'luna',
+    'astronomía',
+    'autos deportivos',
+    'Ferrari',
+    'Lamborghini',
+    'Porsche',
+    'BMW',
+    'Mercedes Benz',
+    'Mustang',
+    'Formula 1',
+    'motocicletas',
+    'aviones',
+    'trenes',
+    'barcos',
+    'castillos medievales',
+    'arquitectura',
+    'ciudades nocturnas',
+    'Tokio',
+    'París',
+    'Roma',
+    'Montevideo',
+    'Uruguay',
+    'Egipto antiguo',
+    'Anubis',
+    'Horus',
+    'pirámides',
+    'mitología griega',
+    'esculturas',
+    'pinturas',
+    'arte abstracto',
+    'arte digital',
+    'anime',
+    'flores',
+    'rosas',
+    'jardines',
+    'comida italiana',
+    'pizza',
+    'hamburguesas',
+    'chocolate',
+    'café',
+    'guitarras',
+    'instrumentos musicales',
+    'rock',
+    'fútbol',
+    'estadios',
+    'videojuegos',
+    'tecnología',
+    'robots',
+    'dinosaurios',
+    'fantasía',
+    'dragones',
+    'invierno',
+    'primavera',
+    'verano',
+    'otoño',
+    'fotografía nocturna',
+    'fotografía urbana',
+    'fotografía macro',
+    'cristales',
+    'minerales',
+    'arrecifes de coral',
+    'naturaleza'
+]
 
 // ============================================================
 // FRASES GRACIOSAS
 // ============================================================
 
 const FRASES_TROLL = [
-
     'No preguntes de dónde salió, disfrutala.',
     'Una imagen vale más que tus mil excusas.',
     'Contenido premium con presupuesto de Temu.',
@@ -233,7 +179,6 @@ const FRASES_TROLL = [
 // ============================================================
 
 const FRASES_SERIAS = [
-
     'La belleza también está en los pequeños detalles.',
     'Cada imagen cuenta una historia diferente.',
     'Disfrutá el momento, sin mirar el reloj.',
@@ -257,11 +202,58 @@ const FRASES_SERIAS = [
 ]
 
 // ============================================================
+// TRADUCCIONES DE BÚSQUEDAS FRECUENTES
+// ============================================================
+
+const TRADUCCIONES = {
+    gato: 'cat',
+    gatos: 'cats',
+    perro: 'dog',
+    perros: 'dogs',
+    paisaje: 'landscape',
+    paisajes: 'landscapes',
+    montaña: 'mountain',
+    montañas: 'mountains',
+    playa: 'beach',
+    playas: 'beaches',
+    bosque: 'forest',
+    bosques: 'forests',
+    naturaleza: 'nature',
+    espacio: 'outer space',
+    universo: 'universe',
+    galaxia: 'galaxy',
+    galaxias: 'galaxies',
+    luna: 'moon',
+    flores: 'flowers',
+    rosas: 'roses',
+    lluvia: 'rain',
+    atardecer: 'sunset',
+    atardeceres: 'sunsets',
+    auto: 'car',
+    autos: 'cars',
+    moto: 'motorcycle',
+    motos: 'motorcycles',
+    ciudad: 'city',
+    ciudades: 'cities',
+    oscuro: 'dark aesthetic',
+    dragones: 'dragons',
+    lobos: 'wolves',
+    zorros: 'foxes',
+    leones: 'lions',
+    tatuajes: 'tattoos',
+    castillos: 'castles',
+    aviones: 'airplanes',
+    barcos: 'ships',
+    futbol: 'football',
+    comida: 'food',
+    videojuegos: 'video games'
+}
+
+// ============================================================
 // UTILIDADES
 // ============================================================
 
 function normalizar(texto) {
-
     return String(texto || '')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -269,11 +261,34 @@ function normalizar(texto) {
         .trim()
 }
 
+function limpiarConsulta(texto) {
+    return String(texto || '')
+        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, CONFIG.maxConsulta)
+}
+
 function aleatorio(lista) {
-
     if (!lista.length) return null
-
     return lista[randomInt(lista.length)]
+}
+
+function mezclar(lista) {
+
+    const resultado = [...lista]
+
+    for (let i = resultado.length - 1; i > 0; i--) {
+
+        const j = randomInt(i + 1)
+
+        const temporal = resultado[i]
+
+        resultado[i] = resultado[j]
+        resultado[j] = temporal
+    }
+
+    return resultado
 }
 
 function guardarMemoria(mapa, clave, valor) {
@@ -289,8 +304,35 @@ function guardarMemoria(mapa, clave, valor) {
     }
 }
 
+function debug(...args) {
+
+    if (CONFIG.debug) {
+        console.log('[RANDOM-IMAGE]', ...args)
+    }
+}
+
 // ============================================================
-// SELECCIONAR FRASE SIN REPETICIÓN CONSECUTIVA
+// FILTRO BÁSICO DE BÚSQUEDAS
+// ============================================================
+
+function consultaPermitida(consulta) {
+
+    const texto = normalizar(consulta)
+
+    if (!texto) return false
+
+    if (/https?:\/\/|www\./i.test(texto)) {
+        return false
+    }
+
+    const bloqueadas =
+        /\b(pornografia|porno|porn|hentai|nsfw|xxx|nudes|desnudos|gore|zoofilia|pedofilia|rule34|r34)\b/i
+
+    return !bloqueadas.test(texto)
+}
+
+// ============================================================
+// FRASES SIN REPETICIÓN CONSECUTIVA
 // ============================================================
 
 function obtenerFrase(chat) {
@@ -317,107 +359,87 @@ function obtenerFrase(chat) {
 }
 
 // ============================================================
-// BUSCAR CATEGORÍA
+// BÚSQUEDA SORPRESA
 // ============================================================
 
-function buscarCategoria(texto) {
+function obtenerSorpresa(chat) {
 
-    const consulta = normalizar(texto)
+    const anterior = ultimasBusquedas.get(chat)
 
-    for (const [clave, categoria] of Object.entries(
-        CATEGORIAS
-    )) {
+    return aleatorio(
+        SORPRESAS.filter(
+            tema => tema !== anterior
+        )
+    )
+}
 
-        if (normalizar(clave) === consulta) {
-            return clave
-        }
+// ============================================================
+// VARIANTES DE BÚSQUEDA
+// ============================================================
 
-        if (
-            categoria.alias.some(
-                alias => normalizar(alias) === consulta
-            )
-        ) {
+function obtenerVariantes(consulta) {
 
-            return clave
-        }
+    const normalizada = normalizar(consulta)
+
+    const traduccion =
+        TRADUCCIONES[normalizada] ||
+        TRADUCCIONES[consulta.toLowerCase()]
+
+    const variantes = [consulta]
+
+    if (traduccion) {
+        variantes.push(traduccion)
     }
 
-    return null
+    return [...new Set(variantes)]
 }
 
 // ============================================================
-// CATEGORÍA SORPRESA
+// PETICIONES HTTP
 // ============================================================
 
-function categoriaAleatoria(chat) {
+const HTTP = axios.create({
 
-    const anterior =
-        ultimasCategorias.get(chat)
+    timeout: CONFIG.timeout,
 
-    const disponibles = Object.keys(
-        CATEGORIAS
-    ).filter(clave => {
+    maxRedirects: 0,
 
-        // Los memes se solicitan expresamente.
-        if (clave === 'meme') return false
+    headers: {
+        'User-Agent':
+            'WhatsAppBot-ImageSearch/4.0',
+        Accept: 'application/json'
+    }
+})
 
-        return clave !== anterior
-    })
+async function obtenerJSON(url, params = {}) {
 
-    return aleatorio(disponibles)
-}
+    const respuesta = await HTTP.get(url, {
 
-// ============================================================
-// PETICIONES JSON
-// ============================================================
-
-async function obtenerJSON(url) {
-
-    const respuesta = await axios.get(url, {
-
-        timeout: CONFIG.timeout,
-
-        maxContentLength: 1024 * 1024,
-
-        maxRedirects: 0,
+        params,
 
         responseType: 'json',
 
-        headers: {
-            'User-Agent': 'WhatsApp-Bot/3.0',
-            Accept: 'application/json'
-        }
+        maxContentLength: 2 * 1024 * 1024
     })
 
     return respuesta.data
 }
 
 // ============================================================
-// VALIDAR URL DE IMAGEN
+// FUENTES PERMITIDAS
 // ============================================================
 
-const HOSTS_PERMITIDOS = [
-
+const HOSTS = new Set([
+    'upload.wikimedia.org',
     'cdn2.thecatapi.com',
     'images.dog.ceo',
     'i.waifu.pics',
     'cdn.nekos.best',
     'nekos.best',
-    'loremflickr.com',
-    'live.staticflickr.com',
-    'farm1.staticflickr.com',
-    'farm2.staticflickr.com',
-    'farm3.staticflickr.com',
-    'farm4.staticflickr.com',
-    'farm5.staticflickr.com',
-    'farm6.staticflickr.com',
-    'farm7.staticflickr.com',
-    'farm8.staticflickr.com',
-    'farm9.staticflickr.com',
     'i.redd.it',
     'preview.redd.it',
     'i.imgur.com'
-]
+])
 
 function validarURL(value) {
 
@@ -434,11 +456,10 @@ function validarURL(value) {
             url.password ||
             url.port
         ) {
-
             return false
         }
 
-        return HOSTS_PERMITIDOS.includes(
+        return HOSTS.has(
             url.hostname.toLowerCase()
         )
 
@@ -449,44 +470,35 @@ function validarURL(value) {
 }
 
 // ============================================================
-// DESCARGAR IMAGEN DE FORMA CONTROLADA
+// DESCARGA SEGURA
 // ============================================================
 
 async function descargarImagen(url) {
 
     let destino = url
 
-    for (let intento = 0; intento < 4; intento++) {
+    for (let i = 0; i < 4; i++) {
 
         if (!validarURL(destino)) {
-
-            throw new Error(
-                'Fuente no permitida'
-            )
+            throw new Error('Fuente no permitida')
         }
 
-        const respuesta = await axios.get(
+        const respuesta = await HTTP.get(
             destino,
             {
-                timeout: CONFIG.timeout,
-
                 responseType: 'arraybuffer',
 
-                maxContentLength: CONFIG.maxDownload,
-
-                maxRedirects: 0,
+                maxContentLength:
+                    CONFIG.maxDownload,
 
                 validateStatus: status =>
                     status >= 200 && status < 400,
 
                 headers: {
-                    'User-Agent': 'WhatsApp-Bot/3.0',
                     Accept: 'image/*'
                 }
             }
         )
-
-        // Validar también cada redirección.
 
         if (
             respuesta.status >= 300 &&
@@ -497,10 +509,7 @@ async function descargarImagen(url) {
                 respuesta.headers.location
 
             if (!location) {
-
-                throw new Error(
-                    'Redirección inválida'
-                )
+                throw new Error('Redirección inválida')
             }
 
             destino = new URL(
@@ -516,10 +525,7 @@ async function descargarImagen(url) {
         )
 
         if (!/^image\//i.test(tipo)) {
-
-            throw new Error(
-                'Contenido no válido'
-            )
+            throw new Error('Contenido inválido')
         }
 
         const buffer = Buffer.from(
@@ -530,22 +536,17 @@ async function descargarImagen(url) {
             !buffer.length ||
             buffer.length > CONFIG.maxDownload
         ) {
-
-            throw new Error(
-                'Tamaño no permitido'
-            )
+            throw new Error('Tamaño inválido')
         }
 
         return buffer
     }
 
-    throw new Error(
-        'Demasiadas redirecciones'
-    )
+    throw new Error('Demasiadas redirecciones')
 }
 
 // ============================================================
-// PROCESAR IMAGEN CON SHARP
+// PROCESAR IMAGEN
 // ============================================================
 
 async function procesarImagen(buffer, formato) {
@@ -561,22 +562,20 @@ async function procesarImagen(buffer, formato) {
 
     const metadata = await imagen.metadata()
 
-    if (
-        !metadata.width ||
-        !metadata.height
-    ) {
-
-        throw new Error(
-            'Imagen inválida'
-        )
+    if (!metadata.width || !metadata.height) {
+        throw new Error('Imagen inválida')
     }
 
     imagen.rotate()
 
     imagen.resize({
+
         width: CONFIG.maxSize,
+
         height: CONFIG.maxSize,
+
         fit: 'inside',
+
         withoutEnlargement: true
     })
 
@@ -599,82 +598,322 @@ async function procesarImagen(buffer, formato) {
 }
 
 // ============================================================
+// LIMPIAR METADATOS DE FUENTES
+// ============================================================
+
+function limpiarHTML(texto) {
+
+    return String(texto || '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 150)
+}
+
+function valorMetadata(metadata, clave) {
+
+    const campo = metadata[clave]
+
+    return campo
+        ? limpiarHTML(campo.value)
+        : ''
+}
+
+// ============================================================
+// BUSCADOR WIKIMEDIA COMMONS
+// ============================================================
+
+async function buscarWikimedia(consulta) {
+
+    const data = await obtenerJSON(
+
+        'https://commons.wikimedia.org/w/api.php',
+
+        {
+            action: 'query',
+
+            generator: 'search',
+
+            gsrsearch: consulta + ' filetype:bitmap',
+
+            gsrnamespace: 6,
+
+            gsrlimit: 30,
+
+            prop: 'imageinfo',
+
+            iiprop: 'url|mime|size|extmetadata',
+
+            iiurlwidth: 1280,
+
+            iiextmetadatafilter:
+                'Artist|LicenseShortName|LicenseUrl',
+
+            format: 'json',
+
+            formatversion: 2
+        }
+    )
+
+    const paginas =
+        data.query &&
+        Array.isArray(data.query.pages)
+            ? data.query.pages
+            : []
+
+    const resultados = []
+
+    for (const pagina of paginas) {
+
+        const info =
+            Array.isArray(pagina.imageinfo)
+                ? pagina.imageinfo[0]
+                : null
+
+        if (!info) continue
+
+        const url =
+            info.thumburl || info.url
+
+        if (!validarURL(url)) continue
+
+        if (
+            !/^image\/(jpeg|png|webp|gif)$/i.test(
+                info.mime || ''
+            )
+        ) {
+            continue
+        }
+
+        if (
+            info.width < 200 ||
+            info.height < 200
+        ) {
+            continue
+        }
+
+        const titulo = String(
+            pagina.title || ''
+        ).replace(/^File:/i, '')
+
+        if (!consultaPermitida(titulo)) {
+            continue
+        }
+
+        const metadata =
+            info.extmetadata || {}
+
+        resultados.push({
+
+            url,
+
+            titulo,
+
+            fuente: 'Wikimedia Commons',
+
+            autor: valorMetadata(
+                metadata,
+                'Artist'
+            ),
+
+            licencia: valorMetadata(
+                metadata,
+                'LicenseShortName'
+            ),
+
+            licenciaURL: valorMetadata(
+                metadata,
+                'LicenseUrl'
+            ),
+
+            referencia:
+                info.descriptionurl ||
+                'https://commons.wikimedia.org/wiki/' +
+                encodeURIComponent(pagina.title)
+        })
+    }
+
+    return resultados
+}
+
+// ============================================================
+// BUSCADOR WIKIPEDIA
+// ============================================================
+
+async function buscarWikipedia(
+    consulta,
+    idioma = 'es'
+) {
+
+    const dominio = idioma === 'en'
+        ? 'en.wikipedia.org'
+        : 'es.wikipedia.org'
+
+    const data = await obtenerJSON(
+
+        `https://${dominio}/w/api.php`,
+
+        {
+            action: 'query',
+
+            generator: 'search',
+
+            gsrsearch: consulta,
+
+            gsrnamespace: 0,
+
+            gsrlimit: 15,
+
+            prop: 'pageimages|info',
+
+            piprop: 'thumbnail|name',
+
+            pithumbsize: 1280,
+
+            pilicense: 'free',
+
+            inprop: 'url',
+
+            format: 'json',
+
+            formatversion: 2
+        }
+    )
+
+    const paginas =
+        data.query &&
+        Array.isArray(data.query.pages)
+            ? data.query.pages
+            : []
+
+    return paginas
+        .filter(pagina => {
+
+            return pagina.thumbnail &&
+                pagina.thumbnail.source &&
+                validarURL(
+                    pagina.thumbnail.source
+                ) &&
+                consultaPermitida(
+                    pagina.title
+                )
+        })
+        .map(pagina => ({
+
+            url: pagina.thumbnail.source,
+
+            titulo: pagina.title,
+
+            fuente: 'Wikipedia',
+
+            autor: '',
+
+            licencia: '',
+
+            referencia: pagina.pageimage
+                ? `https://${dominio}/wiki/File:` +
+                    encodeURIComponent(
+                        pagina.pageimage
+                    )
+                : pagina.fullurl || ''
+        }))
+}
+
+// ============================================================
 // FUENTE DE GATOS
 // ============================================================
 
-async function fuenteGatos() {
+async function buscarGatos() {
 
     const data = await obtenerJSON(
-        'https://api.thecatapi.com/v1/images/search'
+
+        'https://api.thecatapi.com/v1/images/search',
+
+        {
+            limit: 10
+        }
     )
 
-    if (
-        !Array.isArray(data) ||
-        !data[0] ||
-        !data[0].url
-    ) {
+    if (!Array.isArray(data)) return []
 
-        throw new Error(
-            'Sin resultados'
+    return data
+        .filter(item =>
+            item.url && validarURL(item.url)
         )
-    }
+        .map(item => ({
 
-    return data[0].url
+            url: item.url,
+
+            titulo: 'Gatos',
+
+            fuente: 'The Cat API',
+
+            referencia: item.url
+        }))
 }
 
 // ============================================================
 // FUENTE DE PERROS
 // ============================================================
 
-async function fuentePerros() {
+async function buscarPerros() {
 
     const data = await obtenerJSON(
-        'https://dog.ceo/api/breeds/image/random'
+        'https://dog.ceo/api/breeds/image/random/10'
     )
 
-    if (
-        data.status !== 'success' ||
-        !data.message
-    ) {
-
-        throw new Error(
-            'Sin resultados'
-        )
+    if (!Array.isArray(data.message)) {
+        return []
     }
 
     return data.message
+        .filter(validarURL)
+        .map(url => ({
+
+            url,
+
+            titulo: 'Perros',
+
+            fuente: 'Dog CEO',
+
+            referencia: url
+        }))
 }
 
 // ============================================================
 // FUENTES DE ANIME SFW
 // ============================================================
 
-async function fuenteAnime() {
+async function buscarAnime() {
 
-    const tipos = [
+    const tipo = aleatorio([
         'waifu',
         'neko',
         'shinobu',
         'megumin'
-    ]
-
-    const tipo = aleatorio(tipos)
+    ])
 
     const data = await obtenerJSON(
         `https://api.waifu.pics/sfw/${tipo}`
     )
 
-    if (!data.url) {
-
-        throw new Error(
-            'Sin resultados'
-        )
+    if (!data.url || !validarURL(data.url)) {
+        return []
     }
 
-    return data.url
+    return [{
+        url: data.url,
+        titulo: 'Anime',
+        fuente: 'Waifu Pics',
+        referencia: data.url
+    }]
 }
 
-async function fuenteAnimeAlternativa() {
+async function buscarAnimeAlternativo() {
 
     const tipo = aleatorio([
         'neko',
@@ -686,179 +925,310 @@ async function fuenteAnimeAlternativa() {
         `https://nekos.best/api/v2/${tipo}`
     )
 
-    if (
-        !Array.isArray(data.results) ||
-        !data.results[0] ||
-        !data.results[0].url
-    ) {
-
-        throw new Error(
-            'Sin resultados'
-        )
+    if (!Array.isArray(data.results)) {
+        return []
     }
 
-    return data.results[0].url
+    return data.results
+        .filter(item =>
+            item.url && validarURL(item.url)
+        )
+        .map(item => ({
+
+            url: item.url,
+
+            titulo: 'Anime',
+
+            fuente: 'Nekos Best',
+
+            autor: item.artist_name || '',
+
+            referencia:
+                item.source_url || item.url
+        }))
 }
 
 // ============================================================
 // FUENTE DE MEMES
 // ============================================================
 
-async function fuenteMemes() {
+async function buscarMemes() {
 
-    const comunidades = [
-        'wholesomememes',
-        'memes',
-        'me_irl'
-    ]
-
-    const comunidad = aleatorio(
-        comunidades
-    )
+    if (!CONFIG.permitirMemes) {
+        return []
+    }
 
     const data = await obtenerJSON(
-        `https://meme-api.com/gimme/${comunidad}`
+        'https://meme-api.com/gimme/wholesomememes/10'
     )
+
+    const memes = Array.isArray(data.memes)
+        ? data.memes
+        : []
+
+    return memes
+        .filter(item =>
+
+            item.url &&
+
+            item.nsfw === false &&
+
+            !item.spoiler &&
+
+            validarURL(item.url) &&
+
+            consultaPermitida(item.title)
+        )
+        .map(item => ({
+
+            url: item.url,
+
+            titulo: item.title,
+
+            fuente: 'Reddit',
+
+            autor: item.author || '',
+
+            referencia: item.postLink || ''
+        }))
+}
+
+// ============================================================
+// SELECCIONAR FUENTES
+// ============================================================
+
+function obtenerFuentes(consulta) {
+
+    const texto = normalizar(consulta)
+
+    const fuentes = []
+
+    // Fuentes especializadas para búsquedas generales.
 
     if (
-        !data.url ||
-        data.nsfw !== false ||
-        data.spoiler
+        ['gato', 'gatos', 'cat', 'cats']
+            .includes(texto)
     ) {
 
-        throw new Error(
-            'Meme no disponible'
+        fuentes.push(buscarGatos)
+    }
+
+    if (
+        ['perro', 'perros', 'dog', 'dogs']
+            .includes(texto)
+    ) {
+
+        fuentes.push(buscarPerros)
+    }
+
+    if (
+        ['anime', 'manga', 'otaku']
+            .includes(texto)
+    ) {
+
+        fuentes.push(
+            buscarAnime,
+            buscarAnimeAlternativo
         )
     }
 
-    return data.url
-}
+    if (
+        ['meme', 'memes', 'humor']
+            .includes(texto)
+    ) {
 
-// ============================================================
-// FUENTE DE FOTOGRAFÍAS
-// ============================================================
+        fuentes.push(buscarMemes)
+    }
 
-async function fuenteFotografias(categoria) {
+    // Buscadores de texto libre.
 
-    const tag = aleatorio(
-        categoria.tags
-    )
+    const variantes =
+        obtenerVariantes(consulta)
 
-    if (!tag) {
+    for (const variante of variantes) {
 
-        throw new Error(
-            'Categoría no disponible'
+        fuentes.push(
+            () => buscarWikimedia(variante)
         )
     }
 
-    const seed = randomInt(
-        100000,
-        999999999
+    fuentes.push(
+
+        () => buscarWikipedia(
+            consulta,
+            'es'
+        ),
+
+        () => buscarWikipedia(
+            variantes[variantes.length - 1],
+            'en'
+        )
     )
 
-    return (
-        'https://loremflickr.com/1080/1080/' +
-        encodeURIComponent(tag) +
-        `?lock=${seed}`
-    )
+    return fuentes
 }
 
 // ============================================================
-// SISTEMA DE FUENTES ALTERNATIVAS
+// HISTORIAL DE IMÁGENES
 // ============================================================
 
-function obtenerFuentes(clave) {
+function obtenerHistorial(chat) {
 
-    const categoria =
-        CATEGORIAS[clave]
+    return historialImagenes.get(chat) || []
+}
 
-    switch (clave) {
+function registrarImagen(chat, imagen) {
 
-        case 'gato':
+    const historial = obtenerHistorial(chat)
 
-            return [
-                fuenteGatos,
-                () => fuenteFotografias(categoria)
-            ]
+    historial.unshift(imagen)
 
-        case 'perro':
+    if (
+        historial.length >
+        CONFIG.historialImagenes
+    ) {
 
-            return [
-                fuentePerros,
-                () => fuenteFotografias(categoria)
-            ]
-
-        case 'anime':
-
-            return [
-                fuenteAnime,
-                fuenteAnimeAlternativa
-            ]
-
-        case 'meme':
-
-            return [
-                fuenteMemes,
-                fuenteMemes
-            ]
-
-        default:
-
-            return [
-                () => fuenteFotografias(categoria),
-                () => fuenteFotografias(categoria),
-                () => fuenteFotografias(categoria)
-            ]
+        historial.length =
+            CONFIG.historialImagenes
     }
+
+    guardarMemoria(
+        historialImagenes,
+        chat,
+        historial
+    )
+}
+
+function calcularHash(buffer) {
+
+    return createHash('sha256')
+        .update(buffer)
+        .digest('hex')
 }
 
 // ============================================================
-// OBTENER IMAGEN ALEATORIA
+// BUSCAR Y DESCARGAR IMAGEN
 // ============================================================
 
-async function obtenerImagen(clave, chat) {
+async function obtenerImagen(consulta, chat) {
 
-    const fuentes = obtenerFuentes(clave)
+    const fuentes = obtenerFuentes(consulta)
 
-    const anterior =
-        ultimasImagenes.get(chat)
+    const historial = obtenerHistorial(chat)
+
+    const urlsProbadas = new Set()
+
+    let intentos = 0
 
     for (const fuente of fuentes) {
 
+        let resultados
+
         try {
 
-            const url = await fuente()
+            resultados = await fuente()
 
-            if (!url || url === anterior) {
+        } catch (error) {
+
+            debug(
+                'Fuente no disponible:',
+                error.message
+            )
+
+            continue
+        }
+
+        if (
+            !Array.isArray(resultados) ||
+            !resultados.length
+        ) {
+
+            continue
+        }
+
+        const candidatos = mezclar(
+            resultados
+        )
+
+        for (const item of candidatos) {
+
+            if (
+                intentos >= CONFIG.maxIntentos
+            ) {
+
+                return null
+            }
+
+            if (!validarURL(item.url)) {
+                continue
+            }
+
+            if (urlsProbadas.has(item.url)) {
+                continue
+            }
+
+            if (
+                historial.some(
+                    anterior =>
+                        anterior.url === item.url
+                )
+            ) {
 
                 continue
             }
 
-            const buffer =
-                await descargarImagen(url)
+            urlsProbadas.add(item.url)
 
-            const imagen =
-                await procesarImagen(
-                    buffer,
-                    'jpg'
+            intentos++
+
+            try {
+
+                const buffer =
+                    await descargarImagen(
+                        item.url
+                    )
+
+                const imagen =
+                    await procesarImagen(
+                        buffer,
+                        'jpg'
+                    )
+
+                const hash =
+                    calcularHash(imagen)
+
+                const repetida =
+                    historial.some(
+                        anterior =>
+                            anterior.hash === hash
+                    )
+
+                if (repetida) continue
+
+                return {
+
+                    ...item,
+
+                    imagen,
+
+                    hash
+                }
+
+            } catch (error) {
+
+                debug(
+                    'Imagen descartada:',
+                    error.message
                 )
-
-            guardarMemoria(
-                ultimasImagenes,
-                chat,
-                url
-            )
-
-            return imagen
-
-        } catch {}
+            }
+        }
     }
 
     return null
 }
 
 // ============================================================
-// NORMALIZAR JID PARA MENCIÓN
+// NORMALIZAR JID
 // ============================================================
 
 function normalizarJid(value) {
@@ -873,75 +1243,81 @@ function normalizarJid(value) {
         : ''
 }
 
-// ============================================================
-// OBTENER AUTOR
-// ============================================================
-
 function obtenerAutor(m) {
 
     const key = m.key || {}
 
     return (
+
         normalizarJid(key.participant) ||
+
         normalizarJid(m.sender) ||
+
         normalizarJid(key.participantAlt)
     )
 }
 
 // ============================================================
-// MENÚ
+// MENÚ PRINCIPAL
 // ============================================================
 
 function crearMenu(prefijo) {
-
-    const categorias = Object.entries(
-        CATEGORIAS
-    )
-        .filter(([clave]) =>
-            clave !== 'meme' ||
-            CONFIG.permitirMemes
-        )
-        .map(([clave, categoria]) =>
-
-            `${categoria.emoji} ${prefijo}img ${clave}`
-        )
-        .join('\n')
 
     return `
 ╭━━━〔 🖼️ 〕━━━╮
    *RANDOM IMAGE ULTRA*
 ╰━━━━━━━━━━━━━━╯
 
-🎲 *IMAGEN SORPRESA*
+🌎 *BUSCADOR DE IMÁGENES*
+
+Escribí cualquier temática.
+
+━━━━━━━━━━━━━━━━━━
+
+🔎 *EJEMPLOS*
+
+🐱 ${prefijo}img gatos
+🌸 ${prefijo}img anime
+🏎️ ${prefijo}img Lamborghini
+🐉 ${prefijo}img dragones
+🌌 ${prefijo}img galaxias
+🏛️ ${prefijo}img Anubis
+⚽ ${prefijo}img fútbol
+🎸 ${prefijo}img Rammstein
+🌆 ${prefijo}img Tokio
+🏞️ ${prefijo}img paisajes
+😂 ${prefijo}img memes
+🇺🇾 ${prefijo}img Uruguay
+
+━━━━━━━━━━━━━━━━━━
+
+🎲 *MODO SORPRESA*
 
 ➜ ${prefijo}img
-➜ ${prefijo}jpg
+➜ ${prefijo}img random
+
+🔄 *OTRA IMAGEN*
+
+➜ ${prefijo}img otra
+
+Repite la última búsqueda.
 
 ━━━━━━━━━━━━━━━━━━
 
-📸 *GALERÍA DE CATEGORÍAS*
-
-${categorias}
-
-━━━━━━━━━━━━━━━━━━
-
-🔄 *CONVERTIR STICKERS*
+🖼️ *CONVERTIR STICKERS*
 
 Respondé a un sticker con:
 
 ➜ ${prefijo}img — PNG
 ➜ ${prefijo}jpg — JPEG
 
-Los stickers animados se convierten
-utilizando su primer fotograma.
-
 ━━━━━━━━━━━━━━━━━━
 
 ⚡ Sin cooldown
-🌎 Imágenes aleatorias
-🎭 Frases sorpresa
+🔎 Búsqueda libre
+🎭 Frases aleatorias
 
-> WHATSAPP-BOT
+> Unlimited Search Edition
 `.trim()
 }
 
@@ -975,7 +1351,7 @@ async function convertirSticker(
         ) {
 
             return m.reply(
-                '⚠️ El sticker supera el tamaño permitido.'
+                '⚠️ Tamaño de sticker no permitido.'
             )
         }
 
@@ -990,7 +1366,9 @@ async function convertirSticker(
             )
 
         await conn.sendMessage(
+
             m.chat,
+
             {
                 image: imagen,
 
@@ -1005,6 +1383,7 @@ async function convertirSticker(
                     `📁 Formato: ${formato.toUpperCase()}\n` +
                     '✅ Conversión completada.'
             },
+
             {
                 quoted: m
             }
@@ -1019,6 +1398,86 @@ async function convertirSticker(
 }
 
 // ============================================================
+// CREAR CAPTION
+// ============================================================
+
+function crearCaption(
+    consulta,
+    resultado,
+    autor,
+    chat
+) {
+
+    const mencion = autor
+        ? '@' + autor.split('@')[0]
+        : 'Participante'
+
+    const frase = CONFIG.mostrarFrases
+        ? obtenerFrase(chat)
+        : ''
+
+    const lineas = [
+
+        '╭━━━〔 🖼️ 〕━━━╮',
+
+        '   *RANDOM IMAGE ULTRA*',
+
+        '╰━━━━━━━━━━━━━━╯',
+
+        '',
+
+        `🔎 *Búsqueda:* ${consulta}`,
+
+        `👤 ${mencion}`,
+
+        `🌐 *Fuente:* ${resultado.fuente}`
+    ]
+
+    if (resultado.autor) {
+
+        lineas.push(
+            `✍️ Autor: ${limpiarHTML(resultado.autor)}`
+        )
+    }
+
+    if (resultado.licencia) {
+
+        lineas.push(
+            `📄 Licencia: ${resultado.licencia}`
+        )
+    }
+
+    if (resultado.licenciaURL) {
+
+        lineas.push(
+            resultado.licenciaURL
+        )
+    }
+
+    if (resultado.referencia) {
+
+        lineas.push(
+            `🔗 ${resultado.referencia}`
+        )
+    }
+
+    if (frase) {
+
+        lineas.push(
+            '',
+            `💬 _${frase}_`
+        )
+    }
+
+    lineas.push(
+        '',
+        '> Unlimited Search Edition'
+    )
+
+    return lineas.join('\n')
+}
+
+// ============================================================
 // HANDLER PRINCIPAL
 // ============================================================
 
@@ -1027,6 +1486,7 @@ const handler = async (
     {
         conn,
         text,
+        args,
         command,
         usedPrefix
     }
@@ -1041,24 +1501,33 @@ const handler = async (
         !m.chat.endsWith('@g.us')
     ) return
 
-    const consulta = normalizar(text)
-
     const prefijo = usedPrefix || '.'
 
+    const entrada = limpiarConsulta(
+        text ||
+        (Array.isArray(args)
+            ? args.join(' ')
+            : '')
+    )
+
+    const opcion = normalizar(entrada)
+
     // ========================================================
-    // MOSTRAR MENÚ
+    // MENÚ
     // ========================================================
 
     if (
+
         [
             'menu',
             'lista',
             'categorias',
             'ayuda',
             'help'
-        ].includes(consulta) ||
+        ].includes(opcion) ||
 
         command === 'menuimg'
+
     ) {
 
         return m.reply(
@@ -1067,7 +1536,7 @@ const handler = async (
     }
 
     // ========================================================
-    // DETECTAR STICKER CITADO
+    // DETECTAR STICKER
     // ========================================================
 
     const citado = m.quoted || {}
@@ -1087,70 +1556,83 @@ const handler = async (
     )
 
     const convertir =
-        esSticker && !consulta
+        esSticker && !entrada
 
     // ========================================================
-    // SELECCIONAR CATEGORÍA
+    // DETERMINAR BÚSQUEDA
     // ========================================================
 
-    let clave = null
+    let consulta = entrada
 
     if (!convertir) {
 
         if (
-            !consulta ||
+
+            !entrada ||
+
             [
                 'random',
                 'azar',
                 'sorpresa',
-                'aleatoria',
-                'aleatorio'
-            ].includes(consulta)
+                'aleatorio',
+                'aleatoria'
+            ].includes(opcion)
+
         ) {
 
-            clave = categoriaAleatoria(
+            consulta = obtenerSorpresa(
                 m.chat
             )
 
-        } else {
+        } else if (
 
-            clave = buscarCategoria(
-                consulta
-            )
+            [
+                'otra',
+                'otro',
+                'mas',
+                'siguiente',
+                'next',
+                'repetir'
+            ].includes(opcion)
+
+        ) {
+
+            consulta =
+                ultimasBusquedas.get(m.chat) ||
+
+                obtenerSorpresa(m.chat)
         }
 
-        if (!clave) {
+        // Validar contenido.
+
+        if (!consultaPermitida(consulta)) {
 
             return m.reply(
-
-                '🔎 No encontré esa categoría.\n\n' +
-
-                `📖 Consultá ${prefijo}img menu`
+                '⚠️ Esa búsqueda no está permitida.'
             )
         }
 
         if (
-            clave === 'meme' &&
-            !CONFIG.permitirMemes
+            !CONFIG.permitirMemes &&
+            ['meme', 'memes', 'humor']
+                .includes(normalizar(consulta))
         ) {
 
             return m.reply(
-                '⚠️ La categoría de memes está desactivada.'
+                '⚠️ Los memes están desactivados.'
             )
         }
     }
 
     // ========================================================
-    // PROTECCIÓN CONTRA EJECUCIONES SIMULTÁNEAS
-    // NO ES COOLDOWN
+    // PROTECCIÓN DE RECURSOS
+    // No es cooldown.
     // ========================================================
 
-    if (activos.size >= CONFIG.maxConcurrent) {
-
-        return
-    }
-
-    if (activos.has(m.chat)) {
+    if (
+        activos.size >= CONFIG.maxConcurrent ||
+        activos.has(m.chat)
+    ) {
 
         return
     }
@@ -1160,7 +1642,7 @@ const handler = async (
     try {
 
         // ====================================================
-        // CONVERSIÓN DE STICKER
+        // CONVERTIR STICKER
         // ====================================================
 
         if (convertir) {
@@ -1173,24 +1655,38 @@ const handler = async (
         }
 
         // ====================================================
-        // OBTENER IMAGEN
+        // GUARDAR BÚSQUEDA
         // ====================================================
 
-        const categoria =
-            CATEGORIAS[clave]
-
-        const imagen = await obtenerImagen(
-            clave,
-            m.chat
+        guardarMemoria(
+            ultimasBusquedas,
+            m.chat,
+            consulta
         )
 
-        if (!imagen) {
+        // ====================================================
+        // BUSCAR IMAGEN
+        // ====================================================
+
+        const resultado =
+            await obtenerImagen(
+                consulta,
+                m.chat
+            )
+
+        if (!resultado) {
+
+            const respuestas = [
+
+                `🔎 No encontré una imagen nueva de *${consulta}*. Probá con otras palabras.`,
+
+                `📡 No conseguí resultados disponibles para *${consulta}*.`,
+
+                `😂 Revolví Internet y no encontré una imagen disponible de *${consulta}*.`
+            ]
 
             return m.reply(
-
-                '📡 Las fuentes de imágenes no respondieron.\n\n' +
-
-                'Intentá nuevamente o elegí otra categoría.'
+                aleatorio(respuestas)
             )
         }
 
@@ -1200,83 +1696,61 @@ const handler = async (
 
         const autor = obtenerAutor(m)
 
-        const mencion = autor
-            ? '@' + autor.split('@')[0]
-            : 'Participante'
-
         const mentions = autor
             ? [autor]
             : []
 
-        // ====================================================
-        // FRASE ALEATORIA
-        // ====================================================
-
-        const frase = CONFIG.mostrarFrases
-            ? obtenerFrase(m.chat)
-            : ''
-
-        // ====================================================
-        // CAPTION
-        // ====================================================
-
-        const caption = [
-
-            '╭━━━〔 🖼️ 〕━━━╮',
-
-            '   *RANDOM IMAGE ULTRA*',
-
-            '╰━━━━━━━━━━━━━━╯',
-
-            '',
-
-            `${categoria.emoji} *${categoria.nombre}*`,
-
-            '',
-
-            `👤 ${mencion}`,
-
-            '',
-
-            frase
-                ? `💬 _${frase}_`
-                : '',
-
-            '',
-
-            '> Infinite Gallery Edition'
-
-        ].join('\n').trim()
+        const caption = crearCaption(
+            consulta,
+            resultado,
+            autor,
+            m.chat
+        )
 
         // ====================================================
         // ENVIAR IMAGEN
         // ====================================================
 
         await conn.sendMessage(
+
             m.chat,
+
             {
-                image: imagen,
+                image: resultado.imagen,
+
                 caption,
+
                 mentions,
+
                 mimetype: 'image/jpeg'
             },
+
             {
                 quoted: m
             }
         )
 
-        guardarMemoria(
-            ultimasCategorias,
+        // Guardar solamente después del envío.
+
+        registrarImagen(
             m.chat,
-            clave
+            {
+                url: resultado.url,
+                hash: resultado.hash
+            }
         )
 
-    } catch {
+    } catch (error) {
+
+        debug(
+            'Error:',
+            error.message
+        )
 
         try {
 
             await m.reply(
-                '❌ No pude generar la imagen. Intentá nuevamente.'
+                '❌ No pude obtener la imagen. Intentá nuevamente.'
             )
 
         } catch {}
@@ -1293,7 +1767,8 @@ const handler = async (
 
 handler.help = [
     'img',
-    'img <categoría>',
+    'img <búsqueda>',
+    'img otra',
     'jpg',
     'menuimg'
 ]
@@ -1303,7 +1778,8 @@ handler.tags = [
     'internet'
 ]
 
-handler.command = /^(img|jpg|imagen|imagenes|imágenes|randomimg|menuimg)$/i
+handler.command =
+    /^(img|jpg|imagen|imagenes|imágenes|randomimg|menuimg)$/i
 
 handler.group = true
 handler.admin = false

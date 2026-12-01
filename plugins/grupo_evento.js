@@ -1,36 +1,46 @@
 /**
  * 📂 plugins/evento.js
- * ✨ WHATSAPP-BOT — EVENTOS V2
  *
- * Smart Detection Edition
+ * ✨ WHATSAPP-BOT — EVENTOS V2.1
+ * Smart Integration Edition
  *
- * Detecta:
- * - Cambio de nombre
- * - Cambio de foto
- * - Cambio de enlace
- * - Cambio de descripción
- * - Cambio de permisos
- * - Apertura y cierre del grupo
- * - Promociones manuales
- * - Degradaciones manuales
+ * DETECTA:
+ * ✓ Cambio de nombre
+ * ✓ Cambio de foto
+ * ✓ Cambio de enlace
+ * ✓ Cambio de descripción
+ * ✓ Cambio de permisos
+ * ✓ Apertura manual del grupo
+ * ✓ Cierre manual del grupo
+ * ✓ Promociones manuales
+ * ✓ Degradaciones manuales
  *
- * Ignora:
- * - Acciones propias del bot
- * - Promociones mediante .p
- * - Degradaciones mediante .d
+ * IGNORA:
+ * ✓ Acciones propias del bot
+ * ✓ Promociones mediante .p
+ * ✓ Degradaciones mediante .d
+ * ✓ Apertura y cierre mediante .g
  *
  * Compatible con PN/LID
+ * Sin cooldown
  * Sin mensajes privados
  * Sin registros de consola
  */
 
-const REGISTRO = Symbol.for('whatsapp-bot.adminActions')
+// ============================================================
+// REGISTRO COMPARTIDO
+// ============================================================
+
+const REGISTRO = Symbol.for(
+    'whatsapp-bot.adminActions'
+)
 
 const lidCache = new Map()
 
 const CONFIG = {
     maxCache: 5000,
-    timeout: 5000
+    timeout: 5000,
+    cacheDuration: 300000
 }
 
 // ============================================================
@@ -38,13 +48,16 @@ const CONFIG = {
 // ============================================================
 
 function normalizeJid(value) {
+
     let jid = String(value || '')
         .trim()
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(jid)) {
-        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+
+        jid = jid.replace(/\D/g, '') +
+            '@s.whatsapp.net'
     }
 
     return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
@@ -56,19 +69,33 @@ function normalizeJid(value) {
 // TIMEOUT
 // ============================================================
 
-async function conTimeout(promesa, tiempo = CONFIG.timeout) {
+async function conTimeout(
+    promesa,
+    tiempo = CONFIG.timeout
+) {
+
     let timer
 
     try {
+
         return await Promise.race([
+
             promesa,
+
             new Promise((resolve, reject) => {
+
                 timer = setTimeout(() => {
-                    reject(new Error('Timeout'))
+
+                    reject(
+                        new Error('Timeout')
+                    )
+
                 }, tiempo)
             })
         ])
+
     } finally {
+
         clearTimeout(timer)
     }
 }
@@ -78,6 +105,7 @@ async function conTimeout(promesa, tiempo = CONFIG.timeout) {
 // ============================================================
 
 function getTag(jid) {
+
     const id = normalizeJid(jid)
 
     if (!id) return null
@@ -86,8 +114,11 @@ function getTag(jid) {
 }
 
 function getMentions(ids = []) {
+
     return [...new Set(
-        ids.map(normalizeJid).filter(Boolean)
+
+        ids.map(normalizeJid)
+            .filter(Boolean)
     )]
 }
 
@@ -95,8 +126,13 @@ function getMentions(ids = []) {
 // TEXTO SEGURO
 // ============================================================
 
-function getText(value, fallback = 'No disponible') {
+function getText(
+    value,
+    fallback = 'No disponible'
+) {
+
     if (Array.isArray(value)) {
+
         value = value[0]
     }
 
@@ -105,6 +141,7 @@ function getText(value, fallback = 'No disponible') {
         value === null ||
         value === ''
     ) {
+
         return fallback
     }
 
@@ -116,15 +153,19 @@ function getText(value, fallback = 'No disponible') {
 // ============================================================
 
 function getGroupData(m) {
+
     if (!global.db || !global.db.data) {
+
         return null
     }
 
     if (!global.db.data.chats) {
+
         global.db.data.chats = {}
     }
 
     if (!global.db.data.chats[m.chat]) {
+
         global.db.data.chats[m.chat] = {}
     }
 
@@ -132,18 +173,20 @@ function getGroupData(m) {
 }
 
 // ============================================================
-// CACHÉ
+// CACHÉ DE IDENTIDADES
 // ============================================================
 
 function guardarCache(jid, ids) {
+
     lidCache.delete(jid)
 
     lidCache.set(jid, {
         ids,
-        vence: Date.now() + 300000
+        vence: Date.now() + CONFIG.cacheDuration
     })
 
     if (lidCache.size > CONFIG.maxCache) {
+
         lidCache.delete(
             lidCache.keys().next().value
         )
@@ -154,32 +197,79 @@ function guardarCache(jid, ids) {
 // RESOLVER IDENTIDADES PN / LID
 // ============================================================
 
-async function obtenerIdentidades(conn, valores) {
+async function obtenerIdentidades(
+    conn,
+    valores
+) {
+
     const ids = new Set(
-        valores.map(normalizeJid).filter(Boolean)
+
+        valores.map(normalizeJid)
+            .filter(Boolean)
     )
 
-    const repository = conn.signalRepository || {}
+    const repository =
+        conn.signalRepository || {}
+
     const mapping = repository.lidMapping
 
     for (const jid of [...ids]) {
+
         const cache = lidCache.get(jid)
 
-        if (cache && cache.vence > Date.now()) {
-            cache.ids.forEach(id => ids.add(id))
+        if (
+            cache &&
+            cache.vence > Date.now()
+        ) {
+
+            cache.ids.forEach(id => {
+
+                ids.add(id)
+            })
+
             continue
         }
 
         const encontrados = new Set([jid])
 
-        if (mapping) {
+        // Intentar resolver mediante decodeJid.
+
+        if (typeof conn.decodeJid === 'function') {
+
             try {
+
+                const decoded = await conTimeout(
+                    Promise.resolve(
+                        conn.decodeJid(jid)
+                    ),
+                    1500
+                )
+
+                const normalizado =
+                    normalizeJid(decoded)
+
+                if (normalizado) {
+
+                    encontrados.add(normalizado)
+                    ids.add(normalizado)
+                }
+
+            } catch {}
+        }
+
+        // Resolver mediante LID Mapping.
+
+        if (mapping) {
+
+            try {
+
                 let resultado = null
 
                 if (
                     jid.endsWith('@lid') &&
                     typeof mapping.getPNForLID === 'function'
                 ) {
+
                     resultado = await conTimeout(
                         mapping.getPNForLID(jid),
                         1500
@@ -190,27 +280,36 @@ async function obtenerIdentidades(conn, valores) {
                     jid.endsWith('@s.whatsapp.net') &&
                     typeof mapping.getLIDForPN === 'function'
                 ) {
+
                     resultado = await conTimeout(
                         mapping.getLIDForPN(jid),
                         1500
                     )
 
-                    if (/^\d+$/.test(String(resultado))) {
+                    if (
+                        /^\d+$/.test(
+                            String(resultado)
+                        )
+                    ) {
+
                         resultado += '@lid'
                     }
                 }
 
-                const normalizado = normalizeJid(resultado)
+                const normalizado =
+                    normalizeJid(resultado)
 
                 if (normalizado) {
+
                     encontrados.add(normalizado)
                     ids.add(normalizado)
                 }
 
-            } catch (error) {}
+            } catch {}
         }
 
         if (encontrados.size > 1) {
+
             guardarCache(
                 jid,
                 [...encontrados]
@@ -226,6 +325,7 @@ async function obtenerIdentidades(conn, valores) {
 // ============================================================
 
 async function obtenerBotIds(conn) {
+
     const bot = conn.user || {}
 
     return obtenerIdentidades(
@@ -245,7 +345,9 @@ async function obtenerBotIds(conn) {
 // ============================================================
 
 function coinciden(ids1, ids2) {
+
     return ids1.some(id =>
+
         ids2.includes(id)
     )
 }
@@ -254,7 +356,12 @@ function coinciden(ids1, ids2) {
 // RESOLVER USUARIO PARA MENCIÓN
 // ============================================================
 
-async function resolveUserId(id, conn, chat) {
+async function resolveUserId(
+    id,
+    conn,
+    chat
+) {
+
     const input = normalizeJid(id)
 
     if (!input) return null
@@ -265,7 +372,9 @@ async function resolveUserId(id, conn, chat) {
     )
 
     try {
+
         const metadata = await conTimeout(
+
             conn.groupMetadata(chat)
         )
 
@@ -273,13 +382,17 @@ async function resolveUserId(id, conn, chat) {
             metadata.participants || []
 
         const participant = participants.find(p => {
+
             const pids = [
+
                 p.id,
                 p.jid,
                 p.lid,
                 p.phoneNumber,
                 p.pn
-            ].map(normalizeJid).filter(Boolean)
+
+            ].map(normalizeJid)
+                .filter(Boolean)
 
             return coinciden(
                 ids,
@@ -288,15 +401,20 @@ async function resolveUserId(id, conn, chat) {
         })
 
         if (participant) {
+
             return (
+
                 normalizeJid(participant.id) ||
+
                 normalizeJid(participant.jid) ||
+
                 normalizeJid(participant.lid) ||
+
                 input
             )
         }
 
-    } catch (error) {}
+    } catch {}
 
     return input
 }
@@ -306,19 +424,28 @@ async function resolveUserId(id, conn, chat) {
 // ============================================================
 
 function obtenerObjetivos(params) {
+
     const ids = []
 
     for (const value of params) {
+
         if (typeof value === 'string') {
+
             const jid = normalizeJid(value)
 
             if (jid) {
+
                 ids.push(jid)
             }
         }
 
-        if (value && typeof value === 'object') {
+        if (
+            value &&
+            typeof value === 'object'
+        ) {
+
             const valores = [
+
                 value.id,
                 value.jid,
                 value.lid,
@@ -327,9 +454,12 @@ function obtenerObjetivos(params) {
             ]
 
             valores.forEach(valor => {
-                const jid = normalizeJid(valor)
+
+                const jid =
+                    normalizeJid(valor)
 
                 if (jid) {
+
                     ids.push(jid)
                 }
             })
@@ -340,7 +470,58 @@ function obtenerObjetivos(params) {
 }
 
 // ============================================================
-// IGNORAR ACCIONES DE .P Y .D
+// DETECTAR ESTADO DE APERTURA O CIERRE
+// ============================================================
+
+function obtenerEstadoGrupo(params) {
+
+    const valores = params.map(value =>
+
+        String(
+            value === null ||
+            value === undefined
+                ? ''
+                : value
+        )
+            .trim()
+            .toLowerCase()
+    )
+
+    const cerrado = valores.some(value =>
+
+        [
+            'on',
+            'true',
+            'announcement',
+            'locked'
+        ].includes(value)
+    )
+
+    const abierto = valores.some(value =>
+
+        [
+            'off',
+            'false',
+            'not_announcement',
+            'unlocked'
+        ].includes(value)
+    )
+
+    if (cerrado && !abierto) {
+
+        return 'announcement'
+    }
+
+    if (abierto && !cerrado) {
+
+        return 'not_announcement'
+    }
+
+    return null
+}
+
+// ============================================================
+// IGNORAR ACCIONES DE .P, .D Y .G
 // ============================================================
 
 async function ignorarAccionComando(
@@ -349,46 +530,102 @@ async function ignorarAccionComando(
     tipo,
     objetivos,
     actorIds,
-    botIds
+    botIds,
+    params,
+    fromMe = false
 ) {
-    if (tipo !== 29 && tipo !== 30) {
+
+    if (
+        tipo !== 26 &&
+        tipo !== 29 &&
+        tipo !== 30
+    ) {
+
         return false
     }
 
     const acciones = global[REGISTRO]
 
     if (!(acciones instanceof Map)) {
+
         return false
     }
 
-    // Si el autor está identificado y no es el bot,
-    // conservar la notificación de la acción manual.
+    // Si el autor está identificado como otro
+    // administrador, conservar el evento manual.
 
     if (
+        !fromMe &&
         actorIds.length &&
         !coinciden(actorIds, botIds)
     ) {
+
         return false
     }
 
     const candidatos = []
 
     for (const [clave, accion] of acciones) {
+
         if (accion.vence <= Date.now()) {
+
             acciones.delete(clave)
+
             continue
         }
 
         if (accion.conn !== conn) continue
+
         if (accion.grupo !== grupo) continue
+
         if (accion.tipo !== tipo) continue
 
-        candidatos.push([clave, accion])
+        candidatos.push([
+            clave,
+            accion
+        ])
     }
 
     if (!candidatos.length) {
+
         return false
     }
+
+    // ========================================================
+    // IGNORAR APERTURA Y CIERRE MEDIANTE .G
+    // ========================================================
+
+    if (tipo === 26) {
+
+        const estado =
+            obtenerEstadoGrupo(params)
+
+        if (!estado) return false
+
+        for (const [clave, accion] of candidatos) {
+
+            if (accion.vence <= Date.now()) {
+
+                acciones.delete(clave)
+
+                continue
+            }
+
+            if (!acciones.has(clave)) continue
+
+            if (accion.estado !== estado) continue
+
+            acciones.delete(clave)
+
+            return true
+        }
+
+        return false
+    }
+
+    // ========================================================
+    // IGNORAR PROMOCIONES Y DEGRADACIONES
+    // ========================================================
 
     const ids = await obtenerIdentidades(
         conn,
@@ -396,15 +633,22 @@ async function ignorarAccionComando(
     )
 
     for (const [clave, accion] of candidatos) {
+
         if (accion.vence <= Date.now()) {
+
             acciones.delete(clave)
+
             continue
         }
 
         if (!acciones.has(clave)) continue
 
+        if (!Array.isArray(accion.ids)) continue
+
         if (coinciden(ids, accion.ids)) {
+
             acciones.delete(clave)
+
             return true
         }
     }
@@ -434,6 +678,7 @@ const handler = async function (
         !isROwner &&
         !m.isOwner
     ) {
+
         return m.reply(
             '🛡️ Solo los administradores o propietarios pueden cambiar esta configuración.'
         )
@@ -442,6 +687,7 @@ const handler = async function (
     const chat = getGroupData(m)
 
     if (!chat) {
+
         return m.reply(
             '❌ No se pudo acceder a la base de datos.'
         )
@@ -454,21 +700,33 @@ const handler = async function (
         : '🔴 DESACTIVADO'
 
     const mensaje = [
+
         '╭━━━〔 ⚙️ 〕━━━╮',
+
         '   *SISTEMA DE EVENTOS*',
+
         '╰━━━━━━━━━━━━━━╯',
+
         '',
+
         `📡 *Estado:* ${estado}`,
+
         '',
+
         chat.detect
-            ? '✅ Se notificarán los cambios del grupo.'
+            ? '✅ Se notificarán los cambios manuales del grupo.'
             : '🔕 Notificaciones desactivadas.',
+
         '',
+
         chat.detect
-            ? '🛡️ Las acciones propias del bot serán ignoradas.'
+            ? '🛡️ Las acciones propias del bot y los comandos .g, .p y .d serán ignorados.'
             : '',
+
         '',
+
         `👤 *Configurado por:* ${m.pushName || 'Administrador'}`
+
     ].join('\n').trim()
 
     return conn.sendMessage(
@@ -483,7 +741,7 @@ const handler = async function (
 }
 
 // ============================================================
-// CONFIGURACIÓN
+// CONFIGURACIÓN DEL COMANDO
 // ============================================================
 
 handler.command = ['evento']
@@ -502,37 +760,54 @@ handler.limit = false
 // DETECTOR PRINCIPAL
 // ============================================================
 
-handler.before = async function (m, { conn }) {
+handler.before = async function (
+    m,
+    { conn }
+) {
 
-    if (!m.isGroup || !m.messageStubType) {
+    if (!m || !conn) return
+
+    if (
+        !m.isGroup ||
+        !m.messageStubType
+    ) {
+
         return
     }
 
-    const type = Number(m.messageStubType)
+    const type = Number(
+        m.messageStubType
+    )
 
     const permitidos = [
-        21,
-        22,
-        23,
-        24,
-        25,
-        26,
-        29,
-        30
+
+        21, // Nombre
+        22, // Foto
+        23, // Enlace
+        24, // Descripción
+        25, // Permisos
+        26, // Apertura y cierre
+        29, // Promoción
+        30  // Degradación
     ]
 
     if (!permitidos.includes(type)) {
+
         return
     }
 
     if (!global.db || !global.db.data) {
+
         return
     }
 
-    const chats = global.db.data.chats || {}
+    const chats =
+        global.db.data.chats || {}
+
     const chat = chats[m.chat]
 
     if (!chat || chat.detect !== true) {
+
         return
     }
 
@@ -542,15 +817,19 @@ handler.before = async function (m, { conn }) {
         // BOT PRINCIPAL
         // ====================================================
 
-        const botIds = await obtenerBotIds(conn)
+        const botIds =
+            await obtenerBotIds(conn)
 
         if (chat.primaryBot) {
-            const primaryIds = await obtenerIdentidades(
-                conn,
-                [chat.primaryBot]
-            )
+
+            const primaryIds =
+                await obtenerIdentidades(
+                    conn,
+                    [chat.primaryBot]
+                )
 
             if (!coinciden(botIds, primaryIds)) {
+
                 return
             }
         }
@@ -561,44 +840,59 @@ handler.before = async function (m, { conn }) {
 
         const key = m.key || {}
 
-        const params = Array.isArray(m.messageStubParameters)
+        const params = Array.isArray(
+            m.messageStubParameters
+        )
             ? m.messageStubParameters
             : []
 
         const actorRaw =
+
             m.participant ||
+
             key.participant ||
+
             m.sender ||
+
             null
 
-        const actorIds = await obtenerIdentidades(
-            conn,
-            [
-                actorRaw,
-                key.participant,
-                key.participantAlt
-            ]
-        )
+        const actorIds =
+            await obtenerIdentidades(
+                conn,
+                [
+                    actorRaw,
+                    key.participant,
+                    key.participantAlt
+                ]
+            )
 
         const objetivos =
             type === 29 || type === 30
                 ? obtenerObjetivos(params)
                 : []
 
-        // ====================================================
-        // IGNORAR .P Y .D
-        // ====================================================
-
-        const ignorar = await ignorarAccionComando(
-            conn,
-            m.chat,
-            type,
-            objetivos,
-            actorIds,
-            botIds
+        const fromMe = Boolean(
+            m.fromMe || key.fromMe
         )
 
+        // ====================================================
+        // IGNORAR ACCIONES DE COMANDOS
+        // ====================================================
+
+        const ignorar =
+            await ignorarAccionComando(
+                conn,
+                m.chat,
+                type,
+                objetivos,
+                actorIds,
+                botIds,
+                params,
+                fromMe
+            )
+
         if (ignorar) {
+
             return
         }
 
@@ -606,11 +900,13 @@ handler.before = async function (m, { conn }) {
         // IGNORAR ACCIONES PROPIAS DEL BOT
         // ====================================================
 
-        if (m.fromMe || key.fromMe) {
+        if (fromMe) {
+
             return
         }
 
         if (coinciden(actorIds, botIds)) {
+
             return
         }
 
@@ -619,37 +915,53 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         const actor = actorRaw
+
             ? await resolveUserId(
                 actorRaw,
                 conn,
                 m.chat
             )
+
             : null
 
         const targets = []
 
         for (const objetivo of objetivos) {
-            const target = await resolveUserId(
-                objetivo,
-                conn,
-                m.chat
-            )
 
-            if (target && !targets.includes(target)) {
+            const target =
+                await resolveUserId(
+                    objetivo,
+                    conn,
+                    m.chat
+                )
+
+            if (
+                target &&
+                !targets.includes(target)
+            ) {
+
                 targets.push(target)
             }
         }
 
         const actorTag =
+
             getTag(actor) ||
+
             'Un administrador'
 
         const targetTag =
-            targets.map(getTag).filter(Boolean).join(', ') ||
+
+            targets.map(getTag)
+                .filter(Boolean)
+                .join(', ') ||
+
             'Un participante'
 
         const mentions = getMentions([
+
             actor,
+
             ...targets
         ])
 
@@ -661,8 +973,11 @@ handler.before = async function (m, { conn }) {
         )
 
         const header =
+
             '╭━━━〔 ✨ 〕━━━╮\n' +
+
             '   *EVENTO DEL GRUPO*\n' +
+
             '╰━━━━━━━━━━━━━━╯\n\n'
 
         let message = null
@@ -673,10 +988,15 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         if (type === 21) {
+
             message =
+
                 header +
+
                 '📝 *NOMBRE DEL GRUPO ACTUALIZADO*\n\n' +
+
                 `👤 *Realizado por:* ${actorTag}\n` +
+
                 `🏷️ *Nuevo nombre:* ${safeSubject}`
         }
 
@@ -685,13 +1005,19 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         else if (type === 22) {
+
             message =
+
                 header +
+
                 '🖼️ *FOTO DEL GRUPO ACTUALIZADA*\n\n' +
+
                 `📸 *Realizado por:* ${actorTag}`
 
             try {
+
                 const pp = await conTimeout(
+
                     conn.profilePictureUrl(
                         m.chat,
                         'image'
@@ -699,16 +1025,20 @@ handler.before = async function (m, { conn }) {
                 )
 
                 if (pp) {
+
                     sendOptions = {
+
                         image: {
                             url: pp
                         },
+
                         caption: message,
+
                         mentions
                     }
                 }
 
-            } catch (error) {}
+            } catch {}
         }
 
         // ====================================================
@@ -716,10 +1046,15 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         else if (type === 23) {
+
             message =
+
                 header +
+
                 '🔗 *ENLACE DEL GRUPO ACTUALIZADO*\n\n' +
+
                 `👤 *Realizado por:* ${actorTag}\n\n` +
+
                 'ℹ️ El enlace de invitación fue renovado.'
         }
 
@@ -728,10 +1063,15 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         else if (type === 24) {
+
             message =
+
                 header +
+
                 '📄 *DESCRIPCIÓN ACTUALIZADA*\n\n' +
+
                 `✏️ *Realizado por:* ${actorTag}\n` +
+
                 `📝 *Información:* ${safeSubject}`
         }
 
@@ -749,70 +1089,64 @@ handler.before = async function (m, { conn }) {
                 'Se modificó la configuración del grupo.'
 
             if (setting === 'on') {
+
                 permission =
                     'Solo los administradores pueden editar la información.'
 
             } else if (setting === 'off') {
+
                 permission =
                     'Todos los participantes pueden editar la información.'
             }
 
             message =
+
                 header +
+
                 '⚙️ *CONFIGURACIÓN MODIFICADA*\n\n' +
+
                 `👤 *Realizado por:* ${actorTag}\n` +
+
                 `🛡️ *Detalle:* ${permission}`
         }
 
         // ====================================================
-        // 26 — ABRIR / CERRAR GRUPO
+        // 26 — APERTURA Y CIERRE MANUAL
         // ====================================================
 
         else if (type === 26) {
 
-            const values = params.map(value =>
-                String(
-                    value === null || value === undefined
-                        ? ''
-                        : value
-                )
-                    .trim()
-                    .toLowerCase()
-            )
+            const estado =
+                obtenerEstadoGrupo(params)
 
-            const cerrado = values.some(value =>
-                [
-                    'on',
-                    'true',
-                    'announcement',
-                    'locked'
-                ].includes(value)
-            )
+            if (estado === 'announcement') {
 
-            const abierto = values.some(value =>
-                [
-                    'off',
-                    'false',
-                    'not_announcement',
-                    'unlocked'
-                ].includes(value)
-            )
-
-            if (cerrado && !abierto) {
                 message =
+
                     header +
+
                     '🔒 *GRUPO CERRADO PARA MENSAJES*\n\n' +
+
                     `👤 *Realizado por:* ${actorTag}\n\n` +
+
                     '🛡️ Solo los administradores pueden enviar mensajes.'
 
-            } else if (abierto && !cerrado) {
+            } else if (
+                estado === 'not_announcement'
+            ) {
+
                 message =
+
                     header +
+
                     '🔓 *GRUPO ABIERTO PARA MENSAJES*\n\n' +
+
                     `👤 *Realizado por:* ${actorTag}\n\n` +
+
                     '💬 Todos los participantes pueden enviar mensajes.'
 
             } else {
+
                 return
             }
         }
@@ -822,11 +1156,17 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         else if (type === 29) {
+
             message =
+
                 header +
+
                 '👑 *NUEVO ADMINISTRADOR*\n\n' +
+
                 `🎖️ *Usuario:* ${targetTag}\n` +
+
                 `🛡️ *Promovido por:* ${actorTag}\n\n` +
+
                 '✅ Se otorgaron permisos de administrador.'
         }
 
@@ -835,11 +1175,17 @@ handler.before = async function (m, { conn }) {
         // ====================================================
 
         else if (type === 30) {
+
             message =
+
                 header +
+
                 '⚠️ *ADMINISTRADOR DEGRADADO*\n\n' +
+
                 `👤 *Usuario:* ${targetTag}\n` +
+
                 `🛡️ *Degradado por:* ${actorTag}\n\n` +
+
                 'ℹ️ Se retiraron los permisos de administrador.'
         }
 
@@ -850,11 +1196,13 @@ handler.before = async function (m, { conn }) {
         if (!message) return
 
         // ====================================================
-        // ENVIAR NOTIFICACIÓN
+        // ENVIAR NOTIFICACIÓN CON IMAGEN
         // ====================================================
 
         if (sendOptions) {
+
             try {
+
                 await conn.sendMessage(
                     m.chat,
                     sendOptions,
@@ -865,8 +1213,12 @@ handler.before = async function (m, { conn }) {
 
                 return
 
-            } catch (error) {}
+            } catch {}
         }
+
+        // ====================================================
+        // ENVIAR NOTIFICACIÓN DE TEXTO
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,
@@ -879,7 +1231,11 @@ handler.before = async function (m, { conn }) {
             }
         )
 
-    } catch (error) {}
+    } catch {}
 }
+
+// ============================================================
+// EXPORTACIÓN
+// ============================================================
 
 export default handler

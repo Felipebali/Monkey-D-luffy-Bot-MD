@@ -1,7 +1,20 @@
 
 /**
  * 📂 plugins/grupo-configuracion.js
- * ⚙️ WHATSAPP-BOT — PANEL DE CONFIGURACIÓN DEL GRUPO
+ *
+ * ⚙️ WHATSAPP-BOT
+ * PANEL DE CONFIGURACIÓN V2
+ * Automatic Greetings Edition
+ *
+ * ✓ Seguridad
+ * ✓ Administración
+ * ✓ Welcome / Leave
+ * ✓ Saludos automáticos
+ * ✓ Horarios personalizados
+ * ✓ Juegos
+ * ✓ Estados reales por grupo
+ * ✓ Compatible con owners y administradores
+ * ✓ Sin mensajes privados
  */
 
 import fs from 'fs'
@@ -17,18 +30,20 @@ const aliasMap = {
   antilink: ['antilink', 'antiLink'],
   antilink2: ['antilink2', 'antiLink2'],
   antitagall: ['tagallEnabled', 'antitagall'],
-  evento: ['evento', 'detect'],
+  evento: ['detect', 'evento'],
   antievento: ['antievento'],
   antilocation: ['antilocation'],
   antieliminar: ['antieliminar'],
+
   onlyadmin: [
     'onlyadmin',
     'onlyAdmin',
     'soloAdmins',
     'modoadmin'
   ],
+
   nsfw: ['nsfw'],
-  juegos: ['juegos', 'games'],
+  juegos: ['games', 'juegos'],
   welcome: ['welcome', 'bienvenida'],
   antiestado2: ['antiestado2'],
   antiencuesta: ['antiencuesta']
@@ -53,27 +68,59 @@ const antilink2File = path.join(
   'antilink2.json'
 )
 
+const saludosFile = path.join(
+  './database',
+  'saludos-automaticos.json'
+)
+
+// ============================================================
+// 📖 LEER ARCHIVOS JSON
+// ============================================================
+
+function leerJSON(archivo) {
+  try {
+
+    if (!fs.existsSync(archivo)) {
+      return {}
+    }
+
+    const data = JSON.parse(
+      fs.readFileSync(archivo, 'utf8')
+    )
+
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      Array.isArray(data)
+    ) {
+      return {}
+    }
+
+    return data
+
+  } catch (error) {
+
+    console.error(
+      '[PANEL] Error leyendo:',
+      archivo,
+      error.message
+    )
+
+    return null
+  }
+}
+
 // ============================================================
 // 🛡️ ANTIESTADO
 // ============================================================
 
 function getAntiEstadoValue(groupJid) {
-  try {
-    if (!fs.existsSync(antiestadoFile)) return false
 
-    const data = JSON.parse(
-      fs.readFileSync(antiestadoFile, 'utf8')
-    )
+  const data = leerJSON(antiestadoFile)
 
-    return data[groupJid] === true
+  if (!data) return null
 
-  } catch (error) {
-    console.error(
-      '[PANEL] Error leyendo antiestado.json:',
-      error
-    )
-    return false
-  }
+  return data[groupJid] === true
 }
 
 // ============================================================
@@ -81,25 +128,15 @@ function getAntiEstadoValue(groupJid) {
 // ============================================================
 
 function getAntiCanalValue(groupJid) {
-  try {
-    if (!fs.existsSync(anticanalFile)) return false
 
-    const data = JSON.parse(
-      fs.readFileSync(anticanalFile, 'utf8')
-    )
+  const data = leerJSON(anticanalFile)
 
-    return (
-      data.grupos &&
-      data.grupos[groupJid] === true
-    ) || false
+  if (!data) return null
 
-  } catch (error) {
-    console.error(
-      '[PANEL] Error leyendo anticanal.json:',
-      error
-    )
-    return false
-  }
+  return Boolean(
+    data.grupos &&
+    data.grupos[groupJid] === true
+  )
 }
 
 // ============================================================
@@ -107,62 +144,159 @@ function getAntiCanalValue(groupJid) {
 // ============================================================
 
 function getAntiLink2Value(groupJid) {
-  try {
-    if (!fs.existsSync(antilink2File)) return false
 
-    const data = JSON.parse(
-      fs.readFileSync(antilink2File, 'utf8')
-    )
+  const data = leerJSON(antilink2File)
 
-    return (
-      data.grupos &&
-      data.grupos[groupJid] === true
-    ) || false
+  if (!data) return null
 
-  } catch (error) {
-    console.error(
-      '[PANEL] Error leyendo antilink2.json:',
-      error
-    )
-    return false
+  return Boolean(
+    data.grupos &&
+    data.grupos[groupJid] === true
+  )
+}
+
+// ============================================================
+// 🕐 VALIDAR HORARIOS
+// ============================================================
+
+function validarHorario(horario, defecto) {
+
+  if (
+    typeof horario === 'string' &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(horario)
+  ) {
+    return horario
+  }
+
+  return defecto
+}
+
+// ============================================================
+// 🌅 SALUDOS AUTOMÁTICOS
+//
+// Lee directamente la base de datos de:
+// plugins/_saludos-automaticos.js
+//
+// No modifica archivos.
+// No activa ni desactiva funciones.
+// ============================================================
+
+function getSaludosValue(groupJid) {
+
+  const defecto = {
+
+    disponible: true,
+
+    activo: false,
+
+    manana: true,
+    tarde: true,
+    noche: true,
+
+    horarios: {
+      manana: '08:00',
+      tarde: '15:00',
+      noche: '23:00'
+    }
+  }
+
+  const data = leerJSON(saludosFile)
+
+  if (!data) {
+    return {
+      ...defecto,
+      disponible: false
+    }
+  }
+
+  const grupos = data.grupos || {}
+
+  const grupo = grupos[groupJid]
+
+  if (
+    !grupo ||
+    typeof grupo !== 'object'
+  ) {
+    return defecto
+  }
+
+  const horarios = grupo.horarios || {}
+
+  return {
+
+    disponible: true,
+
+    // Interruptor general.
+
+    activo: grupo.activo === true,
+
+    // Interruptores individuales.
+
+    manana: grupo.manana !== false,
+    tarde: grupo.tarde !== false,
+    noche: grupo.noche !== false,
+
+    // Horarios reales del grupo.
+
+    horarios: {
+
+      manana: validarHorario(
+        horarios.manana,
+        '08:00'
+      ),
+
+      tarde: validarHorario(
+        horarios.tarde,
+        '15:00'
+      ),
+
+      noche: validarHorario(
+        horarios.noche,
+        '23:00'
+      )
+    }
   }
 }
 
 // ============================================================
-// 🔎 OBTENER ESTADO DESDE LA BASE DE DATOS
+// 🔎 ESTADO DESDE GLOBAL.DB
 // ============================================================
 
 function getChatValue(chat, key) {
+
   const keys = aliasMap[key]
 
   if (!keys) return false
 
   for (const k of keys) {
-    if (chat[k] !== undefined) {
-      const value = chat[k]
 
-      if (
-        value === true ||
-        value === 1 ||
-        value === '1' ||
-        value === 'on' ||
-        value === 'true' ||
-        value === 'activo' ||
-        value === 'activado'
-      ) {
-        return true
-      }
+    if (chat[k] === undefined) {
+      continue
+    }
 
-      if (
-        value === false ||
-        value === 0 ||
-        value === '0' ||
-        value === 'off' ||
-        value === 'false' ||
-        value === 'desactivado'
-      ) {
-        return false
-      }
+    const value = chat[k]
+
+    if (
+      value === true ||
+      value === 1 ||
+      value === '1' ||
+      value === 'on' ||
+      value === 'true' ||
+      value === 'activo' ||
+      value === 'activado'
+    ) {
+      return true
+    }
+
+    if (
+      value === false ||
+      value === 0 ||
+      value === '0' ||
+      value === 'off' ||
+      value === 'false' ||
+      value === 'desactivado'
+    ) {
+      return false
     }
   }
 
@@ -170,31 +304,74 @@ function getChatValue(chat, key) {
 }
 
 // ============================================================
-// 🟢 / 🔴 MOSTRAR ESTADO
+// 🟢 / 🔴 MOSTRAR ESTADOS
 // ============================================================
 
 function status(value) {
+
+  if (value === null) {
+    return '⚠️ NO DISPONIBLE'
+  }
+
   return value
     ? '🟢 ACTIVADO'
     : '🔴 DESACTIVADO'
 }
 
 // ============================================================
-// 🚀 HANDLER DEL PANEL
+// 🌅 ESTADO INDIVIDUAL DE SALUDOS
+//
+// Si el sistema general está desactivado,
+// los saludos individuales quedan en pausa.
 // ============================================================
 
-const handler = async (m, { isAdmin, isOwner }) => {
-  if (!m.isGroup) {
+function statusSaludo(saludos, tipo) {
+
+  if (!saludos.disponible) {
+    return '⚠️ NO DISPONIBLE'
+  }
+
+  if (!saludos[tipo]) {
+    return '🔴 DESACTIVADO'
+  }
+
+  if (!saludos.activo) {
+    return '🟡 EN PAUSA'
+  }
+
+  return '🟢 ACTIVADO'
+}
+
+// ============================================================
+// 🚀 HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+  m,
+  {
+    isAdmin,
+    isOwner,
+    isROwner
+  }
+) => {
+
+  // Exclusivamente grupos.
+
+  if (!m.isGroup) return
+
+  // Administradores y owners.
+
+  if (
+    !isAdmin &&
+    !isOwner &&
+    !isROwner
+  ) {
     return m.reply(
-      '⚠️ Este comando solo funciona en grupos.'
+      '🚫 Solo administradores y owners pueden usar este panel.'
     )
   }
 
-  if (!isAdmin && !isOwner) {
-    return m.reply(
-      '🚫 Solo administradores pueden usar este panel.'
-    )
-  }
+  // Validar base de datos.
 
   if (!global.db || !global.db.data) {
     return m.reply(
@@ -212,35 +389,182 @@ const handler = async (m, { isAdmin, isOwner }) => {
 
   const chat = global.db.data.chats[m.chat]
 
-  // Estados guardados en archivos independientes
+  // ==========================================================
+  // 📁 ESTADOS DE ARCHIVOS INDEPENDIENTES
+  // ==========================================================
+
   const antiestado = getAntiEstadoValue(m.chat)
+
   const anticanal = getAntiCanalValue(m.chat)
+
   const antilink2 = getAntiLink2Value(m.chat)
 
-  // Estados guardados en global.db.data.chats
-  const antiestado2 = getChatValue(chat, 'antiestado2')
-  const antiencuesta = getChatValue(chat, 'antiencuesta')
-  const antievento = getChatValue(chat, 'antievento')
-  const antilocation = getChatValue(chat, 'antilocation')
-  const antieliminar = getChatValue(chat, 'antieliminar')
+  const saludos = getSaludosValue(m.chat)
 
-  // ============================================================
-  // 📋 PANEL
-  // ============================================================
+  // ==========================================================
+  // 🛡️ ESTADOS DE SEGURIDAD
+  // ==========================================================
+
+  const antilink = getChatValue(
+    chat,
+    'antilink'
+  )
+
+  const antifake = getChatValue(
+    chat,
+    'antifake'
+  )
+
+  const antispam = getChatValue(
+    chat,
+    'antispam'
+  )
+
+  const antitagall = getChatValue(
+    chat,
+    'antitagall'
+  )
+
+  const antiestado2 = getChatValue(
+    chat,
+    'antiestado2'
+  )
+
+  const antiencuesta = getChatValue(
+    chat,
+    'antiencuesta'
+  )
+
+  const antievento = getChatValue(
+    chat,
+    'antievento'
+  )
+
+  const antilocation = getChatValue(
+    chat,
+    'antilocation'
+  )
+
+  const antieliminar = getChatValue(
+    chat,
+    'antieliminar'
+  )
+
+  // ==========================================================
+  // ⚙️ ADMINISTRACIÓN Y EXTRAS
+  // ==========================================================
+
+  const evento = getChatValue(
+    chat,
+    'evento'
+  )
+
+  const onlyadmin = getChatValue(
+    chat,
+    'onlyadmin'
+  )
+
+  const welcome = getChatValue(
+    chat,
+    'welcome'
+  )
+
+  const juegos = getChatValue(
+    chat,
+    'juegos'
+  )
+
+  const nsfw = getChatValue(
+    chat,
+    'nsfw'
+  )
+
+  // ==========================================================
+  // 📊 RESUMEN DE FUNCIONES
+  // ==========================================================
+
+  const funciones = [
+
+    antilink,
+    antilink2,
+    antifake,
+    antispam,
+    antitagall,
+    antiestado,
+    antiestado2,
+    antiencuesta,
+    antieliminar,
+    antievento,
+    antilocation,
+    anticanal,
+
+    evento,
+    onlyadmin,
+    welcome,
+    juegos,
+    nsfw,
+
+    saludos.disponible
+      ? saludos.activo
+      : null
+  ]
+
+  const activadas = funciones.filter(
+    value => value === true
+  ).length
+
+  const desactivadas = funciones.filter(
+    value => value === false
+  ).length
+
+  const noDisponibles = funciones.filter(
+    value => value === null
+  ).length
+
+  const total = funciones.length
+
+  // ==========================================================
+  // 📊 BARRA DE FUNCIONES ACTIVAS
+  // ==========================================================
+
+  const porcentaje = Math.round(
+    (activadas / total) * 100
+  )
+
+  const bloques = Math.round(
+    (activadas / total) * 10
+  )
+
+  const barra =
+    '█'.repeat(bloques) +
+    '░'.repeat(10 - bloques)
+
+  // ==========================================================
+  // 📋 PANEL DE CONFIGURACIÓN
+  // ==========================================================
 
   const panel = `
 ╭━━━━━━━━━━━━━━━━━━━━━━╮
 ┃ ⚙️ *CONFIGURACIÓN DEL GRUPO*
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
-📌 *Usá los comandos para activar o desactivar cada función.*
+📊 *RESUMEN GENERAL*
+
+🟢 Activadas: *${activadas}*
+🔴 Desactivadas: *${desactivadas}*
+⚠️ No disponibles: *${noDisponibles}*
+⚙️ Total: *${total}*
+
+${barra} ${porcentaje}%
+
+📌 Usá los comandos para activar o desactivar cada función.
 
 ━━━━━━━━━━━━━━━━━━━━━━
 🛡️ *SEGURIDAD*
 ━━━━━━━━━━━━━━━━━━━━━━
 
 🔗 AntiLink
-└─ ${status(getChatValue(chat, 'antilink'))}
+└─ ${status(antilink)}
    └─ *.antilink*
 
 🌍 AntiLink Social
@@ -248,15 +572,15 @@ const handler = async (m, { isAdmin, isOwner }) => {
    └─ *.antilink2*
 
 🚫 AntiFake
-└─ ${status(getChatValue(chat, 'antifake'))}
+└─ ${status(antifake)}
    └─ *.antifake*
 
 🛡️ AntiSpam
-└─ ${status(getChatValue(chat, 'antispam'))}
+└─ ${status(antispam)}
    └─ *.antispam*
 
 ⚡ AntiTagAll
-└─ ${status(getChatValue(chat, 'antitagall'))}
+└─ ${status(antitagall)}
    └─ *.antitagall*
 
 🚨 AntiEstado
@@ -292,11 +616,11 @@ const handler = async (m, { isAdmin, isOwner }) => {
 ━━━━━━━━━━━━━━━━━━━━━━
 
 🎭 Evento del grupo
-└─ ${status(getChatValue(chat, 'evento'))}
+└─ ${status(evento)}
    └─ *.evento*
 
 👑 Solo Administradores
-└─ ${status(getChatValue(chat, 'onlyadmin'))}
+└─ ${status(onlyadmin)}
    └─ *.modoadmin*
 
 ━━━━━━━━━━━━━━━━━━━━━━
@@ -304,19 +628,50 @@ const handler = async (m, { isAdmin, isOwner }) => {
 ━━━━━━━━━━━━━━━━━━━━━━
 
 🎉 Welcome
-└─ ${status(getChatValue(chat, 'welcome'))}
+└─ ${status(welcome)}
    └─ *.welcome*
+
+━━━━━━━━━━━━━━━━━━━━━━
+🌅 *SALUDOS AUTOMÁTICOS*
+━━━━━━━━━━━━━━━━━━━━━━
+
+🤖 Sistema de saludos
+└─ ${status(
+    saludos.disponible
+      ? saludos.activo
+      : null
+  )}
+   └─ *.saludos*
+
+🌅 Buenos días
+└─ ${statusSaludo(saludos, 'manana')}
+   ├─ 🕐 Horario: *${saludos.horarios.manana}*
+   └─ *.buenosdias*
+
+☀️ Buenas tardes
+└─ ${statusSaludo(saludos, 'tarde')}
+   ├─ 🕐 Horario: *${saludos.horarios.tarde}*
+   └─ *.buenastardes*
+
+🌙 Buenas noches
+└─ ${statusSaludo(saludos, 'noche')}
+   ├─ 🕐 Horario: *${saludos.horarios.noche}*
+   └─ *.buenasnoches*
+
+🌎 Zona horaria: *Uruguay*
+📋 Consultar: *.versaludos*
+👑 Configuración exclusiva de owners.
 
 ━━━━━━━━━━━━━━━━━━━━━━
 🎮 *EXTRAS*
 ━━━━━━━━━━━━━━━━━━━━━━
 
 🎮 Juegos
-└─ ${status(getChatValue(chat, 'juegos'))}
+└─ ${status(juegos)}
    └─ *.juegos*
 
 🔞 NSFW
-└─ ${status(getChatValue(chat, 'nsfw'))}
+└─ ${status(nsfw)}
    └─ *.nsfw*
 
 ━━━━━━━━━━━━━━━━━━━━━━
@@ -339,14 +694,39 @@ const handler = async (m, { isAdmin, isOwner }) => {
 🎭 .evento
 👑 .modoadmin
 👋 .welcome
+
 🎮 .juegos
 🔞 .nsfw
+
+━━━━━━━━━━━━━━━━━━━━━━
+🌅 *COMANDOS DE SALUDOS*
+━━━━━━━━━━━━━━━━━━━━━━
+
+🤖 .saludos
+🌅 .buenosdias
+☀️ .buenastardes
+🌙 .buenasnoches
+📋 .versaludos
+
+🕐 *Cambiar horarios:*
+
+.saludohora mañana 08:00
+.saludohora tarde 15:00
+.saludohora noche 23:00
+
+🧪 *Probar saludos:*
+
+.saludoprueba mañana
+.saludoprueba tarde
+.saludoprueba noche
+
+👑 Solo owners pueden configurar los saludos.
 
 ━━━━━━━━━━━━━━━━━━━━━━
 💡 *FUNCIONAMIENTO*
 ━━━━━━━━━━━━━━━━━━━━━━
 
-Los comandos funcionan como interruptor.
+Los comandos de activación funcionan como interruptor.
 
 Ejemplo:
 
@@ -358,9 +738,20 @@ Volvés a usar:
 *.anticanal*
 🔴 DESACTIVADO
 
+*Estados disponibles:*
+
+🟢 Activado
+🔴 Desactivado
+🟡 En pausa
+⚠️ No disponible
+
+Los saludos en pausa están habilitados individualmente, pero el sistema general está desactivado.
+
 ━━━━━━━━━━━━━━━━━━━━━━
 ⚙️ *PANEL DE CONFIGURACIÓN*
 ━━━━━━━━━━━━━━━━━━━━━━
+
+> WHATSAPP-BOT
 `.trim()
 
   return m.reply(panel)
@@ -370,10 +761,27 @@ Volvés a usar:
 // 📚 AYUDA Y COMANDOS
 // ============================================================
 
-handler.help = ['panel', 'config']
-handler.tags = ['grupo']
-handler.command = ['panel', 'config']
+handler.help = [
+  'panel',
+  'config'
+]
+
+handler.tags = [
+  'grupo'
+]
+
+handler.command =
+  /^(panel|config|configuracion|configuración)$/i
+
 handler.group = true
-handler.admin = true
+
+// Permisos comprobados dentro del handler.
+
+handler.admin = false
+handler.botAdmin = false
+handler.owner = false
+handler.rowner = false
+handler.register = false
+handler.limit = false
 
 export default handler

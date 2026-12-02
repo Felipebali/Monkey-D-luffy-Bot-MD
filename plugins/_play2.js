@@ -1,19 +1,20 @@
-
 /**
  * 📂 plugins/_play2.js
- * 🤖 whatsapp-bot — FAST VIDEO
+ * 🤖 WHATSAPP-BOT
+ *
+ * 🎬 PLAY2 ULTRA V2
+ * STABLE VIDEO EDITION
  *
  * ⚡ Descarga optimizada
- * 🎬 MP4 directo
- * 🚀 Conversión solo cuando sea necesaria
- * 📁 Video como documento
- * 👑 Admins y owners sin cooldown
- * 👥 Solo grupos
- * 🔇 Sin spam
+ * 🔎 Búsqueda directa mediante yt-dlp
+ * 🍪 Cookies automáticas
+ * 🎥 Conversión selectiva
+ * 📁 Video y documento
+ * 👑 Owners y admins sin cooldown
+ * 👥 Exclusivamente grupos
+ * 🔇 Consola limpia
  */
 
-import yts from 'yt-search'
-import ytdlp from 'youtube-dl-exec'
 import ffmpeg from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
 
@@ -23,8 +24,16 @@ import os from 'node:os'
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
 const exec = promisify(execFile)
+const require = createRequire(import.meta.url)
+
+const ROOT = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..'
+)
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -42,12 +51,43 @@ const CONFIG = {
     maxDocument: 100 * 1024 * 1024,
     maxDownload: 150 * 1024 * 1024,
 
+    searchTimeout: 60000,
     downloadTimeout: 180000,
-    conversionTimeout: 180000
+    conversionTimeout: 180000,
+
+    concurrentFragments: 4,
+
+    usarCookies: true,
+    fallbackSinCookies: true,
+
+    cacheDuration: 900000,
+    maxCache: 200,
+
+    reacciones: true,
+    debug: false,
+    mostrarErrores: true,
+    mostrarEnvios: false
 }
 
-const processing = new Set()
-const cooldowns = new Map()
+// ============================================================
+// 🧠 MEMORIA GLOBAL
+// ============================================================
+
+const REGISTRO = Symbol.for(
+    'whatsapp-bot.play2.v2'
+)
+
+if (!global[REGISTRO]) {
+    global[REGISTRO] = {
+        grupos: new Set(),
+        usuarios: new Set(),
+        cooldowns: new Map(),
+        avisos: new Map(),
+        cache: new Map()
+    }
+}
+
+const memoria = global[REGISTRO]
 
 const DOCUMENTOS = new Set([
     'play4',
@@ -59,8 +99,19 @@ const DOCUMENTOS = new Set([
 // 🛠️ UTILIDADES
 // ============================================================
 
+function limpiar(value, max = 250) {
+    return String(value || '')
+        .replace(/[\x00-\x1F\x7F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, max)
+}
+
 function duracion(seconds) {
-    const total = Math.floor(Number(seconds) || 0)
+    const total = Math.max(
+        0,
+        Math.floor(Number(seconds) || 0)
+    )
 
     return `${Math.floor(total / 60)}:${
         String(total % 60).padStart(2, '0')
@@ -78,30 +129,247 @@ function limpiarNombre(value) {
         .slice(0, 100) || 'video'
 }
 
-async function react(conn, m, emoji) {
-    try {
-        await conn.sendMessage(m.chat, {
-            react: {
-                text: emoji,
-                key: m.key
-            }
+function conTimeout(promesa, tiempo) {
+    let timer
+
+    return Promise.race([
+        Promise.resolve(promesa),
+
+        new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                reject(
+                    new Error('Tiempo de espera agotado')
+                )
+            }, tiempo)
         })
+    ]).finally(() => clearTimeout(timer))
+}
+
+// ============================================================
+// 🔇 CONSOLA LIMPIA
+// ============================================================
+
+function errorTexto(error) {
+    if (!error) return 'Error desconocido'
+
+    return [
+        error.stderr,
+        error.shortMessage,
+        error.message,
+        error.code,
+        error.signal
+    ]
+        .filter(Boolean)
+        .map(String)
+        .join('\n')
+        .replace(/\x1b\[[0-9;]*m/g, '')
+        .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]')
+        .replace(
+            /(?:authorization|cookie|set-cookie|password|access_token|api_key)\s*[:=]\s*[^\r\n]+/gi,
+            '[DATO PROTEGIDO]'
+        )
+        .slice(-10000)
+}
+
+function logError(etapa, error) {
+    if (!CONFIG.mostrarErrores) return
+
+    const lineas = errorTexto(error)
+        .split(/\r?\n/)
+        .map(linea => linea.trim())
+        .filter(Boolean)
+
+    const mensaje = lineas.find(
+        linea => /^ERROR:/i.test(linea)
+    ) || lineas[0] || 'Error desconocido'
+
+    console.error(
+        '[PLAY2-V2] ❌ ' +
+        etapa + ': ' +
+        limpiar(mensaje, 300)
+    )
+}
+
+// ============================================================
+// 👤 IDENTIDADES PN / LID
+// ============================================================
+
+function normalizarJid(value) {
+    let jid = String(value || '')
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?\d+$/.test(jid)) {
+        jid = jid.replace(/^\+/, '') +
+            '@s.whatsapp.net'
+    }
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
+}
+
+async function obtenerIdentidades(m, conn) {
+    const key = m.key || {}
+
+    const ids = new Set([
+        m.sender,
+        key.participant,
+        key.participantAlt
+    ].map(normalizarJid).filter(Boolean))
+
+    const mapping =
+        conn.signalRepository &&
+        conn.signalRepository.lidMapping
+
+    if (!mapping) return [...ids]
+
+    await Promise.allSettled(
+        [...ids].map(async jid => {
+            try {
+                let resultado = null
+
+                if (
+                    jid.endsWith('@lid') &&
+                    typeof mapping.getPNForLID === 'function'
+                ) {
+                    resultado = await conTimeout(
+                        mapping.getPNForLID(jid),
+                        1500
+                    )
+
+                } else if (
+                    jid.endsWith('@s.whatsapp.net') &&
+                    typeof mapping.getLIDForPN === 'function'
+                ) {
+                    resultado = await conTimeout(
+                        mapping.getLIDForPN(jid),
+                        1500
+                    )
+
+                    if (
+                        resultado &&
+                        /^\d+$/.test(String(resultado))
+                    ) {
+                        resultado += '@lid'
+                    }
+                }
+
+                const normalizado =
+                    normalizarJid(resultado)
+
+                if (normalizado) {
+                    ids.add(normalizado)
+                }
+
+            } catch {}
+        })
+    )
+
+    return [...ids]
+}
+
+// ============================================================
+// 👑 OWNERS Y ADMINISTRADORES
+// ============================================================
+
+function esPrivilegiado(m, contexto, ids) {
+    if (
+        contexto.isAdmin ||
+        contexto.isOwner ||
+        contexto.isROwner ||
+        m.isOwner ||
+        m.fromMe ||
+        (m.key && m.key.fromMe)
+    ) {
+        return true
+    }
+
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : []
+
+    return owners.some(owner => {
+        const numero = Array.isArray(owner)
+            ? owner[0]
+            : owner
+
+        return ids.includes(
+            normalizarJid(numero)
+        )
+    })
+}
+
+// ============================================================
+// 🎬 REACCIONES
+// ============================================================
+
+async function react(conn, m, emoji) {
+    if (!CONFIG.reacciones || !m.key) return
+
+    try {
+        await conTimeout(
+            conn.sendMessage(m.chat, {
+                react: {
+                    text: emoji,
+                    key: m.key
+                }
+            }),
+            5000
+        )
     } catch {}
 }
 
 // ============================================================
-// 🔗 IDENTIFICAR ENLACE DE YOUTUBE
+// 🧹 LIMPIEZA DE MEMORIA
+// ============================================================
+
+function limpiarMemoria() {
+    const ahora = Date.now()
+
+    for (const [id, vence] of memoria.cooldowns) {
+        if (vence <= ahora) {
+            memoria.cooldowns.delete(id)
+        }
+    }
+
+    for (const [id, vence] of memoria.avisos) {
+        if (vence <= ahora) {
+            memoria.avisos.delete(id)
+        }
+    }
+
+    for (const [id, dato] of memoria.cache) {
+        if (dato.vence <= ahora) {
+            memoria.cache.delete(id)
+        }
+    }
+}
+
+// ============================================================
+// 🔗 IDENTIFICAR ENLACES DE YOUTUBE
 // ============================================================
 
 function obtenerVideoId(value) {
-    try {
-        const url = new URL(value)
+    const texto = String(value || '').trim()
 
-        if (!['http:', 'https:'].includes(url.protocol)) {
+    if (/^[A-Za-z0-9_-]{11}$/.test(texto)) {
+        return texto
+    }
+
+    try {
+        const url = new URL(texto)
+
+        if (
+            !['http:', 'https:'].includes(url.protocol) ||
+            url.username ||
+            url.password
+        ) {
             return null
         }
 
-        let id
+        let id = ''
 
         if (url.hostname === 'youtu.be') {
             id = url.pathname.split('/')[1]
@@ -113,14 +381,21 @@ function obtenerVideoId(value) {
             'music.youtube.com'
         ].includes(url.hostname)) {
 
-            id =
-                url.searchParams.get('v') ||
-                url.pathname.match(
-                    /^\/(?:shorts|live|embed)\/([^/]+)/
-                )?.[1]
+            id = url.searchParams.get('v') || ''
+
+            if (!id) {
+                const partes = url.pathname.split('/')
+
+                if (
+                    ['shorts', 'live', 'embed']
+                        .includes(partes[1])
+                ) {
+                    id = partes[2]
+                }
+            }
         }
 
-        return /^[a-zA-Z0-9_-]{11}$/.test(id || '')
+        return /^[A-Za-z0-9_-]{11}$/.test(id || '')
             ? id
             : null
 
@@ -130,55 +405,615 @@ function obtenerVideoId(value) {
 }
 
 // ============================================================
-// 🔎 BUSCAR VIDEO
+// ⚡ LOCALIZAR YT-DLP
 // ============================================================
 
-async function buscarVideo(query) {
+let ejecutableYTDLP = null
+let buscandoEjecutable = null
 
-    const id = obtenerVideoId(query)
+async function buscarEjecutable() {
+    const candidatos = []
 
-    if (id) {
-        return {
-            url: `https://www.youtube.com/watch?v=${id}`,
-            title: 'Video de YouTube',
-            seconds: 0
+    if (process.env.YTDLP_PATH) {
+        candidatos.push(process.env.YTDLP_PATH)
+    }
+
+    try {
+        const paquete = require.resolve(
+            'youtube-dl-exec'
+        )
+
+        candidatos.push(
+            path.resolve(
+                path.dirname(paquete),
+                '../bin/yt-dlp'
+            ),
+
+            path.resolve(
+                path.dirname(paquete),
+                '../bin/yt-dlp.exe'
+            )
+        )
+    } catch {}
+
+    candidatos.push(
+        path.join(
+            ROOT,
+            'node_modules',
+            'youtube-dl-exec',
+            'bin',
+            'yt-dlp'
+        ),
+
+        '/home/container/node_modules/youtube-dl-exec/bin/yt-dlp',
+
+        '/usr/local/bin/yt-dlp',
+        '/usr/bin/yt-dlp',
+        'yt-dlp'
+    )
+
+    for (const candidato of new Set(candidatos)) {
+        try {
+            await exec(
+                candidato,
+                ['--version'],
+                {
+                    timeout: 10000,
+                    maxBuffer: 1024 * 1024
+                }
+            )
+
+            return candidato
+
+        } catch {}
+    }
+
+    throw new Error(
+        'No se encontró el ejecutable yt-dlp.'
+    )
+}
+
+async function localizarYTDLP() {
+    if (ejecutableYTDLP) {
+        return ejecutableYTDLP
+    }
+
+    if (!buscandoEjecutable) {
+        buscandoEjecutable = buscarEjecutable()
+            .then(binario => {
+                ejecutableYTDLP = binario
+                return binario
+            })
+            .finally(() => {
+                buscandoEjecutable = null
+            })
+    }
+
+    return buscandoEjecutable
+}
+
+// ============================================================
+// 🚀 EJECUCIÓN DIRECTA
+// Sin yt-search.
+// Sin wrapper de descarga.
+// ============================================================
+
+async function ejecutarYTDLP(argumentos, timeout) {
+    const binario = await localizarYTDLP()
+
+    const resultado = await exec(
+        binario,
+        argumentos,
+        {
+            cwd: ROOT,
+            timeout,
+            maxBuffer: 24 * 1024 * 1024,
+            killSignal: 'SIGKILL',
+            encoding: 'utf8',
+            windowsHide: true
         }
-    }
+    )
 
-    if (/^https?:\/\//i.test(query)) {
-        throw new Error('Enlace de YouTube inválido.')
-    }
-
-    const result = await yts(query)
-    const video = result.videos?.[0]
-
-    if (!video?.videoId) {
-        throw new Error('No encontré ningún video.')
-    }
-
-    const seconds = Number(video.seconds || 0)
-
-    if (seconds > CONFIG.maxDuration) {
-        throw new Error(
-            'Solo se permiten videos de hasta 7 minutos.'
+    if (CONFIG.debug && resultado.stderr) {
+        console.log(
+            '[PLAY2-V2]',
+            errorTexto({
+                stderr: resultado.stderr
+            })
         )
     }
 
+    return resultado.stdout
+}
+
+// ============================================================
+// 🍪 DETECTAR COOKIES AUTOMÁTICAMENTE
+// ============================================================
+
+async function detectarCookies() {
+    if (!CONFIG.usarCookies) return null
+
+    const rutas = [
+        path.join(ROOT, 'cookies.txt'),
+        path.join(ROOT, 'youtube-cookies.txt'),
+        path.join(ROOT, 'cookies', 'cookies.txt'),
+        path.join(ROOT, 'cookies', 'youtube.txt'),
+        path.join(ROOT, 'database', 'cookies.txt'),
+        path.join(process.cwd(), 'cookies.txt'),
+        '/home/container/cookies.txt'
+    ]
+
+    if (process.env.YOUTUBE_COOKIES_FILE) {
+        rutas.unshift(
+            process.env.YOUTUBE_COOKIES_FILE
+        )
+    }
+
+    for (const ruta of new Set(rutas)) {
+        try {
+            const info = await fs.stat(ruta)
+
+            if (
+                !info.isFile() ||
+                info.size < 30 ||
+                info.size > 5 * 1024 * 1024
+            ) {
+                continue
+            }
+
+            const contenido = await fs.readFile(
+                ruta,
+                'utf8'
+            )
+
+            const lineas = contenido
+                .replace(/^\uFEFF/, '')
+                .split(/\r?\n/)
+
+            const formatoValido = lineas.some(
+                linea =>
+                    /^#\s*(Netscape HTTP|HTTP) Cookie File/i
+                        .test(linea)
+            )
+
+            if (!formatoValido) continue
+
+            const tieneYoutube = lineas.some(linea => {
+                const campos = linea
+                    .replace(/^#HttpOnly_/, '')
+                    .split('\t')
+
+                return (
+                    campos.length >= 7 &&
+                    /(^|\.)youtube\.com$/i
+                        .test(campos[0])
+                )
+            })
+
+            if (tieneYoutube) {
+                return ruta
+            }
+
+        } catch {}
+    }
+
+    return null
+}
+
+async function prepararCookies(folder) {
+    const original = await detectarCookies()
+
+    if (!original) return null
+
+    const destino = path.join(
+        folder,
+        'youtube-cookies.txt'
+    )
+
+    const contenido = await fs.readFile(
+        original,
+        'utf8'
+    )
+
+    await fs.writeFile(
+        destino,
+
+        contenido
+            .replace(/^\uFEFF/, '')
+            .replace(/\r\n/g, '\n'),
+
+        {
+            mode: 0o600
+        }
+    )
+
+    return destino
+}
+
+// ============================================================
+// ⚙️ ARGUMENTOS BASE YT-DLP
+// ============================================================
+
+function opcionesBase(cookies) {
+    const argumentos = [
+        '--ignore-config',
+        '--no-playlist',
+        '--no-progress',
+        '--no-cache-dir',
+
+        '--socket-timeout', '20',
+
+        '--retries', '1',
+        '--fragment-retries', '2',
+
+        '--js-runtimes',
+        `node:${process.execPath}`
+    ]
+
+    if (CONFIG.debug) {
+        argumentos.push('--verbose')
+    }
+
+    if (cookies) {
+        argumentos.push('--cookies', cookies)
+    }
+
+    return argumentos
+}
+
+// ============================================================
+// 🔍 DETECTAR ERRORES
+// ============================================================
+
+function cookiesInvalidas(error) {
+    return /cookies.*(?:expired|invalid|no longer valid|rotated|not valid)|does not look like a netscape|failed to load cookies|cookie file.*(?:invalid|not found)/i
+        .test(errorTexto(error))
+}
+
+function accesoRestringido(error) {
+    return /sign in|confirm.*not a bot|login required|authentication required|age.restricted|members.only|private video|429|too many requests|403|forbidden|copyright|not available in your country/i
+        .test(errorTexto(error))
+}
+
+// ============================================================
+// 📋 INTERPRETAR JSON
+// ============================================================
+
+function interpretarJSON(texto) {
+    const contenido = String(texto || '').trim()
+
+    if (!contenido) {
+        throw new Error(
+            'Respuesta vacía de yt-dlp.'
+        )
+    }
+
+    try {
+        return JSON.parse(contenido)
+
+    } catch {
+        const lineas = contenido.split(/\r?\n/)
+
+        for (const linea of lineas.reverse()) {
+            try {
+                return JSON.parse(linea)
+            } catch {}
+        }
+    }
+
+    throw new Error('Respuesta JSON inválida.')
+}
+
+// ============================================================
+// 🎬 NORMALIZAR VIDEO
+// ============================================================
+
+function normalizarVideo(data) {
+    if (!data || typeof data !== 'object') {
+        return null
+    }
+
+    const id = String(data.id || '')
+
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+        return null
+    }
+
     return {
-        url: `https://www.youtube.com/watch?v=${video.videoId}`,
-        title: video.title,
-        seconds
+        videoId: id,
+
+        title: limpiar(
+            data.title || 'Video de YouTube',
+            180
+        ),
+
+        author: limpiar(
+            data.channel ||
+            data.uploader ||
+            'YouTube',
+            100
+        ),
+
+        seconds: Number(data.duration || 0),
+
+        url:
+            'https://www.youtube.com/watch?v=' +
+            id,
+
+        isLive: Boolean(
+            data.is_live ||
+            data.live_status === 'is_live' ||
+            data.live_status === 'is_upcoming'
+        )
+    }
+}
+
+function videoPermitido(video) {
+    return Boolean(
+        video &&
+        !video.isLive &&
+        Number.isFinite(video.seconds) &&
+        video.seconds > 0 &&
+        video.seconds <= CONFIG.maxDuration
+    )
+}
+
+// ============================================================
+// 🧠 CACHÉ DE BÚSQUEDAS
+// Solo información, no archivos de video.
+// ============================================================
+
+function claveCache(query, cookies) {
+    return (
+        cookies ? 'cookies:' : 'publico:'
+    ) + (
+        obtenerVideoId(query) ||
+        query.toLowerCase().trim()
+    )
+}
+
+function obtenerCache(query, cookies) {
+    const clave = claveCache(query, cookies)
+    const dato = memoria.cache.get(clave)
+
+    if (!dato) return null
+
+    if (
+        dato.vence <= Date.now() ||
+        !videoPermitido(dato.video)
+    ) {
+        memoria.cache.delete(clave)
+        return null
+    }
+
+    return { ...dato.video }
+}
+
+function guardarCache(query, cookies, video) {
+    if (!videoPermitido(video)) return
+
+    const clave = claveCache(query, cookies)
+
+    memoria.cache.delete(clave)
+
+    memoria.cache.set(clave, {
+        video: { ...video },
+
+        vence:
+            Date.now() +
+            CONFIG.cacheDuration
+    })
+
+    while (memoria.cache.size > CONFIG.maxCache) {
+        memoria.cache.delete(
+            memoria.cache.keys().next().value
+        )
+    }
+}
+
+// ============================================================
+// 🔎 OBTENER METADATOS REALES
+// ============================================================
+
+async function obtenerMetadatos(id, cookies) {
+    const salida = await ejecutarYTDLP(
+        [
+            ...opcionesBase(cookies),
+
+            '--dump-single-json',
+            '--skip-download',
+
+            '--',
+            'https://www.youtube.com/watch?v=' + id
+        ],
+        CONFIG.searchTimeout
+    )
+
+    return normalizarVideo(
+        interpretarJSON(salida)
+    )
+}
+
+// ============================================================
+// 🔎 BÚSQUEDA DIRECTA SIN YT-SEARCH
+// ============================================================
+
+async function buscarVideo(query, cookies) {
+    const cache = obtenerCache(query, cookies)
+
+    if (cache) return cache
+
+    const id = obtenerVideoId(query)
+
+    if (
+        !id &&
+        /https?:\/\/|www\./i.test(query)
+    ) {
+        throw new Error(
+            'Enlace de YouTube inválido.'
+        )
+    }
+
+    // Enlace directo.
+
+    if (id) {
+        const video = await obtenerMetadatos(
+            id,
+            cookies
+        )
+
+        if (!videoPermitido(video)) {
+            throw new Error(
+                'Solo se permiten videos de hasta 7 minutos.'
+            )
+        }
+
+        guardarCache(
+            query,
+            cookies,
+            video
+        )
+
+        return video
+    }
+
+    // Buscar hasta cinco resultados.
+
+    const salida = await ejecutarYTDLP(
+        [
+            ...opcionesBase(cookies),
+
+            '--flat-playlist',
+            '--dump-single-json',
+            '--skip-download',
+
+            '--',
+            'ytsearch5:' + query
+        ],
+        CONFIG.searchTimeout
+    )
+
+    const data = interpretarJSON(salida)
+
+    const entradas = Array.isArray(data.entries)
+        ? data.entries
+        : [data]
+
+    const videos = entradas
+        .map(normalizarVideo)
+        .filter(Boolean)
+
+    if (!videos.length) {
+        throw new Error(
+            'No encontré ningún video.'
+        )
+    }
+
+    const candidatos = videos.filter(video =>
+        !video.isLive &&
+        (
+            video.seconds === 0 ||
+            video.seconds <= CONFIG.maxDuration
+        )
+    )
+
+    if (!candidatos.length) {
+        throw new Error(
+            'No encontré videos de hasta 7 minutos.'
+        )
+    }
+
+    let ultimoError = null
+
+    for (const candidato of candidatos.slice(0, 3)) {
+        try {
+            const video = await obtenerMetadatos(
+                candidato.videoId,
+                cookies
+            )
+
+            if (videoPermitido(video)) {
+                guardarCache(
+                    query,
+                    cookies,
+                    video
+                )
+
+                guardarCache(
+                    video.videoId,
+                    cookies,
+                    video
+                )
+
+                return video
+            }
+
+        } catch (error) {
+            ultimoError = error
+
+            if (
+                cookiesInvalidas(error) ||
+                accesoRestringido(error)
+            ) {
+                throw error
+            }
+        }
+    }
+
+    if (ultimoError) throw ultimoError
+
+    throw new Error(
+        'No encontré un video disponible.'
+    )
+}
+
+// ============================================================
+// 🔎 BÚSQUEDA SEGURA
+// ============================================================
+
+async function buscarSeguro(query, cookies) {
+    try {
+        return {
+            video: await buscarVideo(
+                query,
+                cookies
+            ),
+
+            cookies
+        }
+
+    } catch (error) {
+        if (
+            cookies &&
+            CONFIG.fallbackSinCookies &&
+            cookiesInvalidas(error) &&
+            !accesoRestringido(error)
+        ) {
+            return {
+                video: await buscarVideo(
+                    query,
+                    null
+                ),
+
+                cookies: null
+            }
+        }
+
+        throw error
     }
 }
 
 // ============================================================
 // 📥 DESCARGA OPTIMIZADA
+// Prioriza H264 y AAC.
 // ============================================================
 
-async function descargarVideo(video, folder, documento) {
-
-    const inicio = Date.now()
-
+async function descargarVideo(
+    video,
+    folder,
+    documento,
+    cookies
+) {
     const quality = documento
         ? CONFIG.documentQuality
         : CONFIG.videoQuality
@@ -187,116 +1022,200 @@ async function descargarVideo(video, folder, documento) {
         ? CONFIG.maxDocument
         : CONFIG.maxVideo
 
-    const maxMB = Math.floor(maxSize / 1024 / 1024)
-
-    console.log(
-        `[PLAY2] Descargando hasta ${quality}p`
+    const maxMB = Math.floor(
+        maxSize / 1024 / 1024
     )
 
-    // Priorizar H264 + AAC para evitar recodificar.
+    const maxDownloadMB = Math.floor(
+        CONFIG.maxDownload / 1024 / 1024
+    )
 
     const format = [
+
+        // MP4 directo, sin combinar pistas.
+
         `b[height<=${quality}][ext=mp4][vcodec^=avc1][acodec^=mp4a][filesize<=${maxMB}M]`,
 
-        `bv[height<=${quality}][vcodec^=avc1][ext=mp4]+ba[ext=m4a][acodec^=mp4a]`,
+        // H264 y AAC separados.
+
+        `bv[height<=${quality}][ext=mp4][vcodec^=avc1]+ba[ext=m4a][acodec^=mp4a]`,
+
+        // MP4 compatible sin tamaño conocido.
 
         `b[height<=${quality}][ext=mp4][vcodec^=avc1][acodec^=mp4a]`,
+
+        // H264 con otro formato de audio.
+
+        `bv[height<=${quality}][vcodec^=avc1]+ba`,
+
+        // Otros formatos como último recurso.
 
         `bv[height<=${quality}]+ba`,
 
         `b[height<=${quality}]`
+
     ].join('/')
 
-    const result = await ytdlp(
-        video.url,
-        {
+    const salida = await ejecutarYTDLP(
+        [
+            ...opcionesBase(cookies),
+
+            '--format',
             format,
 
-            output: path.join(
+            '--output',
+            path.join(
                 folder,
                 'source.%(ext)s'
             ),
 
-            mergeOutputFormat: 'mp4',
+            '--merge-output-format',
+            'mp4/mkv',
 
-            ffmpegLocation: ffmpeg,
+            '--ffmpeg-location',
+            ffmpeg,
 
-            jsRuntimes: `node:${process.execPath}`,
+            '--concurrent-fragments',
+            String(CONFIG.concurrentFragments),
 
-            noPlaylist: true,
-            noWarnings: true,
-            noProgress: true,
+            '--max-filesize',
+            `${maxDownloadMB}M`,
 
-            socketTimeout: 15,
+            '--match-filter',
+            `duration <= ${CONFIG.maxDuration} & !is_live`,
 
-            retries: 1,
-            fragmentRetries: 2,
+            '--print',
+            'after_move:title',
 
-            concurrentFragments: 4,
+            '--no-simulate',
 
-            maxFilesize: '150M',
-
-            matchFilter:
-                'duration <= 420 & !is_live',
-
-            print: 'after_move:title',
-
-            noSimulate: true
-        },
-        {
-            timeout: CONFIG.downloadTimeout
-        }
+            '--',
+            video.url
+        ],
+        CONFIG.downloadTimeout
     )
 
-    if (typeof result === 'string' && result.trim()) {
-        video.title = result.trim().split('\n').at(-1)
+    if (salida.trim()) {
+        const lineas = salida.trim().split(/\r?\n/)
+
+        video.title = limpiar(
+            lineas[lineas.length - 1],
+            180
+        ) || video.title
     }
 
-    const files = await fs.readdir(folder)
+    const archivos = await fs.readdir(folder)
 
-    const source = files.find(file =>
+    const source = archivos.find(file =>
         /^source\.(mp4|webm|mkv|mov)$/i.test(file)
     )
 
     if (!source) {
         throw new Error(
-            'Descarga rechazada o archivo no generado. Verificá el límite de 7 minutos.'
+            'No se generó el archivo de video.'
         )
     }
 
     const file = path.join(folder, source)
     const stats = await fs.stat(file)
 
-    if (!stats.size || stats.size > CONFIG.maxDownload) {
-        throw new Error('Tamaño de descarga inválido.')
+    if (
+        !stats.isFile() ||
+        stats.size < 1024 ||
+        stats.size > CONFIG.maxDownload
+    ) {
+        throw new Error(
+            'Tamaño de descarga inválido.'
+        )
     }
-
-    console.log(
-        `[PLAY2] Descarga: ${mb(stats.size)} MB`
-    )
-
-    console.log(
-        `[PLAY2] Tiempo de descarga: ${
-            ((Date.now() - inicio) / 1000).toFixed(1)
-        }s`
-    )
 
     return file
 }
 
 // ============================================================
-// 🔍 ANALIZAR VIDEO
+// 📥 DESCARGA SEGURA
 // ============================================================
 
-async function analizarVideo(file) {
+async function descargarSeguro(
+    video,
+    folder,
+    documento,
+    cookies
+) {
+    try {
+        return await descargarVideo(
+            video,
+            folder,
+            documento,
+            cookies
+        )
 
-    const { stdout } = await exec(
-        ffprobe.path,
+    } catch (error) {
+        if (
+            cookies &&
+            CONFIG.fallbackSinCookies &&
+            cookiesInvalidas(error) &&
+            !accesoRestringido(error)
+        ) {
+            const archivos = await fs.readdir(
+                folder
+            )
+
+            for (const nombre of archivos) {
+                if (!nombre.startsWith('source.')) {
+                    continue
+                }
+
+                await fs.rm(
+                    path.join(folder, nombre),
+                    {
+                        recursive: true,
+                        force: true
+                    }
+                )
+            }
+
+            return descargarVideo(
+                video,
+                folder,
+                documento,
+                null
+            )
+        }
+
+        throw error
+    }
+}
+
+// ============================================================
+// 🔍 ANALIZAR VIDEO CON FFPROBE
+// ============================================================
+
+function obtenerFFprobe() {
+    return typeof ffprobe === 'string'
+        ? ffprobe
+        : ffprobe && ffprobe.path
+}
+
+async function analizarVideo(file) {
+    const ejecutable = obtenerFFprobe()
+
+    if (!ejecutable) {
+        throw new Error(
+            'FFprobe no está disponible.'
+        )
+    }
+
+    const resultado = await exec(
+        ejecutable,
         [
             '-v', 'error',
+
             '-show_format',
             '-show_streams',
+
             '-of', 'json',
+
             file
         ],
         {
@@ -305,13 +1224,24 @@ async function analizarVideo(file) {
         }
     )
 
-    const data = JSON.parse(stdout)
-
-    const video = data.streams?.find(
-        stream => stream.codec_type === 'video'
+    const data = JSON.parse(
+        resultado.stdout
     )
 
-    const audio = data.streams?.find(
+    const streams = Array.isArray(data.streams)
+        ? data.streams
+        : []
+
+    const video = streams.find(
+        stream =>
+            stream.codec_type === 'video' &&
+            !(
+                stream.disposition &&
+                stream.disposition.attached_pic
+            )
+    )
+
+    const audio = streams.find(
         stream => stream.codec_type === 'audio'
     )
 
@@ -325,290 +1255,538 @@ async function analizarVideo(file) {
         file,
         size: stats.size,
 
-        width: video.width,
-        height: video.height,
+        width: Number(video.width || 0),
+        height: Number(video.height || 0),
 
         videoCodec: video.codec_name,
-        audioCodec: audio?.codec_name || null,
+
+        audioCodec: audio
+            ? audio.codec_name
+            : null,
 
         pixelFormat: video.pix_fmt,
 
-        duration: Number(data.format?.duration || 0),
+        videoIndex: video.index,
 
-        format: data.format?.format_name || ''
+        audioIndex: audio
+            ? audio.index
+            : null,
+
+        duration: Number(
+            data.format &&
+            data.format.duration || 0
+        ),
+
+        format:
+            data.format &&
+            data.format.format_name || ''
     }
 }
 
 // ============================================================
-// ⚡ COMPROBAR COMPATIBILIDAD
+// 📏 LÍMITES DE VIDEO
 // ============================================================
 
-function compatible(info, maxSize) {
-
-    return (
-        path.extname(info.file).toLowerCase() === '.mp4' &&
-
-        info.format.split(',').includes('mp4') &&
-
-        info.videoCodec === 'h264' &&
-
-        (
-            info.audioCodec === 'aac' ||
-            info.audioCodec === null
-        ) &&
-
-        info.pixelFormat === 'yuv420p' &&
-
-        info.width <= 1280 &&
-
-        info.height <= 1280 &&
-
-        info.size > 0 &&
-
-        info.size <= maxSize
-    )
-}
-
-// ============================================================
-// 🎥 OPTIMIZAR SOLO SI ES NECESARIO
-// ============================================================
-
-async function prepararVideo(source, folder, documento) {
-
-    const original = await analizarVideo(source)
-
+function validarDuracion(info) {
     if (
-        !Number.isFinite(original.duration) ||
-        original.duration <= 0 ||
-        original.duration > CONFIG.maxDuration + 1
+        !Number.isFinite(info.duration) ||
+        info.duration <= 0 ||
+        info.duration > CONFIG.maxDuration + 1
     ) {
         throw new Error(
             'Solo se permiten videos de hasta 7 minutos.'
         )
     }
+}
+
+function dimensionesPermitidas(info, documento) {
+    const maxWidth = documento ? 1280 : 854
+    const maxHeight = documento
+        ? CONFIG.documentQuality
+        : CONFIG.videoQuality
+
+    return (
+        info.width > 0 &&
+        info.height > 0 &&
+        info.width <= maxWidth &&
+        info.height <= maxHeight &&
+        info.width % 2 === 0 &&
+        info.height % 2 === 0
+    )
+}
+
+// ============================================================
+// ⚡ COMPATIBILIDAD DE VIDEO
+// ============================================================
+
+function videoCompatible(info, documento) {
+    return (
+        info.videoCodec === 'h264' &&
+        info.pixelFormat === 'yuv420p' &&
+        dimensionesPermitidas(
+            info,
+            documento
+        )
+    )
+}
+
+function audioCompatible(info) {
+    return (
+        info.audioCodec === 'aac' ||
+        info.audioCodec === null
+    )
+}
+
+function compatible(info, maxSize, documento) {
+    return (
+        path.extname(info.file)
+            .toLowerCase() === '.mp4' &&
+
+        info.format.split(',')
+            .includes('mp4') &&
+
+        videoCompatible(
+            info,
+            documento
+        ) &&
+
+        audioCompatible(info) &&
+
+        info.size >= 1024 &&
+        info.size <= maxSize
+    )
+}
+
+// ============================================================
+// 🛠️ EJECUTAR FFMPEG
+// ============================================================
+
+async function ejecutarFFmpeg(args, timeout) {
+    await exec(
+        ffmpeg,
+        [
+            '-hide_banner',
+            '-loglevel', 'error',
+            '-nostdin',
+            '-y',
+
+            ...args
+        ],
+        {
+            timeout,
+            maxBuffer: 4 * 1024 * 1024,
+            killSignal: 'SIGKILL'
+        }
+    )
+}
+
+// ============================================================
+// 🎥 MAPEAR PISTAS REALES
+// ============================================================
+
+function mapearPistas(info) {
+    const args = [
+        '-map',
+        `0:${info.videoIndex}`
+    ]
+
+    if (info.audioIndex !== null) {
+        args.push(
+            '-map',
+            `0:${info.audioIndex}`
+        )
+    }
+
+    return args
+}
+
+// ============================================================
+// 🔄 REMUX SIN RECODIFICAR
+// ============================================================
+
+async function remuxVideo(original, output) {
+    await ejecutarFFmpeg(
+        [
+            '-i', original.file,
+
+            ...mapearPistas(original),
+
+            '-c', 'copy',
+
+            '-movflags', '+faststart',
+
+            output
+        ],
+        30000
+    )
+
+    return analizarVideo(output)
+}
+
+// ============================================================
+// 🎵 CONVERTIR SOLAMENTE EL AUDIO
+// Conserva intacta la pista de video.
+// ============================================================
+
+async function convertirSoloAudio(
+    original,
+    output
+) {
+    await ejecutarFFmpeg(
+        [
+            '-i', original.file,
+
+            ...mapearPistas(original),
+
+            '-c:v', 'copy',
+
+            '-c:a', 'aac',
+            '-b:a', '96k',
+            '-ar', '44100',
+            '-ac', '2',
+
+            '-movflags', '+faststart',
+
+            output
+        ],
+        60000
+    )
+
+    return analizarVideo(output)
+}
+
+// ============================================================
+// 🎥 CONVERSIÓN COMPLETA
+// Únicamente como última opción.
+// ============================================================
+
+async function convertirCompleto(
+    original,
+    output,
+    documento,
+    maxSize
+) {
+    const quality = documento
+        ? CONFIG.documentQuality
+        : CONFIG.videoQuality
+
+    const maxWidth = documento
+        ? 1280
+        : 854
+
+    const totalBitrate = Math.floor(
+        maxSize *
+        8 *
+        0.82 /
+        original.duration /
+        1000
+    )
+
+    const audioBitrate = original.audioCodec
+        ? 96
+        : 0
+
+    const bitrate = Math.max(
+        150,
+
+        Math.min(
+            documento ? 2000 : 1200,
+            totalBitrate - audioBitrate
+        )
+    )
+
+    const filtro =
+        `scale=w='min(${maxWidth},iw)':` +
+        `h='min(${quality},ih)':` +
+        'force_original_aspect_ratio=decrease:' +
+        'force_divisible_by=2'
+
+    const argumentos = [
+        '-i', original.file,
+
+        ...mapearPistas(original),
+
+        '-vf', filtro,
+
+        '-c:v', 'libx264',
+
+        '-preset', 'ultrafast',
+
+        '-pix_fmt', 'yuv420p',
+
+        '-r', '30',
+
+        '-b:v', `${bitrate}k`,
+        '-maxrate', `${bitrate}k`,
+        '-bufsize', `${bitrate * 2}k`,
+
+        '-threads', '2'
+    ]
+
+    if (original.audioCodec) {
+        argumentos.push(
+            '-c:a', 'aac',
+            '-b:a', '96k',
+            '-ar', '44100',
+            '-ac', '2'
+        )
+    }
+
+    argumentos.push(
+        '-movflags', '+faststart',
+
+        output
+    )
+
+    await ejecutarFFmpeg(
+        argumentos,
+        CONFIG.conversionTimeout
+    )
+
+    return analizarVideo(output)
+}
+
+// ============================================================
+// 🛡️ VALIDAR RESULTADO FINAL
+// ============================================================
+
+function resultadoValido(
+    original,
+    resultado,
+    maxSize,
+    documento
+) {
+    if (
+        !compatible(
+            resultado,
+            maxSize,
+            documento
+        )
+    ) {
+        return false
+    }
+
+    if (
+        original.audioCodec &&
+        !resultado.audioCodec
+    ) {
+        return false
+    }
+
+    if (
+        !Number.isFinite(resultado.duration) ||
+        resultado.duration <= 0 ||
+        resultado.duration > CONFIG.maxDuration + 1
+    ) {
+        return false
+    }
+
+    const diferencia = Math.abs(
+        original.duration -
+        resultado.duration
+    )
+
+    if (diferencia > 3) {
+        return false
+    }
+
+    return true
+}
+
+// ============================================================
+// ⚡ PREPARACIÓN INTELIGENTE
+// ============================================================
+
+async function prepararVideo(
+    source,
+    folder,
+    documento,
+    conn,
+    m
+) {
+    const original = await analizarVideo(source)
+
+    validarDuracion(original)
 
     const maxSize = documento
         ? CONFIG.maxDocument
         : CONFIG.maxVideo
 
     // ========================================================
-    // ⚡ ENVÍO DIRECTO SIN FFMPEG
+    // ⚡ MODO 1: ENVÍO DIRECTO
     // ========================================================
 
-    if (compatible(original, maxSize)) {
-
-        console.log(
-            '[PLAY2] FAST MODE: video compatible.'
+    if (
+        compatible(
+            original,
+            maxSize,
+            documento
         )
-
-        console.log(
-            '[PLAY2] Conversión omitida.'
-        )
-
-        return original
+    ) {
+        return {
+            ...original,
+            modo: 'DIRECTO'
+        }
     }
 
-    // ========================================================
-    // 🔄 REMUX RÁPIDO SIN RECODIFICAR
-    // ========================================================
+    await react(conn, m, '⚙️')
 
     const output = path.join(
         folder,
         'whatsapp.mp4'
     )
 
+    // ========================================================
+    // 🔄 MODO 2: REMUX
+    // Sin pérdida de calidad.
+    // ========================================================
+
     if (
-        original.videoCodec === 'h264' &&
-        original.pixelFormat === 'yuv420p' &&
-        original.width <= 1280 &&
-        original.height <= 1280 &&
-        (
-            original.audioCodec === 'aac' ||
-            original.audioCodec === null
-        ) &&
+        videoCompatible(original, documento) &&
+        audioCompatible(original) &&
         original.size <= maxSize
     ) {
-
         try {
-
-            console.log('[PLAY2] REMUX MODE')
-
-            await exec(ffmpeg, [
-                '-hide_banner',
-                '-loglevel', 'error',
-                '-y',
-
-                '-i', source,
-
-                '-map', '0:v:0',
-                '-map', '0:a:0?',
-
-                '-c', 'copy',
-
-                '-movflags', '+faststart',
-
+            const resultado = await remuxVideo(
+                original,
                 output
-            ], {
-                timeout: 30000
-            })
+            )
 
-            const info = await analizarVideo(output)
-
-            if (compatible(info, maxSize)) {
-                return info
+            if (
+                resultadoValido(
+                    original,
+                    resultado,
+                    maxSize,
+                    documento
+                )
+            ) {
+                return {
+                    ...resultado,
+                    modo: 'REMUX'
+                }
             }
 
         } catch (error) {
-
-            console.log(
-                '[PLAY2] Remux falló:',
-                error.message
-            )
+            if (CONFIG.debug) {
+                logError('Remux', error)
+            }
         }
     }
 
     // ========================================================
-    // 🎥 CONVERSIÓN COMO ÚLTIMA OPCIÓN
+    // 🎵 MODO 3: CONVERTIR SOLO AUDIO
+    // Mucho más rápido que recodificar el video.
     // ========================================================
 
-    console.log(
-        '[PLAY2] CONVERT MODE: recodificación necesaria.'
-    )
+    if (
+        videoCompatible(original, documento) &&
+        !audioCompatible(original) &&
+        original.size <= maxSize
+    ) {
+        try {
+            const resultado =
+                await convertirSoloAudio(
+                    original,
+                    output
+                )
 
-    const inicio = Date.now()
+            if (
+                resultadoValido(
+                    original,
+                    resultado,
+                    maxSize,
+                    documento
+                )
+            ) {
+                return {
+                    ...resultado,
+                    modo: 'SOLO AUDIO'
+                }
+            }
 
-    const quality = documento
-        ? CONFIG.documentQuality
-        : CONFIG.videoQuality
-
-    const totalBitrate = Math.floor(
-        maxSize * 8 * 0.85 /
-        original.duration /
-        1000
-    )
-
-    const bitrate = Math.max(
-        150,
-        Math.min(
-            documento ? 2000 : 1200,
-            totalBitrate - 96
-        )
-    )
-
-    await exec(
-        ffmpeg,
-        [
-            '-hide_banner',
-            '-loglevel', 'error',
-            '-y',
-
-            '-i', source,
-
-            '-map', '0:v:0',
-            '-map', '0:a:0?',
-
-            '-vf',
-            `scale=w='min(${documento ? 1280 : 854},iw)':h='min(${quality},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`,
-
-            '-c:v', 'libx264',
-
-            '-preset', 'ultrafast',
-
-            '-pix_fmt', 'yuv420p',
-
-            '-r', '30',
-
-            '-b:v', `${bitrate}k`,
-
-            '-maxrate', `${bitrate}k`,
-
-            '-bufsize', `${bitrate * 2}k`,
-
-            '-c:a', 'aac',
-
-            '-b:a', '96k',
-
-            '-ar', '44100',
-
-            '-ac', '2',
-
-            '-threads', '2',
-
-            '-movflags', '+faststart',
-
-            output
-        ],
-        {
-            timeout: CONFIG.conversionTimeout,
-
-            maxBuffer: 4 * 1024 * 1024
+        } catch (error) {
+            if (CONFIG.debug) {
+                logError('Conversión de audio', error)
+            }
         }
+    }
+
+    // ========================================================
+    // 🎥 MODO 4: CONVERSIÓN COMPLETA
+    // ========================================================
+
+    const resultado = await convertirCompleto(
+        original,
+        output,
+        documento,
+        maxSize
     )
 
-    const result = await analizarVideo(output)
-
-    if (!compatible(result, maxSize)) {
+    if (
+        !resultadoValido(
+            original,
+            resultado,
+            maxSize,
+            documento
+        )
+    ) {
         throw new Error(
             'El video convertido no es compatible o supera el límite.'
         )
     }
 
-    if (original.audioCodec && !result.audioCodec) {
-        throw new Error('El video perdió el audio.')
+    return {
+        ...resultado,
+        modo: 'CONVERSIÓN COMPLETA'
     }
-
-    console.log(
-        `[PLAY2] Conversión: ${
-            ((Date.now() - inicio) / 1000).toFixed(1)
-        }s`
-    )
-
-    return result
 }
 
 // ============================================================
-// 📤 ENVIAR VIDEO
+// 📤 ENVIAR VIDEO O DOCUMENTO
+// No carga todo el archivo manualmente en RAM.
 // ============================================================
 
 async function enviarVideo(
     conn,
     m,
     video,
-    result,
+    resultado,
     documento
 ) {
-
-    const inicio = Date.now()
-
     const caption =
         `🎬 *${video.title}*\n` +
-        `⏱️ ${duracion(result.duration)}\n` +
-        `📐 ${result.width} × ${result.height}\n` +
-        `📦 ${mb(result.size)} MB`
+        `⏱️ ${duracion(resultado.duration)} │ ` +
+        `📐 ${resultado.width}×${resultado.height} │ ` +
+        `📦 ${mb(resultado.size)} MB`
 
     if (documento) {
+        await conn.sendMessage(
+            m.chat,
+            {
+                document: {
+                    url: resultado.file
+                },
 
-        await conn.sendMessage(m.chat, {
+                mimetype: 'video/mp4',
 
-            document: {
-                url: result.file
+                fileName:
+                    `${limpiarNombre(video.title)}.mp4`,
+
+                caption
             },
+            {
+                quoted: m
+            }
+        )
 
-            mimetype: 'video/mp4',
+        return
+    }
 
-            fileName:
-                `${limpiarNombre(video.title)}.mp4`,
-
-            caption
-
-        }, { quoted: m })
-
-    } else {
-
-        await conn.sendMessage(m.chat, {
-
+    await conn.sendMessage(
+        m.chat,
+        {
             video: {
-                url: result.file
+                url: resultado.file
             },
 
             mimetype: 'video/mp4',
@@ -616,200 +1794,446 @@ async function enviarVideo(
             gifPlayback: false,
 
             caption
+        },
+        {
+            quoted: m
+        }
+    )
+}
 
-        }, { quoted: m })
+// ============================================================
+// ❌ MENSAJES DE ERROR
+// ============================================================
+
+function mensajeError(error, etapa) {
+    const texto = errorTexto(error)
+
+    if (etapa === 'Envío') {
+        return '❌ No pude enviar el video.'
     }
 
-    console.log(
-        `[PLAY2] Envío: ${
-            ((Date.now() - inicio) / 1000).toFixed(1)
-        }s`
-    )
+    if (cookiesInvalidas(error)) {
+        return '🍪 Las cookies de YouTube parecen inválidas.'
+    }
+
+    if (/429|too many requests/i.test(texto)) {
+        return '📡 YouTube está limitando las solicitudes.'
+    }
+
+    if (accesoRestringido(error)) {
+        return '🔒 YouTube restringió la descarga.'
+    }
+
+    if (
+        /timeout|timed out|etimedout|SIGKILL|tiempo de espera/i
+            .test(texto)
+    ) {
+        return '⌛ La operación tardó demasiado.'
+    }
+
+    if (/7 minutos|duraci[oó]n/i.test(texto)) {
+        return '⏱️ Máximo permitido: 7 minutos.'
+    }
+
+    if (/tama[nñ]o|supera el límite/i.test(texto)) {
+        return '📦 El video supera el tamaño permitido.'
+    }
+
+    if (/enlace.*inválido/i.test(texto)) {
+        return '🔗 Solo se permiten enlaces de YouTube.'
+    }
+
+    if (
+        /no encontr[eé]|no se encontraron/i
+            .test(texto)
+    ) {
+        return '🔎 No encontré ese video.'
+    }
+
+    if (/ENOSPC/i.test(texto)) {
+        return '💾 El servidor no tiene espacio.'
+    }
+
+    if (
+        /ENOENT|EACCES|ejecutable|ffmpeg|ffprobe/i
+            .test(texto)
+    ) {
+        return '⚙️ Falta una dependencia del servidor.'
+    }
+
+    if (etapa === 'Conversión') {
+        return '❌ No pude preparar el video.'
+    }
+
+    return '❌ No pude descargar el video.'
+}
+
+// ============================================================
+// 📋 MENÚ
+// ============================================================
+
+function crearMenu(prefijo) {
+    return [
+        '🎬 *PLAY2 ULTRA*',
+        '',
+        `➜ ${prefijo}play2 nombre o enlace`,
+        `➜ ${prefijo}play4 nombre o enlace`,
+        '',
+        '🎥 Video: hasta 480p / 50 MB',
+        '📁 Documento: hasta 720p / 100 MB',
+        '⏱️ Máximo: 7 minutos',
+        '⌛ Cooldown: 5 minutos',
+        '',
+        '👑 Owners y admins sin cooldown.'
+    ].join('\n')
 }
 
 // ============================================================
 // 🚀 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, {
-    conn,
-    command,
-    text = '',
-    args = [],
-    usedPrefix = '.',
-    isAdmin,
-    isOwner,
-    isROwner
-}) => {
+const handler = async (m, contexto = {}) => {
+    const conn = contexto.conn
 
-    if (!m.isGroup) return
+    if (!conn) return
+
+    // Exclusivamente grupos.
+
+    if (
+        !m.isGroup ||
+        typeof m.chat !== 'string' ||
+        !m.chat.endsWith('@g.us')
+    ) {
+        return
+    }
 
     const inicio = Date.now()
-    const sender = m.sender
 
-    const query = String(
-        text || args.join(' ') || ''
-    ).trim()
+    const args = Array.isArray(contexto.args)
+        ? contexto.args
+        : []
 
-    const documento = DOCUMENTOS.has(
-        String(command).toLowerCase()
+    const query = limpiar(
+        contexto.text || args.join(' '),
+        250
     )
 
-    const exento = Boolean(
-        isAdmin ||
-        isOwner ||
-        isROwner ||
-        m.fromMe
-    )
+    const prefijo =
+        contexto.usedPrefix || '.'
 
-    if (!query) {
+    const command = String(
+        contexto.command || 'play2'
+    ).toLowerCase()
 
+    const documento = DOCUMENTOS.has(command)
+
+    if (
+        !query ||
+        ['menu', 'ayuda', 'help']
+            .includes(query.toLowerCase())
+    ) {
         return m.reply(
-            `🎬 *PLAY VIDEO*\n\n` +
-            `• ${usedPrefix}play2 nombre o enlace\n` +
-            `• ${usedPrefix}play4 nombre o enlace`
+            crearMenu(prefijo)
         )
     }
 
-    // Limpiar cooldowns vencidos.
+    limpiarMemoria()
 
-    for (const [id, time] of cooldowns) {
+    // ========================================================
+    // 👤 IDENTIFICAR USUARIO
+    // ========================================================
 
-        if (Date.now() - time >= CONFIG.cooldown) {
-            cooldowns.delete(id)
-        }
-    }
+    const identidades = await obtenerIdentidades(
+        m,
+        conn
+    )
+
+    if (!identidades.length) return
+
+    const clave = identidades.find(
+        jid => jid.endsWith('@s.whatsapp.net')
+    ) || identidades[0]
+
+    const exento = esPrivilegiado(
+        m,
+        contexto,
+        identidades
+    )
+
+    // ========================================================
+    // ⌛ COOLDOWN
+    // ========================================================
 
     if (!exento) {
+        const restante = Math.max(
+            0,
 
-        const restante =
-            CONFIG.cooldown -
-            (Date.now() - (cooldowns.get(sender) || 0))
+            ...identidades.map(jid =>
+                (memoria.cooldowns.get(jid) || 0) -
+                Date.now()
+            )
+        )
 
         if (restante > 0) {
+            const aviso =
+                memoria.avisos.get(clave) || 0
+
+            if (aviso > Date.now()) return
+
+            memoria.avisos.set(
+                clave,
+                Date.now() + 30000
+            )
+
+            await react(conn, m, '⏳')
 
             return m.reply(
-                `⏳ Esperá ${
-                    duracion(Math.ceil(restante / 1000))
-                }.`
+                `⏳ Esperá *${duracion(
+                    Math.ceil(restante / 1000)
+                )}*.`
             )
         }
     }
 
-    if (processing.has(sender)) return
+    // ========================================================
+    // 🛡️ PROTECCIÓN CONTRA SPAM
+    // Máximo una descarga por grupo.
+    // Máximo dos descargas globales.
+    // ========================================================
 
-    if (processing.size >= CONFIG.maxConcurrent) {
-        return react(conn, m, '⏳')
+    if (
+        memoria.grupos.has(m.chat) ||
+
+        identidades.some(
+            jid => memoria.usuarios.has(jid)
+        ) ||
+
+        memoria.grupos.size >= CONFIG.maxConcurrent
+    ) {
+        await react(conn, m, '⏳')
+        return
     }
 
-    processing.add(sender)
+    memoria.grupos.add(m.chat)
 
-    let folder
+    for (const jid of identidades) {
+        memoria.usuarios.add(jid)
+    }
+
+    let folder = null
+    let etapa = 'Preparación'
 
     try {
+        // ====================================================
+        // 🎬 REACCIÓN INICIAL
+        // ====================================================
 
-        if (!ffmpeg || !ffprobe.path) {
+        await react(conn, m, '🎬')
+
+        // ====================================================
+        // ⚙️ COMPROBAR DEPENDENCIAS
+        // ====================================================
+
+        const ejecutableFFprobe =
+            obtenerFFprobe()
+
+        if (!ffmpeg || !ejecutableFFprobe) {
             throw new Error(
                 'FFmpeg o FFprobe no disponibles.'
             )
         }
 
-        await react(conn, m, '⏳')
+        await Promise.all([
+            localizarYTDLP(),
+            fs.access(ffmpeg),
+            fs.access(ejecutableFFprobe)
+        ])
 
-        const video = await buscarVideo(query)
+        // ====================================================
+        // 📁 CARPETA TEMPORAL
+        // ====================================================
 
         folder = await fs.mkdtemp(
-            path.join(os.tmpdir(), 'play2-fast-')
+            path.join(
+                os.tmpdir(),
+                'play2-ultra-'
+            )
         )
 
-        const source = await descargarVideo(
+        // ====================================================
+        // 🍪 COOKIES
+        // No modifica el archivo original.
+        // ====================================================
+
+        let cookies = await prepararCookies(
+            folder
+        )
+
+        // ====================================================
+        // 🔎 BUSCAR VIDEO
+        // ====================================================
+
+        etapa = 'Búsqueda'
+
+        const busqueda = await buscarSeguro(
+            query,
+            cookies
+        )
+
+        const video = busqueda.video
+
+        cookies = busqueda.cookies
+
+        if (!videoPermitido(video)) {
+            throw new Error(
+                'Solo se permiten videos de hasta 7 minutos.'
+            )
+        }
+
+        // ====================================================
+        // 📥 DESCARGAR
+        // ====================================================
+
+        etapa = 'Descarga'
+
+        await react(conn, m, '📥')
+
+        const source = await descargarSeguro(
             video,
             folder,
-            documento
+            documento,
+            cookies
         )
 
-        const result = await prepararVideo(
+        // ====================================================
+        // 🎥 VALIDAR Y PREPARAR VIDEO
+        // ====================================================
+
+        etapa = 'Conversión'
+
+        const resultado = await prepararVideo(
             source,
             folder,
-            documento
+            documento,
+            conn,
+            m
         )
+
+        // ====================================================
+        // 📤 ENVIAR
+        // Solo cuando el video está listo.
+        // ====================================================
+
+        etapa = 'Envío'
+
+        await react(conn, m, '📤')
 
         await enviarVideo(
             conn,
             m,
             video,
-            result,
+            resultado,
             documento
         )
 
+        // ====================================================
+        // ⌛ COOLDOWN DESPUÉS DEL ENVÍO
+        // ====================================================
+
         if (!exento) {
-            cooldowns.set(sender, Date.now())
+            const vence =
+                Date.now() +
+                CONFIG.cooldown
+
+            for (const jid of identidades) {
+                memoria.cooldowns.set(
+                    jid,
+                    vence
+                )
+            }
         }
+
+        // ====================================================
+        // ✅ FINALIZADO
+        // ====================================================
 
         await react(conn, m, '✅')
 
-        console.log(
-            `[PLAY2] Tiempo total: ${
-                ((Date.now() - inicio) / 1000).toFixed(1)
-            }s`
-        )
+        if (CONFIG.mostrarEnvios) {
+            console.log(
+                '[PLAY2-V2] ✅',
+                video.title,
+                '|',
+                resultado.modo,
+                '|',
+                `${mb(resultado.size)} MB`,
+                '|',
+                `${(
+                    (Date.now() - inicio) / 1000
+                ).toFixed(1)}s`
+            )
+        }
 
     } catch (error) {
+        logError(etapa, error)
 
-        console.error(
-            '[PLAY2] ERROR:',
-            error.stderr || error.message || error
-        )
+        if (etapa === 'Descarga') {
+            memoria.cache.delete(
+                claveCache(query, true)
+            )
+
+            memoria.cache.delete(
+                claveCache(query, null)
+            )
+        }
 
         await react(conn, m, '❌')
 
-        const mensaje = String(
-            error.stderr || error.message || ''
-        )
-
-        if (
-            /sign in|not a bot|cookies/i.test(mensaje)
-        ) {
-
-            return m.reply(
-                '❌ YouTube bloqueó la descarga.'
+        try {
+            await m.reply(
+                mensajeError(error, etapa)
             )
-        }
-
-        if (
-            /7 minutos|No encontré|Enlace|Tamaño/i.test(mensaje)
-        ) {
-
-            return m.reply(
-                `⚠️ ${error.message}`
-            )
-        }
-
-        await m.reply(
-            '❌ No se pudo descargar el video.'
-        )
+        } catch {}
 
     } finally {
+        // ====================================================
+        // 🧹 LIMPIEZA AUTOMÁTICA
+        // ====================================================
 
         if (folder) {
+            try {
+                await fs.rm(
+                    folder,
+                    {
+                        recursive: true,
+                        force: true
+                    }
+                )
 
-            await fs.rm(folder, {
-                recursive: true,
-                force: true
-            }).catch(() => {})
+            } catch (error) {
+                logError('Limpieza', error)
+            }
         }
 
-        processing.delete(sender)
+        memoria.grupos.delete(m.chat)
+
+        for (const jid of identidades) {
+            memoria.usuarios.delete(jid)
+        }
     }
 }
 
 // ============================================================
-// ⚙️ REGISTRO
+// ⚙️ REGISTRO DE COMANDOS
 // ============================================================
 
 handler.help = [
     'play2 <nombre o enlace>',
-    'play4 <nombre o enlace>'
+    'play4 <nombre o enlace>',
+    'video <nombre o enlace>',
+    'ytmp4 <nombre o enlace>',
+    'playdoc2 <nombre o enlace>',
+    'videodoc <nombre o enlace>'
 ]
 
 handler.tags = ['downloader']
@@ -818,6 +2242,11 @@ handler.command =
     /^(play2|video|ytmp4|play4|playdoc2|videodoc)$/i
 
 handler.group = true
+handler.private = false
+handler.admin = false
+handler.botAdmin = false
+handler.owner = false
+handler.rowner = false
 handler.register = false
 handler.limit = false
 

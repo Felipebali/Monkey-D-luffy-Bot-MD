@@ -2,14 +2,26 @@
 /**
  * 📂 plugins/toimg.js
  *
- * RANDOM IMAGE ULTRA V5
- * Shared Search Edition
+ * RANDOM IMAGE ULTRA V6
+ * Independent Edition
  *
+ * WHATSAPP-BOT
+ *
+ * ✓ Motor independiente
+ * ✓ Más de 100 temáticas
  * ✓ Búsqueda libre
- * ✓ Múltiples fuentes
- * ✓ Motor compartido con imagen.js
- * ✓ Conversión PNG/JPEG
+ * ✓ Conversión PNG / JPEG
+ * ✓ Google Imágenes
+ * ✓ Wikimedia Commons
+ * ✓ Wikipedia
+ * ✓ The Cat API
+ * ✓ Dog CEO
+ * ✓ Waifu Pics SFW
+ * ✓ Nekos Best
+ * ✓ Memes
  * ✓ 40 frases aleatorias
+ * ✓ Historial compartido
+ * ✓ Menciones reales
  * ✓ Sin cooldown
  * ✓ Sin mensajes privados
  * ✓ Sin archivos temporales
@@ -41,10 +53,12 @@ const CONFIG = {
 
 // ============================================================
 // MEMORIA COMPARTIDA
+//
+// No necesita importar ningún otro plugin.
 // ============================================================
 
 const REGISTRO = Symbol.for(
-    'whatsapp-bot.imageSearch.v5'
+    'whatsapp-bot.images.v6'
 )
 
 if (!global[REGISTRO]) {
@@ -57,11 +71,6 @@ if (!global[REGISTRO]) {
 }
 
 const memoria = global[REGISTRO]
-
-const activos = memoria.activos
-const ultimasFrases = memoria.frases
-const ultimasBusquedas = memoria.busquedas
-const historialImagenes = memoria.historial
 
 // ============================================================
 // TEMÁTICAS SORPRESA
@@ -172,11 +181,26 @@ const SORPRESAS = [
     'vikingos',
     'armaduras medievales',
     'arte gótico',
-    'paisajes de fantasía'
+    'paisajes de fantasía',
+    'animales adorables',
+    'arte egipcio',
+    'luces de neón',
+    'tormentas',
+    'nieve',
+    'relojes antiguos',
+    'fotografía vintage',
+    'arte surrealista',
+    'océanos profundos',
+    'palacios antiguos',
+    'templos japoneses',
+    'flores de cerezo',
+    'paisajes de Uruguay',
+    'cielos nocturnos',
+    'motocicletas clásicas'
 ]
 
 // ============================================================
-// FRASES GRACIOSAS
+// FRASES TROLL
 // ============================================================
 
 const FRASES_TROLL = [
@@ -282,7 +306,11 @@ const TRADUCCIONES = {
     'egipto antiguo': 'Ancient Egypt',
     'tatuajes egipcios': 'Egyptian tattoos',
     'auroras boreales': 'Northern lights',
-    'autos deportivos': 'sports cars'
+    'autos deportivos': 'sports cars',
+    'flores de cerezo': 'cherry blossoms',
+    'luces de neon': 'neon lights',
+    'arte egipcio': 'Egyptian art',
+    'templos japoneses': 'Japanese temples'
 }
 
 // ============================================================
@@ -297,23 +325,23 @@ function normalizar(texto) {
         .trim()
 }
 
-function limpiarTexto(texto, max = 150) {
+function limpiar(texto, max = 150) {
     return String(texto || '')
         .replace(/<[^>]*>/g, '')
         .replace(/&amp;/g, '&')
         .replace(/&quot;/g, '"')
         .replace(/&#39;/g, "'")
         .replace(/&nbsp;/g, ' ')
-        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+        .replace(/[\x00-\x1f\x7f]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, max)
 }
 
 function aleatorio(lista) {
-    if (!lista.length) return null
-
-    return lista[randomInt(lista.length)]
+    return lista.length
+        ? lista[randomInt(lista.length)]
+        : null
 }
 
 function mezclar(lista) {
@@ -331,7 +359,7 @@ function mezclar(lista) {
     return resultado
 }
 
-function guardarMemoria(mapa, clave, valor) {
+function guardar(mapa, clave, valor) {
     mapa.delete(clave)
     mapa.set(clave, valor)
 
@@ -342,7 +370,7 @@ function guardarMemoria(mapa, clave, valor) {
 
 function debug(...args) {
     if (CONFIG.debug) {
-        console.log('[IMAGE-ULTRA]', ...args)
+        console.log('[RANDOM-IMAGE-V6]', ...args)
     }
 }
 
@@ -359,14 +387,14 @@ function consultaPermitida(consulta) {
         return false
     }
 
+    if (/\+\s*18/.test(texto)) {
+        return false
+    }
+
     const restringidas =
         /\b(porno|porn|pornografia|hentai|nsfw|xxx|nude|nudes|desnudo|desnuda|desnudos|desnudas|gore|zoofilia|pedofilia|necrofilia|rule34|r34|pornhub|xnxx|xvideos|fisting|blowjob|bdsm|ahegao|futanari|femdom|semen|pussy|pene|vagina|sexo|sex)\b/i
 
     if (restringidas.test(texto)) {
-        return false
-    }
-
-    if (/\+\s*18/.test(texto)) {
         return false
     }
 
@@ -375,7 +403,7 @@ function consultaPermitida(consulta) {
         ''
     )
 
-    const bloqueadas = [
+    return ![
         'pornografia',
         'pornhub',
         'pedofilia',
@@ -384,39 +412,31 @@ function consultaPermitida(consulta) {
         'rule34',
         'hentai',
         'childporn'
-    ]
-
-    return !bloqueadas.some(
-        palabra => compacto.includes(palabra)
-    )
+    ].some(palabra => compacto.includes(palabra))
 }
 
 // ============================================================
-// FRASES Y SORPRESAS
+// FRASES Y TEMÁTICAS
 // ============================================================
 
 function obtenerFrase(chat) {
-    const frases = randomInt(100) < 60
+    const lista = randomInt(100) < 60
         ? FRASES_TROLL
         : FRASES_SERIAS
 
-    const anterior = ultimasFrases.get(chat)
+    const anterior = memoria.frases.get(chat)
 
     const frase = aleatorio(
-        frases.filter(item => item !== anterior)
+        lista.filter(item => item !== anterior)
     )
 
-    guardarMemoria(
-        ultimasFrases,
-        chat,
-        frase
-    )
+    guardar(memoria.frases, chat, frase)
 
     return frase
 }
 
 function obtenerSorpresa(chat) {
-    const anterior = ultimasBusquedas.get(chat)
+    const anterior = memoria.busquedas.get(chat)
 
     const temas = SORPRESAS.filter(tema => {
         if (tema === anterior) return false
@@ -432,17 +452,6 @@ function obtenerSorpresa(chat) {
     return aleatorio(temas)
 }
 
-function obtenerVariantes(consulta) {
-    const traduccion =
-        TRADUCCIONES[normalizar(consulta)]
-
-    return [
-        ...new Set(
-            [consulta, traduccion].filter(Boolean)
-        )
-    ]
-}
-
 // ============================================================
 // CLIENTE HTTP
 // ============================================================
@@ -452,14 +461,13 @@ const HTTP = axios.create({
     maxRedirects: 0,
 
     headers: {
-        'User-Agent': 'WhatsAppBot-ImageSearch/5.0',
-        'Accept-Language': 'es-UY,es;q=0.9,en;q=0.8'
+        'User-Agent':
+            'WhatsAppBot-RandomImage/6.0',
+
+        'Accept-Language':
+            'es-UY,es;q=0.9,en;q=0.8'
     }
 })
-
-// ============================================================
-// JSON SEGURO
-// ============================================================
 
 async function obtenerJSON(url, params = {}) {
     const respuesta = await HTTP.get(url, {
@@ -480,9 +488,7 @@ async function obtenerJSON(url, params = {}) {
         !body.startsWith('{') &&
         !body.startsWith('[')
     ) {
-        throw new Error(
-            'La fuente no devolvió JSON válido'
-        )
+        throw new Error('Respuesta JSON inválida')
     }
 
     return JSON.parse(body)
@@ -515,11 +521,10 @@ function validarURL(value) {
             url.port
         ) return false
 
-        const host = url.hostname.toLowerCase()
-
         return (
-            HOSTS.has(host) ||
-            /^encrypted-tbn\d+\.gstatic\.com$/.test(host)
+            HOSTS.has(url.hostname) ||
+            /^encrypted-tbn\d+\.gstatic\.com$/
+                .test(url.hostname)
         )
 
     } catch {
@@ -552,15 +557,14 @@ async function descargarImagen(url) {
     let destino = url
 
     for (let i = 0; i < 3; i++) {
+
         if (!validarURL(destino)) {
             throw new Error('Fuente no permitida')
         }
 
         const respuesta = await HTTP.get(destino, {
             responseType: 'arraybuffer',
-
-            maxContentLength:
-                CONFIG.maxDownload,
+            maxContentLength: CONFIG.maxDownload,
 
             validateStatus: status =>
                 status >= 200 && status < 400,
@@ -575,9 +579,7 @@ async function descargarImagen(url) {
                 respuesta.headers.location
 
             if (!location) {
-                throw new Error(
-                    'Redirección inválida'
-                )
+                throw new Error('Redirección inválida')
             }
 
             destino = new URL(
@@ -593,11 +595,10 @@ async function descargarImagen(url) {
         )
 
         if (
-            !/^image\/(jpeg|png|webp|gif)(;|$)/i.test(tipo)
+            !/^image\/(jpeg|png|webp|gif)(;|$)/i
+                .test(tipo)
         ) {
-            throw new Error(
-                'Formato no permitido'
-            )
+            throw new Error('Formato no permitido')
         }
 
         const buffer = Buffer.from(
@@ -618,7 +619,7 @@ async function descargarImagen(url) {
 }
 
 // ============================================================
-// PROCESAR IMAGEN CON SHARP
+// PROCESAR IMAGEN
 // ============================================================
 
 async function procesarImagen(
@@ -633,15 +634,13 @@ async function procesarImagen(
 
     const metadata = await imagen.metadata()
 
-    if (!metadata.width || !metadata.height) {
-        throw new Error('Imagen inválida')
-    }
-
     if (
+        !metadata.width ||
+        !metadata.height ||
         !['jpeg', 'png', 'webp', 'gif']
             .includes(metadata.format)
     ) {
-        throw new Error('Formato inválido')
+        throw new Error('Imagen inválida')
     }
 
     imagen.rotate()
@@ -698,9 +697,7 @@ async function buscarGoogle(consulta) {
         }
     )
 
-    const html = String(
-        respuesta.data || ''
-    )
+    const html = String(respuesta.data || '')
         .replace(/\\u003d/gi, '=')
         .replace(/\\u0026/gi, '&')
         .replace(/\\u002f/gi, '/')
@@ -729,20 +726,16 @@ async function buscarGoogle(consulta) {
 }
 
 // ============================================================
-// METADATOS
+// WIKIMEDIA COMMONS
 // ============================================================
 
-function valorMetadata(metadata, clave) {
+function metadataValor(metadata, clave) {
     const campo = metadata[clave]
 
     return campo
-        ? limpiarTexto(campo.value)
+        ? limpiar(campo.value)
         : ''
 }
-
-// ============================================================
-// WIKIMEDIA COMMONS
-// ============================================================
 
 async function buscarWikimedia(consulta) {
     const data = await obtenerJSON(
@@ -750,17 +743,11 @@ async function buscarWikimedia(consulta) {
         {
             action: 'query',
             generator: 'search',
-
-            gsrsearch:
-                consulta + ' filetype:bitmap',
-
+            gsrsearch: consulta + ' filetype:bitmap',
             gsrnamespace: 6,
             gsrlimit: 30,
-
             prop: 'imageinfo',
-
             iiprop: 'url|mime|size|extmetadata',
-
             iiurlwidth: 1280,
 
             iiextmetadatafilter:
@@ -781,10 +768,9 @@ async function buscarWikimedia(consulta) {
     const resultados = []
 
     for (const pagina of paginas) {
-        const info =
-            Array.isArray(pagina.imageinfo)
-                ? pagina.imageinfo[0]
-                : null
+        const info = Array.isArray(pagina.imageinfo)
+            ? pagina.imageinfo[0]
+            : null
 
         if (!info) continue
 
@@ -793,9 +779,8 @@ async function buscarWikimedia(consulta) {
         if (!validarURL(url)) continue
 
         if (
-            !/^image\/(jpeg|png|webp|gif)$/i.test(
-                info.mime || ''
-            )
+            !/^image\/(jpeg|png|webp|gif)$/i
+                .test(info.mime || '')
         ) continue
 
         if (
@@ -803,7 +788,7 @@ async function buscarWikimedia(consulta) {
             info.height < 200
         ) continue
 
-        const titulo = limpiarTexto(
+        const titulo = limpiar(
             String(pagina.title || '')
                 .replace(/^File:/i, '')
         )
@@ -819,17 +804,17 @@ async function buscarWikimedia(consulta) {
             titulo,
             fuente: 'Wikimedia Commons',
 
-            autor: valorMetadata(
+            autor: metadataValor(
                 metadata,
                 'Artist'
             ),
 
-            licencia: valorMetadata(
+            licencia: metadataValor(
                 metadata,
                 'LicenseShortName'
             ),
 
-            licenciaURL: valorMetadata(
+            licenciaURL: metadataValor(
                 metadata,
                 'LicenseUrl'
             ),
@@ -978,6 +963,10 @@ async function buscarAnime() {
     }]
 }
 
+// ============================================================
+// ANIME ALTERNATIVO
+// ============================================================
+
 async function buscarAnimeAlternativo() {
     const tipo = aleatorio([
         'neko',
@@ -1003,6 +992,7 @@ async function buscarAnimeAlternativo() {
             titulo: 'Anime',
             fuente: 'Nekos Best',
             autor: item.artist_name || '',
+
             referencia:
                 item.source_url || item.url
         }))
@@ -1045,18 +1035,10 @@ async function buscarMemes() {
 // SELECCIONAR FUENTES
 // ============================================================
 
-function obtenerFuentes(
-    consulta,
-    preferirGoogle
-) {
+function obtenerFuentes(consulta) {
     const texto = normalizar(consulta)
-    const fuentes = []
 
-    if (preferirGoogle) {
-        fuentes.push(
-            () => buscarGoogle(consulta)
-        )
-    }
+    const fuentes = []
 
     if (
         ['gato', 'gatos', 'cat', 'cats']
@@ -1089,25 +1071,27 @@ function obtenerFuentes(
         fuentes.push(buscarMemes)
     }
 
-    const variantes = obtenerVariantes(consulta)
+    const traduccion = TRADUCCIONES[texto]
 
-    for (const variante of variantes) {
-        fuentes.push(
-            () => buscarWikimedia(variante)
-        )
-    }
+    fuentes.push(
+        () => buscarWikimedia(consulta)
+    )
 
-    if (!preferirGoogle) {
+    if (
+        traduccion &&
+        traduccion !== consulta
+    ) {
         fuentes.push(
-            () => buscarGoogle(consulta)
+            () => buscarWikimedia(traduccion)
         )
     }
 
     fuentes.push(
+        () => buscarGoogle(consulta),
         () => buscarWikipedia(consulta, 'es'),
 
         () => buscarWikipedia(
-            variantes[variantes.length - 1],
+            traduccion || consulta,
             'en'
         )
     )
@@ -1116,58 +1100,20 @@ function obtenerFuentes(
 }
 
 // ============================================================
-// HISTORIAL COMPARTIDO
+// MOTOR PRINCIPAL
 // ============================================================
 
-function registrarImagen(chat, item) {
-    const historial =
-        historialImagenes.get(chat) || []
-
-    historial.unshift({
-        url: item.url,
-        hash: item.hash
-    })
-
-    if (historial.length > CONFIG.maxHistorial) {
-        historial.length = CONFIG.maxHistorial
-    }
-
-    guardarMemoria(
-        historialImagenes,
-        chat,
-        historial
-    )
-}
-
-function calcularHash(buffer) {
-    return createHash('sha256')
-        .update(buffer)
-        .digest('hex')
-}
-
-// ============================================================
-// MOTOR PRINCIPAL DE BÚSQUEDA
-// ============================================================
-
-async function obtenerImagen(
-    consulta,
-    chat,
-    preferirGoogle
-) {
-    const fuentes = obtenerFuentes(
-        consulta,
-        preferirGoogle
-    )
+async function obtenerImagen(consulta, chat) {
+    const fuentes = obtenerFuentes(consulta)
 
     const historial =
-        historialImagenes.get(chat) || []
+        memoria.historial.get(chat) || []
 
     const probadas = new Set()
 
-    let intentos = 0
-
-    // Presupuesto máximo aproximado de búsqueda.
     const vence = Date.now() + 60000
+
+    let intentos = 0
 
     for (const fuente of fuentes) {
         if (Date.now() >= vence) break
@@ -1178,11 +1124,7 @@ async function obtenerImagen(
             resultados = await fuente()
 
         } catch (error) {
-            debug(
-                'Fuente no disponible:',
-                error.message
-            )
-
+            debug('Fuente:', error.message)
             continue
         }
 
@@ -1194,20 +1136,17 @@ async function obtenerImagen(
         let intentosFuente = 0
 
         for (const item of mezclar(resultados)) {
-            if (Date.now() >= vence) {
-                return null
-            }
 
-            if (intentos >= CONFIG.maxIntentos) {
-                return null
-            }
-
-            // Evita gastar todos los intentos
-            // en una sola fuente.
+            if (
+                Date.now() >= vence ||
+                intentos >= CONFIG.maxIntentos
+            ) return null
 
             if (intentosFuente >= 3) break
 
-            if (!validarURL(item.url)) continue
+            if (!item || !validarURL(item.url)) {
+                continue
+            }
 
             if (probadas.has(item.url)) continue
 
@@ -1233,7 +1172,9 @@ async function obtenerImagen(
                         'jpg'
                     )
 
-                const hash = calcularHash(imagen)
+                const hash = createHash('sha256')
+                    .update(imagen)
+                    .digest('hex')
 
                 if (
                     historial.some(
@@ -1249,10 +1190,7 @@ async function obtenerImagen(
                 }
 
             } catch (error) {
-                debug(
-                    'Imagen descartada:',
-                    error.message
-                )
+                debug('Imagen:', error.message)
             }
         }
     }
@@ -1261,7 +1199,32 @@ async function obtenerImagen(
 }
 
 // ============================================================
-// NORMALIZAR PN / LID
+// HISTORIAL
+// ============================================================
+
+function registrarImagen(chat, resultado) {
+    const historial =
+        memoria.historial.get(chat) || []
+
+    historial.unshift({
+        url: resultado.url,
+        hash: resultado.hash
+    })
+
+    historial.length = Math.min(
+        historial.length,
+        CONFIG.maxHistorial
+    )
+
+    guardar(
+        memoria.historial,
+        chat,
+        historial
+    )
+}
+
+// ============================================================
+// MENCIONES PN / LID
 // ============================================================
 
 function normalizarJid(value) {
@@ -1286,51 +1249,45 @@ function obtenerAutor(m) {
 }
 
 // ============================================================
-// MENÚ PRINCIPAL
+// MENÚ
 // ============================================================
 
-function crearMenu(prefijo, modo) {
-    const titulo = modo === 'google'
-        ? 'GOOGLE IMAGES ULTRA'
-        : 'RANDOM IMAGE ULTRA'
-
-    const comando = modo === 'google'
-        ? 'imagen'
-        : 'img'
-
+function crearMenu(prefijo) {
     return `
 ╭━━━〔 🖼️ 〕━━━╮
-   *${titulo}*
+   *RANDOM IMAGE ULTRA*
 ╰━━━━━━━━━━━━━━╯
 
-🌐 *BUSCADOR DE IMÁGENES*
+🎲 *IMÁGENES ALEATORIAS*
 
-Buscá cualquier temática permitida.
-
-━━━━━━━━━━━━━━━━━━
-
-🐱 ${prefijo}${comando} gatos
-🌸 ${prefijo}${comando} anime
-🏎️ ${prefijo}${comando} Lamborghini
-🐉 ${prefijo}${comando} dragones
-🌌 ${prefijo}${comando} galaxias
-🏛️ ${prefijo}${comando} Anubis
-⚽ ${prefijo}${comando} fútbol
-🎸 ${prefijo}${comando} Rammstein
-🌆 ${prefijo}${comando} Tokio
-🏞️ ${prefijo}${comando} paisajes
-😂 ${prefijo}${comando} memes
-🇺🇾 ${prefijo}${comando} Uruguay
+➜ ${prefijo}img
+➜ ${prefijo}img random
+➜ ${prefijo}randomimg
 
 ━━━━━━━━━━━━━━━━━━
 
-🎲 *Imagen sorpresa*
-➜ ${prefijo}${comando} random
+🔎 *BUSCAR IMÁGENES*
+
+🐱 ${prefijo}img gatos
+🐶 ${prefijo}img perros
+🌸 ${prefijo}img anime
+🏎️ ${prefijo}img Lamborghini
+🐉 ${prefijo}img dragones
+🌌 ${prefijo}img galaxias
+🏛️ ${prefijo}img Anubis
+⚽ ${prefijo}img fútbol
+🎸 ${prefijo}img Rammstein
+🌆 ${prefijo}img Tokio
+😂 ${prefijo}img memes
+🇺🇾 ${prefijo}img Uruguay
+
+━━━━━━━━━━━━━━━━━━
 
 🔄 *Otra imagen*
-➜ ${prefijo}${comando} otra
+➜ ${prefijo}img otra
 
 🖼️ *Convertir stickers*
+
 ➜ ${prefijo}img — PNG
 ➜ ${prefijo}jpg — JPEG
 
@@ -1342,7 +1299,7 @@ Respondé directamente al sticker.
 🌎 Múltiples fuentes
 🎭 Frases aleatorias
 
-> WHATSAPP-BOT • V5
+> WHATSAPP-BOT • V6
 `.trim()
 }
 
@@ -1356,8 +1313,16 @@ async function convertirSticker(
     command
 ) {
     try {
-        const media =
-            await m.quoted.download()
+        if (
+            !m.quoted ||
+            typeof m.quoted.download !== 'function'
+        ) {
+            return m.reply(
+                '🖼️ Respondé a un sticker.'
+            )
+        }
+
+        const media = await m.quoted.download()
 
         if (!media) {
             return m.reply(
@@ -1397,9 +1362,12 @@ async function convertirSticker(
                 fileName: `sticker.${formato}`,
 
                 caption:
-                    '🖼️ *STICKER CONVERTIDO*\n\n' +
+                    '╭━━━〔 🖼️ 〕━━━╮\n' +
+                    '   *STICKER CONVERTIDO*\n' +
+                    '╰━━━━━━━━━━━━━━╯\n\n' +
                     `📁 Formato: ${formato.toUpperCase()}\n` +
-                    '✅ Conversión completada.'
+                    '✅ Conversión completada.\n\n' +
+                    '> WHATSAPP-BOT'
             },
             {
                 quoted: m
@@ -1423,20 +1391,15 @@ function crearCaption(
     consulta,
     resultado,
     autor,
-    chat,
-    modo
+    chat
 ) {
-    const titulo = modo === 'google'
-        ? 'GOOGLE IMAGES ULTRA'
-        : 'RANDOM IMAGE ULTRA'
-
     const mencion = autor
         ? '@' + autor.split('@')[0]
         : 'Participante'
 
     const lineas = [
         '╭━━━〔 🖼️ 〕━━━╮',
-        `   *${titulo}*`,
+        '   *RANDOM IMAGE ULTRA*',
         '╰━━━━━━━━━━━━━━╯',
         '',
         `🔎 *Búsqueda:* ${consulta}`,
@@ -1446,13 +1409,13 @@ function crearCaption(
 
     if (resultado.autor) {
         lineas.push(
-            `✍️ Autor: ${limpiarTexto(resultado.autor)}`
+            `✍️ Autor: ${limpiar(resultado.autor)}`
         )
     }
 
     if (resultado.licencia) {
         lineas.push(
-            `📄 Licencia: ${limpiarTexto(resultado.licencia)}`
+            `📄 Licencia: ${limpiar(resultado.licencia)}`
         )
     }
 
@@ -1481,28 +1444,23 @@ function crearCaption(
 
     lineas.push(
         '',
-        '> WHATSAPP-BOT • Shared Search Edition'
+        '> WHATSAPP-BOT • Independent Edition'
     )
 
     return lineas.join('\n')
 }
 
 // ============================================================
-// HANDLER COMPARTIDO
+// HANDLER PRINCIPAL
 // ============================================================
 
-export async function ejecutarImagen(
-    m,
-    contexto,
-    modo = 'random'
-) {
-    const {
-        conn,
-        text,
-        args,
-        command,
-        usedPrefix
-    } = contexto
+const handler = async (m, {
+    conn,
+    text,
+    args = [],
+    command = 'img',
+    usedPrefix = '.'
+}) => {
 
     // Exclusivamente grupos.
 
@@ -1514,23 +1472,15 @@ export async function ejecutarImagen(
     ) return
 
     const comando = normalizar(command)
-    const prefijo = usedPrefix || '.'
 
-    const entrada = limpiarTexto(
-        text ||
-        (
-            Array.isArray(args)
-                ? args.join(' ')
-                : ''
-        ),
+    const entrada = limpiar(
+        text || args.join(' '),
         CONFIG.maxConsulta
     )
 
     const opcion = normalizar(entrada)
 
-    // ========================================================
-    // MENÚ
-    // ========================================================
+    // Menú.
 
     if (
         comando === 'menuimg' ||
@@ -1540,17 +1490,14 @@ export async function ejecutarImagen(
             'categorias',
             'ayuda',
             'help'
-        ].includes(opcion) ||
-        (modo === 'google' && !entrada)
+        ].includes(opcion)
     ) {
         return m.reply(
-            crearMenu(prefijo, modo)
+            crearMenu(usedPrefix)
         )
     }
 
-    // ========================================================
-    // DETECTAR STICKER
-    // ========================================================
+    // Detectar sticker citado.
 
     const citado = m.quoted || {}
 
@@ -1565,18 +1512,25 @@ export async function ejecutarImagen(
     )
 
     const convertir =
-        modo === 'random' &&
         ['img', 'jpg'].includes(comando) &&
         esSticker &&
         !entrada
 
-    // ========================================================
-    // DETERMINAR BÚSQUEDA
-    // ========================================================
+    // JPG sin sticker.
+
+    if (
+        comando === 'jpg' &&
+        !convertir
+    ) {
+        return m.reply(
+            '🖼️ Respondé a un sticker con .jpg'
+        )
+    }
 
     let consulta = entrada
 
     if (!convertir) {
+
         if (
             !entrada ||
             [
@@ -1600,7 +1554,7 @@ export async function ejecutarImagen(
             ].includes(opcion)
         ) {
             consulta =
-                ultimasBusquedas.get(m.chat) ||
+                memoria.busquedas.get(m.chat) ||
                 obtenerSorpresa(m.chat)
         }
 
@@ -1622,20 +1576,18 @@ export async function ejecutarImagen(
         }
     }
 
-    // ========================================================
-    // PROTEGER RECURSOS
+    // Protección de recursos.
     // No es cooldown.
-    // ========================================================
 
     if (
-        activos.size >= CONFIG.maxConcurrent ||
-        activos.has(m.chat)
+        memoria.activos.size >= CONFIG.maxConcurrent ||
+        memoria.activos.has(m.chat)
     ) return
 
-    activos.add(m.chat)
+    memoria.activos.add(m.chat)
 
     try {
-        // Conversión de sticker.
+        // Convertir sticker.
 
         if (convertir) {
             return await convertirSticker(
@@ -1645,20 +1597,17 @@ export async function ejecutarImagen(
             )
         }
 
-        // Guardar última consulta.
+        // Guardar última búsqueda.
 
-        guardarMemoria(
-            ultimasBusquedas,
+        guardar(
+            memoria.busquedas,
             m.chat,
             consulta
         )
 
-        // Buscar imagen.
-
         const resultado = await obtenerImagen(
             consulta,
-            m.chat,
-            modo === 'google'
+            m.chat
         )
 
         if (!resultado) {
@@ -1666,7 +1615,7 @@ export async function ejecutarImagen(
                 '🔎 No encontré una imagen nueva.',
                 '📡 No conseguí resultados disponibles.',
                 '😂 Revolví Internet y volví con las manos vacías.',
-                '🖼️ No pude obtener una imagen de las fuentes disponibles.'
+                '🖼️ Las fuentes no respondieron.'
             ]
 
             const enlace =
@@ -1680,38 +1629,27 @@ export async function ejecutarImagen(
             )
         }
 
-        // Mención real.
-
         const autor = obtenerAutor(m)
-
-        const mentions = autor
-            ? [autor]
-            : []
-
-        const caption = crearCaption(
-            consulta,
-            resultado,
-            autor,
-            m.chat,
-            modo
-        )
-
-        // Enviar una sola imagen.
 
         await conn.sendMessage(
             m.chat,
             {
                 image: resultado.imagen,
                 mimetype: 'image/jpeg',
-                caption,
-                mentions
+
+                caption: crearCaption(
+                    consulta,
+                    resultado,
+                    autor,
+                    m.chat
+                ),
+
+                mentions: autor ? [autor] : []
             },
             {
                 quoted: m
             }
         )
-
-        // Registrar después del envío.
 
         registrarImagen(
             m.chat,
@@ -1723,29 +1661,17 @@ export async function ejecutarImagen(
 
         try {
             await m.reply(
-                '❌ No pude obtener la imagen. Intentá nuevamente.'
+                '❌ No pude obtener la imagen.'
             )
         } catch {}
 
     } finally {
-        activos.delete(m.chat)
+        memoria.activos.delete(m.chat)
     }
 }
 
 // ============================================================
-// HANDLER DE TOIMG
-// ============================================================
-
-const handler = async (m, contexto) => {
-    return ejecutarImagen(
-        m,
-        contexto,
-        'random'
-    )
-}
-
-// ============================================================
-// CONFIGURACIÓN
+// CONFIGURACIÓN DEL HANDLER
 // ============================================================
 
 handler.help = [

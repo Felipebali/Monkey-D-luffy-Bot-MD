@@ -3,15 +3,16 @@
  * 📂 plugins/play.js
  *
  * WHATSAPP-BOT
- * PLAY MUSIC ULTRA V3.2
- * Smart Download Edition
+ * PLAY MUSIC ULTRA V3.3
+ * Diagnostic Edition
  *
- * ✓ Compatible con Node.js 22 y 24
- * ✓ Búsqueda directa mediante yt-dlp
+ * ✓ Node.js 22 / 24
+ * ✓ Ejecución directa de yt-dlp
  * ✓ Sin yt-search
  * ✓ Cookies automáticas
+ * ✓ Diagnóstico detallado
  * ✓ MP3 192 kbps
- * ✓ Tarjeta musical
+ * ✓ Tarjeta musical integrada
  * ✓ Cooldown de 5 minutos
  * ✓ Owners y admins sin cooldown
  * ✓ Máximo 7 minutos
@@ -19,7 +20,6 @@
  * ✓ Limpieza automática
  */
 
-import ytdlp from 'youtube-dl-exec'
 import ffmpeg from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
 import axios from 'axios'
@@ -55,33 +55,39 @@ const ROOT = path.resolve(
 
 const CONFIG = {
     cooldown: 5 * 60 * 1000,
-    maxDuration: 7 * 60,
+    maxDuration: 420,
     maxSize: 25 * 1024 * 1024,
     maxConcurrent: 2,
-    timeoutBusqueda: 30000,
-    timeoutDescarga: 150000,
+
+    timeoutBusqueda: 60000,
+    timeoutDescarga: 180000,
     timeoutFoto: 8000,
-    timeoutConversion: 60000,
+
     maxFoto: 5 * 1024 * 1024,
     calidadAudio: 192,
+
     usarCookies: true,
     permitirSinCookies: true,
+
     tarjetaIntegrada: true,
     reacciones: true,
+
+    verbose: true,
     debug: true
 }
 
 // ============================================================
-// REGISTRO GLOBAL
+// MEMORIA GLOBAL
 // ============================================================
 
 const REGISTRO = Symbol.for(
-    'whatsapp-bot.play.v32'
+    'whatsapp-bot.play.v33'
 )
 
 if (!global[REGISTRO]) {
     global[REGISTRO] = {
         activos: new Set(),
+        usuariosActivos: new Set(),
         cooldowns: new Map(),
         avisos: new Map(),
         frases: new Map()
@@ -111,7 +117,7 @@ try {
 } catch {}
 
 // ============================================================
-// FRASES CHISTOSAS
+// FRASES MUSICALES
 // ============================================================
 
 const FRASES = [
@@ -171,29 +177,63 @@ const FRASES_COOLDOWN = [
 
 function log(...args) {
     if (CONFIG.debug) {
-        console.log('[PLAY-V3.2]', ...args)
+        console.log('[PLAY-V3.3]', ...args)
     }
 }
 
-function errorTexto(error) {
-    return String(
-        error && (
-            error.stderr ||
-            error.shortMessage ||
-            error.message
-        ) || error || 'Error desconocido'
-    )
-        .replace(/\x1b\[[0-9;]*m/g, '')
-        .trim()
-        .slice(-1800)
-}
-
-function limpiar(texto, max = 200) {
+function limpiar(texto, max = 250) {
     return String(texto || '')
         .replace(/[\x00-\x1f\x7f]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, max)
+}
+
+function ocultarSecretos(texto) {
+    return String(texto || '')
+        .replace(/\x1b\[[0-9;]*m/g, '')
+        .replace(
+            /https?:\/\/[^\s"'<>]+/gi,
+            '[URL]'
+        )
+        .replace(
+            /(?:authorization|cookie|set-cookie|password|access_token|api_key)\s*[:=]\s*[^\r\n]+/gi,
+            '[DATO PROTEGIDO]'
+        )
+}
+
+function errorTexto(error) {
+    if (!error) return 'Error desconocido'
+
+    const detalles = [
+        error.stderr,
+        error.shortMessage,
+        error.message,
+        error.code !== undefined
+            ? `Código: ${error.code}`
+            : '',
+        error.exitCode !== undefined
+            ? `Exit code: ${error.exitCode}`
+            : '',
+        error.signal
+            ? `Señal: ${error.signal}`
+            : '',
+        error.killed
+            ? 'Proceso terminado por límite de tiempo.'
+            : ''
+    ]
+        .filter(valor =>
+            valor !== undefined &&
+            valor !== null &&
+            valor !== ''
+        )
+        .map(valor => String(valor))
+
+    return ocultarSecretos(
+        [...new Set(detalles)].join('\n')
+    )
+        .trim()
+        .slice(-10000) || 'Error desconocido'
 }
 
 function aleatorio(lista) {
@@ -228,26 +268,19 @@ function duracionTexto(segundos) {
     )
 
     const horas = Math.floor(total / 3600)
-
-    const minutos = Math.floor(
-        (total % 3600) / 60
-    )
-
-    const segundosRestantes = total % 60
+    const minutos = Math.floor((total % 3600) / 60)
+    const resto = total % 60
 
     if (horas) {
         return [
             horas,
             String(minutos).padStart(2, '0'),
-            String(segundosRestantes).padStart(2, '0')
+            String(resto).padStart(2, '0')
         ].join(':')
     }
 
-    return (
-        minutos +
-        ':' +
-        String(segundosRestantes).padStart(2, '0')
-    )
+    return minutos + ':' +
+        String(resto).padStart(2, '0')
 }
 
 function tamañoTexto(bytes) {
@@ -255,6 +288,10 @@ function tamañoTexto(bytes) {
         Number(bytes) / 1024 / 1024
     ).toFixed(2) + ' MB'
 }
+
+// ============================================================
+// MENCIONES PN / LID
+// ============================================================
 
 function normalizarJid(value) {
     let jid = String(value || '')
@@ -313,7 +350,9 @@ function esPrivilegiado(m, contexto) {
         m.sender,
         key.participant,
         key.participantAlt
-    ].map(normalizarJid).filter(Boolean)
+    ]
+        .map(normalizarJid)
+        .filter(Boolean)
 
     const owners = Array.isArray(global.owner)
         ? global.owner
@@ -356,6 +395,158 @@ function cooldownRestante(clave) {
         (memoria.cooldowns.get(clave) || 0) -
         Date.now()
     )
+}
+
+// ============================================================
+// LOCALIZAR YT-DLP
+// ============================================================
+
+let ejecutableYTDLP = null
+
+async function localizarYTDLP() {
+    if (ejecutableYTDLP) {
+        return ejecutableYTDLP
+    }
+
+    const candidatos = []
+
+    if (process.env.YTDLP_PATH) {
+        candidatos.push(
+            process.env.YTDLP_PATH
+        )
+    }
+
+    try {
+        const paquete = require.resolve(
+            'youtube-dl-exec'
+        )
+
+        candidatos.push(
+            path.resolve(
+                path.dirname(paquete),
+                '../bin/yt-dlp'
+            )
+        )
+
+        candidatos.push(
+            path.resolve(
+                path.dirname(paquete),
+                '../bin/yt-dlp.exe'
+            )
+        )
+
+    } catch (error) {
+        log(
+            '⚠️ youtube-dl-exec:',
+            errorTexto(error)
+        )
+    }
+
+    candidatos.push(
+        path.join(
+            ROOT,
+            'node_modules',
+            'youtube-dl-exec',
+            'bin',
+            'yt-dlp'
+        ),
+
+        '/usr/local/bin/yt-dlp',
+        '/usr/bin/yt-dlp',
+        'yt-dlp'
+    )
+
+    const errores = []
+
+    for (const candidato of new Set(candidatos)) {
+        try {
+            const resultado = await exec(
+                candidato,
+                ['--version'],
+                {
+                    timeout: 10000,
+                    maxBuffer: 1024 * 1024
+                }
+            )
+
+            ejecutableYTDLP = candidato
+
+            log('✅ Ejecutable yt-dlp:', candidato)
+
+            log(
+                '📦 Versión:',
+                resultado.stdout.trim()
+            )
+
+            return ejecutableYTDLP
+
+        } catch (error) {
+            errores.push(
+                candidato + ': ' +
+                errorTexto(error)
+            )
+        }
+    }
+
+    log(
+        '❌ Diagnóstico de ejecutables:\n' +
+        errores.join('\n')
+    )
+
+    throw new Error(
+        'No se encontró un ejecutable funcional de yt-dlp.'
+    )
+}
+
+// ============================================================
+// EJECUCIÓN DIRECTA DE YT-DLP
+//
+// Sin transformación automática de argumentos.
+// Sin --no-no-warnings.
+// ============================================================
+
+async function ejecutarYTDLP(
+    argumentos,
+    timeout
+) {
+    const binario = await localizarYTDLP()
+
+    try {
+        const resultado = await exec(
+            binario,
+            argumentos,
+            {
+                cwd: ROOT,
+                timeout,
+                maxBuffer: 24 * 1024 * 1024,
+                killSignal: 'SIGKILL',
+                encoding: 'utf8',
+                windowsHide: true
+            }
+        )
+
+        if (
+            CONFIG.debug &&
+            resultado.stderr
+        ) {
+            log(
+                '📋 Diagnóstico yt-dlp:\n' +
+                ocultarSecretos(
+                    resultado.stderr
+                ).slice(-6000)
+            )
+        }
+
+        return resultado.stdout
+
+    } catch (error) {
+        log(
+            '❌ ERROR REAL DE YT-DLP:\n' +
+            errorTexto(error)
+        )
+
+        throw error
+    }
 }
 
 // ============================================================
@@ -407,66 +598,113 @@ async function detectarCookies() {
             )
 
             if (!formatoValido) {
-                log('⚠️ Cookies con formato inválido:', ruta)
-                continue
-            }
-
-            const tieneYoutube = lineas.some(linea => {
-                const campos = linea
-                    .replace(/^#HttpOnly_/, '')
-                    .split('\t')
-
-                return (
-                    campos.length >= 7 &&
-                    /(^|\.)youtube\.com$/i.test(campos[0])
+                log(
+                    '⚠️ Formato de cookies inválido.'
                 )
-            })
 
-            if (!tieneYoutube) {
-                log('⚠️ No contiene cookies de YouTube.')
                 continue
             }
+
+            const cookiesYoutube = lineas
+                .map(linea =>
+                    linea
+                        .replace(/^#HttpOnly_/, '')
+                        .split('\t')
+                )
+                .filter(campos =>
+                    campos.length >= 7 &&
+                    /(^|\.)youtube\.com$/i
+                        .test(campos[0])
+                )
+
+            if (!cookiesYoutube.length) {
+                log(
+                    '⚠️ El archivo no contiene cookies de YouTube.'
+                )
+
+                continue
+            }
+
+            const ahora = Math.floor(
+                Date.now() / 1000
+            )
+
+            const vigentes = cookiesYoutube.filter(
+                campos => {
+                    const vence = Number(campos[4])
+
+                    return (
+                        vence === 0 ||
+                        vence > ahora
+                    )
+                }
+            )
 
             log('🍪 Cookies encontradas:', ruta)
+
+            log(
+                '🍪 Entradas de YouTube:',
+                cookiesYoutube.length
+            )
+
+            log(
+                '🍪 Entradas sin vencimiento local:',
+                vigentes.length
+            )
+
+            if (!vigentes.length) {
+                log(
+                    '⚠️ Todas las entradas parecen vencidas.'
+                )
+            }
 
             return ruta
 
         } catch {}
     }
 
-    log('⚠️ No se encontraron cookies válidas.')
+    log(
+        '⚠️ No se encontraron cookies con formato válido.'
+    )
 
     return null
 }
 
 // ============================================================
-// OPCIONES YT-DLP
-//
-// No utilizar noWarnings: false.
-// Generaba --no-no-warnings.
+// ARGUMENTOS BASE
 // ============================================================
 
 function opcionesBase(cookies) {
-    const opciones = {
-        noPlaylist: true,
-        noWarnings: true,
-        noProgress: true,
-        noCacheDir: true,
-        socketTimeout: 20,
-        retries: 1,
-        fragmentRetries: 1,
-        jsRuntimes: `node:${process.execPath}`
+    const argumentos = [
+        '--ignore-config',
+        '--no-playlist',
+        '--no-progress',
+        '--no-cache-dir',
+
+        '--socket-timeout', '20',
+        '--retries', '1',
+        '--fragment-retries', '1',
+
+        '--js-runtimes',
+        `node:${process.execPath}`
+    ]
+
+    if (CONFIG.verbose) {
+        argumentos.push('--verbose')
     }
 
     if (cookies) {
-        opciones.cookies = cookies
+        argumentos.push(
+            '--cookies',
+            cookies
+        )
     }
 
-    return opciones
+    return argumentos
 }
 
 // ============================================================
-// IDENTIFICAR URL DE YOUTUBE
+// IDENTIFICAR VIDEO DE YOUTUBE
 // ============================================================
 
 function obtenerVideoId(texto) {
@@ -474,7 +712,8 @@ function obtenerVideoId(texto) {
         const url = new URL(texto)
 
         if (
-            !['https:', 'http:'].includes(url.protocol) ||
+            !['https:', 'http:']
+                .includes(url.protocol) ||
             url.username ||
             url.password
         ) return null
@@ -508,7 +747,8 @@ function obtenerVideoId(texto) {
             }
         }
 
-        return /^[A-Za-z0-9_-]{11}$/.test(id || '')
+        return /^[A-Za-z0-9_-]{11}$/
+            .test(id || '')
             ? id
             : null
 
@@ -532,11 +772,17 @@ function normalizarVideo(data) {
         return null
     }
 
-    const duracion = Number(data.duration || 0)
+    const duracion = Number(
+        data.duration || 0
+    )
 
     return {
         videoId: id,
-        title: limpiar(data.title || 'Sin título', 180),
+
+        title: limpiar(
+            data.title || 'Sin título',
+            180
+        ),
 
         author: limpiar(
             data.channel ||
@@ -547,16 +793,21 @@ function normalizarVideo(data) {
         ),
 
         duration: duracion,
-        timestamp: duracionTexto(duracion),
+
+        timestamp: duracionTexto(
+            duracion
+        ),
 
         url:
             'https://www.youtube.com/watch?v=' + id,
 
         thumbnail:
-            'https://i.ytimg.com/vi/' + id +
-            '/hqdefault.jpg',
+            'https://i.ytimg.com/vi/' +
+            id + '/hqdefault.jpg',
 
-        views: Number(data.view_count || 0),
+        views: Number(
+            data.view_count || 0
+        ),
 
         isLive: Boolean(
             data.is_live ||
@@ -567,45 +818,125 @@ function normalizarVideo(data) {
 }
 
 // ============================================================
-// BÚSQUEDA DIRECTA CON YT-DLP
-//
-// No utiliza yt-search.
-// Evita el error Header overflow.
+// INTERPRETAR JSON
+// ============================================================
+
+function interpretarJSON(texto) {
+    const contenido = String(
+        texto || ''
+    ).trim()
+
+    if (!contenido) {
+        throw new Error(
+            'yt-dlp devolvió una respuesta vacía.'
+        )
+    }
+
+    try {
+        return JSON.parse(contenido)
+
+    } catch {
+        const lineas = contenido.split(/\r?\n/)
+
+        for (const linea of lineas.reverse()) {
+            try {
+                return JSON.parse(linea)
+            } catch {}
+        }
+    }
+
+    throw new Error(
+        'yt-dlp no devolvió información JSON válida.'
+    )
+}
+
+// ============================================================
+// BUSCAR METADATOS
+// ============================================================
+
+async function obtenerMetadatos(id, cookies) {
+    const url =
+        'https://www.youtube.com/watch?v=' + id
+
+    const salida = await ejecutarYTDLP(
+        [
+            ...opcionesBase(cookies),
+            '--dump-single-json',
+            '--skip-download',
+            '--',
+            url
+        ],
+        CONFIG.timeoutBusqueda
+    )
+
+    return normalizarVideo(
+        interpretarJSON(salida)
+    )
+}
+
+// ============================================================
+// BÚSQUEDA DIRECTA
 // ============================================================
 
 async function buscarConYTDLP(query, cookies) {
     const id = obtenerVideoId(query)
 
-    if (!id && /https?:\/\/|www\./i.test(query)) {
+    if (
+        !id &&
+        /https?:\/\/|www\./i.test(query)
+    ) {
         throw new Error(
             'Solamente se permiten enlaces de YouTube.'
         )
     }
 
-    const objetivo = id
-        ? 'https://www.youtube.com/watch?v=' + id
-        : 'ytsearch5:' + query
-
-    log('🔎 Buscando directamente con yt-dlp.')
-
-    const resultado = await ytdlp(
-        objetivo,
-        {
-            ...opcionesBase(cookies),
-            dumpSingleJson: true,
-            skipDownload: true
-        },
-        {
-            timeout: CONFIG.timeoutBusqueda,
-            maxBuffer: 20 * 1024 * 1024
-        }
+    log(
+        '🔎 Buscando directamente con yt-dlp.'
     )
 
-    let data = resultado
+    if (id) {
+        const video = await obtenerMetadatos(
+            id,
+            cookies
+        )
 
-    if (typeof resultado === 'string') {
-        data = JSON.parse(resultado)
+        if (!video) {
+            throw new Error(
+                'Video no encontrado.'
+            )
+        }
+
+        if (
+            video.isLive ||
+            video.duration <= 0 ||
+            video.duration > CONFIG.maxDuration
+        ) {
+            throw new Error(
+                'Solamente se permiten videos de hasta 7 minutos.'
+            )
+        }
+
+        return video
     }
+
+    // Búsqueda ligera.
+    // No extrae todos los formatos de cinco videos.
+
+    const salida = await ejecutarYTDLP(
+        [
+            ...opcionesBase(cookies),
+
+            '--flat-playlist',
+            '--dump-single-json',
+            '--skip-download',
+
+            '--',
+            'ytsearch5:' + query
+        ],
+        CONFIG.timeoutBusqueda
+    )
+
+    const data = interpretarJSON(salida)
 
     const entradas = Array.isArray(data.entries)
         ? data.entries
@@ -621,35 +952,84 @@ async function buscarConYTDLP(query, cookies) {
         )
     }
 
-    const disponibles = videos.filter(video =>
-        !video.isLive &&
-        video.duration > 0 &&
-        video.duration <= CONFIG.maxDuration
+    log(
+        '📋 Resultados encontrados:',
+        videos.length
     )
 
-    if (!disponibles.length) {
+    const candidatos = videos.filter(
+        video =>
+            !video.isLive &&
+            (
+                video.duration === 0 ||
+                video.duration <= CONFIG.maxDuration
+            )
+    )
+
+    if (!candidatos.length) {
         throw new Error(
-            'No encontré canciones disponibles de hasta 7 minutos.'
+            'No encontré canciones de hasta 7 minutos.'
         )
     }
 
-    const video = disponibles[0]
+    let ultimoError = null
 
-    log('✅ Encontrado:', video.title)
-    log('⏱️ Duración:', video.timestamp)
+    for (const candidato of candidatos.slice(0, 3)) {
+        try {
+            const video = await obtenerMetadatos(
+                candidato.videoId,
+                cookies
+            )
 
-    return video
+            if (
+                video &&
+                !video.isLive &&
+                video.duration > 0 &&
+                video.duration <= CONFIG.maxDuration
+            ) {
+                log(
+                    '✅ Canción encontrada:',
+                    video.title
+                )
+
+                log(
+                    '⏱️ Duración:',
+                    video.timestamp
+                )
+
+                return video
+            }
+
+        } catch (error) {
+            ultimoError = error
+
+            if (
+                requiereAutenticacion(error) ||
+                cookiesInvalidas(error) ||
+                /429|too many requests/i
+                    .test(errorTexto(error))
+            ) {
+                throw error
+            }
+        }
+    }
+
+    if (ultimoError) {
+        throw ultimoError
+    }
+
+    throw new Error(
+        'No encontré canciones disponibles de hasta 7 minutos.'
+    )
 }
 
 // ============================================================
-// ERRORES DE COOKIES
+// CLASIFICAR ERRORES
 // ============================================================
 
 function cookiesInvalidas(error) {
-    const texto = errorTexto(error)
-
     return /cookies.*(?:expired|invalid|no longer valid|rotated|not valid)|does not look like a netscape|failed to load cookies|cookie file.*(?:invalid|not found)/i
-        .test(texto)
+        .test(errorTexto(error))
 }
 
 function requiereAutenticacion(error) {
@@ -657,20 +1037,25 @@ function requiereAutenticacion(error) {
         .test(errorTexto(error))
 }
 
+// ============================================================
+// BÚSQUEDA SEGURA
+// ============================================================
+
 async function searchVideo(query, cookies) {
     try {
-        const video = await buscarConYTDLP(
-            query,
-            cookies
-        )
-
         return {
-            video,
+            video: await buscarConYTDLP(
+                query,
+                cookies
+            ),
             cookies
         }
 
     } catch (error) {
-        log('⚠️ Búsqueda:', errorTexto(error))
+        log(
+            '⚠️ Búsqueda:',
+            errorTexto(error)
+        )
 
         if (
             cookies &&
@@ -678,14 +1063,15 @@ async function searchVideo(query, cookies) {
             cookiesInvalidas(error) &&
             !requiereAutenticacion(error)
         ) {
-            log('🔄 Cookies inválidas. Probando búsqueda pública.')
+            log(
+                '🔄 Cookies inválidas. Probando búsqueda pública.'
+            )
 
             return {
                 video: await buscarConYTDLP(
                     query,
                     null
                 ),
-
                 cookies: null
             }
         }
@@ -695,10 +1081,14 @@ async function searchVideo(query, cookies) {
 }
 
 // ============================================================
-// DESCARGAR AUDIO
+// DESCARGAR MP3
 // ============================================================
 
-async function descargarAudio(video, cookies, carpeta) {
+async function descargarAudio(
+    video,
+    cookies,
+    carpeta
+) {
     const salida = path.join(
         carpeta,
         'audio.%(ext)s'
@@ -710,38 +1100,49 @@ async function descargarAudio(video, cookies, carpeta) {
             : '📥 Descargando sin cookies.'
     )
 
-    const opciones = {
-        ...opcionesBase(cookies),
+    await ejecutarYTDLP(
+        [
+            ...opcionesBase(cookies),
 
-        format: 'bestaudio/best',
-        extractAudio: true,
-        audioFormat: 'mp3',
-        audioQuality: String(CONFIG.calidadAudio) + 'K',
+            '--format',
+            'bestaudio/best',
 
-        output: salida,
-        ffmpegLocation: ffmpeg,
+            '--extract-audio',
 
-        matchFilter:
+            '--audio-format',
+            'mp3',
+
+            '--audio-quality',
+            String(CONFIG.calidadAudio) + 'K',
+
+            '--ffmpeg-location',
+            ffmpeg,
+
+            '--match-filter',
             'duration <= ' +
-            CONFIG.maxDuration +
-            ' & !is_live',
+                CONFIG.maxDuration +
+                ' & !is_live',
 
-        maxFilesize: '50M'
-    }
+            '--max-filesize',
+            '50M',
 
-    await ytdlp(
-        video.url,
-        opciones,
-        {
-            timeout: CONFIG.timeoutDescarga,
-            maxBuffer: 10 * 1024 * 1024
-        }
+            '--output',
+            salida,
+
+            '--',
+            video.url
+        ],
+        CONFIG.timeoutDescarga
     )
 
-    const archivos = await fs.readdir(carpeta)
+    const archivos = await fs.readdir(
+        carpeta
+    )
 
     const nombre = archivos.find(
-        archivo => archivo.endsWith('.mp3')
+        archivo =>
+            archivo.startsWith('audio.') &&
+            archivo.endsWith('.mp3')
     )
 
     if (!nombre) {
@@ -773,7 +1174,11 @@ async function descargarAudio(video, cookies, carpeta) {
 // DESCARGA ALTERNATIVA
 // ============================================================
 
-async function descargarSeguro(video, cookies, carpeta) {
+async function descargarSeguro(
+    video,
+    cookies,
+    carpeta
+) {
     try {
         return await descargarAudio(
             video,
@@ -782,17 +1187,21 @@ async function descargarSeguro(video, cookies, carpeta) {
         )
 
     } catch (error) {
-        log('⚠️ Descarga:', errorTexto(error))
-
         if (
             cookies &&
             CONFIG.permitirSinCookies &&
             cookiesInvalidas(error) &&
             !requiereAutenticacion(error)
         ) {
-            const archivos = await fs.readdir(carpeta)
+            const archivos = await fs.readdir(
+                carpeta
+            )
 
             for (const nombre of archivos) {
+                if (!nombre.startsWith('audio.')) {
+                    continue
+                }
+
                 await fs.rm(
                     path.join(carpeta, nombre),
                     {
@@ -802,7 +1211,9 @@ async function descargarSeguro(video, cookies, carpeta) {
                 )
             }
 
-            log('🔄 Probando descarga pública sin cookies.')
+            log(
+                '🔄 Probando descarga pública sin cookies.'
+            )
 
             return descargarAudio(
                 video,
@@ -816,16 +1227,19 @@ async function descargarSeguro(video, cookies, carpeta) {
 }
 
 // ============================================================
-// VALIDAR AUDIO CON FFPROBE
+// VALIDAR MP3
 // ============================================================
 
 async function validarAudio(archivo) {
-    const ejecutable = typeof ffprobe === 'string'
-        ? ffprobe
-        : ffprobe && ffprobe.path
+    const ejecutable =
+        typeof ffprobe === 'string'
+            ? ffprobe
+            : ffprobe && ffprobe.path
 
     if (!ejecutable) {
-        throw new Error('FFprobe no disponible.')
+        throw new Error(
+            'FFprobe no está disponible.'
+        )
     }
 
     const resultado = await exec(
@@ -843,22 +1257,31 @@ async function validarAudio(archivo) {
         }
     )
 
-    const data = JSON.parse(resultado.stdout)
+    const data = JSON.parse(
+        resultado.stdout
+    )
 
     const streams = Array.isArray(data.streams)
         ? data.streams
         : []
 
     const audio = streams.find(
-        stream => stream.codec_type === 'audio'
+        stream =>
+            stream.codec_type === 'audio'
     )
 
-    if (!audio || audio.codec_name !== 'mp3') {
-        throw new Error('El audio MP3 es inválido.')
+    if (
+        !audio ||
+        audio.codec_name !== 'mp3'
+    ) {
+        throw new Error(
+            'El audio MP3 es inválido.'
+        )
     }
 
     const segundos = Number(
-        data.format && data.format.duration || 0
+        data.format &&
+        data.format.duration || 0
     )
 
     if (
@@ -890,7 +1313,7 @@ async function validarAudio(archivo) {
 }
 
 // ============================================================
-// DESCARGAR MINIATURA
+// MINIATURA
 // ============================================================
 
 async function obtenerMiniatura(video) {
@@ -902,20 +1325,22 @@ async function obtenerMiniatura(video) {
 
     for (const url of urls) {
         try {
-            const respuesta = await axios.get(url, {
-                responseType: 'arraybuffer',
-                timeout: CONFIG.timeoutFoto,
-                maxContentLength: CONFIG.maxFoto,
-                maxRedirects: 0
-            })
-
-            const buffer = Buffer.from(
-                respuesta.data
+            const respuesta = await axios.get(
+                url,
+                {
+                    responseType: 'arraybuffer',
+                    timeout: CONFIG.timeoutFoto,
+                    maxContentLength: CONFIG.maxFoto,
+                    maxRedirects: 0
+                }
             )
 
-            return await sharp(buffer, {
-                limitInputPixels: 16000000
-            })
+            return await sharp(
+                Buffer.from(respuesta.data),
+                {
+                    limitInputPixels: 16000000
+                }
+            )
                 .resize(1000, 600, {
                     fit: 'cover'
                 })
@@ -931,10 +1356,12 @@ async function obtenerMiniatura(video) {
 }
 
 // ============================================================
-// DISEÑO DE TARJETA MUSICAL
+// DISEÑO GRÁFICO
 // ============================================================
 
-function rectRedondeado(ctx, x, y, w, h, r) {
+function rectRedondeado(
+    ctx, x, y, w, h, r
+) {
     const radio = Math.min(
         r,
         w / 2,
@@ -942,6 +1369,7 @@ function rectRedondeado(ctx, x, y, w, h, r) {
     )
 
     ctx.beginPath()
+
     ctx.moveTo(x + radio, y)
     ctx.lineTo(x + w - radio, y)
 
@@ -983,7 +1411,9 @@ function ajustarTexto(ctx, texto, ancho) {
 
     while (
         resultado.length &&
-        ctx.measureText(resultado + '…').width > ancho
+        ctx.measureText(
+            resultado + '…'
+        ).width > ancho
     ) {
         resultado = resultado.slice(0, -1)
     }
@@ -991,11 +1421,22 @@ function ajustarTexto(ctx, texto, ancho) {
     return resultado + '…'
 }
 
-async function crearTarjeta(video, info, miniatura) {
-    const canvas = createCanvas(1000, 1100)
-    const ctx = canvas.getContext('2d')
+// ============================================================
+// TARJETA MUSICAL PREMIUM
+// ============================================================
 
-    // Fondo premium.
+async function crearTarjeta(
+    video,
+    info,
+    miniatura,
+    frase
+) {
+    const canvas = createCanvas(
+        1000,
+        1100
+    )
+
+    const ctx = canvas.getContext('2d')
 
     const fondo = ctx.createLinearGradient(
         0, 0, 1000, 1100
@@ -1007,8 +1448,6 @@ async function crearTarjeta(video, info, miniatura) {
 
     ctx.fillStyle = fondo
     ctx.fillRect(0, 0, 1000, 1100)
-
-    // Resplandor verde.
 
     const brillo = ctx.createRadialGradient(
         850, 100, 10,
@@ -1046,8 +1485,7 @@ async function crearTarjeta(video, info, miniatura) {
 
     ctx.fillText(
         'WHATSAPP-BOT',
-        65,
-        85
+        65, 85
     )
 
     ctx.fillStyle = '#ffffff'
@@ -1055,8 +1493,7 @@ async function crearTarjeta(video, info, miniatura) {
 
     ctx.fillText(
         'PLAY MUSIC ULTRA',
-        65,
-        150
+        65, 150
     )
 
     // Miniatura.
@@ -1069,6 +1506,11 @@ async function crearTarjeta(video, info, miniatura) {
 
     ctx.clip()
 
+    ctx.fillStyle = '#153e2a'
+    ctx.fillRect(65, 190, 870, 490)
+
+    let cargada = false
+
     if (miniatura) {
         try {
             const imagen = await loadImage(
@@ -1080,20 +1522,20 @@ async function crearTarjeta(video, info, miniatura) {
                 65, 190, 870, 490
             )
 
-        } catch {
-            ctx.fillStyle = '#153e2a'
-            ctx.fillRect(65, 190, 870, 490)
-        }
+            cargada = true
 
-    } else {
-        ctx.fillStyle = '#153e2a'
-        ctx.fillRect(65, 190, 870, 490)
+        } catch {}
+    }
 
+    if (!cargada) {
         ctx.fillStyle = '#1ed760'
         ctx.font = 'bold 180px sans-serif'
         ctx.textAlign = 'center'
 
-        ctx.fillText('♫', 500, 500)
+        ctx.fillText(
+            '♫',
+            500, 500
+        )
     }
 
     ctx.restore()
@@ -1105,9 +1547,12 @@ async function crearTarjeta(video, info, miniatura) {
     ctx.font = 'bold 44px Roboto, sans-serif'
 
     ctx.fillText(
-        ajustarTexto(ctx, video.title, 870),
-        65,
-        755
+        ajustarTexto(
+            ctx,
+            video.title,
+            870
+        ),
+        65, 745
     )
 
     // Artista.
@@ -1116,58 +1561,64 @@ async function crearTarjeta(video, info, miniatura) {
     ctx.font = '30px Roboto, sans-serif'
 
     ctx.fillText(
-        ajustarTexto(ctx, video.author, 870),
-        65,
-        810
+        ajustarTexto(
+            ctx,
+            video.author,
+            870
+        ),
+        65, 795
     )
 
-    // Barra musical.
+    // Barra decorativa.
 
     rectRedondeado(
-        ctx, 65, 850, 870, 10, 5
+        ctx, 65, 830, 870, 10, 5
     )
 
     ctx.fillStyle = '#444444'
     ctx.fill()
 
-    rectRedondeado(
-        ctx, 65, 850, 290, 10, 5
-    )
-
+    ctx.beginPath()
+    ctx.arc(70, 835, 8, 0, Math.PI * 2)
     ctx.fillStyle = '#1ed760'
     ctx.fill()
 
     ctx.fillStyle = '#ffffff'
     ctx.font = '24px Roboto, sans-serif'
 
-    ctx.fillText('0:00', 65, 900)
+    ctx.fillText(
+        '0:00',
+        65, 875
+    )
 
     ctx.textAlign = 'right'
 
     ctx.fillText(
         duracionTexto(info.duration),
-        935,
-        900
+        935, 875
     )
 
     // Botón de reproducción.
 
     ctx.beginPath()
-    ctx.arc(500, 960, 45, 0, Math.PI * 2)
+    ctx.arc(
+        500, 935, 43,
+        0, Math.PI * 2
+    )
 
     ctx.fillStyle = '#1ed760'
     ctx.fill()
 
     ctx.beginPath()
-    ctx.moveTo(488, 936)
-    ctx.lineTo(488, 984)
-    ctx.lineTo(524, 960)
+    ctx.moveTo(488, 913)
+    ctx.lineTo(488, 957)
+    ctx.lineTo(522, 935)
     ctx.closePath()
 
     ctx.fillStyle = '#101010'
     ctx.fill()
 
-    // Información inferior.
+    // Información.
 
     ctx.textAlign = 'left'
     ctx.fillStyle = '#b6b6b6'
@@ -1175,26 +1626,46 @@ async function crearTarjeta(video, info, miniatura) {
 
     ctx.fillText(
         'MP3 • 192 KBPS',
-        65,
-        1030
+        65, 1005
     )
 
     ctx.textAlign = 'right'
 
     ctx.fillText(
         tamañoTexto(info.size),
-        935,
-        1030
+        935, 1005
     )
 
-    return canvas.toBuffer('image/png')
+    // Frase musical.
+
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#1ed760'
+    ctx.font = '22px Roboto, sans-serif'
+
+    ctx.fillText(
+        ajustarTexto(
+            ctx,
+            frase,
+            870
+        ),
+        500, 1045
+    )
+
+    return canvas.toBuffer(
+        'image/png'
+    )
 }
 
 // ============================================================
 // CAPTION
 // ============================================================
 
-function crearCaption(video, info, autor, chat) {
+function crearCaption(
+    video,
+    info,
+    autor,
+    frase
+) {
     const mencion = autor
         ? '@' + autor.split('@')[0]
         : 'Participante'
@@ -1214,9 +1685,9 @@ function crearCaption(video, info, autor, chat) {
         '',
         `🔗 ${video.url}`,
         '',
-        `💬 _${fraseMusical(chat)}_`,
+        `💬 _${frase}_`,
         '',
-        '> WHATSAPP-BOT • PLAY V3.2'
+        '> WHATSAPP-BOT • PLAY V3.3'
     ].join('\n')
 }
 
@@ -1232,9 +1703,17 @@ async function enviarAudio(
     archivo,
     autor
 ) {
-    const buffer = await fs.readFile(archivo)
+    const buffer = await fs.readFile(
+        archivo
+    )
 
-    const miniatura = await obtenerMiniatura(video)
+    const frase = fraseMusical(
+        m.chat
+    )
+
+    const miniatura = await obtenerMiniatura(
+        video
+    )
 
     let tarjeta = null
 
@@ -1242,15 +1721,20 @@ async function enviarAudio(
         tarjeta = await crearTarjeta(
             video,
             info,
-            miniatura
+            miniatura,
+            frase
         )
+
     } catch (error) {
-        log('⚠️ Tarjeta:', errorTexto(error))
+        log(
+            '⚠️ Tarjeta:',
+            errorTexto(error)
+        )
     }
 
-    let thumbnail = null
-
     const imagen = tarjeta || miniatura
+
+    let thumbnail = null
 
     if (imagen) {
         try {
@@ -1271,8 +1755,6 @@ async function enviarAudio(
         ? [autor]
         : []
 
-    // Audio y tarjeta por separado si se configura.
-
     if (
         !CONFIG.tarjetaIntegrada &&
         imagen
@@ -1286,7 +1768,7 @@ async function enviarAudio(
                     video,
                     info,
                     autor,
-                    m.chat
+                    frase
                 ),
 
                 mentions: menciones
@@ -1296,8 +1778,6 @@ async function enviarAudio(
             }
         )
     }
-
-    // Tarjeta integrada en el audio.
 
     const contextInfo = {
         mentionedJid: menciones
@@ -1335,7 +1815,8 @@ async function enviarAudio(
             fileName:
                 video.title
                     .replace(/[\\/:*?"<>|]/g, '_')
-                    .slice(0, 120) + '.mp3',
+                    .slice(0, 120) +
+                '.mp3',
 
             contextInfo
         },
@@ -1352,67 +1833,112 @@ async function enviarAudio(
 function mensajeError(error) {
     const texto = errorTexto(error)
 
-    if (/no such option/i.test(texto)) {
+    if (
+        /no such option|unrecognized arguments/i
+            .test(texto)
+    ) {
         return (
-            '⚙️ yt-dlp recibió una opción incompatible.\n' +
+            '⚙️ La versión instalada de yt-dlp no admite una opción.\n' +
             'El administrador debe revisar la consola.'
+        )
+    }
+
+    if (
+        /no se encontró un ejecutable|ENOENT|EACCES|exec format error/i
+            .test(texto)
+    ) {
+        return (
+            '⚙️ El ejecutable de yt-dlp no está disponible o no funciona.'
         )
     }
 
     if (cookiesInvalidas(error)) {
         return (
-            '🍪 Las cookies de YouTube no son válidas.\n' +
-            'El administrador debe renovarlas.'
+            '🍪 Las cookies de YouTube parecen inválidas.\n' +
+            'El administrador debe revisarlas.'
         )
     }
 
     if (requiereAutenticacion(error)) {
         return (
             '🔒 YouTube requiere autenticación o restringió el acceso.\n' +
-            'El administrador debe revisar las cookies y la consola.'
+            'El administrador debe revisar las cookies.'
         )
     }
 
-    if (/429|too many requests/i.test(texto)) {
+    if (
+        /429|too many requests/i.test(texto)
+    ) {
         return (
             '📡 YouTube está limitando las solicitudes.\n' +
             'Intentá nuevamente más tarde.'
         )
     }
 
-    if (/403|forbidden/i.test(texto)) {
+    if (
+        /403|forbidden/i.test(texto)
+    ) {
         return (
             '📡 YouTube rechazó la descarga.\n' +
             'El administrador debe revisar la consola.'
         )
     }
 
-    if (/timeout|timed out|etimedout/i.test(texto)) {
+    if (
+        /python|bad interpreter/i.test(texto)
+    ) {
         return (
-            '⌛ La descarga tardó demasiado.\n' +
+            '⚙️ yt-dlp tiene un problema con su entorno de ejecución.'
+        )
+    }
+
+    if (
+        /javascript runtime|js runtime|challenge solver/i
+            .test(texto)
+    ) {
+        return (
+            '⚙️ yt-dlp tiene un problema con el entorno JavaScript.'
+        )
+    }
+
+    if (
+        /timeout|timed out|etimedout|SIGKILL|límite de tiempo/i
+            .test(texto)
+    ) {
+        return (
+            '⌛ La operación tardó demasiado.\n' +
             'Probá nuevamente más tarde.'
         )
     }
 
-    if (/7 minutos|duraci[oó]n/i.test(texto)) {
+    if (
+        /7 minutos|duraci[oó]n/i.test(texto)
+    ) {
         return (
             '⏱️ Solamente se permiten canciones de hasta 7 minutos.'
         )
     }
 
-    if (/tama[nñ]o/i.test(texto)) {
+    if (
+        /tama[nñ]o/i.test(texto)
+    ) {
         return (
             '💾 El audio supera el tamaño permitido.'
         )
     }
 
-    if (/enlaces de YouTube/i.test(texto)) {
+    if (
+        /enlaces de YouTube/i.test(texto)
+    ) {
         return (
             '🔗 Solamente se permiten enlaces de YouTube.'
         )
     }
 
-    if (/no se encontraron|no encontr[eé]/i.test(texto)) {
+    if (
+        /no se encontraron|no encontr[eé]/i
+            .test(texto)
+    ) {
         return (
             '🔎 No encontré esa canción.\n' +
             'Probá escribiendo el nombre y el artista.'
@@ -1421,7 +1947,7 @@ function mensajeError(error) {
 
     return (
         '❌ No pude descargar la canción.\n' +
-        'Probá con otro tema.'
+        'El error detallado quedó registrado en la consola.'
     )
 }
 
@@ -1435,7 +1961,7 @@ function crearMenu(prefijo) {
         '   *PLAY MUSIC ULTRA*',
         '╰━━━━━━━━━━━━━━╯',
         '',
-        '🎵 Descargá tu música favorita.',
+        '🎵 Tu música favorita.',
         '',
         `➜ ${prefijo}play amor eterno juan gabriel`,
         `➜ ${prefijo}play Rammstein Sonne`,
@@ -1449,7 +1975,7 @@ function crearMenu(prefijo) {
         '',
         '👑 Owners y administradores sin cooldown.',
         '',
-        '> WHATSAPP-BOT • V3.2'
+        '> WHATSAPP-BOT • V3.3'
     ].join('\n')
 }
 
@@ -1457,7 +1983,10 @@ function crearMenu(prefijo) {
 // HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, contexto = {}) => {
+const handler = async (
+    m,
+    contexto = {}
+) => {
     const conn = contexto.conn
 
     if (!conn) return
@@ -1476,19 +2005,16 @@ const handler = async (m, contexto = {}) => {
         : []
 
     const query = limpiar(
-        contexto.text || args.join(' '),
+        contexto.text ||
+        args.join(' '),
         250
     )
 
-    const prefijo = contexto.usedPrefix || '.'
-
-    if (!query) {
-        return m.reply(
-            crearMenu(prefijo)
-        )
-    }
+    const prefijo =
+        contexto.usedPrefix || '.'
 
     if (
+        !query ||
         ['menu', 'ayuda', 'help']
             .includes(query.toLowerCase())
     ) {
@@ -1508,7 +2034,10 @@ const handler = async (m, contexto = {}) => {
     const autor = obtenerAutor(m)
 
     if (!autor) {
-        log('⚠️ No se pudo identificar al usuario.')
+        log(
+            '⚠️ No se pudo identificar al usuario.'
+        )
+
         return
     }
 
@@ -1519,13 +2048,16 @@ const handler = async (m, contexto = {}) => {
 
     const clave = autor
 
-    // Cooldown únicamente usuarios normales.
+    // Cooldown.
 
     if (!privilegiado) {
-        const restante = cooldownRestante(clave)
+        const restante = cooldownRestante(
+            clave
+        )
 
         if (restante > 0) {
-            const aviso = memoria.avisos.get(clave) || 0
+            const aviso =
+                memoria.avisos.get(clave) || 0
 
             if (aviso > Date.now()) return
 
@@ -1534,51 +2066,75 @@ const handler = async (m, contexto = {}) => {
                 Date.now() + 30000
             )
 
-            const segundos = Math.ceil(
-                restante / 1000
-            )
-
             return m.reply(
                 '╭━━━〔 ⏳ 〕━━━╮\n' +
                 '   *DJ EN DESCANSO*\n' +
                 '╰━━━━━━━━━━━━━━╯\n\n' +
                 `😂 ${aleatorio(FRASES_COOLDOWN)}\n\n` +
-                `⏱️ Esperá: *${duracionTexto(segundos)}*\n\n` +
+                '⏱️ Esperá: *' +
+                duracionTexto(
+                    Math.ceil(restante / 1000)
+                ) +
+                '*\n\n' +
                 '> WHATSAPP-BOT'
             )
         }
     }
 
-    // Protección contra descargas simultáneas.
+    // Protección de recursos.
 
     if (
         memoria.activos.has(m.chat) ||
+        memoria.usuariosActivos.has(clave) ||
         memoria.activos.size >= CONFIG.maxConcurrent
-    ) {
-        return
-    }
+    ) return
 
     memoria.activos.add(m.chat)
+    memoria.usuariosActivos.add(clave)
 
     let carpeta = null
 
     try {
         log('━━━━━━━━━━━━━━━━━━━━━━━━━━')
-        log('🎵 Solicitud:', query)
-        log('👑 Privilegiado:', privilegiado)
 
-        await reaccionar(conn, m, '🔎')
-
-        // Carpeta temporal independiente.
-
-        carpeta = await fs.mkdtemp(
-            path.join(os.tmpdir(), 'whatsapp-play-')
+        log(
+            '🎵 Solicitud:',
+            ocultarSecretos(query)
         )
 
-        // Detectar y copiar cookies.
-        // Evita modificar el archivo original.
+        log(
+            '📦 Node.js:',
+            process.version
+        )
 
-        const originalCookies = await detectarCookies()
+        log(
+            '👑 Privilegiado:',
+            privilegiado
+        )
+
+        await reaccionar(
+            conn,
+            m,
+            '🔎'
+        )
+
+        // Verificar yt-dlp.
+
+        await localizarYTDLP()
+
+        // Carpeta temporal.
+
+        carpeta = await fs.mkdtemp(
+            path.join(
+                os.tmpdir(),
+                'whatsapp-play-'
+            )
+        )
+
+        // Detectar cookies.
+
+        const originalCookies =
+            await detectarCookies()
 
         let cookies = null
 
@@ -1599,7 +2155,7 @@ const handler = async (m, contexto = {}) => {
             ).catch(() => {})
         }
 
-        // Buscar directamente con yt-dlp.
+        // Buscar canción.
 
         const resultado = await searchVideo(
             query,
@@ -1629,9 +2185,13 @@ const handler = async (m, contexto = {}) => {
             )
         }
 
-        await reaccionar(conn, m, '📥')
+        await reaccionar(
+            conn,
+            m,
+            '📥'
+        )
 
-        // Descargar audio.
+        // Descargar MP3.
 
         const archivo = await descargarSeguro(
             video,
@@ -1639,19 +2199,31 @@ const handler = async (m, contexto = {}) => {
             carpeta
         )
 
-        // Validar MP3.
+        // Validar archivo.
 
         const info = await validarAudio(
             archivo
         )
 
         log('✅ MP3 validado.')
-        log('💾 Tamaño:', tamañoTexto(info.size))
-        log('⏱️ Duración:', duracionTexto(info.duration))
 
-        await reaccionar(conn, m, '🎧')
+        log(
+            '💾 Tamaño:',
+            tamañoTexto(info.size)
+        )
 
-        // Enviar directamente al grupo.
+        log(
+            '⏱️ Duración:',
+            duracionTexto(info.duration)
+        )
+
+        await reaccionar(
+            conn,
+            m,
+            '🎧'
+        )
+
+        // Enviar audio.
 
         await enviarAudio(
             conn,
@@ -1662,7 +2234,8 @@ const handler = async (m, contexto = {}) => {
             autor
         )
 
-        // Cooldown solamente después del envío.
+        // Aplicar cooldown únicamente
+        // después del envío correcto.
 
         if (!privilegiado) {
             memoria.cooldowns.set(
@@ -1671,14 +2244,27 @@ const handler = async (m, contexto = {}) => {
             )
         }
 
-        await reaccionar(conn, m, '✅')
+        await reaccionar(
+            conn,
+            m,
+            '✅'
+        )
 
-        log('✅ Audio enviado correctamente.')
+        log(
+            '✅ Audio enviado correctamente.'
+        )
 
     } catch (error) {
-        log('❌ ERROR:', errorTexto(error))
+        log(
+            '❌ ERROR FINAL:\n' +
+            errorTexto(error)
+        )
 
-        await reaccionar(conn, m, '❌')
+        await reaccionar(
+            conn,
+            m,
+            '❌'
+        )
 
         try {
             await m.reply(
@@ -1687,16 +2273,21 @@ const handler = async (m, contexto = {}) => {
         } catch {}
 
     } finally {
-        // Eliminar archivos temporales.
+        // Limpieza automática.
 
         if (carpeta) {
             try {
-                await fs.rm(carpeta, {
-                    recursive: true,
-                    force: true
-                })
+                await fs.rm(
+                    carpeta,
+                    {
+                        recursive: true,
+                        force: true
+                    }
+                )
 
-                log('🧹 Archivos temporales eliminados.')
+                log(
+                    '🧹 Archivos temporales eliminados.'
+                )
 
             } catch (error) {
                 log(
@@ -1706,7 +2297,13 @@ const handler = async (m, contexto = {}) => {
             }
         }
 
-        memoria.activos.delete(m.chat)
+        memoria.activos.delete(
+            m.chat
+        )
+
+        memoria.usuariosActivos.delete(
+            clave
+        )
 
         log('━━━━━━━━━━━━━━━━━━━━━━━━━━')
     }

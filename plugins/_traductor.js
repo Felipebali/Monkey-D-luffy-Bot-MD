@@ -2,19 +2,11 @@
  * 📂 plugins/_traductor.js
  * 🤖 WHATSAPP-BOT
  *
- * 🌐 TRADUCTOR ULTRA V2
- * UNIVERSAL EDITION
- *
- * 🌍 Más de 100 idiomas
- * 🎨 Tarjeta premium
- * 🔄 Servicio alternativo
- * 🧠 Detección automática
- * ⚡ Caché inteligente
- * 👥 Exclusivamente grupos
- * 🔇 Consola limpia
+ * 🌐 TRADUCTOR ULTRA V2.1
+ * ORIGINAL ENGINE EDITION
  */
 
-import axios from 'axios'
+import fetch from 'node-fetch'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { createHash, randomInt } from 'node:crypto'
@@ -28,9 +20,7 @@ const require = createRequire(import.meta.url)
 const CONFIG = {
     maxTexto: 4000,
     maxConcurrent: 5,
-
-    timeout: 10000,
-    timeoutAlternativo: 12000,
+    timeout: 15000,
 
     cacheDuration: 900000,
     maxCache: 300,
@@ -38,9 +28,7 @@ const CONFIG = {
     cooldown: 0,
 
     enviarImagen: true,
-    servicioAlternativo: true,
     reacciones: true,
-
     mostrarOriginal: true,
     mostrarErrores: true,
     debug: false
@@ -51,7 +39,7 @@ const CONFIG = {
 // ============================================================
 
 const REGISTRO = Symbol.for(
-    'whatsapp-bot.traductor.v2'
+    'whatsapp-bot.traductor.v21'
 )
 
 if (!global[REGISTRO]) {
@@ -259,7 +247,7 @@ const banderas = {
 }
 
 // ============================================================
-// 🔄 ALIAS DE IDIOMAS
+// 🔄 ALIAS
 // ============================================================
 
 const alias = {
@@ -331,8 +319,7 @@ function resolverIdioma(value) {
 
     if (
         Object.prototype.hasOwnProperty.call(
-            idiomas,
-            nombre
+            idiomas, nombre
         )
     ) {
         return nombre
@@ -340,8 +327,7 @@ function resolverIdioma(value) {
 
     if (
         Object.prototype.hasOwnProperty.call(
-            alias,
-            nombre
+            alias, nombre
         )
     ) {
         return alias[nombre]
@@ -357,16 +343,10 @@ function resolverIdioma(value) {
 }
 
 function nombreIdioma(codigo) {
-    const id = String(codigo || '')
-        .toLowerCase()
+    const id = String(codigo || '').toLowerCase()
 
-    if (id === 'auto') {
-        return 'Automático'
-    }
-
-    if (id === 'iw') {
-        return 'Hebreo'
-    }
+    if (id === 'auto') return 'Automático'
+    if (id === 'iw') return 'Hebreo'
 
     return idiomas[id] ||
         id.toUpperCase() ||
@@ -458,9 +438,7 @@ function conTimeout(promesa, tiempo) {
 
         new Promise((_, reject) => {
             timer = setTimeout(() => {
-                reject(
-                    new Error('Tiempo de espera agotado')
-                )
+                reject(new Error('TIMEOUT'))
             }, tiempo)
         })
 
@@ -472,9 +450,7 @@ function conTimeout(promesa, tiempo) {
 // ============================================================
 
 async function reaccionar(conn, m, emoji) {
-    if (!CONFIG.reacciones || !m.key) {
-        return
-    }
+    if (!CONFIG.reacciones || !m.key) return
 
     try {
         await conTimeout(
@@ -491,30 +467,25 @@ async function reaccionar(conn, m, emoji) {
 
 // ============================================================
 // 🔇 CONSOLA LIMPIA
-// No imprime el texto original ni la traducción.
 // ============================================================
 
 function logError(etapa, error) {
     if (!CONFIG.mostrarErrores) return
 
-    const status =
-        error &&
-        error.response &&
-        error.response.status
-
     const codigo =
-        error && error.code
+        error &&
+        (error.status || error.code || error.name)
 
     console.error(
-        '[TRADUCTOR-V2] ❌',
+        '[TRADUCTOR-V2.1]',
         etapa,
         '|',
-        status || codigo || 'Error de servicio'
+        codigo || 'Error desconocido'
     )
 }
 
 // ============================================================
-// 🧠 CACHÉ INTELIGENTE
+// 🧠 CACHÉ
 // ============================================================
 
 function claveCache(texto, origen, destino) {
@@ -553,9 +524,7 @@ function obtenerCache(clave) {
         return null
     }
 
-    return {
-        ...dato.resultado
-    }
+    return { ...dato.resultado }
 }
 
 function guardarCache(clave, resultado) {
@@ -563,10 +532,7 @@ function guardarCache(clave, resultado) {
 
     memoria.cache.set(clave, {
         resultado: { ...resultado },
-
-        vence:
-            Date.now() +
-            CONFIG.cacheDuration
+        vence: Date.now() + CONFIG.cacheDuration
     })
 
     while (memoria.cache.size > CONFIG.maxCache) {
@@ -608,7 +574,7 @@ function esPrivilegiado(m, contexto) {
 }
 
 // ============================================================
-// 📌 TEXTO CITADO
+// 📌 MENSAJES CITADOS
 // ============================================================
 
 function obtenerCitado(m) {
@@ -642,44 +608,38 @@ function obtenerCitado(m) {
 function interpretarEntrada(entrada, citado) {
     const texto = limpiarTexto(entrada)
 
-    let origen = 'auto'
-    let destino = 'es'
-    let detectar = false
-
-    if (!texto) {
-        return {
-            origen,
-            destino,
-            detectar,
-            texto: citado
-        }
+    const base = {
+        origen: 'auto',
+        destino: 'es',
+        detectar: false,
+        texto: texto || citado
     }
 
-    // Ejemplo:
-    // .trad en>es Hello my friend
+    if (!texto) return base
+
+    // .trad en>es Hello
 
     const direccion = texto.match(
         /^([a-z-]{2,10})>([a-z-]{2,10})(?:\s+|$)/i
     )
 
     if (direccion) {
-        const origenManual =
+        const origen =
             direccion[1].toLowerCase() === 'auto'
                 ? 'auto'
                 : resolverIdioma(direccion[1])
 
-        const destinoManual =
+        const destino =
             resolverIdioma(direccion[2])
 
-        if (!origenManual || !destinoManual) {
+        if (!origen || !destino) {
             throw new Error('IDIOMA_INVALIDO')
         }
 
         return {
-            origen: origenManual,
-            destino: destinoManual,
+            origen,
+            destino,
             detectar: false,
-
             texto:
                 limpiarTexto(
                     texto.slice(direccion[0].length)
@@ -687,8 +647,7 @@ function interpretarEntrada(entrada, citado) {
         }
     }
 
-    // Ejemplo:
-    // .trad detectar Hello my friend
+    // .trad detectar Hello
 
     const deteccion = texto.match(
         /^(detectar|detect|idioma)(?:\s+|$)/i
@@ -696,10 +655,8 @@ function interpretarEntrada(entrada, citado) {
 
     if (deteccion) {
         return {
-            origen: 'auto',
-            destino: 'es',
+            ...base,
             detectar: true,
-
             texto:
                 limpiarTexto(
                     texto.slice(deteccion[0].length)
@@ -707,9 +664,11 @@ function interpretarEntrada(entrada, citado) {
         }
     }
 
-    // Reconoce nombres de idiomas de varias palabras.
+    // Reconocer idiomas por nombre o código.
 
-    const palabras = texto.split(/\s+/)
+    const palabras = Array.from(
+        texto.matchAll(/\S+/g)
+    )
 
     for (
         let cantidad = Math.min(2, palabras.length);
@@ -718,249 +677,129 @@ function interpretarEntrada(entrada, citado) {
     ) {
         const candidato = palabras
             .slice(0, cantidad)
+            .map(p => p[0])
             .join(' ')
 
         const idioma = resolverIdioma(candidato)
 
         if (!idioma) continue
 
-        // Conserva los saltos de línea del texto.
+        const ultima = palabras[cantidad - 1]
 
-        const patron = candidato
-            .split(/\s+/)
-            .map(palabra =>
-                palabra.replace(
-                    /[.*+?^${}()|[\]\\]/g,
-                    '\\$&'
-                )
-            )
-            .join('\\s+')
-
-        const regex = new RegExp(
-            '^' + patron + '(?:\\s+|$)',
-            'i'
-        )
-
-        const coincidencia = texto.match(regex)
-
-        if (!coincidencia) continue
+        const posicion =
+            ultima.index + ultima[0].length
 
         return {
-            origen,
+            ...base,
             destino: idioma,
-            detectar,
-
             texto:
                 limpiarTexto(
-                    texto.slice(
-                        coincidencia[0].length
-                    )
+                    texto.slice(posicion)
                 ) || citado
         }
     }
 
-    // Sin idioma indicado: traducir al español.
-
-    return {
-        origen,
-        destino,
-        detectar,
-        texto: texto || citado
-    }
+    return base
 }
 
 // ============================================================
-// 🌐 SERVICIO PRINCIPAL
-// Google Translate — endpoint no oficial.
+// 🌐 MOTOR ORIGINAL DE GOOGLE TRANSLATE
+//
+// Utiliza node-fetch como la primera versión.
+// Sin Axios.
+// Sin MyMemory.
+// Sin User-Agent personalizado.
+// Sin servicios alternativos.
 // ============================================================
 
 async function traducirGoogle(
     texto,
-    origen,
-    destino
+    origen = 'auto',
+    destino = 'es'
 ) {
-    const idiomaDestino =
-        destino === 'zh'
-            ? 'zh-CN'
-            : destino
+    const apiUrl =
+        `https://translate.googleapis.com/translate_a/single` +
+        `?client=gtx` +
+        `&sl=${encodeURIComponent(origen)}` +
+        `&tl=${encodeURIComponent(destino)}` +
+        `&dt=t` +
+        `&q=${encodeURIComponent(texto)}`
 
-    const respuesta = await axios.get(
-        'https://translate.googleapis.com/translate_a/single',
-        {
-            params: {
-                client: 'gtx',
-                sl: origen,
-                tl: idiomaDestino,
-                dt: 't',
-                q: texto
-            },
+    const controller = new AbortController()
 
-            timeout: CONFIG.timeout,
+    const timer = setTimeout(() => {
+        controller.abort()
+    }, CONFIG.timeout)
 
-            responseType: 'json',
-
-            maxContentLength:
-                2 * 1024 * 1024,
-
-            maxRedirects: 0,
-
-            headers: {
-                'User-Agent':
-                    'Mozilla/5.0',
-
-                Accept:
-                    'application/json'
-            }
-        }
-    )
-
-    const data = respuesta.data
-
-    if (
-        !Array.isArray(data) ||
-        !Array.isArray(data[0])
-    ) {
-        throw new Error(
-            'RESPUESTA_INVALIDA'
-        )
-    }
-
-    const traduccion = data[0]
-        .map(parte => {
-            if (
-                Array.isArray(parte) &&
-                typeof parte[0] === 'string'
-            ) {
-                return parte[0]
-            }
-
-            return ''
+    try {
+        const res = await fetch(apiUrl, {
+            signal: controller.signal,
+            size: 2 * 1024 * 1024
         })
-        .join('')
-        .trim()
 
-    if (!traduccion) {
-        throw new Error(
-            'TRADUCCION_VACIA'
-        )
-    }
+        if (!res.ok) {
+            const error = new Error(
+                `HTTP ${res.status}`
+            )
 
-    return {
-        traduccion,
+            error.status = res.status
 
-        origen:
-            typeof data[2] === 'string'
-                ? data[2].toLowerCase()
-                : origen,
+            throw error
+        }
 
-        destino,
+        const data = await res.json()
 
-        servicio: 'Google Translate'
-    }
-}
+        if (
+            !Array.isArray(data) ||
+            !Array.isArray(data[0])
+        ) {
+            throw new Error('RESPUESTA_INVALIDA')
+        }
 
-// ============================================================
-// 🔄 SERVICIO ALTERNATIVO
-// MyMemory — requiere idioma de origen conocido.
-// ============================================================
+        const traduccion = data[0]
+            .map(parte => {
+                if (
+                    Array.isArray(parte) &&
+                    typeof parte[0] === 'string'
+                ) {
+                    return parte[0]
+                }
 
-async function traducirAlternativo(
-    texto,
-    origen,
-    destino
-) {
-    if (origen === 'auto') {
-        throw new Error(
-            'ORIGEN_DESCONOCIDO'
-        )
-    }
+                return ''
+            })
+            .join('')
+            .trim()
 
-    if (origen === destino) {
+        if (!traduccion) {
+            throw new Error('TRADUCCION_VACIA')
+        }
+
         return {
-            traduccion: texto,
-            origen,
+            traduccion,
+
+            origen:
+                typeof data[2] === 'string'
+                    ? data[2].toLowerCase()
+                    : origen,
+
             destino,
-            servicio: 'Local'
+
+            servicio: 'Google Translate'
         }
-    }
 
-    // MyMemory tiene un límite reducido por consulta.
-
-    if (Buffer.byteLength(texto, 'utf8') > 500) {
-        throw new Error(
-            'LIMITE_SERVICIO_ALTERNATIVO'
-        )
-    }
-
-    const respuesta = await axios.get(
-        'https://api.mymemory.translated.net/get',
-        {
-            params: {
-                q: texto,
-
-                langpair:
-                    origen + '|' + destino
-            },
-
-            timeout:
-                CONFIG.timeoutAlternativo,
-
-            maxContentLength:
-                1024 * 1024,
-
-            maxRedirects: 0,
-
-            responseType: 'json'
-        }
-    )
-
-    const data = respuesta.data
-
-    if (
-        !data ||
-        Number(data.responseStatus) !== 200 ||
-        !data.responseData ||
-        typeof data.responseData.translatedText !== 'string'
-    ) {
-        throw new Error(
-            'SERVICIO_ALTERNATIVO_INVALIDO'
-        )
-    }
-
-    const traduccion = data.responseData
-        .translatedText
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&apos;/g, "'")
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&amp;/g, '&')
-        .trim()
-
-    if (!traduccion) {
-        throw new Error(
-            'TRADUCCION_VACIA'
-        )
-    }
-
-    return {
-        traduccion,
-        origen,
-        destino,
-        servicio: 'MyMemory'
+    } finally {
+        clearTimeout(timer)
     }
 }
 
 // ============================================================
-// ⚡ MOTOR DE TRADUCCIÓN
+// ⚡ TRADUCCIÓN CON CACHÉ
 // ============================================================
 
 async function traducirSeguro(
     texto,
     origen,
-    destino,
-    conn,
-    m
+    destino
 ) {
     const clave = claveCache(
         texto,
@@ -970,45 +809,15 @@ async function traducirSeguro(
 
     const cache = obtenerCache(clave)
 
-    if (cache) {
-        return cache
-    }
+    if (cache) return cache
 
-    let resultado
-
-    try {
-        resultado = await traducirGoogle(
-            texto,
-            origen,
-            destino
-        )
-
-    } catch (error) {
-        if (
-            !CONFIG.servicioAlternativo ||
-            origen === 'auto' ||
-            Buffer.byteLength(texto, 'utf8') > 500
-        ) {
-            throw error
-        }
-
-        await reaccionar(
-            conn,
-            m,
-            '🔄'
-        )
-
-        resultado = await traducirAlternativo(
-            texto,
-            origen,
-            destino
-        )
-    }
-
-    guardarCache(
-        clave,
-        resultado
+    const resultado = await traducirGoogle(
+        texto,
+        origen,
+        destino
     )
+
+    guardarCache(clave, resultado)
 
     return resultado
 }
@@ -1018,12 +827,7 @@ async function traducirSeguro(
 // ============================================================
 
 function rectRedondeado(
-    ctx,
-    x,
-    y,
-    w,
-    h,
-    radio
+    ctx, x, y, w, h, radio
 ) {
     const r = Math.min(
         radio,
@@ -1040,20 +844,14 @@ function rectRedondeado(
         x + w, y + r
     )
 
-    ctx.lineTo(
-        x + w,
-        y + h - r
-    )
+    ctx.lineTo(x + w, y + h - r)
 
     ctx.quadraticCurveTo(
         x + w, y + h,
         x + w - r, y + h
     )
 
-    ctx.lineTo(
-        x + r,
-        y + h
-    )
+    ctx.lineTo(x + r, y + h)
 
     ctx.quadraticCurveTo(
         x, y + h,
@@ -1096,8 +894,7 @@ function ajustarTexto(ctx, texto, ancho) {
 }
 
 // ============================================================
-// 📝 DIVIDIR TEXTO EN LÍNEAS
-// Compatible con palabras largas y textos asiáticos.
+// 📝 DIVIDIR TEXTO
 // ============================================================
 
 function dividirLineas(
@@ -1144,8 +941,6 @@ function dividirLineas(
                 linea = palabra
                 continue
             }
-
-            // Palabras sin espacios o muy largas.
 
             for (const letra of Array.from(palabra)) {
                 if (
@@ -1194,11 +989,7 @@ function dividirLineas(
 // ============================================================
 
 function dibujarGlobo(
-    ctx,
-    x,
-    y,
-    radio,
-    color
+    ctx, x, y, radio, color
 ) {
     ctx.save()
 
@@ -1229,17 +1020,8 @@ function dibujarGlobo(
     ctx.stroke()
 
     ctx.beginPath()
-
-    ctx.moveTo(
-        x - radio,
-        y
-    )
-
-    ctx.lineTo(
-        x + radio,
-        y
-    )
-
+    ctx.moveTo(x - radio, y)
+    ctx.lineTo(x + radio, y)
     ctx.stroke()
 
     for (const altura of [-0.5, 0.5]) {
@@ -1250,17 +1032,8 @@ function dibujarGlobo(
             Math.sqrt(1 - altura * altura)
 
         ctx.beginPath()
-
-        ctx.moveTo(
-            x - ancho,
-            yy
-        )
-
-        ctx.lineTo(
-            x + ancho,
-            yy
-        )
-
+        ctx.moveTo(x - ancho, yy)
+        ctx.lineTo(x + ancho, yy)
         ctx.stroke()
     }
 
@@ -1283,15 +1056,11 @@ async function crearTarjeta(
         randomInt(FRASES.length)
     ]
 
-    const temporal = createCanvas(
-        1000,
-        100
-    )
+    const temporal = createCanvas(1000, 100)
 
     const medida = temporal.getContext('2d')
 
-    medida.font =
-        '32px Roboto, sans-serif'
+    medida.font = '32px Roboto, sans-serif'
 
     const lineasOriginal = dividirLineas(
         medida,
@@ -1300,8 +1069,7 @@ async function crearTarjeta(
         8
     )
 
-    medida.font =
-        'bold 34px Roboto, sans-serif'
+    medida.font = 'bold 34px Roboto, sans-serif'
 
     const lineasTraduccion = dividirLineas(
         medida,
@@ -1311,24 +1079,19 @@ async function crearTarjeta(
     )
 
     const altoOriginal =
-        105 +
-        lineasOriginal.length * 43
+        105 + lineasOriginal.length * 43
 
     const altoTraduccion =
-        105 +
-        lineasTraduccion.length * 46
+        105 + lineasTraduccion.length * 46
 
     const ancho = 1000
 
     const alto =
-        470 +
+        570 +
         altoOriginal +
         altoTraduccion
 
-    const canvas = createCanvas(
-        ancho,
-        alto
-    )
+    const canvas = createCanvas(ancho, alto)
 
     const ctx = canvas.getContext('2d')
 
@@ -1341,24 +1104,11 @@ async function crearTarjeta(
         ancho, alto
     )
 
-    fondo.addColorStop(
-        0,
-        tema.fondo1
-    )
-
-    fondo.addColorStop(
-        1,
-        tema.fondo2
-    )
+    fondo.addColorStop(0, tema.fondo1)
+    fondo.addColorStop(1, tema.fondo2)
 
     ctx.fillStyle = fondo
-
-    ctx.fillRect(
-        0, 0,
-        ancho, alto
-    )
-
-    // Decoración.
+    ctx.fillRect(0, 0, ancho, alto)
 
     ctx.globalAlpha = 0.08
     ctx.strokeStyle = tema.acento
@@ -1377,8 +1127,6 @@ async function crearTarjeta(
     }
 
     ctx.globalAlpha = 1
-
-    // Marco.
 
     rectRedondeado(
         ctx,
@@ -1399,9 +1147,7 @@ async function crearTarjeta(
     ctx.textAlign = 'center'
 
     ctx.fillStyle = tema.acento
-
-    ctx.font =
-        'bold 25px Roboto, sans-serif'
+    ctx.font = 'bold 25px Roboto, sans-serif'
 
     ctx.fillText(
         'WHATSAPP-BOT',
@@ -1416,9 +1162,7 @@ async function crearTarjeta(
     )
 
     ctx.fillStyle = '#ffffff'
-
-    ctx.font =
-        'bold 52px Roboto, sans-serif'
+    ctx.font = 'bold 52px Roboto, sans-serif'
 
     ctx.fillText(
         'TRADUCTOR ULTRA',
@@ -1426,9 +1170,7 @@ async function crearTarjeta(
     )
 
     ctx.fillStyle = tema.secundario
-
-    ctx.font =
-        '24px Roboto, sans-serif'
+    ctx.font = '24px Roboto, sans-serif'
 
     ctx.fillText(
         'UNIVERSAL EDITION',
@@ -1450,9 +1192,7 @@ async function crearTarjeta(
     ctx.fill()
 
     ctx.fillStyle = tema.secundario
-
-    ctx.font =
-        '20px Roboto, sans-serif'
+    ctx.font = '20px Roboto, sans-serif'
 
     ctx.fillText(
         'ORIGEN',
@@ -1460,9 +1200,7 @@ async function crearTarjeta(
     )
 
     ctx.fillStyle = '#ffffff'
-
-    ctx.font =
-        'bold 30px Roboto, sans-serif'
+    ctx.font = 'bold 30px Roboto, sans-serif'
 
     ctx.fillText(
         ajustarTexto(
@@ -1503,9 +1241,7 @@ async function crearTarjeta(
     ctx.fill()
 
     ctx.fillStyle = tema.secundario
-
-    ctx.font =
-        '20px Roboto, sans-serif'
+    ctx.font = '20px Roboto, sans-serif'
 
     ctx.fillText(
         'DESTINO',
@@ -1513,9 +1249,7 @@ async function crearTarjeta(
     )
 
     ctx.fillStyle = '#ffffff'
-
-    ctx.font =
-        'bold 30px Roboto, sans-serif'
+    ctx.font = 'bold 30px Roboto, sans-serif'
 
     ctx.fillText(
         ajustarTexto(
@@ -1546,9 +1280,7 @@ async function crearTarjeta(
     ctx.textAlign = 'left'
 
     ctx.fillStyle = tema.secundario
-
-    ctx.font =
-        'bold 22px Roboto, sans-serif'
+    ctx.font = 'bold 22px Roboto, sans-serif'
 
     ctx.fillText(
         'TEXTO ORIGINAL',
@@ -1556,19 +1288,15 @@ async function crearTarjeta(
     )
 
     ctx.fillStyle = '#ffffff'
+    ctx.font = '32px Roboto, sans-serif'
 
-    ctx.font =
-        '32px Roboto, sans-serif'
-
-    lineasOriginal.forEach(
-        (linea, i) => {
-            ctx.fillText(
-                linea,
-                95,
-                y + 85 + i * 43
-            )
-        }
-    )
+    lineasOriginal.forEach((linea, i) => {
+        ctx.fillText(
+            linea,
+            95,
+            y + 85 + i * 43
+        )
+    })
 
     // ========================================================
     // TRADUCCIÓN
@@ -1592,9 +1320,7 @@ async function crearTarjeta(
     ctx.stroke()
 
     ctx.fillStyle = tema.acento
-
-    ctx.font =
-        'bold 22px Roboto, sans-serif'
+    ctx.font = 'bold 22px Roboto, sans-serif'
 
     ctx.fillText(
         'TRADUCCIÓN',
@@ -1602,69 +1328,41 @@ async function crearTarjeta(
     )
 
     ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 34px Roboto, sans-serif'
 
-    ctx.font =
-        'bold 34px Roboto, sans-serif'
-
-    lineasTraduccion.forEach(
-        (linea, i) => {
-            ctx.fillText(
-                linea,
-                95,
-                y + 85 + i * 46
-            )
-        }
-    )
+    lineasTraduccion.forEach((linea, i) => {
+        ctx.fillText(
+            linea,
+            95,
+            y + 85 + i * 46
+        )
+    })
 
     // ========================================================
-    // EXPORTAR TARJETA CON PIE ADICIONAL
+    // PIE DE IMAGEN
     // ========================================================
 
-    const final = createCanvas(
-        ancho,
-        alto + 100
-    )
+    ctx.textAlign = 'center'
 
-    const fctx = final.getContext('2d')
+    ctx.fillStyle = tema.acento
+    ctx.font = 'bold 25px Roboto, sans-serif'
 
-    fctx.fillStyle = tema.fondo2
-
-    fctx.fillRect(
-        0, 0,
-        ancho,
-        alto + 100
-    )
-
-    fctx.drawImage(
-        canvas,
-        0, 0
-    )
-
-    fctx.textAlign = 'center'
-
-    fctx.fillStyle = tema.acento
-
-    fctx.font =
-        'bold 25px Roboto, sans-serif'
-
-    fctx.fillText(
-        frase,
+    ctx.fillText(
+        ajustarTexto(ctx, frase, 850),
         500,
-        alto + 25
+        alto - 80
     )
 
-    fctx.fillStyle = tema.secundario
+    ctx.fillStyle = tema.secundario
+    ctx.font = '20px Roboto, sans-serif'
 
-    fctx.font =
-        '20px Roboto, sans-serif'
-
-    fctx.fillText(
-        'TRADUCTOR ULTRA V2',
+    ctx.fillText(
+        'TRADUCTOR ULTRA V2.1',
         500,
-        alto + 65
+        alto - 45
     )
 
-    return final.toBuffer(
+    return canvas.toBuffer(
         'image/jpeg',
         90
     )
@@ -1678,7 +1376,7 @@ function crearMenu(prefijo) {
     return [
         '╭━━〔 🌐 *TRADUCTOR ULTRA* 〕━━╮',
         '┃',
-        '┃ 🌍 Universal Edition V2',
+        '┃ 🌍 Original Engine V2.1',
         `┃ 🔤 ${Object.keys(idiomas).length} idiomas`,
         '┃ ⚡ Detección automática',
         '┃ 🎨 Tarjetas premium',
@@ -1699,24 +1397,21 @@ function crearMenu(prefijo) {
         `┃ • ${prefijo}trad en`,
         `┃ • ${prefijo}trad italiano`,
         '┃',
-        '┃ 📏 Máximo: 4.000 caracteres',
+        `┃ 📏 Máximo: ${CONFIG.maxTexto} caracteres`,
         '┃',
         '╰━━━━━━━━━━━━━━━━━━━━╯'
     ].join('\n')
 }
 
 // ============================================================
-// 🌍 LISTA COMPLETA DE IDIOMAS
+// 🌍 LISTA DE IDIOMAS
 // ============================================================
 
 function crearListaIdiomas(prefijo) {
     const lista = Object.entries(idiomas)
         .sort(
             (a, b) =>
-                a[1].localeCompare(
-                    b[1],
-                    'es'
-                )
+                a[1].localeCompare(b[1], 'es')
         )
         .map(
             ([codigo, nombre]) =>
@@ -1735,7 +1430,7 @@ function crearListaIdiomas(prefijo) {
 }
 
 // ============================================================
-// 📤 ENVIAR TRADUCCIÓN
+// 📤 ENVIAR RESULTADO
 // ============================================================
 
 async function enviarResultado(
@@ -1764,9 +1459,6 @@ async function enviarResultado(
         `📤 *Traducción:*\n${resultado.traduccion}`
     ].filter(Boolean).join('\n')
 
-    // Evita imágenes demasiado largas.
-    // La traducción completa siempre queda disponible.
-
     const usarImagen =
         CONFIG.enviarImagen &&
         original.length <= 1000 &&
@@ -1776,20 +1468,14 @@ async function enviarResultado(
         let imagen = null
 
         try {
-            imagen = await conTimeout(
-                crearTarjeta(
-                    original,
-                    resultado
-                ),
-                8000
+            imagen = await crearTarjeta(
+                original,
+                resultado
             )
 
         } catch (error) {
             if (CONFIG.debug) {
-                logError(
-                    'Tarjeta',
-                    error
-                )
+                logError('Tarjeta', error)
             }
         }
 
@@ -1809,8 +1495,8 @@ async function enviarResultado(
         }
     }
 
-    // Texto normal para traducciones largas
-    // o cuando Canvas no genera la imagen.
+    // Si Canvas falla o el texto es largo,
+    // enviar traducción normal.
 
     await conn.sendMessage(
         m.chat,
@@ -1848,9 +1534,10 @@ const handler = async (
     const prefijo =
         contexto.usedPrefix || '.'
 
-    const args = Array.isArray(contexto.args)
-        ? contexto.args
-        : []
+    const args =
+        Array.isArray(contexto.args)
+            ? contexto.args
+            : []
 
     const entrada = limpiarTexto(
         contexto.text ||
@@ -1867,8 +1554,7 @@ const handler = async (
 
     if (
         (!entrada && !citado) ||
-        ['menu', 'ayuda', 'help']
-            .includes(opcion)
+        ['menu', 'ayuda', 'help'].includes(opcion)
     ) {
         return m.reply(
             crearMenu(prefijo)
@@ -1876,7 +1562,7 @@ const handler = async (
     }
 
     // ========================================================
-    // LISTA DE IDIOMAS
+    // IDIOMAS
     // ========================================================
 
     if (
@@ -1940,7 +1626,6 @@ const handler = async (
 
     // ========================================================
     // COOLDOWN OPCIONAL
-    // Desactivado por defecto.
     // ========================================================
 
     if (
@@ -1982,16 +1667,12 @@ const handler = async (
         return
     }
 
-    memoria.activos.add(
-        claveUsuario
-    )
+    memoria.activos.add(claveUsuario)
 
     let etapa = 'Traducción'
 
     try {
-        // ====================================================
-        // REACCIÓN INICIAL
-        // ====================================================
+        // Reacción inicial.
 
         await reaccionar(
             conn,
@@ -1999,16 +1680,12 @@ const handler = async (
             '🌐'
         )
 
-        // ====================================================
-        // TRADUCIR
-        // ====================================================
+        // Motor original.
 
         const resultado = await traducirSeguro(
             texto,
             solicitud.origen,
-            solicitud.destino,
-            conn,
-            m
+            solicitud.destino
         )
 
         etapa = 'Envío'
@@ -2022,19 +1699,13 @@ const handler = async (
                 [
                     '🔎 *IDIOMA DETECTADO*',
                     '',
-                    nombreCompleto(
-                        resultado.origen
-                    ),
+                    nombreCompleto(resultado.origen),
                     '',
                     `🔤 Código: *${resultado.origen}*`
                 ].join('\n')
             )
 
         } else {
-            // =================================================
-            // ENVIAR TRADUCCIÓN
-            // =================================================
-
             await enviarResultado(
                 conn,
                 m,
@@ -2043,9 +1714,7 @@ const handler = async (
             )
         }
 
-        // ====================================================
-        // COOLDOWN DESPUÉS DEL ENVÍO
-        // ====================================================
+        // Cooldown opcional.
 
         if (
             CONFIG.cooldown > 0 &&
@@ -2053,15 +1722,11 @@ const handler = async (
         ) {
             memoria.cooldowns.set(
                 claveUsuario,
-
-                Date.now() +
-                CONFIG.cooldown
+                Date.now() + CONFIG.cooldown
             )
         }
 
-        // ====================================================
-        // REACCIÓN FINAL
-        // ====================================================
+        // Reacción final.
 
         await reaccionar(
             conn,
@@ -2078,37 +1743,24 @@ const handler = async (
         await reaccionar(
             conn,
             m,
-            '❌'
+            '⚠️'
         )
 
-        const status =
-            error &&
-            error.response &&
-            error.response.status
-
         let mensaje =
-            '❌ No pude realizar la traducción.'
+            '⚠️ *No se pudo realizar la traducción.*\n\n' +
+            '🔄 Intentá nuevamente en unos segundos.'
 
         if (etapa === 'Envío') {
             mensaje =
-                '❌ No pude enviar la traducción.'
-
-        } else if (status === 429) {
-            mensaje =
-                '⏳ El servicio está saturado. Intentá más tarde.'
+                '⚠️ No pude enviar la traducción.'
 
         } else if (
             error &&
-            error.code === 'ECONNABORTED'
+            error.name === 'AbortError'
         ) {
             mensaje =
-                '⌛ El traductor tardó demasiado.'
-
-        } else if (
-            solicitud.origen === 'auto'
-        ) {
-            mensaje +=
-                `\nProbá indicando el idioma de origen: ${prefijo}trad en>es Hello`
+                '⌛ El traductor tardó demasiado.\n' +
+                'Intentá nuevamente.'
         }
 
         try {

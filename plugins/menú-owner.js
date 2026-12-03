@@ -2,10 +2,10 @@
 /**
  * 📂 plugins/menu-owner.js
  * ============================================================
- * WHATSAPP-BOT — OWNER PANEL ULTRA V3
+ * WHATSAPP-BOT — OWNER PANEL ULTRA V3.1
  * Royal Gold Edition
  * ============================================================
- * Imagen generada con Canvas.
+ * Imagen y menú en un único mensaje.
  * Diseño negro y dorado.
  * Fecha y hora de Uruguay.
  * Prefijo automático.
@@ -70,12 +70,10 @@ function texto(
     ) {
 
         size -= 2
-
         ctx.font = `bold ${size}px sans-serif`
     }
 
     ctx.fillStyle = color
-
     ctx.fillText(valor, x, y, ancho)
 }
 
@@ -86,9 +84,7 @@ function texto(
 function estrella(ctx, x, y, radio, color) {
 
     ctx.save()
-
     ctx.translate(x, y)
-
     ctx.beginPath()
 
     for (let i = 0; i < 10; i++) {
@@ -102,23 +98,17 @@ function estrella(ctx, x, y, radio, color) {
                 : radio * 0.40
 
         const px = Math.cos(angulo) * r
-
         const py = Math.sin(angulo) * r
 
         if (i === 0) {
-
             ctx.moveTo(px, py)
-
         } else {
-
             ctx.lineTo(px, py)
         }
     }
 
     ctx.closePath()
-
     ctx.fillStyle = color
-
     ctx.fill()
 
     ctx.restore()
@@ -133,7 +123,6 @@ function dibujarCorona(ctx, x, y, size) {
     ctx.save()
 
     ctx.translate(x, y)
-
     ctx.scale(size / 100, size / 100)
 
     const oro = ctx.createLinearGradient(
@@ -161,14 +150,12 @@ function dibujarCorona(ctx, x, y, size) {
     ctx.closePath()
 
     ctx.fillStyle = oro
-
     ctx.shadowColor = '#FFD700'
     ctx.shadowBlur = 30
 
     ctx.fill()
 
     ctx.shadowBlur = 0
-
     ctx.strokeStyle = '#FFF4B8'
     ctx.lineWidth = 3
 
@@ -205,7 +192,6 @@ function dibujarCorona(ctx, x, y, size) {
         )
 
         ctx.fillStyle = '#FFF8D6'
-
         ctx.fill()
     }
 
@@ -221,13 +207,10 @@ function dibujarCorona(ctx, x, y, size) {
     ctx.closePath()
 
     ctx.fillStyle = '#613B08'
-
     ctx.fill()
 
     ctx.strokeStyle = '#FFF4B8'
-
     ctx.lineWidth = 2
-
     ctx.stroke()
 
     ctx.restore()
@@ -239,8 +222,8 @@ function dibujarCorona(ctx, x, y, size) {
 
 async function crearImagen(fecha) {
 
-    // Si Canvas no está disponible,
-    // el menú igualmente se enviará en texto.
+    // Importación dinámica.
+    // Si Canvas falla, se envía el menú en texto.
 
     const { createCanvas } = await import(
         '@napi-rs/canvas'
@@ -250,7 +233,6 @@ async function crearImagen(fecha) {
     const H = 700
 
     const canvas = createCanvas(W, H)
-
     const ctx = canvas.getContext('2d')
 
     // ========================================================
@@ -267,7 +249,6 @@ async function crearImagen(fecha) {
     fondo.addColorStop(1, '#080809')
 
     ctx.fillStyle = fondo
-
     ctx.fillRect(0, 0, W, H)
 
     // Resplandor central.
@@ -281,7 +262,6 @@ async function crearImagen(fecha) {
     brillo.addColorStop(1, '#FFD70000')
 
     ctx.fillStyle = brillo
-
     ctx.fillRect(0, 0, W, H)
 
     // ========================================================
@@ -346,7 +326,6 @@ async function crearImagen(fecha) {
 
     ctx.strokeStyle = '#D4AF37'
     ctx.lineWidth = 4
-
     ctx.shadowColor = '#FFD700'
     ctx.shadowBlur = 15
 
@@ -366,7 +345,6 @@ async function crearImagen(fecha) {
 
     ctx.strokeStyle = '#FFD70035'
     ctx.lineWidth = 2
-
     ctx.stroke()
 
     // ========================================================
@@ -391,11 +369,19 @@ async function crearImagen(fecha) {
         110
     )
 
-    // Estrellas laterales.
+    estrella(
+        ctx,
+        330, 180,
+        18,
+        '#FFD700'
+    )
 
-    estrella(ctx, 330, 180, 18, '#FFD700')
-
-    estrella(ctx, 670, 180, 18, '#FFD700')
+    estrella(
+        ctx,
+        670, 180,
+        18,
+        '#FFD700'
+    )
 
     // ========================================================
     // 👑 TÍTULO PRINCIPAL
@@ -429,13 +415,10 @@ async function crearImagen(fecha) {
     )
 
     ctx.fillStyle = '#FFD70018'
-
     ctx.fill()
 
     ctx.strokeStyle = '#D4AF37'
-
     ctx.lineWidth = 2
-
     ctx.stroke()
 
     texto(
@@ -462,11 +445,9 @@ async function crearImagen(fecha) {
     categorias.forEach((categoria, i) => {
 
         const columna = i % 3
-
         const fila = Math.floor(i / 3)
 
         const x = 70 + columna * 292
-
         const y = 485 + fila * 60
 
         rectangulo(
@@ -477,13 +458,10 @@ async function crearImagen(fecha) {
         )
 
         ctx.fillStyle = '#FFD7000D'
-
         ctx.fill()
 
         ctx.strokeStyle = '#D4AF3760'
-
         ctx.lineWidth = 2
-
         ctx.stroke()
 
         texto(
@@ -530,8 +508,9 @@ function crearMenu(p, fecha) {
 ┃
 ┃ 🤖 *WHATSAPP-BOT*
 ┃ ⚡ ${CONFIG.version}
+┃ 👤 ${CONFIG.creador}
 ┃ 📅 ${fecha}
-┃ 🔐 Acceso exclusivo.
+┃ 🔐 Acceso autorizado.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -562,6 +541,7 @@ function crearMenu(p, fecha) {
 ┃ 📋 ${p}grouplist — Ver grupos
 ┃ 🛡️ ${p}autoadmin — Auto admin
 ┃ 🎮 ${p}juegos — Activar/desactivar
+┃ 📊 ${p}juegos estado — Consultar
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -729,12 +709,14 @@ const handler = async (
     if (!conn || !m.chat) return
 
     // ========================================================
-    // 🔐 PROTECCIÓN DE OWNERS
+    // 🔐 EXCLUSIVO PARA OWNERS
     // ========================================================
 
     if (!isOwner && !isROwner) return
 
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.chat)) return
 
@@ -763,42 +745,59 @@ const handler = async (
         )
 
         // ====================================================
-        // 🎨 GENERAR Y ENVIAR IMAGEN
+        // 📋 GENERAR MENÚ COMPLETO
+        // ====================================================
+
+        const menu = crearMenu(p, fecha)
+
+        let image = null
+
+        // ====================================================
+        // 🎨 GENERAR IMAGEN CON CANVAS
         // ====================================================
 
         try {
 
-            const image = await crearImagen(fecha)
-
-            await conn.sendMessage(
-                m.chat,
-                {
-                    image,
-
-                    caption:
-`👑 *OWNER PANEL ULTRA V3*
-
-💎 Royal Gold Edition
-🔐 Acceso autorizado.
-⚡ ${CONFIG.version}
-
-📋 Debajo encontrarás todos los comandos del panel.`
-                },
-                {
-                    quoted: m
-                }
-            )
+            image = await crearImagen(fecha)
 
         } catch {
 
-            // Si falla Canvas, continuar con el menú.
+            // Si falla Canvas, continuar en texto.
         }
 
         // ====================================================
-        // 📋 ENVIAR LISTADO DE COMANDOS
+        // 📤 ENVIAR IMAGEN Y MENÚ JUNTOS
+        // Un único mensaje de WhatsApp.
         // ====================================================
 
-        const menu = crearMenu(p, fecha)
+        if (image) {
+
+            try {
+
+                await conn.sendMessage(
+                    m.chat,
+                    {
+                        image,
+
+                        caption: menu
+                    },
+                    {
+                        quoted: m
+                    }
+                )
+
+                return
+
+            } catch {
+
+                // Si falla el envío de imagen,
+                // utilizar el menú de texto.
+            }
+        }
+
+        // ====================================================
+        // 📋 RESPALDO EN TEXTO
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,

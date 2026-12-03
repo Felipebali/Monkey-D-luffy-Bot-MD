@@ -1,269 +1,317 @@
+
+// 📂 plugins/main-menu.js
+// ============================================================
+// WHATSAPP-BOT — MAIN MENU ULTRA
+// ============================================================
+
 const botname = 'WhatsApp-Bot'
 const creador = 'Anónimo🐼'
 const versionBot = '11.0 ULTRA'
 
-let handler = async (m, { conn }) => {
-  try {
+const handler = async (m, { conn, usedPrefix } = {}) => {
 
-    const menu = `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃   ✦ 𝑾𝑯𝑨𝑻𝑺𝑨𝑷𝑷-𝑩𝑶𝑻 ✦
-╰━━━━━━━━━━━━━━━━━━━━━━╯
+    if (!conn) return
 
-        ✧ 𝑼𝑳𝑻𝑹𝑨 𝑴𝑶𝑫𝑬 ✧
+    const p = usedPrefix || '.'
 
-👤 𝑪𝒓𝒆𝒂𝒅𝒐𝒓 » ${creador}
-⚡ 𝑽𝒆𝒓𝒔𝒊ó𝒏 » ${versionBot}
-🟢 𝑬𝒔𝒕𝒂𝒅𝒐 » 𝑶𝒏𝒍𝒊𝒏𝒆
+    try {
 
-╭━━━〔 📚 𝑴𝑬𝑵Ú𝑺 〕━━━╮
-┃
-┃ 👥 .menugp
-┃    ↳ 𝑴𝒆𝒏ú 𝒅𝒆 𝒈𝒓𝒖𝒑𝒐
-┃
-┃ 🎮 .menuj
-┃    ↳ 𝑴𝒆𝒏ú 𝒅𝒆 𝒋𝒖𝒆𝒈𝒐𝒔
-┃
-┃ 🎭 .menupj
-┃    ↳ 𝑴𝒆𝒏ú 𝒅𝒆 𝒑𝒆𝒓𝒔𝒐𝒏𝒂𝒋𝒆𝒔
-┃
-┃ 🔞 .menuhot
-┃    ↳ 𝑴𝒆𝒏ú +18
-┃
-┃ 👑 .menuowner
-┃    ↳ 𝑴𝒆𝒏ú 𝒅𝒆𝒍 𝒅𝒖𝒆ñ𝒐
-┃
+        const menu = `
+╭━━━━━━━━━━━━━━━━━━━━╮
+┃   ✦ *WHATSAPP-BOT* ✦
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 🌐 𝑮𝑬𝑵𝑬𝑹𝑨𝑳 〕━━━╮
+        ⚡ *ULTRA MODE* ⚡
+
+👤 Creador: ${creador}
+💎 Versión: ${versionBot}
+🟢 Estado: Online
+
+╭━━〔 💌 *SUGERENCIAS* 〕━━╮
 ┃
-┃ 🔮 .horoscopo
-┃    ↳ 𝑪𝒐𝒏𝒔𝒖𝒍𝒕𝒂 𝒕𝒖 𝒉𝒐𝒓ó𝒔𝒄𝒐𝒑𝒐
+┃ ¿Tenés alguna idea para mejorar
+┃ el bot o agregar nuevos comandos?
 ┃
-┃ 🌦️ .clima
-┃    ↳ 𝑪𝒐𝒏𝒔𝒖𝒍𝒕𝒂 𝒆𝒍 𝒄𝒍𝒊𝒎𝒂
+┃ 💡 *${p}sug <sugerencia>*
+┃ └ Enviá tu idea al creador.
 ┃
-┃ 🕐 .hora
-┃    ↳ 𝑴𝒖𝒆𝒔𝒕𝒓𝒂 𝒍𝒂 𝒉𝒐𝒓𝒂
+┃ 📌 Ejemplo:
+┃ ${p}sug Agregar nuevos juegos
 ┃
-┃ 🌍 .traducir
-┃    ↳ 𝑻𝒓𝒂𝒅𝒖𝒄𝒆 𝒖𝒏 𝒕𝒆𝒙𝒕𝒐
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 📚 *MENÚS* 〕━━╮
 ┃
-┃ 🚨 .reportar
-┃    ↳ 𝑬𝒏𝒗í𝒂 𝒖𝒏 𝒓𝒆𝒑𝒐𝒓𝒕𝒆
+┃ 👥 *${p}menugp*
+┃ └ Administración de grupos.
 ┃
-┃ 💌 .sug
-┃    ↳ 𝑬𝒏𝒗í𝒂 𝒖𝒏𝒂 𝒔𝒖𝒈𝒆𝒓𝒆𝒏𝒄𝒊𝒂
+┃ 🎮 *${p}menuj*
+┃ └ Todos los minijuegos.
 ┃
+┃ 🎭 *${p}menupj*
+┃ └ Menú de personajes.
+┃
+┃ 🔞 *${p}menuhot*
+┃ └ Menú +18.
+┃
+┃ 👑 *${p}menuowner*
+┃ └ Herramientas del dueño.
+┃
+┃ 🎨 *${p}ss*
+┃ └ Menú de stickers.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🌐 *GENERAL* 〕━━╮
+┃
+┃ 🔮 ${p}horoscopo — Horóscopo
+┃ 🌦️ ${p}clima — Clima
+┃ 🕐 ${p}hora — Hora actual
+┃ 🌍 ${p}traducir — Traducción
+┃ 🚨 ${p}reportar — Enviar reporte
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 👤 *TU PERFIL* 〕━━╮
+┃
+┃ 🪪 ${p}perfil — Ver perfil
+┃ 🎂 ${p}setbr — Cumpleaños
+┃ 📝 ${p}bio — Biografía
+┃ 🚻 ${p}genero — Género
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎮 *MINIJUEGOS* 〕━━╮
+┃
+┃ 🌍 ${p}menubandera
+┃ 🏛️ ${p}menucapital
+┃ 🧠 ${p}menutrivia
+┃ 🧩 ${p}menuadivinanza
+┃ 🔢 ${p}mayormenor menu
+┃ 💡 ${p}menuconsejo
+┃
+┃ 📌 Todos los demás juegos:
+┃ *${p}menuj* o *${p}mj*
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 💕 *RELACIONES* 〕━━╮
+┃
+┃ 💘 ${p}pareja @usuario
+┃ ✅ ${p}aceptar
+┃ ❌ ${p}rechazar
+┃ ❤️ ${p}relacion
+┃ 💍 ${p}casarse
+┃ ✔️ ${p}si / ${p}no
+┃ 💔 ${p}terminar
+┃ 🥀 ${p}divorciar
+┃
+┃ 💖 ${p}amor
+┃ 💋 ${p}besar
+┃ 🤗 ${p}abrazar
+┃ 🌹 ${p}flores
+┃ 🎁 ${p}regalo
+┃ 🍷 ${p}cita
+┃
+┃ 📌 Para casarte necesitás
+┃ 3 días de noviazgo.
+┃ 👑 Owners sin espera.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🤝 *HERMANDAD* 〕━━╮
+┃
+┃ 🤝 ${p}hermano @usuario
+┃ ✅ ${p}aceptarhermano
+┃ ❌ ${p}rechazarhermano
+┃ 📊 ${p}relacionhermano
+┃ 💔 ${p}romperhermandad
+┃
+┃ 🤗 ${p}abrazohermano
+┃ 🛡️ ${p}proteger
+┃ ✋ ${p}chocarhermano
+┃ 🥊 ${p}entrenarhermano
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎧 *MÚSICA Y VIDEOS* 〕━━╮
+┃
+┃ 🎵 ${p}play — Música
+┃ 🎬 ${p}play2 — Video
+┃ 📁 ${p}play4 — Video/documento
+┃ 🎧 ${p}mp3 — Audio
+┃ 🎶 ${p}ytaudio — Audio de YouTube
+┃ 🎥 ${p}ytmp4 — Video de YouTube
+┃
+┃ 📌 Ejemplo:
+┃ *${p}play Rammstein Sonne*
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 📥 *DESCARGAS* 〕━━╮
+┃
+┃ 📲 ${p}apk — Aplicaciones
+┃ 🎧 ${p}spotify — Spotify
+┃ 📘 ${p}fb — Facebook
+┃ 📸 ${p}ig — Instagram
+┃ 📂 ${p}mediafire — Archivos
+┃ 🎵 ${p}tiktok — TikTok
+┃ 🎶 ${p}ttaudio — Audio de TikTok
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎨 *STICKERS* 〕━━╮
+┃
+┃ ✂️ ${p}s — Crear sticker
+┃ 💬 ${p}qc — Mensaje a sticker
+┃ 📝 ${p}st — Sticker con texto
+┃ 🔊 ${p}su — Sticker con audio
+┃ 🪧 ${p}ttp — Texto a sticker
+┃ 🌈 ${p}ttp2 — Texto con efectos
+┃ 🎬 ${p}ttp3 — Sticker animado
+┃
+┃ 📚 Menú completo: *${p}ss*
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🖼️ *MULTIMEDIA* 〕━━╮
+┃
+┃ 🖼️ ${p}imagen — Buscar imágenes
+┃ 🌐 ${p}google — Buscar información
+┃ 💎 ${p}hd — Mejorar calidad
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎁 *SORTEOS* 〕━━╮
+┃
+┃ 🎉 *${p}sortear <premio>*
+┃ └ Sorteá un ganador.
+┃
+┃ 🏆 *${p}sortear 3 | <premio>*
+┃ └ Sorteá varios ganadores.
+┃    Exclusivo para owners.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🔔 *MENCIONES* 〕━━╮
+┃
+┃ 📢 ${p}tagall — Mencionar a todos
+┃ 🔕 ${p}notagall — Evitar menciones
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🛡️ *ADMINISTRACIÓN* 〕━━╮
+┃
+┃ 🎮 ${p}juegos — Activar/desactivar
+┃ 👢 ${p}k — Expulsar
+┃ 🗑️ ${p}del — Eliminar mensaje
+┃ ⬆️ ${p}p — Dar administrador
+┃ ⬇️ ${p}d — Quitar administrador
+┃ 🔇 ${p}mute — Silenciar
+┃ 🔊 ${p}unmute — Quitar silencio
+┃
+┃ 📚 Más herramientas:
+┃ *${p}menugp*
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 📌 *INFORMACIÓN* 〕━━╮
+┃
+┃ 🎮 Los juegos deben estar
+┃ activados en el grupo.
+┃
+┃ 👥 En algunos comandos podés
+┃ mencionar o citar a un usuario.
+┃
+┃ 👑 Algunos comandos son exclusivos
+┃ para administradores y owners.
+┃
+┃ ⚠️ Evitá el uso excesivo
+┃ de los comandos.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━━━━━━━━━━━━━━━━━━━╮
+┃ 🐾 *${botname}*
+┃ ⚡ *ULTRA MODE*
+┃ 🟢 *ONLINE*
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 👤 𝑷𝑬𝑹𝑭𝑰𝑳 〕━━━╮
-┃
-┃ 🪪 .perfil
-┃    ↳ 𝑽𝒆 𝒕𝒖 𝒑𝒆𝒓𝒇𝒊𝒍
-┃
-┃ 🎂 .setbr
-┃    ↳ 𝑪𝒐𝒏𝒇𝒊𝒈𝒖𝒓𝒂 𝒕𝒖 𝒄𝒖𝒎𝒑𝒍𝒆𝒂ñ𝒐𝒔
-┃
-┃ 📝 .bio
-┃    ↳ 𝑪𝒂𝒎𝒃𝒊𝒂 𝒕𝒖 𝒃𝒊𝒐𝒈𝒓𝒂𝒇í𝒂
-┃
-┃ 🚻 .genero
-┃    ↳ 𝑪𝒐𝒏𝒇𝒊𝒈𝒖𝒓𝒂 𝒕𝒖 𝒈é𝒏𝒆𝒓𝒐
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🤝 𝑯𝑬𝑹𝑴𝑨𝑵𝑶𝑺 〕━━━╮
-┃
-┃ 🤝 .hermano — 𝑷𝒊𝒅𝒆 𝒉𝒆𝒓𝒎𝒂𝒏𝒅𝒂𝒅
-┃ ✅ .aceptarhermano — 𝑨𝒄𝒆𝒑𝒕𝒂
-┃ ❌ .rechazarhermano — 𝑹𝒆𝒄𝒉𝒂𝒛𝒂
-┃ 💔 .romperhermandad — 𝑻𝒆𝒓𝒎𝒊𝒏𝒂
-┃ 🤗 .abrazohermano — 𝑨𝒃𝒓𝒂𝒛𝒂
-┃ 🛡️ .proteger — 𝑷𝒓𝒐𝒕𝒆𝒈𝒆
-┃ ✋ .chocarhermano — 𝑪𝒉𝒐𝒄𝒂 𝒍𝒐𝒔 𝟓
-┃ 🥊 .entrenarhermano — 𝑬𝒏𝒕𝒓𝒆𝒏𝒂
-┃ 📊 .relacionhermano — 𝑽𝒆 𝒍𝒂 𝒓𝒆𝒍𝒂𝒄𝒊ó𝒏
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 💕 𝑹𝑬𝑳𝑨𝑪𝑰𝑶𝑵𝑬𝑺 〕━━━╮
-┃
-┃ 💘 .pareja — 𝑷𝒊𝒅𝒆 𝒔𝒆𝒓 𝒑𝒂𝒓𝒆𝒋𝒂
-┃ 👑 .setpareja — 𝑭𝒊𝒋𝒂 𝒑𝒂𝒓𝒆𝒋𝒂
-┃ 💬 .aceptar — 𝑨𝒄𝒆𝒑𝒕𝒂 𝒔𝒐𝒍𝒊𝒄𝒊𝒕𝒖𝒅
-┃ ❌ .rechazar — 𝑹𝒆𝒄𝒉𝒂𝒛𝒂
-┃ 💍 .casarse — 𝑷𝒓𝒐𝒑ó𝒏 𝒎𝒂𝒕𝒓𝒊𝒎𝒐𝒏𝒊𝒐
-┃ ✔️ .si — 𝑨𝒄𝒆𝒑𝒕𝒂
-┃ ❌ .no — 𝑹𝒆𝒄𝒉𝒂𝒛𝒂
-┃ 💔 .terminar — 𝑻𝒆𝒓𝒎𝒊𝒏𝒂 𝒓𝒆𝒍𝒂𝒄𝒊ó𝒏
-┃ 💔 .divorciar — 𝑫𝒊𝒗𝒐𝒓𝒄𝒊𝒐
-┃ ❤️ .relacion — 𝑽𝒆 𝒕𝒖 𝒓𝒆𝒍𝒂𝒄𝒊ó𝒏
-┃ 💖 .amor — 𝑴𝒊𝒅𝒆 𝒆𝒍 𝒂𝒎𝒐𝒓
-┃ 💋 .besar — 𝑩𝒆𝒔𝒂
-┃ 🤗 .abrazar — 𝑨𝒃𝒓𝒂𝒛𝒂
-┃ 🌹 .flores — 𝑬𝒏𝒗í𝒂 𝒇𝒍𝒐𝒓𝒆𝒔
-┃ 🎁 .regalo — 𝑬𝒏𝒗í𝒂 𝒖𝒏 𝒓𝒆𝒈𝒂𝒍𝒐
-┃ 🍷 .cita — 𝑰𝒏𝒗𝒊𝒕𝒂 𝒂 𝒖𝒏𝒂 𝒄𝒊𝒕𝒂
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🛡️ 𝑺𝑬𝑮𝑼𝑹𝑰𝑫𝑨𝑫 〕━━━╮
-┃
-┃ 🔗 .antilink — 𝑩𝒍𝒐𝒒𝒖𝒆𝒂 𝒆𝒏𝒍𝒂𝒄𝒆𝒔
-┃ 🚫 .antilink2 — 𝑪𝒐𝒏𝒕𝒓𝒐𝒍 𝒅𝒆 𝒆𝒏𝒍𝒂𝒄𝒆𝒔
-┃ 🤖 .antibot — 𝑫𝒆𝒕𝒆𝒄𝒕𝒂 𝒃𝒐𝒕𝒔
-┃ ☣️ .antitoxico — 𝑭𝒊𝒍𝒕𝒓𝒂 𝒕𝒐𝒙𝒊𝒄𝒊𝒅𝒂𝒅
-┃ 👻 .antifake — 𝑫𝒆𝒕𝒆𝒄𝒕𝒂 𝒖𝒔𝒖𝒂𝒓𝒊𝒐𝒔
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 📥 𝑫𝑬𝑺𝑪𝑨𝑹𝑮𝑨𝑺 〕━━━╮
-┃
-┃ 📲 .apk — 𝑫𝒆𝒔𝒄𝒂𝒓𝒈𝒂 𝑨𝑷𝑲
-┃ 🎧 .spotify — 𝑪𝒐𝒏𝒕𝒆𝒏𝒊𝒅𝒐 𝒅𝒆 𝑺𝒑𝒐𝒕𝒊𝒇𝒚
-┃ 📘 .fb — 𝑽𝒊𝒅𝒆𝒐𝒔 𝒅𝒆 𝑭𝒂𝒄𝒆𝒃𝒐𝒐𝒌
-┃ 📸 .ig — 𝑷𝒆𝒓𝒇𝒊𝒍 𝒅𝒆 𝑰𝒏𝒔𝒕𝒂𝒈𝒓𝒂𝒎
-┃ 📂 .mediafire — 𝑫𝒆𝒔𝒄𝒂𝒓𝒈𝒂 𝒂𝒓𝒄𝒉𝒊𝒗𝒐𝒔
-┃ 🎵 .tiktok — 𝑪𝒐𝒏𝒕𝒆𝒏𝒊𝒅𝒐 𝒅𝒆 𝑻𝒊𝒌𝑻𝒐𝒌
-┃ 🎶 .ttaudio — 𝑨𝒖𝒅𝒊𝒐 𝒅𝒆 𝑻𝒊𝒌𝑻𝒐𝒌
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🎧 𝑴Ú𝑺𝑰𝑪𝑨 〕━━━╮
-┃
-┃ 🎵 .play — 𝑩𝒖𝒔𝒄𝒂 𝒎ú𝒔𝒊𝒄𝒂
-┃ 🎬 .play2 — 𝑫𝒆𝒔𝒄𝒂𝒓𝒈𝒂 𝒗í𝒅𝒆𝒐𝒔
-┃ 📁 .play4 — 𝑽í𝒅𝒆𝒐 𝒄𝒐𝒎𝒐 𝒅𝒐𝒄𝒖𝒎𝒆𝒏𝒕𝒐
-┃ 🎧 .mp3 — 𝑫𝒆𝒔𝒄𝒂𝒓𝒈𝒂 𝑴𝑷𝟑
-┃ 🎬 .mp2 — 𝑫𝒆𝒔𝒄𝒂𝒓𝒈𝒂 𝒂𝒖𝒅𝒊𝒐
-┃ 🎶 .ytaudio — 𝑨𝒖𝒅𝒊𝒐 𝒅𝒆 𝒀𝒐𝒖𝑻𝒖𝒃𝒆
-┃ 🎥 .ytmp4 — 𝑫𝒆𝒔𝒄𝒂𝒓𝒈𝒂 𝒗í𝒅𝒆𝒐𝒔
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🎨 𝑺𝑻𝑰𝑪𝑲𝑬𝑹𝑺 〕━━━╮
-┃
-┃ 📚 .ss — 𝑴𝒆𝒏ú 𝒅𝒆 𝒔𝒕𝒊𝒄𝒌𝒆𝒓𝒔
-┃ ✂️ .s — 𝑪𝒓𝒆𝒂 𝒖𝒏 𝒔𝒕𝒊𝒄𝒌𝒆𝒓
-┃ 💬 .qc — 𝑴𝒆𝒏𝒔𝒂𝒋𝒆 𝒂 𝒔𝒕𝒊𝒄𝒌𝒆𝒓
-┃ 📝 .st — 𝑨ñ𝒂𝒅𝒆 𝒕𝒆𝒙𝒕𝒐 𝒂 𝒔𝒕𝒊𝒄𝒌𝒆𝒓𝒔
-┃ 🔊 .su — 𝑺𝒕𝒊𝒄𝒌𝒆𝒓 𝒄𝒐𝒏 𝒂𝒖𝒅𝒊𝒐
-┃ 🪧 .ttp — 𝑺𝒕𝒊𝒄𝒌𝒆𝒓 𝒕𝒊𝒑𝒐 𝒄𝒂𝒓𝒕𝒆𝒍
-┃ 🌈 .ttp2 — 𝑻𝒆𝒙𝒕𝒐 𝒄𝒐𝒏 𝒆𝒇𝒆𝒄𝒕𝒐𝒔
-┃ 🎬 .ttp3 — 𝑺𝒕𝒊𝒄𝒌𝒆𝒓𝒔 𝒂𝒏𝒊𝒎𝒂𝒅𝒐𝒔
-┃
-┃ ⚡ 𝑮𝒆𝒏𝒆𝒓𝒂𝒄𝒊ó𝒏 𝒍𝒐𝒄𝒂𝒍
-┃ ♾️ 𝑺𝒊𝒏 𝒄𝒐𝒐𝒍𝒅𝒐𝒘𝒏
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🖼️ 𝑴𝑼𝑳𝑻𝑰𝑴𝑬𝑫𝑰𝑨 〕━━━╮
-┃
-┃ 🖼️ .imagen — 𝑩𝒖𝒔𝒄𝒂 𝒊𝒎á𝒈𝒆𝒏𝒆𝒔
-┃ 🌐 .google — 𝑩𝒖𝒔𝒄𝒂 𝒆𝒏 𝑮𝒐𝒐𝒈𝒍𝒆
-┃ 💎 .hd — 𝑴𝒆𝒋𝒐𝒓𝒂 𝒍𝒂 𝒄𝒂𝒍𝒊𝒅𝒂𝒅
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🎮 𝑱𝑼𝑬𝑮𝑶𝑺 〕━━━╮
-┃
-┃ 🎯 .trivia — 𝑷𝒓𝒆𝒈𝒖𝒏𝒕𝒂𝒔
-┃ ❓ .adivinanza — 𝑨𝒅𝒊𝒗𝒊𝒏𝒂𝒏𝒛𝒂𝒔
-┃ 🏴 .bandera — 𝑨𝒅𝒊𝒗𝒊𝒏𝒂 𝒍𝒂 𝒃𝒂𝒏𝒅𝒆𝒓𝒂
-┃ 🏛️ .capital — 𝑨𝒅𝒊𝒗𝒊𝒏𝒂 𝒍𝒂 𝒄𝒂𝒑𝒊𝒕𝒂𝒍
-┃ 🧠 .pensar — 𝑱𝒖𝒆𝒈𝒐 𝒅𝒆 𝒍ó𝒈𝒊𝒄𝒂
-┃ 🔢 .numero — 𝑨𝒅𝒊𝒗𝒊𝒏𝒂 𝒆𝒍 𝒏ú𝒎𝒆𝒓𝒐
-┃ 🐾 .miau — 𝑱𝒖𝒆𝒈𝒐 𝒂𝒍𝒆𝒂𝒕𝒐𝒓𝒊𝒐
-┃ 🏆 .top10 — 𝑮𝒆𝒏𝒆𝒓𝒂 𝑻𝑶𝑷 𝟏𝟎
-┃ 💃 .dance — 𝑫𝒆𝒔𝒂𝒇í𝒐 𝒅𝒆 𝒃𝒂𝒊𝒍𝒆
-┃ 🍝 .plato — 𝑨𝒅𝒊𝒗𝒊𝒏𝒂 𝒆𝒍 𝒑𝒍𝒂𝒕𝒐
-┃ 🤡 .cornudo — 𝑱𝒖𝒆𝒈𝒐 𝒅𝒆 𝒉𝒖𝒎𝒐𝒓
-┃ 💔 .infiel — 𝑱𝒖𝒆𝒈𝒐 𝒅𝒆 𝒓𝒆𝒍𝒂𝒄𝒊𝒐𝒏𝒆𝒔
-┃ 💋 .kiss — 𝑱𝒖𝒆𝒈𝒐 𝒅𝒆 𝒃𝒆𝒔𝒐𝒔
-┃ 🦊 .zorro — 𝑱𝒖𝒆𝒈𝒐 𝒅𝒆𝒍 𝒛𝒐𝒓𝒓𝒐
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🔔 𝑴𝑬𝑵𝑪𝑰𝑶𝑵𝑬𝑺 〕━━━╮
-┃
-┃ 🏷️ .tagall — 𝑴𝒆𝒏𝒄𝒊𝒐𝒏𝒂 𝒂 𝒕𝒐𝒅𝒐𝒔
-┃ 🔕 .notagall — 𝑫𝒆𝒔𝒂𝒄𝒕𝒊𝒗𝒂 𝒕𝒖𝒔 𝒎𝒆𝒏𝒄𝒊𝒐𝒏𝒆𝒔
-┃ 🛡️ .antitagall — 𝑪𝒐𝒏𝒕𝒓𝒐𝒍 𝒅𝒆 𝑻𝒂𝒈𝑨𝒍𝒍
-┃ 📢 .tag — 𝑴𝒆𝒏𝒄𝒊ó𝒏 𝒑𝒆𝒓𝒔𝒐𝒏𝒂𝒍𝒊𝒛𝒂𝒅𝒂
-┃
-┃ 📌 .notagall 𝒆𝒔 𝒑𝒂𝒓𝒂 𝒕𝒐𝒅𝒐𝒔
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🧰 𝑨𝑫𝑴𝑰𝑵 〕━━━╮
-┃
-┃ 🗑️ .del — 𝑬𝒍𝒊𝒎𝒊𝒏𝒂 𝒎𝒆𝒏𝒔𝒂𝒋𝒆𝒔
-┃ 👢 .k — 𝑬𝒙𝒑𝒖𝒍𝒔𝒂 𝒖𝒏 𝒖𝒔𝒖𝒂𝒓𝒊𝒐
-┃ 🅿️ .p — 𝑷𝒓𝒐𝒎𝒖𝒆𝒗𝒆 𝒂 𝒂𝒅𝒎𝒊𝒏
-┃ 🅳 .d — 𝑸𝒖𝒊𝒕𝒂 𝒂𝒅𝒎𝒊𝒏
-┃ 🔇 .mute — 𝑺𝒊𝒍𝒆𝒏𝒄𝒊𝒂 𝒖𝒔𝒖𝒂𝒓𝒊𝒐
-┃ 🔊 .unmute — 𝑸𝒖𝒊𝒕𝒂 𝒔𝒊𝒍𝒆𝒏𝒄𝒊𝒐
-┃ ⚙️ .g — 𝑪𝒐𝒏𝒇𝒊𝒈𝒖𝒓𝒂𝒄𝒊ó𝒏 𝒅𝒆𝒍 𝒈𝒓𝒖𝒑𝒐
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 👑 𝑶𝑾𝑵𝑬𝑹 〕━━━╮
-┃
-┃ 🛡️ .autoadmin — 𝑨𝒅𝒎𝒊𝒏 𝒂𝒖𝒕𝒐𝒎á𝒕𝒊𝒄𝒐
-┃ 🔗 .join — 𝑼𝒏𝒊𝒓 𝒃𝒐𝒕 𝒂 𝒈𝒓𝒖𝒑𝒐
-┃ 📜 .grouplist — 𝑳𝒊𝒔𝒕𝒂 𝒅𝒆 𝒈𝒓𝒖𝒑𝒐𝒔
-┃ 🔄 .resetuser — 𝑹𝒆𝒊𝒏𝒊𝒄𝒊𝒂 𝒖𝒔𝒖𝒂𝒓𝒊𝒐
-┃ ✏️ .setprefix — 𝑪𝒂𝒎𝒃𝒊𝒂 𝒑𝒓𝒆𝒇𝒊𝒋𝒐
-┃ 🧹 .resetprefix — 𝑹𝒆𝒔𝒕𝒂𝒃𝒍𝒆𝒄𝒆 𝒑𝒓𝒆𝒇𝒊𝒋𝒐
-┃ 🔁 .restart — 𝑹𝒆𝒊𝒏𝒊𝒄𝒊𝒂 𝒆𝒍 𝒃𝒐𝒕
-┃ 🪄 .resetlink — 𝑹𝒆𝒊𝒏𝒊𝒄𝒊𝒂 𝒆𝒏𝒍𝒂𝒄𝒆
-┃ ⚙️ .update — 𝑨𝒄𝒕𝒖𝒂𝒍𝒊𝒛𝒂 𝒆𝒍 𝒃𝒐𝒕
-┃ 🎁 .sortear — 𝑹𝒆𝒂𝒍𝒊𝒛𝒂 𝒖𝒏 𝒔𝒐𝒓𝒕𝒆𝒐
-┃ 📢 t — 𝑴𝒆𝒏𝒄𝒊ó𝒏 𝒅𝒆𝒍 𝒐𝒘𝒏𝒆𝒓
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━〔 🧠 𝑴𝑬𝑴𝑶𝑹𝑰𝑨 𝑩𝑶𝑻 〕━━━╮
-┃
-┃ 👑 𝑬𝒙𝒄𝒍𝒖𝒔𝒊𝒗𝒐 𝒑𝒂𝒓𝒂 𝒐𝒘𝒏𝒆𝒓𝒔
-┃
-┃ 👋 Bot hola
-┃    ↳ 𝑺𝒂𝒍𝒖𝒅𝒂 𝒂𝒍 𝒃𝒐𝒕
-┃
-┃ 🧠 Bot recuerda que ...
-┃    ↳ 𝑮𝒖𝒂𝒓𝒅𝒂 𝒊𝒏𝒇𝒐𝒓𝒎𝒂𝒄𝒊ó𝒏
-┃
-┃ 📚 Bot aprende pregunta | respuesta
-┃    ↳ 𝑬𝒏𝒔𝒆ñ𝒂 𝒂𝒍 𝒃𝒐𝒕
-┃
-┃ 💾 Bot memoria
-┃    ↳ 𝑽𝒆 𝒍𝒐𝒔 𝒓𝒆𝒄𝒖𝒆𝒓𝒅𝒐𝒔
-┃
-┃ 📜 Bot historial
-┃    ↳ 𝑽𝒆 𝒍𝒂𝒔 𝒊𝒏𝒕𝒆𝒓𝒂𝒄𝒄𝒊𝒐𝒏𝒆𝒔
-┃
-┃ 📊 Bot estadísticas
-┃    ↳ 𝑽𝒆 𝒍𝒂𝒔 𝒆𝒔𝒕𝒂𝒅í𝒔𝒕𝒊𝒄𝒂𝒔
-┃
-┃ 🧹 Bot olvida ...
-┃    ↳ 𝑬𝒍𝒊𝒎𝒊𝒏𝒂 𝒖𝒏 𝒓𝒆𝒄𝒖𝒆𝒓𝒅𝒐
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 🐾 *${botname} ONLINE*
-┃ ⚡ *𝑼𝑳𝑻𝑹𝑨 𝑴𝑶𝑫𝑬*
-┃ 🟢 *𝟐𝟒/𝟕 𝑨𝑪𝑻𝑰𝑽𝑶*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
+> Gracias por utilizar WhatsApp-Bot.
 `
 
-    await conn.reply(m.chat, menu.trim(), m)
+        // ====================================================
+        // 📤 ENVIAR MENÚ PRINCIPAL
+        // ====================================================
 
-    await conn.sendMessage(m.chat, {
-      react: {
-        text: '🐾',
-        key: m.key
-      }
-    })
+        await conn.sendMessage(
+            m.chat,
+            {
+                text: menu.trim()
+            },
+            {
+                quoted: m
+            }
+        )
 
-  } catch (err) {
-    console.error('Error en main-menu.js:', err)
-    await conn.reply(m.chat, '❌ Error al mostrar el menú', m)
-  }
+        // ====================================================
+        // 🐾 REACCIÓN AL COMANDO
+        // ====================================================
+
+        try {
+
+            if (m.key) {
+
+                await conn.sendMessage(
+                    m.chat,
+                    {
+                        react: {
+                            text: '🐾',
+                            key: m.key
+                        }
+                    }
+                )
+            }
+
+        } catch {}
+
+    } catch {
+
+        try {
+
+            await conn.sendMessage(
+                m.chat,
+                {
+                    text: '❌ No se pudo mostrar el menú principal.'
+                },
+                {
+                    quoted: m
+                }
+            )
+
+        } catch {}
+    }
 }
 
-handler.help = ['menu', 'menú', 'help']
+// ============================================================
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ============================================================
+
+handler.help = [
+    'menu',
+    'menú',
+    'help'
+]
+
 handler.tags = ['main']
-handler.command = ['menu', 'menú', 'help']
+
+handler.command = /^(menu|menú|help)$/i
+
+handler.register = false
+handler.limit = false
+handler.admin = false
+handler.botAdmin = false
+handler.owner = false
+handler.rowner = false
 
 export default handler

@@ -1,39 +1,69 @@
+
 import fs from 'fs';
 import path from 'path';
 
-let handler = async (m, { conn }) => {
-    // Validación NSFW solo para grupos
-    if (!db.data.chats[m.chat].nsfw && m.isGroup) {
-        return m.reply(
-`🐉 El contenido *NSFW* está desactivado en este grupo.
-> Solo el OWNER puede activarlo con el comando » *.nsfw*`
+let handler = async (m, { conn, usedPrefix }) => {
+
+    // 🔞 Validación NSFW solo para grupos.
+
+    if (!conn || !m.isGroup) return;
+
+    const chat = global.db?.data?.chats?.[m.chat];
+    const p = usedPrefix || '.';
+
+    if (!chat || chat.nsfw !== true) {
+
+        return conn.sendMessage(
+            m.chat,
+            {
+                text: `🔞 *El contenido NSFW está desactivado.*
+
+💡 Solo los owners pueden activarlo con *${p}nsfw*.`
+            },
+            { quoted: m }
         );
     }
 
-    // Detectamos el usuario mencionado o citado
-    let who;
-    if (m.mentionedJid && m.mentionedJid.length > 0) who = m.mentionedJid[0];
-    else if (m.quoted) who = m.quoted.sender;
-    else who = m.sender;
+    // Detectamos el usuario mencionado o citado.
 
-    // Solo usernames
+    let who;
+
+    if (m.mentionedJid && m.mentionedJid.length > 0) {
+        who = m.mentionedJid[0];
+    } else if (m.quoted) {
+        who = m.quoted.sender;
+    } else {
+        who = m.sender;
+    }
+
+    // Solo usernames.
+
     const usernameTarget = `@${who.split("@")[0]}`;
     const usernameSender = `@${m.sender.split("@")[0]}`;
 
-    // React al mensaje
+    // Reacción al mensaje.
+
     m.react('😮');
 
-    // Construimos el mensaje usando solo usernames
+    // Construimos el mensaje usando solo usernames.
+
     let str;
+
     if (m.mentionedJid && m.mentionedJid.length > 0) {
+
         str = `${usernameSender} le dio una mamada a ${usernameTarget}.`;
+
     } else if (m.quoted) {
+
         str = `${usernameSender} le está dando una mamada a ${usernameTarget}.`;
+
     } else {
+
         str = `${usernameSender} está dando una mamada >.<`.trim();
     }
 
     if (m.isGroup) {
+
         const videos = [
             'https://telegra.ph/file/0260766c6b36537aa2802.mp4',
             'https://telegra.ph/file/2c1c68c9e310f60f1ded1.mp4',
@@ -46,14 +76,23 @@ let handler = async (m, { conn }) => {
             'https://telegra.ph/file/7352d18934971201deed5.mp4',
             'https://telegra.ph/file/379edd38bac6de4258843.mp4'
         ];
-        const video = videos[Math.floor(Math.random() * videos.length)];
 
-        // Menciones: sender y target
+        const video = videos[
+            Math.floor(Math.random() * videos.length)
+        ];
+
+        // Menciones: sender y target.
+
         const mentions = [m.sender, who];
 
         await conn.sendMessage(
             m.chat,
-            { video: { url: video }, gifPlayback: true, caption: str, mentions },
+            {
+                video: { url: video },
+                gifPlayback: true,
+                caption: str,
+                mentions
+            },
             { quoted: m }
         );
     }
@@ -61,7 +100,7 @@ let handler = async (m, { conn }) => {
 
 handler.help = ['blowjob/mamada @tag'];
 handler.tags = ['nsfw'];
-handler.command = ['blowjob','bj','mamada'];
+handler.command = ['blowjob', 'bj', 'mamada'];
 handler.group = true;
 
 export default handler;

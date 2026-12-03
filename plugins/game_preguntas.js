@@ -1,20 +1,27 @@
+
 /**
- * WHATSAPP-BOT — PREGUNTA ULTRA V2
+ * ============================================================
+ * WHATSAPP-BOT — PREGUNTA ULTRA V2.1
  * Free Random Edition
+ * ============================================================
  *
- * Sin preguntas predefinidas
- * Sin categorías
- * Sin API Key
- * Menciones aleatorias
- * Sin cooldown
- * Sin privados
- * Sin registros de consola
+ * Sin preguntas predefinidas.
+ * Sin categorías.
+ * Sin API Key.
+ * Menciones aleatorias.
+ * Compatible con PN y LID.
+ * Sin cooldown de juego.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin privados.
+ * Sin registros de consola.
+ *
+ * ============================================================
  */
 
 import { randomInt } from 'node:crypto'
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
@@ -22,16 +29,17 @@ const CONFIG = {
     excluirOwners: true,
     maxConcurrent: 3,
     maxGrupos: 1000,
-    maxPregunta: 200
+    maxPregunta: 200,
+    cooldownAviso: 15000
 }
 
 const procesando = new Set()
 const historial = new Map()
 const historialRespuestas = new Map()
+const avisos = new Map()
 
 // ============================================================
-// RESPUESTAS UNIVERSALES
-// Sirven para cualquier pregunta.
+// 🎲 RESPUESTAS UNIVERSALES
 // ============================================================
 
 const RESPUESTAS = [
@@ -95,11 +103,80 @@ const RESPUESTAS = [
     '🍀 La suerte eligió a {user}.',
 
     '🤷 El sorteo decidió: {user}.'
-
 ]
 
 // ============================================================
-// NORMALIZAR JID
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(
+    m,
+    conn,
+    prefijo = '.'
+) {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo || '.'}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
+
+// ============================================================
+// 👤 NORMALIZAR JID — PN Y LID
 // ============================================================
 
 function normalizarJid(valor) {
@@ -138,7 +215,7 @@ function normalizarJid(valor) {
 }
 
 // ============================================================
-// IDENTIDADES PN Y LID
+// 🔧 OBTENER IDENTIDADES PN Y LID
 // ============================================================
 
 async function obtenerIdentidades(conn, valor) {
@@ -162,10 +239,13 @@ async function obtenerIdentidades(conn, valor) {
             if (decoded) ids.add(decoded)
         }
 
-        const repository = conn.signalRepository
+        const repository =
+            conn.signalRepository
 
         const mapping = repository
+
             ? repository.lidMapping
+
             : null
 
         if (mapping) {
@@ -201,7 +281,7 @@ async function obtenerIdentidades(conn, valor) {
 }
 
 // ============================================================
-// EXCLUIR BOT, OWNERS Y AUTOR
+// 🛡️ EXCLUIR BOT, OWNERS Y AUTOR
 // ============================================================
 
 async function obtenerProtegidos(conn, m) {
@@ -209,6 +289,8 @@ async function obtenerProtegidos(conn, m) {
     const protegidos = new Set()
 
     const valores = []
+
+    // Excluir al propio bot.
 
     if (conn.user) {
 
@@ -219,10 +301,14 @@ async function obtenerProtegidos(conn, m) {
         )
     }
 
+    // Excluir al autor de la pregunta.
+
     if (CONFIG.excluirAutor) {
 
         valores.push(m.sender)
     }
+
+    // Excluir owners.
 
     if (
         CONFIG.excluirOwners &&
@@ -232,12 +318,17 @@ async function obtenerProtegidos(conn, m) {
         for (const owner of global.owner) {
 
             valores.push(
+
                 Array.isArray(owner)
+
                     ? owner[0]
+
                     : owner
             )
         }
     }
+
+    // Obtener todas las identidades conocidas.
 
     for (const valor of valores) {
 
@@ -256,7 +347,7 @@ async function obtenerProtegidos(conn, m) {
 }
 
 // ============================================================
-// OBTENER PARTICIPANTES
+// 👥 OBTENER PARTICIPANTES DISPONIBLES
 // ============================================================
 
 async function obtenerParticipantes(
@@ -292,9 +383,10 @@ async function obtenerParticipantes(
         const jid = normalizarJid(
 
             participante.id ||
-            participante.jid ||
-            participante
 
+            participante.jid ||
+
+            participante
         )
 
         if (!jid) continue
@@ -345,7 +437,7 @@ async function obtenerParticipantes(
 }
 
 // ============================================================
-// LIMITAR MEMORIA
+// 💾 LIMITAR MEMORIA
 // ============================================================
 
 function limitarMapa(mapa) {
@@ -359,28 +451,39 @@ function limitarMapa(mapa) {
 }
 
 // ============================================================
-// SORTEAR PARTICIPANTE SIN REPETIR
+// 🎲 SORTEAR PARTICIPANTE SIN REPETIR
 // ============================================================
 
-function sortearParticipante(chat, participantes) {
+function sortearParticipante(
+    chat,
+    participantes
+) {
 
     let usados = historial.get(chat) || []
 
-    const anterior = usados[usados.length - 1]
+    const anterior =
+        usados[usados.length - 1]
+
+    // Eliminar integrantes que ya no están disponibles.
 
     usados = usados.filter(
+
         jid => participantes.includes(jid)
     )
 
     let disponibles = participantes.filter(
+
         jid => !usados.includes(jid)
     )
+
+    // Cuando todos salieron, iniciar otra ronda.
 
     if (!disponibles.length) {
 
         usados = []
 
         disponibles = participantes.filter(
+
             jid => jid !== anterior
         )
 
@@ -397,6 +500,7 @@ function sortearParticipante(chat, participantes) {
     usados.push(elegido)
 
     historial.delete(chat)
+
     historial.set(chat, usados)
 
     limitarMapa(historial)
@@ -405,24 +509,30 @@ function sortearParticipante(chat, participantes) {
 }
 
 // ============================================================
-// RESPUESTAS SIN REPETIR
+// 💬 RESPUESTAS ALEATORIAS SIN REPETIR
 // ============================================================
 
 function obtenerRespuesta(chat) {
 
-    let usadas = historialRespuestas.get(chat) || []
+    let usadas =
+        historialRespuestas.get(chat) || []
 
-    const anterior = usadas[usadas.length - 1]
+    const anterior =
+        usadas[usadas.length - 1]
 
     let disponibles = RESPUESTAS.filter(
+
         respuesta => !usadas.includes(respuesta)
     )
+
+    // Reiniciar cuando se utilizaron todas las frases.
 
     if (!disponibles.length) {
 
         usadas = []
 
         disponibles = RESPUESTAS.filter(
+
             respuesta => respuesta !== anterior
         )
     }
@@ -434,7 +544,11 @@ function obtenerRespuesta(chat) {
     usadas.push(respuesta)
 
     historialRespuestas.delete(chat)
-    historialRespuestas.set(chat, usadas)
+
+    historialRespuestas.set(
+        chat,
+        usadas
+    )
 
     limitarMapa(historialRespuestas)
 
@@ -442,14 +556,18 @@ function obtenerRespuesta(chat) {
 }
 
 // ============================================================
-// FILTRO BÁSICO DE PREGUNTAS
+// 🛡️ FILTRO BÁSICO DE PREGUNTAS
+// Evitar acusaciones personales.
 // ============================================================
 
 function preguntaPermitida(pregunta) {
 
     const texto = pregunta
+
         .normalize('NFD')
+
         .replace(/[\u0300-\u036f]/g, '')
+
         .toLowerCase()
 
     const restringidas =
@@ -459,43 +577,52 @@ function preguntaPermitida(pregunta) {
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (m, {
 
     conn,
+
     text,
+
     args = [],
+
     participants,
+
     usedPrefix = '.',
+
     command = 'pregunta'
 
 }) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
 
         return
     }
 
-    // Respetar configuración de juegos.
+    // ========================================================
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
+    // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (!db || !db.data || !db.data.chats) {
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            usedPrefix
+        )
     }
 
-    const chat = db.data.chats[m.chat] || {}
-
-    if (!chat.games) return
-
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.chat)) return
 
@@ -507,6 +634,10 @@ const handler = async (m, {
     procesando.add(m.chat)
 
     try {
+
+        // ====================================================
+        // 🔮 OBTENER PREGUNTA
+        // ====================================================
 
         const pregunta = String(
             text || args.join(' ')
@@ -520,7 +651,9 @@ const handler = async (m, {
 
             .slice(0, CONFIG.maxPregunta)
 
-        // Sin pregunta.
+        // ====================================================
+        // ❌ SIN PREGUNTA
+        // ====================================================
 
         if (!pregunta) {
 
@@ -529,11 +662,9 @@ const handler = async (m, {
                 m.chat,
 
                 {
-
                     text:
                         `🔮 Escribí ${usedPrefix}${command} ` +
                         'seguido de tu pregunta.'
-
                 },
 
                 {
@@ -542,7 +673,9 @@ const handler = async (m, {
             )
         }
 
-        // Evitar acusaciones sobre participantes.
+        // ====================================================
+        // 🛡️ FILTRAR PREGUNTAS
+        // ====================================================
 
         if (!preguntaPermitida(pregunta)) {
 
@@ -551,7 +684,8 @@ const handler = async (m, {
                 m.chat,
 
                 {
-                    text: '🎲 Probá con una pregunta divertida, sin acusaciones personales.'
+                    text:
+                        '🎲 Probá con una pregunta divertida, sin acusaciones personales.'
                 },
 
                 {
@@ -560,7 +694,9 @@ const handler = async (m, {
             )
         }
 
-        // Obtener integrantes disponibles.
+        // ====================================================
+        // 👥 OBTENER INTEGRANTES DISPONIBLES
+        // ====================================================
 
         const disponibles = await obtenerParticipantes(
 
@@ -569,8 +705,29 @@ const handler = async (m, {
             m,
 
             participants
-
         )
+
+        // ====================================================
+        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
+        // Evitar responder si fueron desactivados durante
+        // la consulta de participantes.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+
+                m,
+
+                conn,
+
+                usedPrefix
+            )
+        }
+
+        // ====================================================
+        // ❌ SIN PARTICIPANTES DISPONIBLES
+        // ====================================================
 
         if (!disponibles.length) {
 
@@ -579,7 +736,8 @@ const handler = async (m, {
                 m.chat,
 
                 {
-                    text: '❌ No hay participantes disponibles.'
+                    text:
+                        '❌ No hay participantes disponibles.'
                 },
 
                 {
@@ -588,37 +746,44 @@ const handler = async (m, {
             )
         }
 
-        // Elegir participante aleatorio.
+        // ====================================================
+        // 🎲 ELEGIR PARTICIPANTE ALEATORIO
+        // ====================================================
 
         const elegido = sortearParticipante(
 
             m.chat,
 
             disponibles
-
         )
+
+        // ====================================================
+        // 🔔 MENCIÓN REAL — PN Y LID
+        // ====================================================
 
         const mencion =
             '@' + elegido.split('@')[0]
 
-        // Elegir respuesta universal.
+        // ====================================================
+        // 💬 ELEGIR RESPUESTA UNIVERSAL
+        // ====================================================
 
         const respuesta = obtenerRespuesta(
             m.chat
         ).replace('{user}', mencion)
 
-        // Enviar un único mensaje.
+        // ====================================================
+        // 📤 ENVIAR UN ÚNICO MENSAJE
+        // ====================================================
 
         await conn.sendMessage(
 
             m.chat,
 
             {
-
                 text: respuesta,
 
                 mentions: [elegido]
-
             },
 
             {
@@ -628,7 +793,9 @@ const handler = async (m, {
 
     } catch (error) {
 
-        // Sin registros ni spam de errores.
+        // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin spam de errores.
 
     } finally {
 
@@ -637,7 +804,7 @@ const handler = async (m, {
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.help = [

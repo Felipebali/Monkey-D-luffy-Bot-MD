@@ -62,7 +62,7 @@ let handler = async (m, { conn }) => {
 ┃ 🏛️ *.capital*
 ┃ └─ Adivina la capital
 ┃
-┃ 🎯 *.trivia*
+┃ 🎯 *.trivia menu*
 ┃ └─ Preguntas de cultura general
 ┃
 ┃ 💡 *.consejo*

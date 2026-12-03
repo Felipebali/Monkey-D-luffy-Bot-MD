@@ -1,10 +1,13 @@
+
 /**
- * WHATSAPP-BOT — NÚMERO MÁGICO V2
+ * WHATSAPP-BOT — NÚMERO MÁGICO V2.1
  * Lucky Edition
  *
- * Solo imágenes
- * Sin cooldown
- * Sin registros de consola
+ * Solo imágenes cuando los juegos están activos.
+ * Aviso de juegos desactivados cada 15 segundos por grupo.
+ * Sin cooldown de juego.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -15,33 +18,125 @@ const require = createRequire(import.meta.url)
 
 const usados = new Map()
 const procesando = new Set()
+const avisos = new Map()
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
+
+const CONFIG = {
+    cooldownAviso: 15000,
+    maxConcurrent: 3,
+    maxGrupos: 1000
+}
+
+// ============================================================
+// 🔤 FUENTE
+// ============================================================
 
 let FUENTE = 'sans-serif'
 
 try {
+
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
     if (GlobalFonts.registerFromPath(font, 'NumeroRoboto')) {
+
         FUENTE = 'NumeroRoboto'
     }
+
 } catch {}
 
 // ============================================================
-// GENERAR NÚMERO SIN REPETIR
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Igual que Capital World.
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(
+    m,
+    conn,
+    prefijo = '.'
+) {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch {}
+}
+
+// ============================================================
+// 🎲 GENERAR NÚMERO SIN REPETIR
 // ============================================================
 
 function generarNumero(chat) {
 
     let historial = usados.get(chat) || []
 
-    const anterior = historial[historial.length - 1]
+    const anterior =
+        historial[historial.length - 1]
 
     let disponibles = Array.from(
         { length: 100 },
         (_, i) => i + 1
-    ).filter(n => !historial.includes(n))
+    ).filter(
+        n => !historial.includes(n)
+    )
 
     // Reiniciar después de completar los 100 números.
 
@@ -52,42 +147,67 @@ function generarNumero(chat) {
         disponibles = Array.from(
             { length: 100 },
             (_, i) => i + 1
-        ).filter(n => n !== anterior)
+        ).filter(
+            n => n !== anterior
+        )
     }
 
     const numero =
-        disponibles[randomInt(disponibles.length)]
+        disponibles[
+            randomInt(disponibles.length)
+        ]
 
     historial.push(numero)
 
     usados.delete(chat)
+
     usados.set(chat, historial)
 
     // Limitar consumo de memoria.
 
-    while (usados.size > 1000) {
-        usados.delete(usados.keys().next().value)
+    while (
+        usados.size > CONFIG.maxGrupos
+    ) {
+
+        usados.delete(
+            usados.keys().next().value
+        )
     }
 
     return numero
 }
 
 // ============================================================
-// TEXTO CENTRADO
+// 🔤 TEXTO CENTRADO
 // ============================================================
 
-function texto(ctx, contenido, x, y, size, color) {
+function texto(
+    ctx,
+    contenido,
+    x,
+    y,
+    size,
+    color
+) {
 
     ctx.font = `bold ${size}px ${FUENTE}`
+
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
+
     ctx.fillStyle = color
 
-    ctx.fillText(String(contenido), x, y, 720)
+    ctx.fillText(
+        String(contenido),
+        x,
+        y,
+        720
+    )
 }
 
 // ============================================================
-// GENERAR IMAGEN
+// 🎨 GENERAR IMAGEN — LUCKY EDITION
 // ============================================================
 
 function crearImagen(numero) {
@@ -96,22 +216,38 @@ function crearImagen(numero) {
     const H = 700
 
     const canvas = createCanvas(W, H)
+
     const ctx = canvas.getContext('2d')
 
-    // Fondo negro y dorado.
+    // ========================================================
+    // FONDO NEGRO Y DORADO
+    // ========================================================
 
     const fondo = ctx.createRadialGradient(
         400, 350, 0,
         400, 350, 550
     )
 
-    fondo.addColorStop(0, '#392B12')
-    fondo.addColorStop(1, '#101010')
+    fondo.addColorStop(
+        0,
+        '#392B12'
+    )
+
+    fondo.addColorStop(
+        1,
+        '#101010'
+    )
 
     ctx.fillStyle = fondo
-    ctx.fillRect(0, 0, W, H)
 
-    // Partículas doradas.
+    ctx.fillRect(
+        0, 0,
+        W, H
+    )
+
+    // ========================================================
+    // ✨ PARTÍCULAS DORADAS
+    // ========================================================
 
     for (let i = 0; i < 80; i++) {
 
@@ -135,9 +271,12 @@ function crearImagen(numero) {
 
     ctx.globalAlpha = 1
 
-    // Marco exterior.
+    // ========================================================
+    // MARCO EXTERIOR
+    // ========================================================
 
     ctx.strokeStyle = '#D4AF37'
+
     ctx.lineWidth = 3
 
     ctx.strokeRect(
@@ -146,7 +285,9 @@ function crearImagen(numero) {
         H - 40
     )
 
-    // Encabezado.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
     texto(
         ctx,
@@ -162,7 +303,9 @@ function crearImagen(numero) {
         '#D4AF37'
     )
 
-    // Círculo decorativo.
+    // ========================================================
+    // CÍRCULO DECORATIVO
+    // ========================================================
 
     ctx.beginPath()
 
@@ -174,10 +317,14 @@ function crearImagen(numero) {
     )
 
     ctx.strokeStyle = '#D4AF3730'
+
     ctx.lineWidth = 3
+
     ctx.stroke()
 
-    // Círculo principal.
+    // ========================================================
+    // CÍRCULO PRINCIPAL
+    // ========================================================
 
     ctx.beginPath()
 
@@ -189,30 +336,48 @@ function crearImagen(numero) {
     )
 
     ctx.fillStyle = '#15120C'
+
     ctx.fill()
 
     ctx.strokeStyle = '#D4AF37'
+
     ctx.lineWidth = 6
 
     ctx.shadowColor = '#D4AF37'
+
     ctx.shadowBlur = 25
 
     ctx.stroke()
 
     ctx.shadowBlur = 0
 
-    // Degradado del número.
+    // ========================================================
+    // DEGRADADO DORADO DEL NÚMERO
+    // ========================================================
 
     const dorado = ctx.createLinearGradient(
         0, 250,
         0, 450
     )
 
-    dorado.addColorStop(0, '#FFF1A8')
-    dorado.addColorStop(0.5, '#D4AF37')
-    dorado.addColorStop(1, '#A67C24')
+    dorado.addColorStop(
+        0,
+        '#FFF1A8'
+    )
 
-    // Número generado.
+    dorado.addColorStop(
+        0.5,
+        '#D4AF37'
+    )
+
+    dorado.addColorStop(
+        1,
+        '#A67C24'
+    )
+
+    // ========================================================
+    // 🎲 NÚMERO GENERADO
+    // ========================================================
 
     texto(
         ctx,
@@ -229,7 +394,9 @@ function crearImagen(numero) {
         '#D4AF37'
     )
 
-    // Frase final.
+    // ========================================================
+    // 🍀 FRASE FINAL
+    // ========================================================
 
     texto(
         ctx,
@@ -249,43 +416,75 @@ function crearImagen(numero) {
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, { conn }) => {
+const handler = async (
+    m,
+    { conn, usedPrefix } = {}
+) => {
 
-    if (!m.isGroup) return
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
+
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
+
         return
     }
 
-    const db = global.db
+    const prefijo = usedPrefix || '.'
 
-    if (!db || !db.data || !db.data.chats) {
-        return
+    // ========================================================
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
+    // No generar números ni imágenes.
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat = db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chat.games) return
-
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.chat)) return
-    if (procesando.size >= 3) return
+
+    if (
+        procesando.size >= CONFIG.maxConcurrent
+    ) {
+
+        return
+    }
 
     procesando.add(m.chat)
 
     try {
 
-        const numero = generarNumero(m.chat)
+        // ====================================================
+        // 🎲 GENERAR NÚMERO ALEATORIO
+        // ====================================================
 
-        const imagen = crearImagen(numero)
+        const numero =
+            generarNumero(m.chat)
 
-        // Enviar únicamente la imagen.
+        // ====================================================
+        // 🎨 GENERAR IMAGEN PERSONALIZADA
+        // ====================================================
+
+        const imagen =
+            crearImagen(numero)
+
+        // ====================================================
+        // 📤 ENVIAR ÚNICAMENTE LA IMAGEN
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,
@@ -300,6 +499,8 @@ const handler = async (m, { conn }) => {
     } catch {
 
         // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
 
     } finally {
 
@@ -308,13 +509,20 @@ const handler = async (m, { conn }) => {
 }
 
 // ============================================================
-// CONFIGURACIÓN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^(numero|número|num)$/i
 
-handler.help = ['numero', 'num']
-handler.tags = ['fun', 'juego']
+handler.help = [
+    'numero',
+    'num'
+]
+
+handler.tags = [
+    'fun',
+    'juego'
+]
 
 handler.group = true
 handler.register = false

@@ -1,11 +1,10 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — HIGHER OR LOWER ULTRA V3
+ * WHATSAPP-BOT — HIGHER OR LOWER ULTRA V3.1
  * 📂 plugins/mayormenor.js
  * Risk Edition
  * ============================================================
- *
  * Partidas individuales por grupo.
  * Probabilidades reales.
  * Puntos según riesgo.
@@ -13,10 +12,10 @@
  * Rachas y récords personales.
  * Menciones PN y LID.
  * Protección antispam.
+ * Aviso de juegos desactivados cada 15 segundos.
  * Cierre automático por inactividad.
  * Exclusivamente grupos.
  * Sin dependencias externas.
- *
  * ============================================================
  */
 
@@ -31,6 +30,7 @@ const CONFIG = {
     maximo: 100,
     tiempoInactividad: 90000,
     cooldown: 1500,
+    cooldownAviso: 15000,
     maxRanking: 10,
     bonusMaximo: 20
 }
@@ -40,23 +40,28 @@ const CONFIG = {
 // ============================================================
 
 if (!global.mayorMenorWorld) {
-
     global.mayorMenorWorld = {
         partidas: new Map(),
         procesando: new Set(),
         cooldowns: new Map(),
+        avisos: new Map(),
         ultimaLimpieza: 0
     }
 }
 
 const memoria = global.mayorMenorWorld
 
+// Compatibilidad con la versión anterior.
+
+if (!memoria.avisos) {
+    memoria.avisos = new Map()
+}
+
 // ============================================================
 // 🔧 FUNCIONES AUXILIARES
 // ============================================================
 
 function normalizar(texto = '') {
-
     return String(texto)
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -65,12 +70,10 @@ function normalizar(texto = '') {
 }
 
 function azar(lista) {
-
     return lista[randomInt(lista.length)]
 }
 
 function generarNumero() {
-
     return randomInt(
         CONFIG.minimo,
         CONFIG.maximo + 1
@@ -78,7 +81,6 @@ function generarNumero() {
 }
 
 function esGrupo(m) {
-
     return Boolean(
         m &&
         m.isGroup &&
@@ -86,8 +88,11 @@ function esGrupo(m) {
     )
 }
 
-function juegosActivos(chat) {
+// ============================================================
+// 🎮 COMPROBAR JUEGOS
+// ============================================================
 
+function juegosActivos(chat) {
     const db = global.db
 
     const config =
@@ -108,7 +113,6 @@ function juegosActivos(chat) {
 // ============================================================
 
 async function obtenerJid(m, conn) {
-
     let jid =
         m.sender ||
         (m.key && m.key.participant) ||
@@ -117,13 +121,9 @@ async function obtenerJid(m, conn) {
     if (!jid) return ''
 
     try {
-
         if (typeof conn.decodeJid === 'function') {
-
-            jid =
-                await conn.decodeJid(jid) || jid
+            jid = await conn.decodeJid(jid) || jid
         }
-
     } catch (error) {}
 
     jid = String(jid)
@@ -132,7 +132,6 @@ async function obtenerJid(m, conn) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
-
         return ''
     }
 
@@ -140,17 +139,14 @@ async function obtenerJid(m, conn) {
 }
 
 function mencionar(jid) {
-
     return '@' + jid.split('@')[0]
 }
 
 // ============================================================
 // 🔑 IDENTIFICADOR DE PARTIDA
-// Cada usuario tiene una partida independiente por grupo.
 // ============================================================
 
 function obtenerClave(chat, jid) {
-
     return `${chat}|${jid}`
 }
 
@@ -158,13 +154,7 @@ function obtenerClave(chat, jid) {
 // 📤 ENVIAR MENSAJES
 // ============================================================
 
-async function enviar(
-    conn,
-    m,
-    text,
-    mentions = []
-) {
-
+async function enviar(conn, m, text, mentions = []) {
     return conn.sendMessage(
         m.chat,
         {
@@ -178,9 +168,7 @@ async function enviar(
 }
 
 async function reaccionar(conn, m, emoji) {
-
     try {
-
         if (!m.key) return
 
         await conn.sendMessage(
@@ -192,29 +180,22 @@ async function reaccionar(conn, m, emoji) {
                 }
             }
         )
-
     } catch (error) {}
 }
 
 // ============================================================
 // 🛡️ PROTECCIÓN ANTISPAM
 // Administradores y owners sin cooldown.
-// El bloqueo de ejecuciones simultáneas se aplica a todos.
 // ============================================================
 
 function permitirComando(clave, exento) {
-
     const ahora = Date.now()
 
-    // Limpiar cooldowns antiguos para evitar
-    // acumulación innecesaria de memoria.
+    // Limpiar cooldowns antiguos.
 
     if (ahora - memoria.ultimaLimpieza >= 60000) {
-
         for (const [id, tiempo] of memoria.cooldowns) {
-
             if (ahora - tiempo >= CONFIG.cooldown) {
-
                 memoria.cooldowns.delete(id)
             }
         }
@@ -228,14 +209,10 @@ function permitirComando(clave, exento) {
         memoria.cooldowns.get(clave) || 0
 
     if (ahora - ultimo < CONFIG.cooldown) {
-
         return false
     }
 
-    memoria.cooldowns.set(
-        clave,
-        ahora
-    )
+    memoria.cooldowns.set(clave, ahora)
 
     return true
 }
@@ -245,23 +222,17 @@ function permitirComando(clave, exento) {
 // ============================================================
 
 function obtenerGrupo(chat) {
-
     const db = global.db
 
     if (!db || !db.data) {
-
-        throw new Error(
-            'Base de datos no disponible'
-        )
+        throw new Error('Base de datos no disponible')
     }
 
     if (!db.data.mayorMenorWorld) {
-
         db.data.mayorMenorWorld = {}
     }
 
     if (!db.data.mayorMenorWorld[chat]) {
-
         db.data.mayorMenorWorld[chat] = {
             partidas: 0,
             predicciones: 0,
@@ -274,29 +245,18 @@ function obtenerGrupo(chat) {
 }
 
 function obtenerUsuario(chat, jid) {
-
     const grupo = obtenerGrupo(chat)
 
     if (!grupo.usuarios[jid]) {
-
         grupo.usuarios[jid] = {
-
             puntos: 0,
-
             partidas: 0,
-
             victorias: 0,
-
             derrotas: 0,
-
             empates: 0,
-
             mejorRacha: 0,
-
             mayorPuntuacion: 0,
-
             canceladas: 0,
-
             expiradas: 0
         }
     }
@@ -309,56 +269,39 @@ function obtenerUsuario(chat, jid) {
 // ============================================================
 
 function obtenerRango(puntos) {
-
-    if (puntos >= 10000) {
-
+    if (puntos >= 10000)
         return '🌌 Leyenda del Azar'
-    }
 
-    if (puntos >= 5000) {
-
+    if (puntos >= 5000)
         return '👑 Rey de las Predicciones'
-    }
 
-    if (puntos >= 2500) {
-
+    if (puntos >= 2500)
         return '💎 Maestro del Riesgo'
-    }
 
-    if (puntos >= 1000) {
-
+    if (puntos >= 1000)
         return '🏆 Estratega Supremo'
-    }
 
-    if (puntos >= 500) {
-
+    if (puntos >= 500)
         return '🥇 Experto Élite'
-    }
 
-    if (puntos >= 250) {
-
+    if (puntos >= 250)
         return '🥈 Jugador Avanzado'
-    }
 
-    if (puntos >= 100) {
-
+    if (puntos >= 100)
         return '🥉 Aprendiz del Azar'
-    }
 
     return '🌱 Principiante'
 }
 
 // ============================================================
-// 📊 CALCULAR PROBABILIDADES REALES
+// 📊 PROBABILIDADES REALES
 // ============================================================
 
 function obtenerProbabilidades(numero) {
-
     const total =
         CONFIG.maximo - CONFIG.minimo + 1
 
     return {
-
         mayor:
             (CONFIG.maximo - numero) /
             total * 100,
@@ -373,7 +316,6 @@ function obtenerProbabilidades(numero) {
 }
 
 function formatearPorcentaje(numero) {
-
     return Number(numero.toFixed(1)) + '%'
 }
 
@@ -382,7 +324,6 @@ function formatearPorcentaje(numero) {
 // ============================================================
 
 function crearBarra(porcentaje) {
-
     const total = 10
 
     const llenos = Math.max(
@@ -401,43 +342,29 @@ function crearBarra(porcentaje) {
 
 // ============================================================
 // 💎 PUNTOS SEGÚN RIESGO
-// Las predicciones menos probables dan más puntos.
 // ============================================================
 
 function obtenerPuntosBase(probabilidad) {
-
     if (probabilidad <= 0) return 0
-
     if (probabilidad <= 25) return 15
-
     if (probabilidad <= 50) return 10
-
     if (probabilidad <= 75) return 5
 
     return 2
 }
 
 function obtenerNivelRiesgo(probabilidad) {
-
-    if (probabilidad <= 0) {
-
+    if (probabilidad <= 0)
         return '⛔ Imposible'
-    }
 
-    if (probabilidad <= 25) {
-
+    if (probabilidad <= 25)
         return '🔴 Riesgo extremo'
-    }
 
-    if (probabilidad <= 50) {
-
+    if (probabilidad <= 50)
         return '🟠 Riesgo alto'
-    }
 
-    if (probabilidad <= 75) {
-
+    if (probabilidad <= 75)
         return '🟡 Riesgo moderado'
-    }
 
     return '🟢 Riesgo bajo'
 }
@@ -447,9 +374,7 @@ function obtenerNivelRiesgo(probabilidad) {
 // ============================================================
 
 function cerrarPartida(clave, partida) {
-
     if (memoria.partidas.get(clave) !== partida) {
-
         return false
     }
 
@@ -461,12 +386,53 @@ function cerrarPartida(clave, partida) {
 }
 
 // ============================================================
+// 🎮 AVISO DE JUEGOS DESACTIVADOS
+// Igual que Capital World.
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo) {
+
+    // Cerrar todas las partidas de este grupo.
+
+    for (const [clave, partida] of memoria.partidas) {
+        if (partida.chat === m.chat) {
+            cerrarPartida(clave, partida)
+        }
+    }
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of memoria.avisos) {
+        if (ahora - tiempo >= CONFIG.cooldownAviso) {
+            memoria.avisos.delete(chat)
+        }
+    }
+
+    // Evitar spam de avisos.
+
+    if (memoria.avisos.has(m.chat)) return
+
+    memoria.avisos.set(m.chat, ahora)
+
+    try {
+        await enviar(
+            conn,
+            m,
+            `🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+        )
+    } catch (error) {}
+}
+
+// ============================================================
 // ⏱️ TEMPORIZADOR DE INACTIVIDAD
-// Se reinicia después de cada predicción.
 // ============================================================
 
 function reiniciarTiempo(clave, partida) {
-
     clearTimeout(partida.timeout)
 
     partida.fin =
@@ -477,20 +443,13 @@ function reiniciarTiempo(clave, partida) {
         if (
             memoria.partidas.get(clave) !== partida ||
             partida.timeout !== timeout
-        ) {
+        ) return
 
-            return
-        }
+        if (!cerrarPartida(clave, partida)) return
 
-        if (!cerrarPartida(clave, partida)) {
-
-            return
-        }
-
-        // Cierre silencioso para no generar spam.
+        // Cierre silencioso.
 
         try {
-
             const usuario = obtenerUsuario(
                 partida.chat,
                 partida.jid
@@ -508,7 +467,6 @@ function reiniciarTiempo(clave, partida) {
         timeout &&
         typeof timeout.unref === 'function'
     ) {
-
         timeout.unref()
     }
 }
@@ -518,7 +476,6 @@ function reiniciarTiempo(clave, partida) {
 // ============================================================
 
 function obtenerPartida(clave) {
-
     const partida = memoria.partidas.get(clave)
 
     if (!partida) return null
@@ -526,9 +483,7 @@ function obtenerPartida(clave) {
     if (Date.now() >= partida.fin) {
 
         if (cerrarPartida(clave, partida)) {
-
             try {
-
                 obtenerUsuario(
                     partida.chat,
                     partida.jid
@@ -544,14 +499,12 @@ function obtenerPartida(clave) {
 }
 
 // ============================================================
-// 🎲 PANEL PRINCIPAL DE LA PARTIDA
+// 🎲 PANEL PRINCIPAL
 // ============================================================
 
 function crearPanel(partida, prefijo = '.') {
-
-    const prob = obtenerProbabilidades(
-        partida.numero
-    )
+    const prob =
+        obtenerProbabilidades(partida.numero)
 
     return `╭━━〔 🎲 *HIGHER OR LOWER* 〕━━╮
 ┃
@@ -598,7 +551,6 @@ function crearPanel(partida, prefijo = '.') {
 // ============================================================
 
 function crearMenu(prefijo = '.') {
-
     return `╭━━〔 🎲 *MAYOR O MENOR ULTRA* 〕━━╮
 ┃
 ┃ 🌌 *Risk Edition*
@@ -632,11 +584,10 @@ function crearMenu(prefijo = '.') {
 }
 
 // ============================================================
-// 📚 REGLAS DEL JUEGO
+// 📚 REGLAS
 // ============================================================
 
 function crearReglas(prefijo = '.') {
-
     return `╭━━〔 📚 *REGLAS DEL JUEGO* 〕━━╮
 ┃
 ┃ 1. Recibís un número del 1 al 100.
@@ -672,25 +623,18 @@ function crearReglas(prefijo = '.') {
 }
 
 // ============================================================
-// 🏆 CLASIFICACIÓN DEL GRUPO
+// 🏆 CLASIFICACIÓN
 // ============================================================
 
 function clasificacion(chat) {
-
     const grupo = obtenerGrupo(chat)
 
     return Object.entries(grupo.usuarios)
-
         .filter(([, usuario]) => usuario.puntos > 0)
-
         .sort((a, b) =>
-
             b[1].puntos - a[1].puntos ||
-
             b[1].mejorRacha - a[1].mejorRacha ||
-
             b[1].victorias - a[1].victorias ||
-
             a[1].derrotas - b[1].derrotas
         )
 }
@@ -700,15 +644,12 @@ function clasificacion(chat) {
 // ============================================================
 
 async function mostrarRanking(m, conn) {
-
     const grupo = obtenerGrupo(m.chat)
 
     const top = clasificacion(m.chat)
-
         .slice(0, CONFIG.maxRanking)
 
     if (!top.length) {
-
         return enviar(
             conn,
             m,
@@ -716,14 +657,9 @@ async function mostrarRanking(m, conn) {
         )
     }
 
-    const medallas = [
-        '🥇',
-        '🥈',
-        '🥉'
-    ]
+    const medallas = ['🥇', '🥈', '🥉']
 
     const lista = top.map(
-
         ([jid, usuario], i) =>
 
 `${medallas[i] || (i + 1) + '.'} *${mencionar(jid)}*
@@ -759,37 +695,19 @@ ${lista}
 // 👤 PERFIL PERSONAL
 // ============================================================
 
-async function mostrarPerfil(
-    m,
-    conn,
-    jid,
-    clave
-) {
-
-    const usuario = obtenerUsuario(
-        m.chat,
-        jid
-    )
-
+async function mostrarPerfil(m, conn, jid, clave) {
+    const usuario = obtenerUsuario(m.chat, jid)
     const partida = obtenerPartida(clave)
 
     const total =
-        usuario.victorias +
-        usuario.derrotas
+        usuario.victorias + usuario.derrotas
 
     const precision = total
-
-        ? Math.round(
-            usuario.victorias / total * 100
-        )
-
+        ? Math.round(usuario.victorias / total * 100)
         : 0
 
     const posicion = clasificacion(m.chat)
-
-        .findIndex(
-            ([id]) => id === jid
-        ) + 1
+        .findIndex(([id]) => id === jid) + 1
 
     return enviar(
         conn,
@@ -839,11 +757,9 @@ async function iniciarPartida(
     clave,
     prefijo
 ) {
-
     const existente = obtenerPartida(clave)
 
     if (existente) {
-
         return enviar(
             conn,
             m,
@@ -853,41 +769,23 @@ async function iniciarPartida(
     }
 
     const grupo = obtenerGrupo(m.chat)
-
-    const usuario = obtenerUsuario(
-        m.chat,
-        jid
-    )
+    const usuario = obtenerUsuario(m.chat, jid)
 
     const partida = {
-
         chat: m.chat,
-
         jid,
-
         numero: generarNumero(),
-
         racha: 0,
-
         puntos: 0,
-
         empates: 0,
-
         inicio: Date.now(),
-
-        fin:
-            Date.now() + CONFIG.tiempoInactividad,
-
+        fin: Date.now() + CONFIG.tiempoInactividad,
         timeout: null
     }
 
-    memoria.partidas.set(
-        clave,
-        partida
-    )
+    memoria.partidas.set(clave, partida)
 
     try {
-
         await enviar(
             conn,
             m,
@@ -895,28 +793,21 @@ async function iniciarPartida(
             [jid]
         )
 
-        if (!juegosActivos(m.chat)) {
-
+        if (
+            memoria.partidas.get(clave) !== partida ||
+            !juegosActivos(m.chat)
+        ) {
             cerrarPartida(clave, partida)
-
             return
         }
 
         grupo.partidas++
-
         usuario.partidas++
 
-        reiniciarTiempo(
-            clave,
-            partida
-        )
+        reiniciarTiempo(clave, partida)
 
     } catch (error) {
-
-        cerrarPartida(
-            clave,
-            partida
-        )
+        cerrarPartida(clave, partida)
     }
 }
 
@@ -931,25 +822,15 @@ async function mostrarEstado(
     clave,
     prefijo
 ) {
-
     const partida = obtenerPartida(clave)
 
     if (!partida) {
-
-        return reaccionar(
-            conn,
-            m,
-            '❌'
-        )
+        return reaccionar(conn, m, '❌')
     }
 
     const segundos = Math.max(
-
         0,
-
-        Math.ceil(
-            (partida.fin - Date.now()) / 1000
-        )
+        Math.ceil((partida.fin - Date.now()) / 1000)
     )
 
     return enviar(
@@ -966,33 +847,16 @@ async function mostrarEstado(
 // 🛑 CANCELAR PARTIDA PERSONAL
 // ============================================================
 
-async function cancelarPartida(
-    m,
-    conn,
-    jid,
-    clave
-) {
-
+async function cancelarPartida(m, conn, jid, clave) {
     const partida = obtenerPartida(clave)
 
     if (!partida) {
-
-        return reaccionar(
-            conn,
-            m,
-            '❌'
-        )
+        return reaccionar(conn, m, '❌')
     }
 
-    if (!cerrarPartida(clave, partida)) {
+    if (!cerrarPartida(clave, partida)) return
 
-        return
-    }
-
-    const usuario = obtenerUsuario(
-        m.chat,
-        jid
-    )
+    const usuario = obtenerUsuario(m.chat, jid)
 
     usuario.canceladas++
 
@@ -1028,11 +892,9 @@ async function procesarPrediccion(
     decision,
     prefijo
 ) {
-
     const partida = obtenerPartida(clave)
 
     if (!partida) {
-
         return enviar(
             conn,
             m,
@@ -1044,58 +906,41 @@ async function procesarPrediccion(
     }
 
     if (!juegosActivos(m.chat)) {
-
         cerrarPartida(clave, partida)
-
         return
     }
 
     const grupo = obtenerGrupo(m.chat)
-
-    const usuario = obtenerUsuario(
-        m.chat,
-        jid
-    )
+    const usuario = obtenerUsuario(m.chat, jid)
 
     const anterior = partida.numero
 
     const probabilidades =
         obtenerProbabilidades(anterior)
 
-    const eligioMayor =
-        decision === 'mayor'
+    const eligioMayor = decision === 'mayor'
 
     const probabilidad = eligioMayor
-
         ? probabilidades.mayor
-
         : probabilidades.menor
 
     const nuevoNumero = generarNumero()
 
     const eleccion = eligioMayor
-
         ? '⬆️ MAYOR'
-
         : '⬇️ MENOR'
 
     grupo.predicciones++
 
     // ========================================================
     // 🤝 EMPATE
-    // No suma puntos ni rompe la racha.
     // ========================================================
 
     if (nuevoNumero === anterior) {
-
         partida.empates++
-
         usuario.empates++
 
-        reiniciarTiempo(
-            clave,
-            partida
-        )
+        reiniciarTiempo(clave, partida)
 
         return enviar(
             conn,
@@ -1125,54 +970,43 @@ ${crearPanel(partida, prefijo)}`,
     // 🎯 COMPROBAR RESPUESTA
     // ========================================================
 
-    const esMayor =
-        nuevoNumero > anterior
+    const esMayor = nuevoNumero > anterior
 
-    const correcto =
-        eligioMayor === esMayor
+    const correcto = eligioMayor === esMayor
 
     // ========================================================
     // 🏆 PREDICCIÓN CORRECTA
     // ========================================================
 
     if (correcto) {
-
         partida.numero = nuevoNumero
-
         partida.racha++
 
         usuario.victorias++
-
         grupo.acertadas++
 
-        const recordAnterior =
-            usuario.mejorRacha
+        const recordAnterior = usuario.mejorRacha
 
         usuario.mejorRacha = Math.max(
-
             usuario.mejorRacha,
-
             partida.racha
         )
 
         // ====================================================
-        // 💎 CALCULAR PUNTOS
+        // 💎 CALCULAR RECOMPENSAS
         // ====================================================
 
         const puntosBase =
             obtenerPuntosBase(probabilidad)
 
         const bonusRacha = partida.racha >= 3
-
             ? Math.min(
                 partida.racha * 2,
                 CONFIG.bonusMaximo
             )
-
             : 0
 
-        const recompensa =
-            puntosBase + bonusRacha
+        const recompensa = puntosBase + bonusRacha
 
         partida.puntos += recompensa
 
@@ -1182,9 +1016,7 @@ ${crearPanel(partida, prefijo)}`,
         usuario.puntos += recompensa
 
         usuario.mayorPuntuacion = Math.max(
-
             usuario.mayorPuntuacion,
-
             partida.puntos
         )
 
@@ -1195,44 +1027,29 @@ ${crearPanel(partida, prefijo)}`,
             partida.racha > recordAnterior
 
         const avisoRecord = nuevoRecord
-
             ? '\n┃ ⚡ ¡Nuevo récord personal!'
-
             : ''
 
         const avisoRango =
-
             rangoAnterior !== rangoActual
-
                 ? `\n┃ 🎊 ¡NUEVO RANGO!\n┃ ${rangoActual}`
-
                 : ''
 
         const titulo = azar([
-
             '🎉 ¡PREDICCIÓN CORRECTA!',
-
             '🏆 ¡EXCELENTE JUGADA!',
-
             '🔥 ¡RACHA IMPARABLE!',
-
             '💎 ¡RIESGO SUPERADO!',
-
             '🎲 ¡SOS UN CRACK!',
-
             '⚡ ¡PREDICCIÓN PERFECTA!',
-
             '👑 ¡EL AZAR ESTÁ DE TU LADO!'
         ])
 
-        reiniciarTiempo(
-            clave,
-            partida
-        )
+        reiniciarTiempo(clave, partida)
 
         // ====================================================
-        // 📤 RESULTADO Y SIGUIENTE NÚMERO
-        // Todo dentro de un único mensaje.
+        // 📤 RESULTADO Y SIGUIENTE RONDA
+        // Todo dentro del mismo mensaje.
         // ====================================================
 
         return enviar(
@@ -1270,46 +1087,30 @@ ${crearPanel(partida, prefijo)}`,
     // 💀 PREDICCIÓN INCORRECTA
     // ========================================================
 
-    // Cerrar antes de enviar el resultado.
-
-    if (!cerrarPartida(clave, partida)) {
-
-        return
-    }
+    if (!cerrarPartida(clave, partida)) return
 
     usuario.derrotas++
 
     usuario.mejorRacha = Math.max(
-
         usuario.mejorRacha,
-
         partida.racha
     )
 
     usuario.mayorPuntuacion = Math.max(
-
         usuario.mayorPuntuacion,
-
         partida.puntos
     )
 
     const titulosDerrota = [
-
         '💀 ¡FIN DE LA RACHA!',
-
         '🎲 ¡EL AZAR TE GANÓ!',
-
         '🥀 ¡PREDICCIÓN INCORRECTA!',
-
         '⚡ ¡FIN DE LA PARTIDA!',
-
         '😵 ¡EL RIESGO NO SALIÓ BIEN!'
     ]
 
     const resultadoReal = esMayor
-
         ? '⬆️ MAYOR'
-
         : '⬇️ MENOR'
 
     return enviar(
@@ -1366,47 +1167,36 @@ const handler = async (m, contexto = {}) => {
 
     if (!conn || !esGrupo(m)) return
 
-    // Juegos desactivados: silencio total.
+    const prefijo = usedPrefix || '.'
+
+    // ========================================================
+    // 🎮 JUEGOS DESACTIVADOS
+    // Aviso igual que Capital World.
+    // ========================================================
 
     if (!juegosActivos(m.chat)) {
-
-        for (const [clave, partida] of memoria.partidas) {
-
-            if (partida.chat === m.chat) {
-
-                cerrarPartida(
-                    clave,
-                    partida
-                )
-            }
-        }
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const jid = await obtenerJid(
-        m,
-        conn
-    )
+    // ========================================================
+    // 👤 IDENTIDAD DEL USUARIO
+    // ========================================================
+
+    const jid = await obtenerJid(m, conn)
 
     if (!jid) return
 
-    const clave = obtenerClave(
-        m.chat,
-        jid
-    )
-
-    const prefijo =
-        usedPrefix || '.'
+    const clave = obtenerClave(m.chat, jid)
 
     // ========================================================
-    // 🛡️ BLOQUEO DE EJECUCIONES SIMULTÁNEAS
+    // 🛡️ BLOQUEAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
-    if (memoria.procesando.has(clave)) {
-
-        return
-    }
+    if (memoria.procesando.has(clave)) return
 
     const exento = Boolean(
         isAdmin ||
@@ -1414,24 +1204,24 @@ const handler = async (m, contexto = {}) => {
         isROwner
     )
 
-    if (!permitirComando(clave, exento)) {
-
-        return
-    }
+    if (!permitirComando(clave, exento)) return
 
     memoria.procesando.add(clave)
 
     try {
 
-        if (!juegosActivos(m.chat)) return
+        // Comprobar nuevamente la configuración.
 
-        const comando = normalizar(
-            command || ''
-        )
+        if (!juegosActivos(m.chat)) {
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
-        const opcion = normalizar(
-            text || ''
-        )
+        const comando = normalizar(command || '')
+        const opcion = normalizar(text || '')
 
         // ====================================================
         // ⬆️ MAYOR
@@ -1439,10 +1229,8 @@ const handler = async (m, contexto = {}) => {
 
         if (
             ['mayor', 'higher'].includes(comando) ||
-
             ['mayor', 'higher', 'sube'].includes(opcion)
         ) {
-
             return await procesarPrediccion(
                 m,
                 conn,
@@ -1459,10 +1247,8 @@ const handler = async (m, contexto = {}) => {
 
         if (
             ['menor', 'lower'].includes(comando) ||
-
             ['menor', 'lower', 'baja'].includes(opcion)
         ) {
-
             return await procesarPrediccion(
                 m,
                 conn,
@@ -1479,10 +1265,8 @@ const handler = async (m, contexto = {}) => {
 
         if (
             comando === 'menumayormenor' ||
-
             ['menu', 'ayuda', 'help'].includes(opcion)
         ) {
-
             return await enviar(
                 conn,
                 m,
@@ -1497,7 +1281,6 @@ const handler = async (m, contexto = {}) => {
         if (
             ['reglas', 'rules', 'info'].includes(opcion)
         ) {
-
             return await enviar(
                 conn,
                 m,
@@ -1512,11 +1295,7 @@ const handler = async (m, contexto = {}) => {
         if (
             ['ranking', 'top', 'tabla'].includes(opcion)
         ) {
-
-            return await mostrarRanking(
-                m,
-                conn
-            )
+            return await mostrarRanking(m, conn)
         }
 
         // ====================================================
@@ -1526,7 +1305,6 @@ const handler = async (m, contexto = {}) => {
         if (
             ['perfil', 'stats', 'puntos'].includes(opcion)
         ) {
-
             return await mostrarPerfil(
                 m,
                 conn,
@@ -1542,7 +1320,6 @@ const handler = async (m, contexto = {}) => {
         if (
             ['estado', 'partida'].includes(opcion)
         ) {
-
             return await mostrarEstado(
                 m,
                 conn,
@@ -1553,7 +1330,7 @@ const handler = async (m, contexto = {}) => {
         }
 
         // ====================================================
-        // 🛑 CANCELAR
+        // 🛑 CANCELAR PARTIDA
         // ====================================================
 
         if (
@@ -1564,7 +1341,6 @@ const handler = async (m, contexto = {}) => {
                 'terminar'
             ].includes(opcion)
         ) {
-
             return await cancelarPartida(
                 m,
                 conn,
@@ -1574,12 +1350,11 @@ const handler = async (m, contexto = {}) => {
         }
 
         // ====================================================
-        // 🎮 INICIAR O CONTINUAR PARTIDA
+        // 🎮 INICIAR O CONTINUAR
         // ====================================================
 
         if (
             !opcion ||
-
             [
                 'jugar',
                 'iniciar',
@@ -1587,7 +1362,6 @@ const handler = async (m, contexto = {}) => {
                 'continuar'
             ].includes(opcion)
         ) {
-
             return await iniciarPartida(
                 m,
                 conn,
@@ -1621,23 +1395,14 @@ const handler = async (m, contexto = {}) => {
 // ============================================================
 
 handler.help = [
-
     'mayormenor',
-
     'mayor',
-
     'menor',
-
     'mayormenor menu',
-
     'mayormenor reglas',
-
     'mayormenor ranking',
-
     'mayormenor perfil',
-
     'mayormenor estado',
-
     'mayormenor cancelar'
 ]
 

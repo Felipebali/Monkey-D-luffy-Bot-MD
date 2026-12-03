@@ -1,65 +1,103 @@
-//Codígo creado por Destroy wa.me/584120346669
+
+// Código creado por Destroy
+// WHATSAPP-BOT — NSFW
 
 import fs from 'fs';
 import path from 'path';
 
 let handler = async (m, { conn, usedPrefix }) => {
-if (!db.data.chats[m.chat].nsfw && m.isGroup) {
-    return m.reply(`${emoji} El contenido *NSFW* está desactivado en este grupo.\n> Un dueño puede activarlo con el comando » *.nsfw*`);
-    }
 
-    let who;
-    if (m.mentionedJid.length > 0) {
-        who = m.mentionedJid[0];
-    } else if (m.quoted) {
-        who = m.quoted.sender;
-    } else {
-        who = m.sender;
-    }
+    if (!conn || !m.isGroup) return;
 
-    // 👇 NUEVO SISTEMA DE MENCIONES (tipo @usuario)
-    const usernameTarget = `@${who.split("@")[0]}`;
-    const usernameSender = `@${m.sender.split("@")[0]}`;
+    const p = usedPrefix || '.';
 
-    m.react('🥵');
+    // 🔞 Comprobar estado NSFW.
 
-    let str;
-    if (m.mentionedJid.length > 0) {
-        str = `${usernameSender} *hizo tijeras con* ${usernameTarget}.`;
-    } else if (m.quoted) {
-        str = `${usernameSender} *está haciendo tijeras con* ${usernameTarget}.`;
-    } else {
-        str = `${usernameSender} *está haciendo tijeras! >.<*`.trim();
-    }
-    
-    if (m.isGroup) {
-        let pp = 'https://telegra.ph/file/d11af77009e15383a5f3e.mp4'; 
-        let pp2 = 'https://telegra.ph/file/b24f36949398986232952.mp4'; 
-        let pp3 = 'https://telegra.ph/file/aae61f727baf48c0a25f8.mp4';
-        let pp4 = 'https://telegra.ph/file/8baea377988065dd28520.mp4';
-        let pp5 = 'https://telegra.ph/file/553649d8f95f7ff86b9f2.mp4';
-        let pp6 = 'https://telegra.ph/file/c3b386d99c84e7c914a6e.mp4';
-        let pp7 = 'https://telegra.ph/file/a438a1aec11241b8a63eb.mp4';
-        let pp8 = 'https://telegra.ph/file/0c5a22faacbc91d4e93a5.mp4';
-        let pp9 = 'https://telegra.ph/file/d999becfa325549d1c976.mp4';
-        
-        const videos = [pp, pp2, pp3, pp4, pp5, pp6, pp8, pp9];
-        const video = videos[Math.floor(Math.random() * videos.length)];
+    const chat = global.db?.data?.chats?.[m.chat];
 
-        // 👇 MENCIONAR A AMBOS (como el otro plugin)
-        let mentions = [m.sender, who];
+    if (!chat || chat.nsfw !== true) {
 
-        conn.sendMessage(
+        return conn.sendMessage(
             m.chat,
-            { video: { url: video }, gifPlayback: true, caption: str, mentions },
+            {
+                text: `🔞 *El contenido NSFW está desactivado.*
+
+💡 Solo los owners pueden activarlo con *${p}nsfw*.`
+            },
             { quoted: m }
         );
     }
-}
+
+    // Detectar usuario mencionado o citado.
+
+    let who = m.mentionedJid?.[0] ||
+        m.quoted?.sender ||
+        m.sender;
+
+    // Sistema de menciones.
+
+    const usernameTarget = `@${who.split("@")[0]}`;
+    const usernameSender = `@${m.sender.split("@")[0]}`;
+
+    await m.react('🥵');
+
+    // Construir mensaje.
+
+    let str;
+
+    if (m.mentionedJid?.length > 0) {
+
+        str = `${usernameSender} *hizo tijeras con* ${usernameTarget}.`;
+
+    } else if (m.quoted) {
+
+        str = `${usernameSender} *está haciendo tijeras con* ${usernameTarget}.`;
+
+    } else {
+
+        str = `${usernameSender} *está haciendo tijeras! >.<*`;
+    }
+
+    // Lista de videos originales.
+
+    const videos = [
+        'https://telegra.ph/file/d11af77009e15383a5f3e.mp4',
+        'https://telegra.ph/file/b24f36949398986232952.mp4',
+        'https://telegra.ph/file/aae61f727baf48c0a25f8.mp4',
+        'https://telegra.ph/file/8baea377988065dd28520.mp4',
+        'https://telegra.ph/file/553649d8f95f7ff86b9f2.mp4',
+        'https://telegra.ph/file/c3b386d99c84e7c914a6e.mp4',
+        'https://telegra.ph/file/0c5a22faacbc91d4e93a5.mp4',
+        'https://telegra.ph/file/d999becfa325549d1c976.mp4'
+    ];
+
+    const video = videos[
+        Math.floor(Math.random() * videos.length)
+    ];
+
+    // Menciones originales.
+
+    const mentions = [m.sender, who];
+
+    await conn.sendMessage(
+        m.chat,
+        {
+            video: { url: video },
+            gifPlayback: true,
+            caption: str,
+            mentions
+        },
+        { quoted: m }
+    );
+};
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ============================================================
 
 handler.help = ['lesbianas/tijeras @tag'];
 handler.tags = ['nsfw'];
-handler.command = ['yuri','lesbianas','tijeras'];
+handler.command = ['yuri', 'lesbianas', 'tijeras'];
 handler.group = true;
 
 export default handler;

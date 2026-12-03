@@ -1,289 +1,858 @@
-// 📂 plugins/menu-owner.js — PANEL DEL DUEÑO 👑
-// WhatsApp-Bot — Control Total
+
+/**
+ * 📂 plugins/menu-owner.js
+ * ============================================================
+ * WHATSAPP-BOT — OWNER PANEL ULTRA V3
+ * Royal Gold Edition
+ * ============================================================
+ * Imagen generada con Canvas.
+ * Diseño negro y dorado.
+ * Fecha y hora de Uruguay.
+ * Prefijo automático.
+ * Exclusivo para owners.
+ * Sin API externa.
+ * ============================================================
+ */
+
+import { randomInt } from 'node:crypto'
+
+const procesando = new Set()
+
+const CONFIG = {
+    nombre: 'WHATSAPP-BOT',
+    version: '11.0 ULTRA',
+    creador: 'Anónimo🐼',
+    zonaHoraria: 'America/Montevideo'
+}
+
+// ============================================================
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
-let handler = async (m, { conn }) => {
-  try {
+function rectangulo(ctx, x, y, w, h, r) {
 
-    // ========================================================
-    // 👑 REACCIÓN
-    // ========================================================
+    r = Math.min(r, w / 2, h / 2)
 
-    await conn.sendMessage(
-      m.chat,
-      {
-        react: {
-          text: '👑',
-          key: m.key
+    ctx.beginPath()
+    ctx.moveTo(x + r, y)
+
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(x, y, x + w, y, r)
+
+    ctx.closePath()
+}
+
+// ============================================================
+// 🔤 TEXTO ADAPTABLE
+// ============================================================
+
+function texto(
+    ctx,
+    valor,
+    x,
+    y,
+    size,
+    color,
+    ancho = 850
+) {
+
+    valor = String(valor)
+
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `bold ${size}px sans-serif`
+
+    while (
+        ctx.measureText(valor).width > ancho &&
+        size > 12
+    ) {
+
+        size -= 2
+
+        ctx.font = `bold ${size}px sans-serif`
+    }
+
+    ctx.fillStyle = color
+
+    ctx.fillText(valor, x, y, ancho)
+}
+
+// ============================================================
+// ⭐ ESTRELLAS DORADAS
+// ============================================================
+
+function estrella(ctx, x, y, radio, color) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.beginPath()
+
+    for (let i = 0; i < 10; i++) {
+
+        const angulo =
+            i * Math.PI / 5 - Math.PI / 2
+
+        const r =
+            i % 2 === 0
+                ? radio
+                : radio * 0.40
+
+        const px = Math.cos(angulo) * r
+
+        const py = Math.sin(angulo) * r
+
+        if (i === 0) {
+
+            ctx.moveTo(px, py)
+
+        } else {
+
+            ctx.lineTo(px, py)
         }
-      }
+    }
+
+    ctx.closePath()
+
+    ctx.fillStyle = color
+
+    ctx.fill()
+
+    ctx.restore()
+}
+
+// ============================================================
+// 👑 CORONA DORADA
+// ============================================================
+
+function dibujarCorona(ctx, x, y, size) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.scale(size / 100, size / 100)
+
+    const oro = ctx.createLinearGradient(
+        -100, -80,
+        100, 80
     )
+
+    oro.addColorStop(0, '#FFF4B8')
+    oro.addColorStop(0.35, '#FFD700')
+    oro.addColorStop(0.65, '#B8860B')
+    oro.addColorStop(1, '#FDE68A')
+
+    // Cuerpo de la corona.
+
+    ctx.beginPath()
+
+    ctx.moveTo(-90, -45)
+    ctx.lineTo(-43, -12)
+    ctx.lineTo(0, -78)
+    ctx.lineTo(43, -12)
+    ctx.lineTo(90, -45)
+    ctx.lineTo(68, 55)
+    ctx.lineTo(-68, 55)
+
+    ctx.closePath()
+
+    ctx.fillStyle = oro
+
+    ctx.shadowColor = '#FFD700'
+    ctx.shadowBlur = 30
+
+    ctx.fill()
+
+    ctx.shadowBlur = 0
+
+    ctx.strokeStyle = '#FFF4B8'
+    ctx.lineWidth = 3
+
+    ctx.stroke()
+
+    // Base de la corona.
+
+    rectangulo(
+        ctx,
+        -70, 62,
+        140, 15,
+        5
+    )
+
+    ctx.fillStyle = oro
+    ctx.fill()
+
+    // Joyas superiores.
+
+    for (const [px, py] of [
+        [-90, -45],
+        [0, -78],
+        [90, -45]
+    ]) {
+
+        ctx.beginPath()
+
+        ctx.arc(
+            px,
+            py,
+            10,
+            0,
+            Math.PI * 2
+        )
+
+        ctx.fillStyle = '#FFF8D6'
+
+        ctx.fill()
+    }
+
+    // Diamante central.
+
+    ctx.beginPath()
+
+    ctx.moveTo(0, -10)
+    ctx.lineTo(19, 13)
+    ctx.lineTo(0, 36)
+    ctx.lineTo(-19, 13)
+
+    ctx.closePath()
+
+    ctx.fillStyle = '#613B08'
+
+    ctx.fill()
+
+    ctx.strokeStyle = '#FFF4B8'
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    ctx.restore()
+}
+
+// ============================================================
+// 🎨 GENERAR IMAGEN OWNER PANEL
+// ============================================================
+
+async function crearImagen(fecha) {
+
+    // Si Canvas no está disponible,
+    // el menú igualmente se enviará en texto.
+
+    const { createCanvas } = await import(
+        '@napi-rs/canvas'
+    )
+
+    const W = 1000
+    const H = 700
+
+    const canvas = createCanvas(W, H)
+
+    const ctx = canvas.getContext('2d')
+
+    // ========================================================
+    // 🎨 FONDO NEGRO Y DORADO
+    // ========================================================
+
+    const fondo = ctx.createLinearGradient(
+        0, 0,
+        W, H
+    )
+
+    fondo.addColorStop(0, '#080809')
+    fondo.addColorStop(0.5, '#302109')
+    fondo.addColorStop(1, '#080809')
+
+    ctx.fillStyle = fondo
+
+    ctx.fillRect(0, 0, W, H)
+
+    // Resplandor central.
+
+    const brillo = ctx.createRadialGradient(
+        500, 200, 0,
+        500, 200, 500
+    )
+
+    brillo.addColorStop(0, '#FFD70030')
+    brillo.addColorStop(1, '#FFD70000')
+
+    ctx.fillStyle = brillo
+
+    ctx.fillRect(0, 0, W, H)
+
+    // ========================================================
+    // ✨ PARTÍCULAS DORADAS
+    // ========================================================
+
+    const colores = [
+        '#FFD700',
+        '#FDE68A',
+        '#D4AF37',
+        '#FFFFFF',
+        '#B8860B'
+    ]
+
+    for (let i = 0; i < 130; i++) {
+
+        ctx.globalAlpha =
+            randomInt(10, 45) / 100
+
+        ctx.fillStyle =
+            colores[randomInt(colores.length)]
+
+        ctx.beginPath()
+
+        ctx.arc(
+            randomInt(W),
+            randomInt(H),
+            randomInt(1, 5),
+            0,
+            Math.PI * 2
+        )
+
+        ctx.fill()
+    }
+
+    ctx.globalAlpha = 1
+
+    // Estrellas decorativas.
+
+    for (let i = 0; i < 20; i++) {
+
+        estrella(
+            ctx,
+            randomInt(W),
+            randomInt(H),
+            randomInt(4, 12),
+            '#FFD70035'
+        )
+    }
+
+    // ========================================================
+    // 💎 MARCO EXTERIOR
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        24, 24,
+        W - 48,
+        H - 48,
+        30
+    )
+
+    ctx.strokeStyle = '#D4AF37'
+    ctx.lineWidth = 4
+
+    ctx.shadowColor = '#FFD700'
+    ctx.shadowBlur = 15
+
+    ctx.stroke()
+
+    ctx.shadowBlur = 0
+
+    // Marco interior.
+
+    rectangulo(
+        ctx,
+        40, 40,
+        W - 80,
+        H - 80,
+        24
+    )
+
+    ctx.strokeStyle = '#FFD70035'
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    // ========================================================
+    // 📱 ENCABEZADO
+    // ========================================================
+
+    texto(
+        ctx,
+        CONFIG.nombre,
+        500, 72,
+        30,
+        '#FDE68A'
+    )
+
+    // ========================================================
+    // 👑 CORONA PRINCIPAL
+    // ========================================================
+
+    dibujarCorona(
+        ctx,
+        500, 182,
+        110
+    )
+
+    // Estrellas laterales.
+
+    estrella(ctx, 330, 180, 18, '#FFD700')
+
+    estrella(ctx, 670, 180, 18, '#FFD700')
+
+    // ========================================================
+    // 👑 TÍTULO PRINCIPAL
+    // ========================================================
+
+    texto(
+        ctx,
+        'OWNER PANEL',
+        500, 326,
+        76,
+        '#FFD700'
+    )
+
+    texto(
+        ctx,
+        'ROYAL GOLD EDITION',
+        500, 380,
+        28,
+        '#FDE68A'
+    )
+
+    // ========================================================
+    // 🔐 ACCESO AUTORIZADO
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        315, 410,
+        370, 48,
+        24
+    )
+
+    ctx.fillStyle = '#FFD70018'
+
+    ctx.fill()
+
+    ctx.strokeStyle = '#D4AF37'
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    texto(
+        ctx,
+        'ACCESO AUTORIZADO',
+        500, 434,
+        22,
+        '#FDE68A'
+    )
+
+    // ========================================================
+    // 📚 SECCIONES DEL PANEL
+    // ========================================================
+
+    const categorias = [
+        'GRUPOS',
+        'SEGURIDAD',
+        'OWNERS',
+        'SUGERENCIAS',
+        'ARCHIVOS',
+        'CONFIGURACIÓN'
+    ]
+
+    categorias.forEach((categoria, i) => {
+
+        const columna = i % 3
+
+        const fila = Math.floor(i / 3)
+
+        const x = 70 + columna * 292
+
+        const y = 485 + fila * 60
+
+        rectangulo(
+            ctx,
+            x, y,
+            276, 48,
+            12
+        )
+
+        ctx.fillStyle = '#FFD7000D'
+
+        ctx.fill()
+
+        ctx.strokeStyle = '#D4AF3760'
+
+        ctx.lineWidth = 2
+
+        ctx.stroke()
+
+        texto(
+            ctx,
+            categoria,
+            x + 138,
+            y + 24,
+            22,
+            '#FDE68A',
+            250
+        )
+    })
 
     // ========================================================
     // 📅 FECHA Y HORA
     // ========================================================
 
-    const fecha = new Date().toLocaleString('es-UY', {
-      timeZone: 'America/Montevideo',
-      hour12: false
-    })
-
-    // ========================================================
-    // 📋 PANEL DEL OWNER
-    // ========================================================
-
-    const menuText = `
-╭━━━〔 *👑 𝐏𝐀𝐍𝐄𝐋 𝐃𝐄𝐋 𝐃𝐔𝐄Ñ𝐎* 〕━━━╮
-┃ 🤖 *𝐖𝐡𝐚𝐭𝐬𝐀𝐩𝐩-𝐁𝐨𝐭 — 𝐂𝐨𝐧𝐭𝐫𝐨𝐥 𝐓𝐨𝐭𝐚𝐥*
-┃ 📆 ${fecha}
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯
-
-
-👥 *𝐆𝐄𝐒𝐓𝐈Ó𝐍 𝐃𝐄𝐋 𝐆𝐑𝐔𝐏𝐎*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .name <nombre>
-  └─ 𝐂𝐚𝐦𝐛𝐢𝐚𝐫 𝐞𝐥 𝐧𝐨𝐦𝐛𝐫𝐞 𝐝𝐞𝐥 𝐠𝐫𝐮𝐩𝐨 ✏️
-
-• .nombre <nombre>
-  └─ 𝐂𝐚𝐦𝐛𝐢𝐚𝐫 𝐞𝐥 𝐧𝐨𝐦𝐛𝐫𝐞 𝐝𝐞𝐥 𝐠𝐫𝐮𝐩𝐨 ✏️
-
-• .setpg
-  └─ 𝐂𝐚𝐦𝐛𝐢𝐚𝐫 𝐥𝐚 𝐟𝐨𝐭𝐨 𝐝𝐞𝐥 𝐠𝐫𝐮𝐩𝐨 🖼️
-
-• .resetlink
-  └─ 𝐑𝐞𝐬𝐭𝐚𝐛𝐥𝐞𝐜𝐞𝐫 𝐞𝐥 𝐞𝐧𝐥𝐚𝐜𝐞 𝐝𝐞𝐥 𝐠𝐫𝐮𝐩𝐨 🔗
-
-• .join <link>
-  └─ 𝐇𝐚𝐜𝐞𝐫 𝐪𝐮𝐞 𝐞𝐥 𝐛𝐨𝐭 𝐬𝐞 𝐮𝐧𝐚 𝐚 𝐮𝐧 𝐠𝐫𝐮𝐩𝐨 🔗
-
-
-🖼️ *𝐅𝐎𝐓𝐎𝐒 𝐘 𝐌𝐔𝐋𝐓𝐈𝐌𝐄𝐃𝐈𝐀*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .gpu @user
-  └─ 𝐎𝐛𝐭𝐞𝐧𝐞𝐫 𝐥𝐚 𝐟𝐨𝐭𝐨 𝐝𝐞 𝐩𝐞𝐫𝐟𝐢𝐥 𝐝𝐞 𝐮𝐧 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 🧑🖼️
-
-• .gpo
-  └─ 𝐎𝐛𝐭𝐞𝐧𝐞𝐫 𝐥𝐚 𝐟𝐨𝐭𝐨 𝐝𝐞𝐥 𝐠𝐫𝐮𝐩𝐨 👥🖼️
-
-• .setpp
-  └─ 𝐂𝐚𝐦𝐛𝐢𝐚𝐫 𝐥𝐚 𝐟𝐨𝐭𝐨 𝐝𝐞 𝐩𝐞𝐫𝐟𝐢𝐥 𝐝𝐞𝐥 𝐛𝐨𝐭 🤖🖼️
-
-• .setpg
-  └─ 𝐂𝐚𝐦𝐛𝐢𝐚𝐫 𝐥𝐚 𝐟𝐨𝐭𝐨 𝐝𝐞𝐥 𝐠𝐫𝐮𝐩𝐨 👥🖼️
-
-
-📦 *𝐀𝐑𝐂𝐇𝐈𝐕𝐎𝐒 𝐑𝐄𝐂𝐔𝐏𝐄𝐑𝐀𝐃𝐎𝐒*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .ver
-  └─ 𝐑𝐞𝐜𝐮𝐩𝐞𝐫𝐚𝐫 𝐮𝐧𝐚 𝐢𝐦𝐚𝐠𝐞𝐧, 𝐯𝐢𝐝𝐞𝐨 𝐨 𝐬𝐭𝐢𝐜𝐤𝐞𝐫 𝐜𝐢𝐭𝐚𝐝𝐨 📥
-
-• .r
-  └─ 𝐀𝐥𝐢𝐚𝐬 𝐝𝐞𝐥 𝐜𝐨𝐦𝐚𝐧𝐝𝐨 𝐝𝐞 𝐫𝐞𝐜𝐮𝐩𝐞𝐫𝐚𝐜𝐢ó𝐧 🔄
-
-• .recovered
-  └─ 𝐕𝐞𝐫 𝐥𝐚 𝐥𝐢𝐬𝐭𝐚 𝐝𝐞 𝐚𝐫𝐜𝐡𝐢𝐯𝐨𝐬 𝐫𝐞𝐜𝐮𝐩𝐞𝐫𝐚𝐝𝐨𝐬 📋
-
-• .recovered <ID>
-  └─ 𝐑𝐞𝐞𝐧𝐯𝐢𝐚𝐫 𝐮𝐧 𝐚𝐫𝐜𝐡𝐢𝐯𝐨 𝐩𝐨𝐫 𝐬𝐮 𝐧ú𝐦𝐞𝐫𝐨 📤
-
-• .recoveredlist
-  └─ 𝐌𝐨𝐬𝐭𝐫𝐚𝐫 𝐥𝐨𝐬 𝐚𝐫𝐜𝐡𝐢𝐯𝐨𝐬 𝐫𝐞𝐜𝐮𝐩𝐞𝐫𝐚𝐝𝐨𝐬 📂
-
-• .recovered ayuda
-  └─ 𝐕𝐞𝐫 𝐥𝐚 𝐚𝐲𝐮𝐝𝐚 𝐝𝐞𝐥 𝐬𝐢𝐬𝐭𝐞𝐦𝐚 ℹ️
-
-• .recovered borrar <ID>
-  └─ 𝐄𝐧𝐯𝐢𝐚𝐫 𝐮𝐧 𝐫𝐞𝐠𝐢𝐬𝐭𝐫𝐨 𝐚 𝐥𝐚 𝐩𝐚𝐩𝐞𝐥𝐞𝐫𝐚 🗑️
-
-• .recovered papelera
-  └─ 𝐕𝐞𝐫 𝐥𝐨𝐬 𝐚𝐫𝐜𝐡𝐢𝐯𝐨𝐬 𝐞𝐥𝐢𝐦𝐢𝐧𝐚𝐝𝐨𝐬 🗑️
-
-• .recovered restaurar <ID>
-  └─ 𝐑𝐞𝐬𝐭𝐚𝐮𝐫𝐚𝐫 𝐮𝐧 𝐫𝐞𝐠𝐢𝐬𝐭𝐫𝐨 ♻️
-
-📡 *𝐃𝐈𝐒𝐓𝐑𝐈𝐁𝐔𝐂𝐈Ó𝐍 𝐃𝐄 𝐀𝐑𝐂𝐇𝐈𝐕𝐎𝐒*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• En un grupo C: el archivo se envía a C, A y B.
-• Por privado: el archivo se envía solamente a A y B.
-• Los archivos quedan guardados en el almacenamiento local y en JSON.
-• No se envía confirmación de guardado al chat de origen.
-
-
-👑 *𝐆𝐄𝐒𝐓𝐈Ó𝐍 𝐃𝐄 𝐎𝐖𝐍𝐄𝐑𝐒*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .adowner @user
-  └─ 𝐀𝐠𝐫𝐞𝐠𝐚𝐫 𝐮𝐧 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 𝐜𝐨𝐦𝐨 𝐨𝐰𝐧𝐞𝐫 ➕
-
-• .rowner @user
-  └─ 𝐐𝐮𝐢𝐭𝐚𝐫 𝐮𝐧 𝐨𝐰𝐧𝐞𝐫 𝐚𝐠𝐫𝐞𝐠𝐚𝐝𝐨 ➖
-
-• .clearowner
-  └─ 𝐄𝐥𝐢𝐦𝐢𝐧𝐚𝐫 𝐭𝐨𝐝𝐨𝐬 𝐥𝐨𝐬 𝐨𝐰𝐧𝐞𝐫𝐬 𝐚𝐠𝐫𝐞𝐠𝐚𝐝𝐨𝐬 🧹
-
-• .owners
-  └─ 𝐕𝐞𝐫 𝐥𝐚 𝐥𝐢𝐬𝐭𝐚 𝐝𝐞 𝐨𝐰𝐧𝐞𝐫𝐬 𝐚𝐠𝐫𝐞𝐠𝐚𝐝𝐨𝐬 📋
-
-
-🎖️ *𝐆𝐄𝐒𝐓𝐈Ó𝐍 𝐃𝐄 𝐈𝐍𝐒𝐈𝐆𝐍𝐈𝐀𝐒*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .otorgar @user <insignia>
-  └─ 𝐎𝐭𝐨𝐫𝐠𝐚𝐫 𝐮𝐧𝐚 𝐢𝐧𝐬𝐢𝐠𝐧𝐢𝐚 𝐚 𝐮𝐧 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 🏅
-
-• .quitar @user <número>
-  └─ 𝐐𝐮𝐢𝐭𝐚𝐫 𝐮𝐧𝐚 𝐢𝐧𝐬𝐢𝐠𝐧𝐢𝐚 ❌
-
-• .verinsignias @user
-  └─ 𝐕𝐞𝐫 𝐥𝐚𝐬 𝐢𝐧𝐬𝐢𝐠𝐧𝐢𝐚𝐬 𝐝𝐞 𝐮𝐧 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 📋
-
-
-🚨 *𝐀𝐃𝐕𝐄𝐑𝐓𝐄𝐍𝐂𝐈𝐀𝐒 𝐃𝐄 𝐀𝐃𝐌𝐈𝐍𝐈𝐒𝐓𝐑𝐀𝐃𝐎𝐑𝐄𝐒*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .admad @admin <motivo>
-  └─ 𝐃𝐚𝐫 𝐮𝐧𝐚 𝐚𝐝𝐯𝐞𝐫𝐭𝐞𝐧𝐜𝐢𝐚 ⚠️
-
-• .unadmad @admin
-  └─ 𝐐𝐮𝐢𝐭𝐚𝐫 𝐮𝐧𝐚 𝐚𝐝𝐯𝐞𝐫𝐭𝐞𝐧𝐜𝐢𝐚 🟢
-
-• .listadmad
-  └─ 𝐕𝐞𝐫 𝐥𝐨𝐬 𝐚𝐝𝐦𝐢𝐧𝐢𝐬𝐭𝐫𝐚𝐝𝐨𝐫𝐞𝐬 𝐚𝐝𝐯𝐞𝐫𝐭𝐢𝐝𝐨𝐬 📋
-
-• .veradmad @admin
-  └─ 𝐕𝐞𝐫 𝐞𝐥 𝐡𝐢𝐬𝐭𝐨𝐫𝐢𝐚𝐥 𝐝𝐞 𝐚𝐝𝐯𝐞𝐫𝐭𝐞𝐧𝐜𝐢𝐚𝐬 🔎
-
-• .clearadmad
-  └─ 𝐄𝐥𝐢𝐦𝐢𝐧𝐚𝐫 𝐭𝐨𝐝𝐚𝐬 𝐥𝐚𝐬 𝐚𝐝𝐯𝐞𝐫𝐭𝐞𝐧𝐜𝐢𝐚𝐬 🧹
-
-
-🚫 *𝐒𝐄𝐆𝐔𝐑𝐈𝐃𝐀𝐃 𝐘 𝐋𝐈𝐒𝐓𝐀 𝐍𝐄𝐆𝐑𝐀*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .ln @user
-  └─ 𝐀𝐠𝐫𝐞𝐠𝐚𝐫 𝐮𝐧 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 𝐚 𝐥𝐚 𝐥𝐢𝐬𝐭𝐚 𝐧𝐞𝐠𝐫𝐚 🚫
-
-• .unln @user
-  └─ 𝐐𝐮𝐢𝐭𝐚𝐫 𝐮𝐧 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 𝐝𝐞 𝐥𝐚 𝐥𝐢𝐬𝐭𝐚 𝐧𝐞𝐠𝐫𝐚 ✅
-
-• .vln
-  └─ 𝐕𝐞𝐫 𝐥𝐚 𝐥𝐢𝐬𝐭𝐚 𝐧𝐞𝐠𝐫𝐚 📋
-
-• .clrn
-  └─ 𝐋𝐢𝐦𝐩𝐢𝐚𝐫 𝐥𝐚 𝐥𝐢𝐬𝐭𝐚 𝐧𝐞𝐠𝐫𝐚 🗑️
-
-• .resetuser @user
-  └─ 𝐑𝐞𝐢𝐧𝐢𝐜𝐢𝐚𝐫 𝐥𝐨𝐬 𝐝𝐚𝐭𝐨𝐬 𝐝𝐞𝐥 𝐮𝐬𝐮𝐚𝐫𝐢𝐨 🔄
-
-
-💡 *𝐒𝐈𝐒𝐓𝐄𝐌𝐀 𝐃𝐄 𝐒𝐔𝐆𝐄𝐑𝐄𝐍𝐂𝐈𝐀𝐒*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .suginfo <ID>
-  └─ 𝐂𝐨𝐧𝐬𝐮𝐥𝐭𝐚𝐫 𝐮𝐧𝐚 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚 🔎
-
-• .suglist
-  └─ 𝐕𝐞𝐫 𝐥𝐚𝐬 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚𝐬 𝐩𝐞𝐧𝐝𝐢𝐞𝐧𝐭𝐞𝐬 📋
-
-• .sugs
-  └─ 𝐕𝐞𝐫 𝐥𝐚𝐬 𝐞𝐬𝐭𝐚𝐝í𝐬𝐭𝐢𝐜𝐚𝐬 𝐝𝐞 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚𝐬 📊
-
-• .sugaceptar <ID>
-  └─ 𝐀𝐜𝐞𝐩𝐭𝐚𝐫 𝐮𝐧𝐚 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚 🟢
-
-• .sugrechazar <ID>
-  └─ 𝐑𝐞𝐜𝐡𝐚𝐳𝐚𝐫 𝐮𝐧𝐚 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚 🔴
-
-• .sugdesarrollo <ID>
-  └─ 𝐌𝐚𝐫𝐜𝐚𝐫 𝐮𝐧𝐚 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚 𝐞𝐧 𝐝𝐞𝐬𝐚𝐫𝐫𝐨𝐥𝐥𝐨 🔵
-
-
-⚙️ *𝐂𝐎𝐍𝐅𝐈𝐆𝐔𝐑𝐀𝐂𝐈Ó𝐍 𝐃𝐄𝐋 𝐁𝐎𝐓*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .setcmd
-  └─ 𝐂𝐨𝐧𝐟𝐢𝐠𝐮𝐫𝐚𝐫 𝐥𝐨𝐬 𝐜𝐨𝐦𝐚𝐧𝐝𝐨𝐬 𝐝𝐞𝐥 𝐛𝐨𝐭 ⚙️
-
-• .setprefix
-  └─ 𝐂𝐚𝐦𝐛𝐢𝐚𝐫 𝐞𝐥 𝐩𝐫𝐞𝐟𝐢𝐣𝐨 𝐝𝐞𝐥 𝐛𝐨𝐭 ✏️
-
-• .restart
-  └─ 𝐑𝐞𝐢𝐧𝐢𝐜𝐢𝐚𝐫 𝐞𝐥 𝐛𝐨𝐭 🔄
-
-• .update
-  └─ 𝐀𝐜𝐭𝐮𝐚𝐥𝐢𝐳𝐚𝐫 𝐞𝐥 𝐛𝐨𝐭 🆙
-
-
-💻 *𝐂𝐎𝐍𝐓𝐑𝐎𝐋 𝐀𝐕𝐀𝐍𝐙𝐀𝐃𝐎*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-• .exec
-  └─ 𝐄𝐣𝐞𝐜𝐮𝐭𝐚𝐫 𝐜ó𝐝𝐢𝐠𝐨 𝐞𝐧 𝐞𝐥 𝐛𝐨𝐭 💻
-
-• .exec2
-  └─ 𝐄𝐣𝐞𝐜𝐮𝐭𝐚𝐫 𝐜ó𝐝𝐢𝐠𝐨 𝐦𝐞𝐝𝐢𝐚𝐧𝐭𝐞 𝐞𝐥 𝐬𝐢𝐬𝐭𝐞𝐦𝐚 𝐚𝐥𝐭𝐞𝐫𝐧𝐚𝐭𝐢𝐯𝐨 💻
-
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-👑 *𝐖𝐇𝐀𝐓𝐒𝐀𝐏𝐏-𝐁𝐎𝐓 — 𝐏𝐑𝐎𝐏𝐈𝐄𝐓𝐀𝐑𝐈𝐎 𝐒𝐔𝐏𝐑𝐄𝐌𝐎*
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-💠 𝐂𝐨𝐧𝐭𝐫𝐨𝐥 𝐭𝐨𝐭𝐚𝐥 𝐝𝐞𝐥 𝐛𝐨𝐭.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐠𝐫𝐮𝐩𝐨𝐬.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐨𝐰𝐧𝐞𝐫𝐬.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐚𝐝𝐦𝐢𝐧𝐢𝐬𝐭𝐫𝐚𝐝𝐨𝐫𝐞𝐬.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐮𝐬𝐮𝐚𝐫𝐢𝐨𝐬.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐬𝐞𝐠𝐮𝐫𝐢𝐝𝐚𝐝.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐬𝐮𝐠𝐞𝐫𝐞𝐧𝐜𝐢𝐚𝐬.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐜𝐨𝐧𝐟𝐢𝐠𝐮𝐫𝐚𝐜𝐢ó𝐧.
-💠 𝐆𝐞𝐬𝐭𝐢ó𝐧 𝐝𝐞 𝐚𝐫𝐜𝐡𝐢𝐯𝐨𝐬 𝐫𝐞𝐜𝐮𝐩𝐞𝐫𝐚𝐝𝐨𝐬.
-
-🔐 *𝐓𝐨𝐝𝐨𝐬 𝐥𝐨𝐬 𝐜𝐨𝐦𝐚𝐧𝐝𝐨𝐬 𝐝𝐞 𝐞𝐬𝐭𝐞 𝐩𝐚𝐧𝐞𝐥
-𝐬𝐨𝐧 𝐞𝐱𝐜𝐥𝐮𝐬𝐢𝐯𝐨𝐬 𝐩𝐚𝐫𝐚 𝐎𝐰𝐧𝐞𝐫𝐬.*
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-`.trim()
-
-    // ========================================================
-    // 📤 ENVIAR MENÚ
-    // ========================================================
-
-    await conn.sendMessage(
-      m.chat,
-      {
-        text: menuText
-      },
-      {
-        quoted: m
-      }
+    texto(
+        ctx,
+        `${fecha} • ${CONFIG.version}`,
+        500, 625,
+        20,
+        '#CBD5E1'
     )
 
-  } catch (e) {
-    console.error('❌ Error en menu-owner:', e)
-
-    await m.reply(
-      '✖️ Ocurrió un error al mostrar el menú del dueño.'
+    texto(
+        ctx,
+        'CONTROL TOTAL • EXCLUSIVO PARA OWNERS',
+        500, 654,
+        16,
+        '#D4AF37'
     )
-  }
+
+    return canvas.toBuffer('image/png')
 }
 
 // ============================================================
-// ⚙️ COMANDOS
+// 📋 CREAR MENÚ DE COMANDOS
 // ============================================================
 
-handler.command = [
-  'menuow',
-  'mw'
+function crearMenu(p, fecha) {
+
+    return `╭━━〔 👑 *OWNER PANEL* 〕━━╮
+┃
+┃ 🤖 *WHATSAPP-BOT*
+┃ ⚡ ${CONFIG.version}
+┃ 📅 ${fecha}
+┃ 🔐 Acceso exclusivo.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 💡 *SUGERENCIAS* 〕━━╮
+┃
+┃ 📋 ${p}suglist
+┃ └ Sugerencias pendientes.
+┃
+┃ 🔎 ${p}suginfo <ID>
+┃ └ Consultar sugerencia.
+┃
+┃ 📊 ${p}sugs
+┃ └ Estadísticas.
+┃
+┃ 🟢 ${p}sugaceptar <ID>
+┃ 🔴 ${p}sugrechazar <ID>
+┃ 🔵 ${p}sugdesarrollo <ID>
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 👥 *GRUPOS* 〕━━╮
+┃
+┃ ✏️ ${p}name <nombre>
+┃ ✏️ ${p}nombre <nombre>
+┃ 🖼️ ${p}setpg — Cambiar foto
+┃ 🔗 ${p}resetlink — Nuevo enlace
+┃ 📥 ${p}join <link> — Unirse
+┃ 📋 ${p}grouplist — Ver grupos
+┃ 🛡️ ${p}autoadmin — Auto admin
+┃ 🎮 ${p}juegos — Activar/desactivar
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 👑 *GESTIÓN DE OWNERS* 〕━━╮
+┃
+┃ ➕ ${p}adowner @usuario
+┃ └ Agregar owner.
+┃
+┃ ➖ ${p}rowner @usuario
+┃ └ Quitar owner agregado.
+┃
+┃ 📋 ${p}owners
+┃ └ Ver owners.
+┃
+┃ 🧹 ${p}clearowner
+┃ └ Eliminar owners agregados.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🚫 *LISTA NEGRA* 〕━━╮
+┃
+┃ 🚫 ${p}ln @usuario — Agregar
+┃ ✅ ${p}unln @usuario — Quitar
+┃ 📋 ${p}vln — Ver lista negra
+┃ 🗑️ ${p}clrn — Limpiar lista
+┃ 🔄 ${p}resetuser @usuario
+┃ └ Reiniciar datos del usuario.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🚨 *CONTROL DE ADMINS* 〕━━╮
+┃
+┃ ⚠️ ${p}admad @admin <motivo>
+┃ └ Dar advertencia.
+┃
+┃ ✅ ${p}unadmad @admin
+┃ └ Quitar advertencia.
+┃
+┃ 📋 ${p}listadmad
+┃ └ Administradores advertidos.
+┃
+┃ 🔎 ${p}veradmad @admin
+┃ └ Historial de advertencias.
+┃
+┃ 🧹 ${p}clearadmad
+┃ └ Limpiar advertencias.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎖️ *INSIGNIAS* 〕━━╮
+┃
+┃ 🏅 ${p}otorgar @usuario <insignia>
+┃ └ Otorgar insignia.
+┃
+┃ ❌ ${p}quitar @usuario <número>
+┃ └ Quitar insignia.
+┃
+┃ 📋 ${p}verinsignias @usuario
+┃ └ Consultar insignias.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🖼️ *MULTIMEDIA* 〕━━╮
+┃
+┃ 👤 ${p}gpu @usuario
+┃ └ Ver foto de perfil disponible.
+┃
+┃ 👥 ${p}gpo
+┃ └ Ver foto del grupo.
+┃
+┃ 🤖 ${p}setpp
+┃ └ Cambiar foto del bot.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 📦 *ARCHIVOS* 〕━━╮
+┃
+┃ 📥 ${p}ver / ${p}r
+┃ └ Recuperar archivo citado.
+┃
+┃ 📋 ${p}recovered
+┃ 📂 ${p}recoveredlist
+┃ └ Listar archivos recuperados.
+┃
+┃ 📤 ${p}recovered <ID>
+┃ └ Consultar archivo por ID.
+┃
+┃ ℹ️ ${p}recovered ayuda
+┃ └ Ayuda del sistema.
+┃
+┃ 🗑️ ${p}recovered borrar <ID>
+┃ 🗑️ ${p}recovered papelera
+┃ ♻️ ${p}recovered restaurar <ID>
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎁 *SORTEOS* 〕━━╮
+┃
+┃ 🎉 ${p}sortear <premio>
+┃ └ Sorteo individual.
+┃
+┃ 🏆 ${p}sortear 3 | <premio>
+┃ └ Sorteo múltiple.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 ⚙️ *CONFIGURACIÓN* 〕━━╮
+┃
+┃ ⚙️ ${p}setcmd — Comandos
+┃ ✏️ ${p}setprefix — Prefijo
+┃ 🧹 ${p}resetprefix — Restaurar
+┃ 🔄 ${p}restart — Reiniciar bot
+┃ 🆙 ${p}update — Actualizar bot
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 💻 *CONTROL AVANZADO* 〕━━╮
+┃
+┃ 💻 ${p}exec
+┃ 💻 ${p}exec2
+┃
+┃ ⚠️ Herramientas de ejecución.
+┃ Utilizalas con precaución.
+┃
+┃ 📢 t
+┃ └ Mención exclusiva del owner.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 📚 *ACCESOS RÁPIDOS* 〕━━╮
+┃
+┃ 👑 ${p}menuowner
+┃ 👑 ${p}menuow
+┃ 👑 ${p}mw
+┃
+┃ 👥 ${p}menugp — Grupos
+┃ 🎮 ${p}menuj — Minijuegos
+┃ 📱 ${p}menu — Menú principal
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━━━━━━━━━━━━━━━━━━━╮
+┃ 👑 *WHATSAPP-BOT*
+┃ 💎 *ROYAL GOLD EDITION*
+┃ 🔐 *CONTROL TOTAL*
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+> Exclusivo para owners autorizados.`
+}
+
+// ============================================================
+// ⚙️ HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+    m,
+    {
+        conn,
+        isOwner,
+        isROwner,
+        usedPrefix
+    } = {}
+) => {
+
+    if (!conn || !m.chat) return
+
+    // ========================================================
+    // 🔐 PROTECCIÓN DE OWNERS
+    // ========================================================
+
+    if (!isOwner && !isROwner) return
+
+    // Evitar ejecuciones simultáneas.
+
+    if (procesando.has(m.chat)) return
+
+    procesando.add(m.chat)
+
+    const p = usedPrefix || '.'
+
+    try {
+
+        // ====================================================
+        // 📅 FECHA Y HORA DE URUGUAY
+        // ====================================================
+
+        const fecha = new Date().toLocaleString(
+            'es-UY',
+            {
+                timeZone: CONFIG.zonaHoraria,
+                hour12: false,
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            }
+        )
+
+        // ====================================================
+        // 🎨 GENERAR Y ENVIAR IMAGEN
+        // ====================================================
+
+        try {
+
+            const image = await crearImagen(fecha)
+
+            await conn.sendMessage(
+                m.chat,
+                {
+                    image,
+
+                    caption:
+`👑 *OWNER PANEL ULTRA V3*
+
+💎 Royal Gold Edition
+🔐 Acceso autorizado.
+⚡ ${CONFIG.version}
+
+📋 Debajo encontrarás todos los comandos del panel.`
+                },
+                {
+                    quoted: m
+                }
+            )
+
+        } catch {
+
+            // Si falla Canvas, continuar con el menú.
+        }
+
+        // ====================================================
+        // 📋 ENVIAR LISTADO DE COMANDOS
+        // ====================================================
+
+        const menu = crearMenu(p, fecha)
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text: menu
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch {
+
+        try {
+
+            await conn.sendMessage(
+                m.chat,
+                {
+                    text:
+                        '❌ No se pudo mostrar el panel del dueño.'
+                },
+                {
+                    quoted: m
+                }
+            )
+
+        } catch {}
+
+    } finally {
+
+        procesando.delete(m.chat)
+    }
+}
+
+// ============================================================
+// 📚 CONFIGURACIÓN DEL PLUGIN
+// ============================================================
+
+handler.command = /^(menuowner|menuow|mw)$/i
+
+handler.help = [
+    'menuowner',
+    'menuow',
+    'mw'
 ]
 
-// ============================================================
-// 👑 SOLO OWNER
-// ============================================================
+handler.tags = ['owner']
 
 handler.owner = true
+handler.rowner = false
+
+handler.register = false
+handler.limit = false
+handler.admin = false
+handler.botAdmin = false
 
 export default handler

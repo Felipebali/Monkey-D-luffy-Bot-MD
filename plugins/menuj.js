@@ -56,7 +56,7 @@ let handler = async (m, { conn }) => {
 ┃ 🌍 *.bandera menu*
 ┃ └─ Adivina la bandera
 ┃
-┃ 😸 *.adivinanza*
+┃ 😸 *.adivinanza menu*
 ┃ └─ Resuelve una adivinanza
 ┃
 ┃ 🏛️ *.capital*

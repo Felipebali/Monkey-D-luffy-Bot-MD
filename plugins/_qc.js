@@ -1,29 +1,14 @@
 
 /**
- * 📂 plugins/_qc.js
- * 🤖 whatsapp-bot — QUOTE STICKER V3
- *
- * ✅ Fuente Roboto integrada
- * ✅ Texto escrito y citado
- * ✅ Foto de perfil circular
- * ✅ Compatibilidad LID
- * ✅ Fondo transparente
- * ✅ WebP 512x512
- * ✅ Sin APIs externas de generación
- * ✅ Solo grupos
- * ✅ Sin cooldown
+ * plugins/_qc.js — QUOTE STICKER ULTRA V4
+ * Premium Edition | 10 estilos | PNG transparente → WebP 512x512
+ * Solo grupos, sin cooldown, independiente de .juegos.
  */
 
-import {
-    createCanvas,
-    loadImage,
-    GlobalFonts
-} from '@napi-rs/canvas'
-
+import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas'
 import sharp from 'sharp'
 import { createRequire } from 'node:module'
-import path from 'node:path'
-import fs from 'node:fs'
+import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
 
@@ -31,10 +16,130 @@ const require = createRequire(import.meta.url)
 // ⚙️ CONFIGURACIÓN
 // ============================================================
 
-const MAX_LENGTH = 310
-const MAX_CONCURRENT = 3
+const CONFIG = {
+    maxLength: 500,
+    maxConcurrent: 3,
+    maxPhoto: 3 * 1024 * 1024,
+    maxSticker: 100 * 1024,
+    timeout: 5000,
+    photoBudget: 12000
+}
 
 const processing = new Set()
+
+const segmenter = new Intl.Segmenter('es', {
+    granularity: 'grapheme'
+})
+
+const graphemes = text =>
+    Array.from(
+        segmenter.segment(String(text)),
+        x => x.segment
+    )
+
+// ============================================================
+// 🎨 10 ESTILOS PREMIUM
+// Nombre, fondo inicial, fondo final, texto y acento.
+// ============================================================
+
+const STYLES = {
+
+    dark: [
+        'WhatsApp Dark',
+        '#202C33',
+        '#202C33',
+        '#FFFFFF',
+        '#53BDEB'
+    ],
+
+    claro: [
+        'WhatsApp Light',
+        '#F1F5F9',
+        '#E2E8F0',
+        '#17212B',
+        '#006B54'
+    ],
+
+    neon: [
+        'Neon Edition',
+        '#19102D',
+        '#35215B',
+        '#FFFFFF',
+        '#D8A4FF'
+    ],
+
+    gold: [
+        'Royal Gold',
+        '#17130D',
+        '#382B13',
+        '#FFF4CF',
+        '#FFD76A'
+    ],
+
+    love: [
+        'Love Edition',
+        '#542039',
+        '#78294C',
+        '#FFF0F6',
+        '#FFB4D2'
+    ],
+
+    ocean: [
+        'Ocean Edition',
+        '#102C48',
+        '#145D78',
+        '#FFFFFF',
+        '#7DD3FC'
+    ],
+
+    sunset: [
+        'Sunset Edition',
+        '#552235',
+        '#843C25',
+        '#FFF5E8',
+        '#FFD09A'
+    ],
+
+    bosque: [
+        'Forest Edition',
+        '#13332B',
+        '#205744',
+        '#F0FFF4',
+        '#A7F3D0'
+    ],
+
+    hielo: [
+        'Ice Edition',
+        '#E0F2FE',
+        '#C7E7F7',
+        '#163449',
+        '#075985'
+    ],
+
+    galaxy: [
+        'Galaxy Edition',
+        '#120C2A',
+        '#35214C',
+        '#F5F3FF',
+        '#C4B5FD'
+    ]
+}
+
+// ============================================================
+// 🔔 ALIAS DE ESTILOS
+// ============================================================
+
+const ALIASES = new Map([
+    ['oscuro', 'dark'],
+    ['light', 'claro'],
+    ['oro', 'gold'],
+    ['amor', 'love'],
+    ['oceano', 'ocean'],
+    ['forest', 'bosque'],
+    ['ice', 'hielo'],
+    ['galaxia', 'galaxy'],
+    ['azar', 'random']
+])
 
 const COLORS = [
     '#53BDEB',
@@ -45,780 +150,1032 @@ const COLORS = [
     '#FF7B7B'
 ]
 
-// ============================================================
-// 🔤 REGISTRAR FUENTES ROBOTO
-// ============================================================
-
-let FONT_REGULAR = false
-let FONT_BOLD = false
-
-try {
-
-    const fontDirectory = path.join(
-        path.dirname(
-            require.resolve('@fontsource/roboto/package.json')
-        ),
-        'files'
-    )
-
-    const regularPath = path.join(
-        fontDirectory,
-        'roboto-latin-400-normal.woff'
-    )
-
-    const boldPath = path.join(
-        fontDirectory,
-        'roboto-latin-700-normal.woff'
-    )
-
-    if (fs.existsSync(regularPath)) {
-
-        FONT_REGULAR = GlobalFonts.registerFromPath(
-            regularPath,
-            'QCRobotoRegular'
-        )
-
-    }
-
-    if (fs.existsSync(boldPath)) {
-
-        FONT_BOLD = GlobalFonts.registerFromPath(
-            boldPath,
-            'QCRobotoBold'
-        )
-
-    }
-
-    console.log(
-        '[QC] Fuente regular:',
-        FONT_REGULAR ? 'OK' : 'ERROR'
-    )
-
-    console.log(
-        '[QC] Fuente negrita:',
-        FONT_BOLD ? 'OK' : 'ERROR'
-    )
-
-} catch (error) {
-
-    console.error(
-        '[QC] Error cargando fuentes:',
-        error.message
-    )
-
-}
-
-function setFont(ctx, size, bold = false) {
-
-    const family = bold && FONT_BOLD
-        ? 'QCRobotoBold'
-        : 'QCRobotoRegular'
-
-    ctx.font = `${size}px "${family}"`
-
-}
+const hasStyle = key =>
+    Object.hasOwn(STYLES, key)
 
 // ============================================================
-// 🚀 COMANDO PRINCIPAL
+// 🔤 FUENTES ROBOTO Y RESPALDO AUTOMÁTICO
 // ============================================================
 
-const handler = async (m, {
-    conn,
-    text = '',
-    args = []
-}) => {
-
-    if (!m.isGroup) return
-
-    const sender = m.sender
-
-    if (processing.has(sender)) return
-
-    if (processing.size >= MAX_CONCURRENT) {
-        return react(conn, m, '⏳')
-    }
-
-    let quoteText = ''
-    let quoteSender = ''
-    let quoteName = ''
-
-    const input = String(
-        text || args.join(' ') || ''
-    ).trim()
-
-    // ========================================================
-    // 📝 TEXTO ESCRITO
-    // ========================================================
-
-    if (input) {
-
-        quoteText = input
-        quoteSender = m.sender
-
-        quoteName =
-            m.pushName ||
-            m.name ||
-            ''
-
-    // ========================================================
-    // 💬 MENSAJE CITADO
-    // ========================================================
-
-    } else if (m.quoted) {
-
-        const q = m.quoted
-
-        quoteText = String(
-            q.text ||
-            q.caption ||
-            q.msg?.text ||
-            q.msg?.caption ||
-            q.message?.conversation ||
-            q.message?.extendedTextMessage?.text ||
-            q.message?.imageMessage?.caption ||
-            q.message?.videoMessage?.caption ||
-            (
-                typeof q.msg === 'string'
-                    ? q.msg
-                    : ''
-            )
-        ).trim()
-
-        quoteSender =
-            q.sender ||
-            q.participant ||
-            q.key?.participant ||
-            ''
-
-        quoteName =
-            q.pushName ||
-            q.name ||
-            ''
-
-    }
-
-    if (!quoteText) {
-
-        return m.reply(
-            '╭━━━〔 💬 *QUOTE STICKER* 〕━━━╮\n' +
-            '┃\n' +
-            '┃ 📝 .qc Hola mundo\n' +
-            '┃ 💬 O citá un mensaje con .qc\n' +
-            '┃\n' +
-            '╰━━━━━━━━━━━━━━━━━━━━╯'
-        )
-
-    }
-
-    if (!quoteSender) {
-
-        return m.reply(
-            '❌ No se pudo identificar al autor.'
-        )
-
-    }
-
-    const length = Array.from(quoteText).length
-
-    if (length > MAX_LENGTH) {
-
-        return m.reply(
-            `⚠️ Máximo ${MAX_LENGTH} caracteres.`
-        )
-
-    }
-
-    if (!FONT_REGULAR) {
-
-        console.error(
-            '[QC] No se pudo registrar la fuente Roboto.'
-        )
-
-        return m.reply(
-            '❌ La fuente del QC no está disponible.'
-        )
-
-    }
-
-    processing.add(sender)
+function registerFont(file, family) {
 
     try {
 
-        await react(conn, m, '💬')
-
-        // ====================================================
-        // 👤 IDENTIFICAR USUARIO Y LID
-        // ====================================================
-
-        if (typeof conn.decodeJid === 'function') {
-
-            quoteSender =
-                conn.decodeJid(quoteSender) ||
-                quoteSender
-
-        }
-
-        const candidates = new Set([quoteSender])
-
-        try {
-
-            const metadata =
-                await conn.groupMetadata(m.chat)
-
-            const participant =
-                metadata.participants?.find(p =>
-                    [
-                        p.id,
-                        p.lid,
-                        p.phoneNumber,
-                        p.jid
-                    ].includes(quoteSender)
-                )
-
-            if (participant) {
-
-                for (const id of [
-                    participant.id,
-                    participant.lid,
-                    participant.phoneNumber,
-                    participant.jid
-                ]) {
-
-                    if (
-                        typeof id === 'string' &&
-                        id.includes('@')
-                    ) {
-
-                        candidates.add(id)
-
-                    }
-
-                }
-
-                if (!quoteName) {
-
-                    quoteName =
-                        participant.notify ||
-                        participant.name ||
-                        ''
-
-                }
-
-            }
-
-        } catch {}
-
-        // ====================================================
-        // 📛 OBTENER NOMBRE
-        // ====================================================
-
-        if (!quoteName) {
-
-            for (const id of candidates) {
-
-                try {
-
-                    const contact = conn.contacts?.[id]
-
-                    const name =
-                        contact?.notify ||
-                        contact?.name ||
-                        (
-                            typeof conn.getName === 'function'
-                                ? await conn.getName(id)
-                                : ''
-                        )
-
-                    if (name) {
-
-                        quoteName = String(name)
-                        break
-
-                    }
-
-                } catch {}
-
-            }
-
-        }
-
-        quoteName = String(
-            quoteName ||
-            (
-                quoteSender.endsWith('@lid')
-                    ? 'Usuario'
-                    : quoteSender.split('@')[0]
-            )
-        ).trim()
-
-        // ====================================================
-        // 🖼️ OBTENER FOTO DE PERFIL
-        // ====================================================
-
-        let avatar = null
-
-        for (const id of candidates) {
-
-            try {
-
-                const url =
-                    await conn.profilePictureUrl(
-                        id,
-                        'image'
-                    )
-
-                if (!url) continue
-
-                const response = await fetch(url, {
-                    signal: AbortSignal.timeout(8000)
-                })
-
-                if (!response.ok) continue
-
-                const buffer = Buffer.from(
-                    await response.arrayBuffer()
-                )
-
-                const image = await sharp(buffer)
-                    .rotate()
-                    .resize(256, 256, {
-                        fit: 'cover'
-                    })
-                    .png()
-                    .toBuffer()
-
-                avatar = await loadImage(image)
-
-                break
-
-            } catch {}
-
-        }
-
-        console.log('[QC] Autor:', quoteName)
-        console.log('[QC] Caracteres:', length)
-        console.log(
-            '[QC] Foto:',
-            avatar ? 'OK' : 'Avatar alternativo'
+        return GlobalFonts.registerFromPath(
+            require.resolve(
+                '@fontsource/roboto/files/' + file
+            ),
+            family
         )
 
-        // ====================================================
-        // 🎨 GENERAR IMAGEN
-        // ====================================================
+    } catch {
 
-        const png = generateQuote({
-            name: quoteName,
-            text: quoteText,
-            avatar,
-            jid: quoteSender
-        })
-
-        // ====================================================
-        // 🧩 CONVERTIR DIRECTAMENTE A WEBP
-        // ====================================================
-
-        let webp = null
-
-        for (const quality of [
-            95, 85, 70, 50, 30, 15
-        ]) {
-
-            webp = await sharp(png)
-                .webp({
-                    quality,
-                    alphaQuality: 100,
-                    effort: 6
-                })
-                .toBuffer()
-
-            if (webp.length <= 100 * 1024) {
-                break
-            }
-
-        }
-
-        if (!webp?.length) {
-            throw new Error('WebP vacío.')
-        }
-
-        if (webp.length > 100 * 1024) {
-            throw new Error('Sticker demasiado grande.')
-        }
-
-        const info = await sharp(webp).metadata()
-
-        console.log(
-            '[QC] Imagen:',
-            `${info.width}x${info.height}`,
-            info.format
-        )
-
-        // ====================================================
-        // 📤 ENVIAR STICKER
-        // ====================================================
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                sticker: webp
-            },
-            {
-                quoted: m
-            }
-        )
-
-        await react(conn, m, '✅')
-
-        console.log(
-            '[QC] Sticker enviado correctamente:',
-            `${(webp.length / 1024).toFixed(1)} KB`
-        )
-
-    } catch (error) {
-
-        console.error('[QC] ERROR:', error)
-
-        await react(conn, m, '❌')
-
-        await m.reply(
-            '❌ No se pudo generar el sticker QC.'
-        )
-
-    } finally {
-
-        processing.delete(sender)
-
+        return false
     }
+}
 
+const regular = registerFont(
+    'roboto-latin-400-normal.woff',
+    'QCRobotoRegular'
+)
+
+const bold = registerFont(
+    'roboto-latin-700-normal.woff',
+    'QCRobotoBold'
+)
+
+function setFont(ctx, size, strong = false) {
+
+    const family = strong && bold
+        ? 'QCRobotoBold'
+        : regular
+            ? 'QCRobotoRegular'
+            : 'sans-serif'
+
+    ctx.font =
+        `${strong && !bold ? 'bold ' : ''}${size}px ${family}, "Noto Color Emoji", sans-serif`
 }
 
 // ============================================================
-// 🎨 GENERADOR DE STICKERS
+// 📚 MENÚ DE QUOTE STICKER
 // ============================================================
 
-function generateQuote({
-    name,
-    text,
-    avatar,
-    jid
-}) {
+function menu(p) {
 
-    const SIZE = 512
+    return `╭━━〔 💬 *QC ULTRA V4* 〕━━╮
+┃ 📝 ${p}qc Hola mundo
+┃ 💬 Citá un mensaje con ${p}qc
+┃ 🎨 Elegí un estilo con --estilo
+╰━━━━━━━━━━━━━━━━━━╯
 
-    const canvas = createCanvas(SIZE, SIZE)
-    const ctx = canvas.getContext('2d')
+*🎨 ESTILOS*
+${Object.entries(STYLES)
+    .map(([k, v]) => `• --${k} — ${v[0]}`)
+    .join('\n')}
+• --random — Aleatorio
 
-    ctx.clearRect(0, 0, SIZE, SIZE)
+*Ejemplos:*
+${p}qc --gold Hola mundo
+Citá un mensaje y escribí ${p}qc --neon
 
-    const AVATAR = 82
-    const GAP = 16
-    const PADDING = 22
+📏 Máximo ${CONFIG.maxLength} caracteres.
+📚 ${p}menuqc
+> WHATSAPP-BOT • Premium Edition`
+}
 
-    const MAX_BUBBLE_WIDTH = 386
+// ============================================================
+// 🎨 IDENTIFICAR ESTILO Y TEXTO
+// ============================================================
 
-    const MAX_TEXT_WIDTH =
-        MAX_BUBBLE_WIDTH - PADDING * 2
+function parseInput(input) {
 
-    let fontSize = 34
-    let lines = []
-    let lineHeight = 42
-    let bubbleHeight = 0
-
-    // ========================================================
-    // 📐 AJUSTAR TEXTO AL STICKER
-    // ========================================================
-
-    while (fontSize >= 10) {
-
-        setFont(ctx, fontSize)
-
-        lines = wrapText(
-            ctx,
-            text,
-            MAX_TEXT_WIDTH
-        )
-
-        lineHeight =
-            Math.ceil(fontSize * 1.3)
-
-        bubbleHeight =
-            76 + lines.length * lineHeight
-
-        if (bubbleHeight <= 480) break
-
-        fontSize--
-
-    }
-
-    if (bubbleHeight > 480) {
-
-        throw new Error(
-            'El mensaje contiene demasiadas líneas.'
-        )
-
-    }
-
-    setFont(ctx, fontSize)
-
-    const longestLine = Math.max(
-        ...lines.map(
-            line => ctx.measureText(line).width
-        ),
-        0
+    const match = input.match(
+        /^--([^\s]+)(?:\s+|$)/u
     )
 
-    // Comprobar que la fuente mida correctamente.
+    // Estilo oscuro por defecto.
 
-    const testWidth =
-        ctx.measureText('Hola mundo').width
+    if (!match) {
 
-    if (!Number.isFinite(testWidth) || testWidth <= 0) {
-
-        throw new Error(
-            'La fuente no está renderizando correctamente.'
-        )
-
+        return {
+            style: 'dark',
+            text: input
+        }
     }
 
-    // ========================================================
-    // 📛 AJUSTAR NOMBRE
-    // ========================================================
+    const raw = match[1].toLowerCase()
 
-    setFont(ctx, 27, true)
+    const style =
+        ALIASES.get(raw) || raw
 
-    const displayName = truncateText(
-        ctx,
+    if (
+        style !== 'random' &&
+        !hasStyle(style)
+    ) {
+
+        return null
+    }
+
+    return {
+        style,
+        text: input.slice(match[0].length).trim()
+    }
+}
+
+// ============================================================
+// 👤 NORMALIZAR IDENTIDADES PN / LID
+// ============================================================
+
+function normalize(jid) {
+
+    if (typeof jid !== 'string') return ''
+
+    jid = jid
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?[\d -]+$/.test(jid)) {
+
+        jid =
+            jid.replace(/\D/g, '') +
+            '@s.whatsapp.net'
+    }
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
+}
+
+function addIds(set, values) {
+
+    for (const value of values) {
+
+        const id = normalize(value)
+
+        if (id) set.add(id)
+    }
+}
+
+// ============================================================
+// ⏱️ PROTECCIÓN CONTRA CONSULTAS LENTAS
+// ============================================================
+
+async function timed(
+    fn,
+    ms = CONFIG.timeout
+) {
+
+    if (ms <= 0) return null
+
+    let timer
+
+    try {
+
+        return await Promise.race([
+
+            Promise.resolve().then(fn),
+
+            new Promise(resolve => {
+
+                timer = setTimeout(
+                    () => resolve(null),
+                    ms
+                )
+            })
+        ])
+
+    } catch {
+
+        return null
+
+    } finally {
+
+        clearTimeout(timer)
+    }
+}
+
+// ============================================================
+// 👥 IDENTIDADES DE PARTICIPANTES
+// ============================================================
+
+function participantIds(p) {
+
+    return [
+        p.id,
+        p.jid,
+        p.lid,
+        p.phoneNumber
+    ]
+        .map(normalize)
+        .filter(Boolean)
+}
+
+// ============================================================
+// 🔧 RESOLVER AUTOR DEL STICKER
+// ============================================================
+
+async function resolveIdentity(
+    conn,
+    m,
+    source,
+    values,
+    groupMetadata,
+    participants
+) {
+
+    const ids = new Set()
+
+    addIds(ids, values)
+
+    if (!ids.size) return null
+
+    let name =
+        source.pushName ||
+        source.name ||
+        ''
+
+    const mapping =
+        conn.signalRepository?.lidMapping
+
+    // Resolver PN y LID simultáneamente.
+
+    const mapped = await Promise.all(
+
+        [...ids].slice(0, 4).map(async id => {
+
+            const decode =
+                typeof conn.decodeJid === 'function'
+
+                    ? timed(
+                        () => conn.decodeJid(id),
+                        1500
+                    )
+
+                    : null
+
+            const alternate = id.endsWith('@lid')
+
+                ? typeof mapping?.getPNForLID === 'function'
+
+                    ? timed(
+                        () => mapping.getPNForLID(id),
+                        1500
+                    )
+
+                    : null
+
+                : typeof mapping?.getLIDForPN === 'function'
+
+                    ? timed(
+                        () => mapping.getLIDForPN(id),
+                        1500
+                    )
+
+                    : null
+
+            return Promise.all([
+                decode,
+                alternate
+            ])
+        })
+    )
+
+    addIds(ids, mapped.flat())
+
+    // Reutilizar la metadata del handler.
+
+    let members =
+        groupMetadata?.participants ||
+        participants
+
+    if (
+        !Array.isArray(members) ||
+        !members.length
+    ) {
+
+        const metadata =
+            typeof conn.groupMetadata === 'function'
+
+                ? await timed(
+                    () => conn.groupMetadata(m.chat),
+                    3000
+                )
+
+                : null
+
+        members =
+            metadata?.participants || []
+    }
+
+    const member = members.find(
+        p => p &&
+            participantIds(p).some(
+                id => ids.has(id)
+            )
+    )
+
+    if (member) {
+
+        addIds(
+            ids,
+            participantIds(member)
+        )
+
+        name ||=
+            member.notify ||
+            member.name ||
+            ''
+    }
+
+    const candidates =
+        [...ids].slice(0, 4)
+
+    // Evitar mostrar números o identificadores LID.
+
+    const validName = value => {
+
+        const s = String(
+            value || ''
+        ).trim()
+
+        return s &&
+            !/^\+?[\d\s-]+$/.test(s) &&
+            !/@(?:lid|s\.whatsapp\.net)/i.test(s)
+    }
+
+    if (!validName(name)) {
+
+        name = ''
+
+        // Buscar nombre en contactos locales.
+
+        for (const id of candidates) {
+
+            const contact =
+                conn.contacts?.[id]
+
+            const local =
+                contact?.notify ||
+                contact?.name
+
+            if (validName(local)) {
+
+                name = local
+
+                break
+            }
+        }
+
+        // Consultar nombres simultáneamente.
+
+        if (
+            !name &&
+            typeof conn.getName === 'function'
+        ) {
+
+            const names = await Promise.all(
+
+                candidates.map(id =>
+                    timed(
+                        () => conn.getName(id),
+                        1500
+                    )
+                )
+            )
+
+            name =
+                names.find(validName) ||
+                ''
+        }
+    }
+
+    // Limpiar y limitar nombre.
+
+    name = graphemes(
+
+        String(name || 'Usuario')
+
+            .replace(
+                /[\r\n\t\u0000-\u001f]/g,
+                ' '
+            )
+
+            .trim()
+
+    )
+        .slice(0, 60)
+        .join('') || 'Usuario'
+
+    const jid = candidates.find(
+        id => id.endsWith('@s.whatsapp.net')
+    ) || candidates[0]
+
+    return {
         name,
-        MAX_TEXT_WIDTH
+        jid,
+        candidates
+    }
+}
+
+// ============================================================
+// 🔐 VALIDAR URL DE FOTOGRAFÍA
+// ============================================================
+
+function allowedUrl(value) {
+
+    try {
+
+        const url = new URL(value)
+
+        return url.protocol === 'https:' &&
+
+            !url.username &&
+            !url.password &&
+            !url.port &&
+
+            [
+                'whatsapp.net',
+                'whatsapp.com',
+                'fbcdn.net'
+            ].some(d =>
+                url.hostname === d ||
+                url.hostname.endsWith('.' + d)
+            )
+
+    } catch {
+
+        return false
+    }
+}
+
+// ============================================================
+// 📥 DESCARGAR FOTO CON LÍMITE DE TAMAÑO
+// ============================================================
+
+async function downloadPhoto(url, ms) {
+
+    if (!allowedUrl(url) || ms <= 0) {
+
+        return null
+    }
+
+    const response = await fetch(url, {
+
+        redirect: 'error',
+
+        signal: AbortSignal.timeout(ms)
+    })
+
+    if (!response.ok || !response.body) {
+
+        await response.body?.cancel().catch(() => {})
+
+        return null
+    }
+
+    if (
+        Number(
+            response.headers.get('content-length')
+        ) > CONFIG.maxPhoto
+    ) {
+
+        await response.body.cancel().catch(() => {})
+
+        return null
+    }
+
+    const reader =
+        response.body.getReader()
+
+    const chunks = []
+
+    let total = 0
+
+    try {
+
+        while (true) {
+
+            const {
+                done,
+                value
+            } = await reader.read()
+
+            if (done) break
+
+            total += value.byteLength
+
+            if (total > CONFIG.maxPhoto) {
+
+                return null
+            }
+
+            chunks.push(
+                Buffer.from(value)
+            )
+        }
+
+        return total
+
+            ? Buffer.concat(chunks, total)
+
+            : null
+
+    } finally {
+
+        await reader.cancel().catch(() => {})
+
+        reader.releaseLock()
+    }
+}
+
+// ============================================================
+// 📸 OBTENER FOTO DE PERFIL
+// ============================================================
+
+async function getAvatar(conn, candidates) {
+
+    if (
+        typeof conn.profilePictureUrl !== 'function'
+    ) {
+
+        return null
+    }
+
+    const deadline =
+        Date.now() + CONFIG.photoBudget
+
+    for (const id of candidates) {
+
+        if (Date.now() >= deadline) break
+
+        try {
+
+            const url = await timed(
+
+                () => conn.profilePictureUrl(
+                    id,
+                    'image'
+                ),
+
+                Math.min(
+                    CONFIG.timeout,
+                    deadline - Date.now()
+                )
+            )
+
+            if (!url) continue
+
+            const buffer = await downloadPhoto(
+
+                url,
+
+                Math.min(
+                    CONFIG.timeout,
+                    deadline - Date.now()
+                )
+            )
+
+            if (!buffer) continue
+
+            // Corregir orientación y recortar.
+
+            const png = await sharp(
+                buffer,
+                {
+                    limitInputPixels: 16000000
+                }
+            )
+
+                .rotate()
+
+                .resize(256, 256, {
+                    fit: 'cover'
+                })
+
+                .png()
+
+                .toBuffer()
+
+            const avatar =
+                await loadImage(png)
+
+            if (
+                avatar?.width &&
+                avatar?.height
+            ) {
+
+                return avatar
+            }
+
+        } catch {}
+    }
+
+    // Generar avatar aleatorio local.
+
+    return null
+}
+
+// ============================================================
+// 🔲 RECTÁNGULO REDONDEADO
+// ============================================================
+
+function rounded(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    r
+) {
+
+    r = Math.min(
+        r,
+        w / 2,
+        h / 2
     )
-
-    const nameWidth =
-        ctx.measureText(displayName).width
-
-    const bubbleWidth = Math.min(
-        MAX_BUBBLE_WIDTH,
-        Math.max(
-            160,
-            longestLine + PADDING * 2,
-            nameWidth + PADDING * 2
-        )
-    )
-
-    // ========================================================
-    // 📍 CENTRAR IMAGEN
-    // ========================================================
-
-    const totalWidth =
-        AVATAR + GAP + bubbleWidth
-
-    const totalHeight =
-        Math.max(AVATAR + 4, bubbleHeight)
-
-    const startX =
-        Math.round((SIZE - totalWidth) / 2)
-
-    const startY =
-        Math.round((SIZE - totalHeight) / 2)
-
-    const avatarX = startX
-    const avatarY = startY + 4
-
-    const bubbleX =
-        startX + AVATAR + GAP
-
-    const bubbleY = startY
-
-    const color = getColor(jid || name)
-
-    // ========================================================
-    // 💬 BURBUJA ESTILO WHATSAPP
-    // ========================================================
-
-    ctx.fillStyle = '#202C33'
-
-    roundedRect(
-        ctx,
-        bubbleX,
-        bubbleY,
-        bubbleWidth,
-        bubbleHeight,
-        25
-    )
-
-    ctx.fill()
 
     ctx.beginPath()
 
-    ctx.moveTo(
-        bubbleX + 12,
-        bubbleY + 12
-    )
+    ctx.moveTo(x + r, y)
 
-    ctx.lineTo(
-        bubbleX - 12,
-        bubbleY + 12
-    )
-
-    ctx.lineTo(
-        bubbleX + 12,
-        bubbleY + 38
-    )
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(x, y, x + w, y, r)
 
     ctx.closePath()
-    ctx.fill()
+}
 
-    // ========================================================
-    // 👤 FOTO CIRCULAR
-    // ========================================================
+// ============================================================
+// 🔵 CÍRCULO VECTORIAL
+// ============================================================
 
-    ctx.save()
+function circle(ctx, x, y, r, color) {
 
     ctx.beginPath()
 
     ctx.arc(
-        avatarX + AVATAR / 2,
-        avatarY + AVATAR / 2,
-        AVATAR / 2,
+        x,
+        y,
+        r,
         0,
         Math.PI * 2
     )
 
-    ctx.clip()
+    ctx.fillStyle = color
 
-    if (avatar) {
+    ctx.fill()
+}
 
-        ctx.drawImage(
-            avatar,
-            avatarX,
-            avatarY,
-            AVATAR,
-            AVATAR
+// ============================================================
+// 🔷 POLÍGONO VECTORIAL
+// ============================================================
+
+function polygon(ctx, points, color) {
+
+    ctx.beginPath()
+
+    points.forEach(([x, y], i) =>
+
+        i
+
+            ? ctx.lineTo(x, y)
+
+            : ctx.moveTo(x, y)
+    )
+
+    ctx.closePath()
+
+    ctx.fillStyle = color
+
+    ctx.fill()
+}
+
+// ============================================================
+// 🤖 AVATARES ALEATORIOS
+// Robot, gatito, corona y panda.
+// 6 paletas, 4 personajes.
+// ============================================================
+
+function randomAvatar(ctx, x, y, size) {
+
+    const palettes = [
+
+        ['#172554', '#38BDF8', '#BAE6FD'],
+
+        ['#3B0764', '#A855F7', '#F5D0FE'],
+
+        ['#064E3B', '#10B981', '#A7F3D0'],
+
+        ['#7C2D12', '#FB923C', '#FFEDD5'],
+
+        ['#831843', '#F472B6', '#FCE7F3'],
+
+        ['#1E293B', '#64748B', '#E2E8F0']
+    ]
+
+    const [
+        dark,
+        accent,
+        light
+    ] = palettes[randomInt(palettes.length)]
+
+    const type = randomInt(4)
+
+    ctx.save()
+
+    try {
+
+        ctx.translate(x, y)
+
+        ctx.scale(
+            size / 100,
+            size / 100
         )
 
-    } else {
+        // Fondo degradado.
 
-        // Avatar alternativo local.
+        const bg = ctx.createLinearGradient(
+            0, 0,
+            100, 100
+        )
 
-        ctx.fillStyle = '#667781'
+        bg.addColorStop(0, dark)
+        bg.addColorStop(1, accent)
+
+        ctx.fillStyle = bg
 
         ctx.fillRect(
-            avatarX,
-            avatarY,
-            AVATAR,
-            AVATAR
+            0, 0,
+            100, 100
         )
 
-        ctx.fillStyle = '#CFD8DC'
+        // ====================================================
+        // 🤖 ROBOT
+        // ====================================================
+
+        if (type === 0) {
+
+            ctx.fillStyle = light
+
+            ctx.fillRect(
+                47, 12,
+                6, 24
+            )
+
+            circle(
+                ctx,
+                50, 12,
+                6,
+                light
+            )
+
+        // ====================================================
+        // 🐱 GATITO
+        // ====================================================
+
+        } else if (type === 1) {
+
+            polygon(
+                ctx,
+                [
+                    [23, 43],
+                    [18, 14],
+                    [43, 32]
+                ],
+                light
+            )
+
+            polygon(
+                ctx,
+                [
+                    [77, 43],
+                    [82, 14],
+                    [57, 32]
+                ],
+                light
+            )
+
+        // ====================================================
+        // 👑 ROYAL
+        // ====================================================
+
+        } else if (type === 2) {
+
+            polygon(
+                ctx,
+                [
+                    [24, 34],
+                    [20, 12],
+                    [39, 23],
+                    [50, 7],
+                    [61, 23],
+                    [80, 12],
+                    [76, 34]
+                ],
+                '#FFD700'
+            )
+
+        // ====================================================
+        // 🐼 PANDA
+        // ====================================================
+
+        } else {
+
+            circle(
+                ctx,
+                26, 30,
+                12,
+                '#17212B'
+            )
+
+            circle(
+                ctx,
+                74, 30,
+                12,
+                '#17212B'
+            )
+        }
+
+        // Cabeza.
+
+        rounded(
+            ctx,
+            23, 30,
+            54, 47,
+            type === 0 ? 10 : 23
+        )
+
+        ctx.fillStyle =
+            type === 3
+                ? '#FFFFFF'
+                : light
+
+        ctx.fill()
+
+        // Cara.
+
+        rounded(
+            ctx,
+            30, 42,
+            40, 19,
+            8
+        )
+
+        ctx.fillStyle = dark
+
+        ctx.fill()
+
+        // Ojos.
+
+        circle(
+            ctx,
+            40, 51,
+            4,
+            '#FFFFFF'
+        )
+
+        circle(
+            ctx,
+            60, 51,
+            4,
+            '#FFFFFF'
+        )
+
+        // Sonrisa.
 
         ctx.beginPath()
 
         ctx.arc(
-            avatarX + AVATAR / 2,
-            avatarY + 28,
-            15,
+            50, 64,
+            6,
             0,
-            Math.PI * 2
+            Math.PI
         )
 
+        ctx.strokeStyle = dark
+
+        ctx.lineWidth = 2.5
+
+        ctx.stroke()
+
+        // Cuerpo.
+
+        rounded(
+            ctx,
+            28, 79,
+            44, 27,
+            12
+        )
+
+        ctx.fillStyle = light
+
         ctx.fill()
+
+    } finally {
+
+        ctx.restore()
+    }
+}
+
+// ============================================================
+// 👤 DIBUJAR FOTO O AVATAR CIRCULAR
+// ============================================================
+
+function drawAvatar(
+    ctx,
+    avatar,
+    x,
+    y,
+    size,
+    accent
+) {
+
+    ctx.save()
+
+    try {
 
         ctx.beginPath()
 
-        ctx.ellipse(
-            avatarX + AVATAR / 2,
-            avatarY + 76,
-            32,
-            28,
-            0,
+        ctx.arc(
+            x + size / 2,
+            y + size / 2,
+            size / 2,
             0,
             Math.PI * 2
         )
 
-        ctx.fill()
+        ctx.clip()
 
+        let drawn = false
+
+        // Intentar dibujar foto real.
+
+        if (
+            avatar?.width &&
+            avatar?.height
+        ) {
+
+            try {
+
+                ctx.drawImage(
+                    avatar,
+                    x,
+                    y,
+                    size,
+                    size
+                )
+
+                drawn = true
+
+            } catch {}
+        }
+
+        // Foto privada o inaccesible.
+
+        if (!drawn) {
+
+            randomAvatar(
+                ctx,
+                x,
+                y,
+                size
+            )
+        }
+
+    } finally {
+
+        ctx.restore()
     }
 
-    ctx.restore()
+    // Borde circular del avatar.
 
-    // ========================================================
-    // 📛 DIBUJAR NOMBRE CON ROBOTO
-    // ========================================================
+    ctx.beginPath()
 
-    ctx.globalAlpha = 1
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'alphabetic'
-
-    setFont(ctx, 27, true)
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        displayName,
-        bubbleX + PADDING,
-        bubbleY + 40
+    ctx.arc(
+        x + size / 2,
+        y + size / 2,
+        size / 2 - 1,
+        0,
+        Math.PI * 2
     )
 
-    // ========================================================
-    // 📝 DIBUJAR MENSAJE CON ROBOTO
-    // ========================================================
+    ctx.strokeStyle = accent
 
-    setFont(ctx, fontSize)
+    ctx.lineWidth = 2
 
-    ctx.fillStyle = '#FFFFFF'
-
-    let y =
-        bubbleY + 54 + fontSize
-
-    for (const line of lines) {
-
-        ctx.fillText(
-            line,
-            bubbleX + PADDING,
-            y
-        )
-
-        y += lineHeight
-
-    }
-
-    return canvas.toBuffer('image/png')
-
+    ctx.stroke()
 }
 
 // ============================================================
 // 📝 DIVIDIR TEXTO AUTOMÁTICAMENTE
+// Compatible con caracteres Unicode y emojis.
 // ============================================================
 
 function wrapText(ctx, text, maxWidth) {
 
     const lines = []
 
-    const segmenter = new Intl.Segmenter(
-        'es',
-        {
-            granularity: 'grapheme'
-        }
-    )
-
-    const paragraphs = String(text)
-        .replace(/\r/g, '')
-        .split('\n')
-
-    for (const paragraph of paragraphs) {
+    for (const paragraph of text.split('\n')) {
 
         if (!paragraph.trim()) {
 
             lines.push('')
-            continue
 
+            continue
         }
 
         let line = ''
 
-        for (const word of paragraph.trim().split(/\s+/)) {
+        for (
+            const word of paragraph.trim().split(/\s+/u)
+        ) {
 
             const test = line
+
                 ? `${line} ${word}`
+
                 : word
 
             if (
@@ -826,146 +1183,396 @@ function wrapText(ctx, text, maxWidth) {
             ) {
 
                 line = test
-                continue
 
+                continue
             }
 
             if (line) {
 
                 lines.push(line)
+
                 line = ''
-
             }
 
-            if (
-                ctx.measureText(word).width <= maxWidth
-            ) {
+            // Evitar cortar secuencias de emojis.
 
-                line = word
-                continue
-
-            }
-
-            for (const { segment } of segmenter.segment(word)) {
+            for (const part of graphemes(word)) {
 
                 if (
                     line &&
-                    ctx.measureText(line + segment).width >
+                    ctx.measureText(line + part).width >
                     maxWidth
                 ) {
 
                     lines.push(line)
-                    line = ''
 
+                    line = ''
                 }
 
-                line += segment
-
+                line += part
             }
-
         }
 
-        if (line) lines.push(line)
+        if (line) {
 
+            lines.push(line)
+        }
     }
 
-    return lines.length ? lines : ['']
+    return lines.length
 
+        ? lines
+
+        : ['']
 }
 
 // ============================================================
-// ✂️ ACORTAR NOMBRES
+// ✂️ AJUSTAR NOMBRES LARGOS
 // ============================================================
 
-function truncateText(ctx, text, maxWidth) {
-
-    const chars = Array.from(String(text))
+function truncate(ctx, text, maxWidth) {
 
     if (
-        ctx.measureText(chars.join('')).width <= maxWidth
+        ctx.measureText(text).width <= maxWidth
     ) {
 
-        return chars.join('')
-
+        return text
     }
+
+    const parts = graphemes(text)
 
     while (
-        chars.length &&
-        ctx.measureText(chars.join('') + '…').width >
-        maxWidth
+        parts.length &&
+        ctx.measureText(
+            parts.join('') + '…'
+        ).width > maxWidth
     ) {
 
-        chars.pop()
-
+        parts.pop()
     }
 
-    return chars.join('') + '…'
-
+    return parts.join('') + '…'
 }
 
 // ============================================================
-// 🎨 COLOR INDIVIDUAL
+// 🎨 COLOR PERSONAL DEL USUARIO
 // ============================================================
 
 function getColor(value) {
 
     let hash = 0
 
-    for (const char of String(value || '')) {
+    for (const c of value) {
 
         hash = (
-            hash * 31 + char.codePointAt(0)
+            hash * 31 +
+            c.codePointAt(0)
         ) | 0
-
     }
 
     return COLORS[
-        Math.abs(hash) % COLORS.length
+        (hash >>> 0) % COLORS.length
     ]
-
 }
 
 // ============================================================
-// 🔲 BORDES REDONDEADOS
+// 💬 GENERADOR PRINCIPAL DEL QUOTE STICKER
 // ============================================================
 
-function roundedRect(ctx, x, y, w, h, r) {
+function generateQuote({
+    name,
+    text,
+    avatar,
+    jid,
+    style
+}) {
 
-    r = Math.min(r, w / 2, h / 2)
-
-    ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-    ctx.lineTo(x + w - r, y)
-
-    ctx.quadraticCurveTo(
-        x + w, y,
-        x + w, y + r
+    const canvas = createCanvas(
+        512,
+        512
     )
 
-    ctx.lineTo(x + w, y + h - r)
+    const ctx = canvas.getContext('2d')
 
-    ctx.quadraticCurveTo(
-        x + w, y + h,
-        x + w - r, y + h
+    // Fondo transparente.
+
+    ctx.clearRect(
+        0, 0,
+        512, 512
     )
 
-    ctx.lineTo(x + r, y + h)
+    const [
+        ,
+        bg1,
+        bg2,
+        fg,
+        accent
+    ] = STYLES[style]
 
-    ctx.quadraticCurveTo(
-        x, y + h,
-        x, y + h - r
+    const color = style === 'dark'
+
+        ? getColor(jid)
+
+        : accent
+
+    // Dimensiones.
+
+    const A = 82
+    const GAP = 16
+    const PAD = 20
+    const MAX_W = 386
+
+    const textWidth =
+        MAX_W - PAD * 2
+
+    let size = 34
+
+    let lines
+
+    let lineHeight
+
+    let height
+
+    // ========================================================
+    // 📐 AJUSTAR TEXTO AL ESPACIO DISPONIBLE
+    // ========================================================
+
+    for (; size >= 12; size--) {
+
+        setFont(ctx, size)
+
+        lines = wrapText(
+            ctx,
+            text,
+            textWidth
+        )
+
+        lineHeight = Math.ceil(
+            size * 1.32
+        )
+
+        height =
+            66 +
+            lines.length * lineHeight
+
+        if (height <= 480) break
+    }
+
+    if (size < 12) {
+
+        throw new Error('TEXT_LAYOUT')
+    }
+
+    const longest = Math.max(
+
+        ...lines.map(
+            s => ctx.measureText(s).width
+        ),
+
+        0
     )
 
-    ctx.lineTo(x, y + r)
+    // ========================================================
+    // 📛 AJUSTAR NOMBRE DEL AUTOR
+    // ========================================================
 
-    ctx.quadraticCurveTo(
-        x, y,
-        x + r, y
+    setFont(ctx, 27, true)
+
+    const displayName = truncate(
+        ctx,
+        name,
+        textWidth
     )
 
-    ctx.closePath()
+    const width = Math.min(
 
+        MAX_W,
+
+        Math.max(
+
+            160,
+
+            longest + PAD * 2,
+
+            ctx.measureText(displayName).width +
+            PAD * 2
+        )
+    )
+
+    // ========================================================
+    // 📍 CENTRAR EL STICKER
+    // ========================================================
+
+    const ax = Math.round(
+        (512 - A - GAP - width) / 2
+    )
+
+    const y = Math.round(
+
+        (
+            512 -
+            Math.max(A + 4, height)
+        ) / 2
+    )
+
+    const x =
+        ax + A + GAP
+
+    // ========================================================
+    // 🎨 FONDO SEGÚN EL ESTILO
+    // ========================================================
+
+    const bg = ctx.createLinearGradient(
+        x,
+        y,
+        x + width,
+        y + height
+    )
+
+    bg.addColorStop(0, bg1)
+
+    bg.addColorStop(1, bg2)
+
+    rounded(
+        ctx,
+        x,
+        y,
+        width,
+        height,
+        25
+    )
+
+    ctx.fillStyle = bg
+
+    ctx.fill()
+
+    // Borde especial para estilos premium.
+
+    if (
+        style !== 'dark' &&
+        style !== 'claro'
+    ) {
+
+        ctx.strokeStyle =
+            accent + '88'
+
+        ctx.lineWidth = 2
+
+        ctx.stroke()
+    }
+
+    // Punta de la burbuja.
+
+    polygon(
+        ctx,
+        [
+            [x + 12, y + 12],
+            [x - 12, y + 12],
+            [x + 12, y + 38]
+        ],
+        bg1
+    )
+
+    // ========================================================
+    // 👤 FOTO DE PERFIL O AVATAR
+    // ========================================================
+
+    drawAvatar(
+        ctx,
+        avatar,
+        ax,
+        y + 4,
+        A,
+        color
+    )
+
+    // ========================================================
+    // 📛 NOMBRE DEL AUTOR
+    // ========================================================
+
+    ctx.textAlign = 'left'
+
+    ctx.textBaseline = 'alphabetic'
+
+    setFont(
+        ctx,
+        27,
+        true
+    )
+
+    ctx.fillStyle = color
+
+    ctx.fillText(
+        displayName,
+        x + PAD,
+        y + 37,
+        textWidth
+    )
+
+    // ========================================================
+    // 📝 MENSAJE PRINCIPAL
+    // ========================================================
+
+    setFont(ctx, size)
+
+    ctx.fillStyle = fg
+
+    let ty =
+        y + 50 + size
+
+    for (const line of lines) {
+
+        ctx.fillText(
+            line,
+            x + PAD,
+            ty,
+            textWidth
+        )
+
+        ty += lineHeight
+    }
+
+    return canvas.toBuffer(
+        'image/png'
+    )
+}
+
+// ============================================================
+// 🧩 CONVERTIR A WEBP
+// Mantener transparencia y máximo 100 KB.
+// ============================================================
+
+async function encodeSticker(png) {
+
+    for (const quality of [
+        90,
+        75,
+        55,
+        35,
+        20,
+        10
+    ]) {
+
+        const webp = await sharp(png)
+
+            .webp({
+                quality,
+                alphaQuality: 100,
+                effort: 4
+            })
+
+            .toBuffer()
+
+        if (
+            webp.length &&
+            webp.length <= CONFIG.maxSticker
+        ) {
+
+            return webp
+        }
+    }
+
+    throw new Error('STICKER_SIZE')
 }
 
 // ============================================================
@@ -974,34 +1581,391 @@ function roundedRect(ctx, x, y, w, h, r) {
 
 async function react(conn, m, emoji) {
 
+    if (!m.key) return
+
     try {
 
-        await conn.sendMessage(m.chat, {
+        await conn.sendMessage(
 
-            react: {
-                text: emoji,
-                key: m.key
+            m.chat,
+
+            {
+                react: {
+                    text: emoji,
+                    key: m.key
+                }
             }
-
-        })
+        )
 
     } catch {}
-
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN DEL HANDLER
+// 💬 EXTRAER TEXTO DE MENSAJE CITADO
+// ============================================================
+
+function quotedText(q) {
+
+    return String(
+
+        q?.text ||
+
+        q?.caption ||
+
+        q?.msg?.text ||
+
+        q?.msg?.caption ||
+
+        q?.message?.conversation ||
+
+        q?.message?.extendedTextMessage?.text ||
+
+        q?.message?.imageMessage?.caption ||
+
+        q?.message?.videoMessage?.caption ||
+
+        (
+            typeof q?.msg === 'string'
+
+                ? q.msg
+
+                : ''
+        )
+
+    ).trim()
+}
+
+// ============================================================
+// ⚙️ HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (
+    m,
+    {
+        conn,
+        text = '',
+        args = [],
+        command,
+        usedPrefix,
+        groupMetadata,
+        participants
+    } = {}
+) => {
+
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
+
+    if (
+        !conn ||
+        !m.isGroup ||
+        !m.sender ||
+        !String(m.chat || '').endsWith('@g.us')
+    ) {
+
+        return
+    }
+
+    const p = usedPrefix || '.'
+
+    const reply = text => conn.sendMessage(
+
+        m.chat,
+
+        {
+            text
+        },
+
+        {
+            quoted: m
+        }
+    )
+
+    const input = String(
+
+        text ||
+        args.join(' ') ||
+        ''
+
+    ).trim()
+
+    // ========================================================
+    // 📚 MENÚ DE ESTILOS
+    // ========================================================
+
+    if (
+        String(command || '').toLowerCase() === 'menuqc' ||
+
+        /^(menu|menú|ayuda|help|estilos)$/i.test(input)
+    ) {
+
+        return reply(
+            menu(p)
+        )
+    }
+
+    // ========================================================
+    // 🎨 INTERPRETAR ESTILO
+    // ========================================================
+
+    const parsed = parseInput(input)
+
+    if (!parsed) {
+
+        return reply(
+            `⚠️ Estilo desconocido. Consultá *${p}menuqc*.`
+        )
+    }
+
+    // ========================================================
+    // 📝 TEXTO ESCRITO O CITADO
+    // ========================================================
+
+    const q = parsed.text
+
+        ? null
+
+        : m.quoted
+
+    const quoteText = (
+
+        parsed.text ||
+        quotedText(q)
+
+    )
+
+        .replace(/\r\n?/g, '\n')
+
+        .replace(/\n{3,}/g, '\n\n')
+
+        .trim()
+
+    if (!quoteText) {
+
+        return reply(
+            menu(p)
+        )
+    }
+
+    // ========================================================
+    // 📏 LÍMITE DE CARACTERES
+    // ========================================================
+
+    if (
+
+        graphemes(quoteText).length >
+        CONFIG.maxLength ||
+
+        quoteText.length > 4000
+    ) {
+
+        return reply(
+            `⚠️ Máximo ${CONFIG.maxLength} caracteres.`
+        )
+    }
+
+    // ========================================================
+    // 👤 IDENTIFICAR AUTOR REAL
+    // ========================================================
+
+    const source = q || m
+
+    const values = q
+
+        ? [
+            q.sender,
+            q.participant,
+            q.participantAlt,
+            q.key?.participant,
+            q.key?.participantAlt
+        ]
+
+        : [
+            m.sender,
+            m.key?.participant,
+            m.key?.participantAlt
+        ]
+
+    const sender =
+        normalize(m.sender)
+
+    if (
+        !sender ||
+        !values.some(normalize)
+    ) {
+
+        return reply(
+            '❌ No se pudo identificar al autor.'
+        )
+    }
+
+    // ========================================================
+    // 🛡️ PROTECCIÓN DE GENERACIONES SIMULTÁNEAS
+    // ========================================================
+
+    if (processing.has(sender)) {
+
+        return
+    }
+
+    if (
+        processing.size >= CONFIG.maxConcurrent
+    ) {
+
+        return react(
+            conn,
+            m,
+            '⏳'
+        )
+    }
+
+    processing.add(sender)
+
+    try {
+
+        // Reacción de procesamiento.
+
+        await react(
+            conn,
+            m,
+            '💬'
+        )
+
+        // ====================================================
+        // 👤 RESOLVER PN / LID Y NOMBRE
+        // ====================================================
+
+        const identity = await resolveIdentity(
+
+            conn,
+            m,
+            source,
+            values,
+            groupMetadata,
+            participants
+        )
+
+        if (!identity) {
+
+            throw new Error('IDENTITY')
+        }
+
+        // ====================================================
+        // 📸 BUSCAR FOTO DE PERFIL
+        // ====================================================
+
+        const avatar = await getAvatar(
+
+            conn,
+
+            identity.candidates
+        )
+
+        // ====================================================
+        // 🎲 SELECCIONAR ESTILO
+        // ====================================================
+
+        const keys = Object.keys(STYLES)
+
+        const style = parsed.style === 'random'
+
+            ? keys[randomInt(keys.length)]
+
+            : parsed.style
+
+        // ====================================================
+        // 🎨 GENERAR IMAGEN
+        // ====================================================
+
+        const png = generateQuote({
+
+            ...identity,
+
+            text: quoteText,
+
+            avatar,
+
+            style
+        })
+
+        // ====================================================
+        // 🧩 GENERAR STICKER WEBP
+        // ====================================================
+
+        const sticker =
+            await encodeSticker(png)
+
+        // ====================================================
+        // 📤 ENVIAR STICKER
+        // ====================================================
+
+        await conn.sendMessage(
+
+            m.chat,
+
+            {
+                sticker
+            },
+
+            {
+                quoted: m
+            }
+        )
+
+        // Confirmación mediante reacción.
+
+        await react(
+            conn,
+            m,
+            '✅'
+        )
+
+    } catch (error) {
+
+        await react(
+            conn,
+            m,
+            '❌'
+        )
+
+        try {
+
+            await reply(
+
+                error?.message === 'TEXT_LAYOUT'
+
+                    ? '⚠️ El texto tiene demasiadas líneas. Acortalo para que se lea bien.'
+
+                    : error?.message === 'STICKER_SIZE'
+
+                        ? '⚠️ El sticker supera el límite de 100 KB. Probá con un texto más corto.'
+
+                        : '❌ No se pudo generar el sticker QC.'
+            )
+
+        } catch {}
+
+    } finally {
+
+        processing.delete(sender)
+    }
+}
+
+// ============================================================
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.help = [
     'qc <texto>',
-    'qc'
+    'qc',
+    'qc --gold <texto>',
+    'menuqc'
 ]
 
 handler.tags = ['sticker']
 
 handler.command =
-    /^(qc|quote|quotesticker)$/i
+    /^(qc|quote|quotesticker|menuqc)$/i
 
 handler.group = true
 handler.register = false

@@ -1,63 +1,130 @@
+
 /**
- * WHATSAPP-BOT — CONSEJO ULTRA V2
+ * ============================================================
+ * WHATSAPP-BOT — CONSEJO ULTRA V2.1
  * Wisdom Edition
- *
- * 100 consejos personalizados
- * 10 categorías diferentes
- * Imagen premium con mención real
- * Compatible con PN y LID
- * Historial independiente por grupo
- * Sin cooldown
- * Sin reacciones
- * Sin registros de consola
- * Exclusivamente en grupos
+ * ============================================================
+ * 100 consejos personalizados.
+ * 10 categorías diferentes.
+ * Imagen premium con mención real.
+ * Compatible con PN y LID.
+ * Historial independiente por grupo.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin cooldown de juego.
+ * Sin reacciones.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
-import {
-    createCanvas,
-    GlobalFonts
-} from '@napi-rs/canvas'
-
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
 
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
+
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.0 ULTRA',
+    version: '2.1 ULTRA',
     width: 1000,
     height: 1100,
     maxConcurrent: 3,
-    maxGrupos: 1000
+    maxGrupos: 1000,
+    cooldownAviso: 15000
 }
 
 const procesando = new Set()
 const historial = new Map()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
 try {
-
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
     if (GlobalFonts.registerFromPath(font, 'ConsejoRoboto')) {
-
         FUENTE = 'ConsejoRoboto'
     }
-
 } catch {}
 
 // ============================================================
-// CATEGORÍAS Y CONSEJOS
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo = '.') {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo || '.'}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch {}
+}
+
+// ============================================================
+// 📚 CATEGORÍAS Y CONSEJOS
 // ============================================================
 
 const CATEGORIAS = {
 
     motivacion: {
-
         nombre: 'MOTIVACIÓN',
         emoji: '🔥',
         color: '#F59E0B',
@@ -65,31 +132,20 @@ const CATEGORIAS = {
         fondo: '#422006',
 
         consejos: [
-
             'No necesitás avanzar rápido, necesitás seguir avanzando.',
-
             'Cada pequeño esfuerzo cuenta, incluso cuando nadie lo nota.',
-
             'No compares tu comienzo con el resultado de otra persona.',
-
             'Los errores también forman parte del aprendizaje.',
-
             'Celebrá tus pequeños logros, también son importantes.',
-
             'No esperes el momento perfecto para empezar.',
-
             'La constancia vale más que la motivación de un solo día.',
-
             'Recordá por qué empezaste cuando tengas ganas de abandonar.',
-
             'Permitite cambiar de camino sin abandonar tus objetivos.',
-
             'Creé en tu capacidad de aprender y mejorar.'
         ]
     },
 
     amor: {
-
         nombre: 'AMOR',
         emoji: '❤️',
         color: '#F472B6',
@@ -97,31 +153,20 @@ const CATEGORIAS = {
         fondo: '#500724',
 
         consejos: [
-
             'Amar también significa respetar los espacios del otro.',
-
             'No confundas atención momentánea con compromiso verdadero.',
-
             'Las palabras bonitas necesitan acciones que las acompañen.',
-
             'Una relación sana se construye entre dos personas.',
-
             'No pierdas tu identidad intentando agradarle a alguien.',
-
             'Aprendé a escuchar antes de sacar conclusiones.',
-
             'Expresá lo que sentís sin lastimar a la otra persona.',
-
             'El cariño también se demuestra respetando los límites.',
-
             'No todas las historias necesitan una segunda oportunidad.',
-
             'Elegí vínculos donde puedas ser vos mismo.'
         ]
     },
 
     amistad: {
-
         nombre: 'AMISTAD',
         emoji: '🤝',
         color: '#38BDF8',
@@ -129,31 +174,20 @@ const CATEGORIAS = {
         fondo: '#082F49',
 
         consejos: [
-
             'Una buena amistad también necesita tiempo y cuidado.',
-
             'Valorá a quienes se alegran sinceramente por tus logros.',
-
             'Escuchá a tus amigos cuando necesiten hablar.',
-
             'No hace falta hablar todos los días para mantener una amistad.',
-
             'Respetá las diferencias entre vos y tus amigos.',
-
             'Un mensaje inesperado puede alegrarle el día a alguien.',
-
             'No prometas algo que sabés que no vas a cumplir.',
-
             'Aprendé a pedir disculpas cuando te equivoques.',
-
             'La confianza se construye con pequeños actos.',
-
             'Rodeate de personas con las que exista respeto mutuo.'
         ]
     },
 
     vida: {
-
         nombre: 'REFLEXIÓN DE VIDA',
         emoji: '🌿',
         color: '#34D399',
@@ -161,31 +195,20 @@ const CATEGORIAS = {
         fondo: '#064E3B',
 
         consejos: [
-
             'No todo merece una respuesta inmediata.',
-
             'Aprendé a disfrutar los momentos sencillos.',
-
             'No podés controlar todo lo que sucede, pero sí algunas de tus decisiones.',
-
             'Cambiar de opinión también puede ser una señal de crecimiento.',
-
             'No tomes decisiones importantes solamente por enojo.',
-
             'Dedicá tiempo a las cosas que realmente valorás.',
-
             'No necesitás tener todas las respuestas hoy.',
-
             'Aprendé del pasado sin vivir permanentemente en él.',
-
             'Agradecé los buenos momentos sin ignorar los difíciles.',
-
             'Date tiempo para descubrir qué querés realmente.'
         ]
     },
 
     bienestar: {
-
         nombre: 'BIENESTAR',
         emoji: '🍃',
         color: '#2DD4BF',
@@ -193,31 +216,20 @@ const CATEGORIAS = {
         fondo: '#134E4A',
 
         consejos: [
-
             'Recordá tomar agua durante el día.',
-
             'Descansar también forma parte de una rutina saludable.',
-
             'Una caminata tranquila puede ayudarte a despejar la mente.',
-
             'Reservá un momento del día para hacer algo que disfrutes.',
-
             'Escuchá tu música favorita cuando necesites desconectar.',
-
             'Intentá mantener horarios de sueño regulares.',
-
             'Hacé pequeñas pausas durante las jornadas largas.',
-
             'Dedicá tiempo a cuidar tu cuerpo y tu bienestar.',
-
             'No ignores el cansancio por querer terminar todo hoy.',
-
             'Hablar con alguien de confianza puede ayudarte a ordenar tus ideas.'
         ]
     },
 
     estudio: {
-
         nombre: 'ESTUDIO',
         emoji: '📚',
         color: '#818CF8',
@@ -225,31 +237,20 @@ const CATEGORIAS = {
         fondo: '#312E81',
 
         consejos: [
-
             'Estudiá en sesiones cortas con descansos entre ellas.',
-
             'Explicar un tema con tus propias palabras ayuda a comprenderlo.',
-
             'Practicá aquello que todavía te cuesta entender.',
-
             'Organizá tus apuntes antes de empezar a estudiar.',
-
             'No tengas miedo de preguntar cuando algo no te quede claro.',
-
             'Repasar durante varios días suele ser mejor que estudiar todo de golpe.',
-
             'Intentá aprender algo nuevo cada día.',
-
             'Eliminá las distracciones mientras estudiás.',
-
             'Dividí los temas grandes en pequeñas partes.',
-
             'Dormir bien también ayuda a consolidar lo aprendido.'
         ]
     },
 
     dinero: {
-
         nombre: 'FINANZAS PERSONALES',
         emoji: '💰',
         color: '#84CC16',
@@ -257,31 +258,20 @@ const CATEGORIAS = {
         fondo: '#365314',
 
         consejos: [
-
             'Anotá tus gastos para saber en qué se va tu dinero.',
-
             'Antes de comprar algo, preguntate si realmente lo necesitás.',
-
             'Ahorrar pequeñas cantidades también puede marcar una diferencia.',
-
             'Evitá gastar dinero que todavía no recibiste.',
-
             'Compará precios antes de realizar una compra importante.',
-
             'Revisá el costo total antes de aceptar una financiación.',
-
             'Intentá construir un fondo para gastos inesperados.',
-
             'Organizá tus gastos según tus prioridades.',
-
             'Desconfiá de las promesas de dinero fácil y ganancias garantizadas.',
-
             'Aprendé sobre finanzas antes de tomar decisiones importantes.'
         ]
     },
 
     trabajo: {
-
         nombre: 'TRABAJO',
         emoji: '💼',
         color: '#60A5FA',
@@ -289,31 +279,20 @@ const CATEGORIAS = {
         fondo: '#172554',
 
         consejos: [
-
             'Organizá tus tareas empezando por las más importantes.',
-
             'No tengas miedo de pedir ayuda cuando la necesites.',
-
             'La puntualidad y el respeto ayudan a construir confianza.',
-
             'Aprendé de quienes tienen más experiencia.',
-
             'No sacrifiques tu seguridad por terminar una tarea más rápido.',
-
             'Reconocé tus avances profesionales, aunque sean pequeños.',
-
             'Comunicá los problemas antes de que se vuelvan más grandes.',
-
             'Aprovechá las oportunidades para aprender nuevas habilidades.',
-
             'Respetá tus horarios de descanso.',
-
             'Trabajar en equipo también significa saber escuchar.'
         ]
     },
 
     autoestima: {
-
         nombre: 'AUTOESTIMA',
         emoji: '💜',
         color: '#C084FC',
@@ -321,31 +300,20 @@ const CATEGORIAS = {
         fondo: '#3B0764',
 
         consejos: [
-
             'Tu valor no depende de la aprobación de los demás.',
-
             'Reconocé tus cualidades sin negar aquello que podés mejorar.',
-
             'No te exijas perfección en todo lo que hacés.',
-
             'Aprendé a decir que no cuando algo supera tus límites.',
-
             'Compararte constantemente puede impedirte valorar tus avances.',
-
             'Permitite disfrutar de tus propios logros.',
-
             'Tratate con el mismo respeto que ofrecés a los demás.',
-
             'No conviertas un error en una definición de quién sos.',
-
             'Dedicá tiempo a descubrir tus fortalezas.',
-
             'No necesitás demostrar tu valor en cada discusión.'
         ]
     },
 
     humor: {
-
         nombre: 'HUMOR',
         emoji: '😂',
         color: '#FACC15',
@@ -353,36 +321,25 @@ const CATEGORIAS = {
         fondo: '#422006',
 
         consejos: [
-
             'Si la vida te da limones, buscá a alguien que tenga azúcar.',
-
             'Nunca discutas con hambre. Primero comé y después evaluá.',
-
             'Si vas a procrastinar, organizalo para mañana.',
-
             'No confíes demasiado en alguien que dice que llega en cinco minutos.',
-
             'Antes de tomar una decisión complicada, preparate unos mates.',
-
             'Si tu alarma suena cinco veces, quizás el problema no sea la alarma.',
-
             'No todos los problemas necesitan una solución. Algunos necesitan una siesta.',
-
             'Si perdés la paciencia, revisá debajo del sillón.',
-
             'No respondas mensajes importantes mientras estás medio dormido.',
-
             'La vida es corta. No desperdicies el tiempo buscando el control remoto.'
         ]
     }
 }
 
 // ============================================================
-// ALIAS DE CATEGORÍAS
+// 🔗 ALIAS DE CATEGORÍAS
 // ============================================================
 
 const ALIAS = {
-
     motivacion: 'motivacion',
     motivar: 'motivacion',
 
@@ -417,7 +374,7 @@ const ALIAS = {
 }
 
 // ============================================================
-// NORMALIZAR TEXTO
+// 🔧 NORMALIZAR TEXTO
 // ============================================================
 
 function normalizarTexto(texto) {
@@ -430,7 +387,7 @@ function normalizarTexto(texto) {
 }
 
 // ============================================================
-// NORMALIZAR IDENTIDADES PN Y LID
+// 👤 NORMALIZAR IDENTIDADES PN Y LID
 // ============================================================
 
 function normalizarJid(jid) {
@@ -451,7 +408,7 @@ function jidValido(jid) {
 }
 
 // ============================================================
-// OBTENER HISTORIAL DEL GRUPO
+// 💾 OBTENER HISTORIAL DEL GRUPO
 // ============================================================
 
 function obtenerHistorial(chatId) {
@@ -461,18 +418,12 @@ function obtenerHistorial(chatId) {
     if (!datos) {
 
         datos = {
-
             usados: new Set(),
-
             ultimo: null
         }
     }
 
-    // Actualizar posición para eliminar
-    // los grupos menos utilizados.
-
     historial.delete(chatId)
-
     historial.set(chatId, datos)
 
     while (historial.size > CONFIG.maxGrupos) {
@@ -487,7 +438,7 @@ function obtenerHistorial(chatId) {
 }
 
 // ============================================================
-// GENERAR LISTA DE CONSEJOS
+// 📋 GENERAR LISTA DE CONSEJOS
 // ============================================================
 
 function obtenerConsejos(categoria) {
@@ -496,29 +447,18 @@ function obtenerConsejos(categoria) {
 
     for (const [clave, datos] of Object.entries(CATEGORIAS)) {
 
-        if (categoria && clave !== categoria) {
-
-            continue
-        }
+        if (categoria && clave !== categoria) continue
 
         datos.consejos.forEach((consejo, i) => {
 
             lista.push({
-
                 id: `${clave}:${i}`,
-
                 categoria: clave,
-
                 nombre: datos.nombre,
-
                 emoji: datos.emoji,
-
                 color: datos.color,
-
                 secundario: datos.secundario,
-
                 fondo: datos.fondo,
-
                 consejo
             })
         })
@@ -528,19 +468,17 @@ function obtenerConsejos(categoria) {
 }
 
 // ============================================================
-// SELECCIONAR CONSEJO SIN REPETICIONES
+// 🎲 SELECCIONAR CONSEJO SIN REPETICIONES
 // ============================================================
 
 function seleccionarConsejo(chatId, categoria) {
 
     const datos = obtenerHistorial(chatId)
-
     const lista = obtenerConsejos(categoria)
 
     if (!lista.length) return null
 
     let disponibles = lista.filter(
-
         item => !datos.usados.has(item.id)
     )
 
@@ -554,7 +492,6 @@ function seleccionarConsejo(chatId, categoria) {
         }
 
         disponibles = lista.filter(
-
             item => item.id !== datos.ultimo
         )
     }
@@ -564,15 +501,13 @@ function seleccionarConsejo(chatId, categoria) {
         disponibles = lista
     }
 
-    const resultado = disponibles[
+    return disponibles[
         randomInt(disponibles.length)
     ]
-
-    return resultado
 }
 
 // ============================================================
-// GUARDAR CONSEJO DESPUÉS DE ENVIARLO
+// 💾 REGISTRAR CONSEJO DESPUÉS DE ENVIARLO
 // ============================================================
 
 function registrarConsejo(chatId, resultado) {
@@ -580,12 +515,11 @@ function registrarConsejo(chatId, resultado) {
     const datos = obtenerHistorial(chatId)
 
     datos.usados.add(resultado.id)
-
     datos.ultimo = resultado.id
 }
 
 // ============================================================
-// OBTENER NOMBRE DEL PARTICIPANTE
+// 👤 OBTENER NOMBRE DEL PARTICIPANTE
 // ============================================================
 
 async function obtenerNombre(conn, jid) {
@@ -628,7 +562,7 @@ async function obtenerNombre(conn, jid) {
 }
 
 // ============================================================
-// RECTÁNGULO REDONDEADO
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -636,7 +570,6 @@ function rectangulo(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
-
     ctx.moveTo(x + r, y)
 
     ctx.arcTo(
@@ -667,7 +600,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -683,9 +616,7 @@ function texto(
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
-
     ctx.textAlign = 'center'
-
     ctx.textBaseline = 'middle'
 
     while (
@@ -695,8 +626,7 @@ function texto(
 
         size -= 2
 
-        ctx.font =
-            `bold ${size}px ${FUENTE}`
+        ctx.font = `bold ${size}px ${FUENTE}`
     }
 
     ctx.fillStyle = color
@@ -710,7 +640,7 @@ function texto(
 }
 
 // ============================================================
-// DIVIDIR TEXTO EN LÍNEAS
+// 📝 DIVIDIR TEXTO EN LÍNEAS
 // ============================================================
 
 function dividirTexto(
@@ -741,7 +671,6 @@ function dividirTexto(
         ) {
 
             lineas.push(linea)
-
             linea = palabra
 
         } else {
@@ -759,15 +688,13 @@ function dividirTexto(
 }
 
 // ============================================================
-// ESTRELLAS DECORATIVAS
+// ✨ ESTRELLAS DECORATIVAS
 // ============================================================
 
 function estrella(ctx, x, y, radio, color) {
 
     ctx.save()
-
     ctx.translate(x, y)
-
     ctx.beginPath()
 
     for (let i = 0; i < 8; i++) {
@@ -775,13 +702,11 @@ function estrella(ctx, x, y, radio, color) {
         const angulo =
             i * Math.PI / 4 - Math.PI / 2
 
-        const r =
-            i % 2 === 0
-                ? radio
-                : radio * 0.25
+        const r = i % 2 === 0
+            ? radio
+            : radio * 0.25
 
         const px = Math.cos(angulo) * r
-
         const py = Math.sin(angulo) * r
 
         if (i === 0) {
@@ -795,28 +720,20 @@ function estrella(ctx, x, y, radio, color) {
     }
 
     ctx.closePath()
-
     ctx.fillStyle = color
-
     ctx.fill()
-
     ctx.restore()
 }
 
 // ============================================================
-// BOMBILLA VECTORIAL
+// 💡 BOMBILLA VECTORIAL
 // ============================================================
 
 function dibujarBombilla(ctx, x, y, size, color) {
 
     ctx.save()
-
     ctx.translate(x, y)
-
-    ctx.scale(
-        size / 100,
-        size / 100
-    )
+    ctx.scale(size / 100, size / 100)
 
     // Resplandor.
 
@@ -826,7 +743,6 @@ function dibujarBombilla(ctx, x, y, size, color) {
     )
 
     brillo.addColorStop(0, color + '55')
-
     brillo.addColorStop(1, color + '00')
 
     ctx.fillStyle = brillo
@@ -839,9 +755,7 @@ function dibujarBombilla(ctx, x, y, size, color) {
     // Rayos de luz.
 
     ctx.strokeStyle = color
-
     ctx.lineWidth = 5
-
     ctx.lineCap = 'round'
 
     for (let i = 0; i < 8; i++) {
@@ -868,20 +782,16 @@ function dibujarBombilla(ctx, x, y, size, color) {
 
     // Cuerpo de la bombilla.
 
-    const gradiente =
-        ctx.createLinearGradient(
-            -45, -65,
-            45, 50
-        )
+    const gradiente = ctx.createLinearGradient(
+        -45, -65,
+        45, 50
+    )
 
     gradiente.addColorStop(0, '#FFFFFF')
-
     gradiente.addColorStop(0.35, color)
-
     gradiente.addColorStop(1, '#B77908')
 
     ctx.beginPath()
-
     ctx.moveTo(-25, 45)
 
     ctx.bezierCurveTo(
@@ -905,9 +815,7 @@ function dibujarBombilla(ctx, x, y, size, color) {
     ctx.closePath()
 
     ctx.fillStyle = gradiente
-
     ctx.shadowColor = color
-
     ctx.shadowBlur = 25
 
     ctx.fill()
@@ -917,21 +825,14 @@ function dibujarBombilla(ctx, x, y, size, color) {
     // Filamento.
 
     ctx.strokeStyle = '#FFFFFFAA'
-
     ctx.lineWidth = 4
 
     ctx.beginPath()
-
     ctx.moveTo(-13, 35)
-
     ctx.lineTo(-20, -10)
-
     ctx.lineTo(0, 5)
-
     ctx.lineTo(20, -10)
-
     ctx.lineTo(13, 35)
-
     ctx.stroke()
 
     // Base metálica.
@@ -948,7 +849,6 @@ function dibujarBombilla(ctx, x, y, size, color) {
         )
 
         ctx.fillStyle = '#CBD5E1'
-
         ctx.fill()
     }
 
@@ -960,14 +860,13 @@ function dibujarBombilla(ctx, x, y, size, color) {
     )
 
     ctx.fillStyle = '#94A3B8'
-
     ctx.fill()
 
     ctx.restore()
 }
 
 // ============================================================
-// FONDO PREMIUM DINÁMICO
+// 🎨 FONDO PREMIUM DINÁMICO
 // ============================================================
 
 function dibujarFondo(ctx, W, H, resultado) {
@@ -978,22 +877,18 @@ function dibujarFondo(ctx, W, H, resultado) {
     )
 
     fondo.addColorStop(0, '#07111F')
-
     fondo.addColorStop(0.45, resultado.fondo)
-
     fondo.addColorStop(1, '#080F1C')
 
     ctx.fillStyle = fondo
-
     ctx.fillRect(0, 0, W, H)
 
     // Resplandor central.
 
-    const brillo =
-        ctx.createRadialGradient(
-            W / 2, 350, 0,
-            W / 2, 350, 650
-        )
+    const brillo = ctx.createRadialGradient(
+        W / 2, 350, 0,
+        W / 2, 350, 650
+    )
 
     brillo.addColorStop(
         0,
@@ -1006,19 +901,14 @@ function dibujarFondo(ctx, W, H, resultado) {
     )
 
     ctx.fillStyle = brillo
-
     ctx.fillRect(0, 0, W, H)
 
     // Partículas decorativas.
 
     const colores = [
-
         resultado.color,
-
         resultado.secundario,
-
         '#FFD700',
-
         '#FFFFFF'
     ]
 
@@ -1045,7 +935,7 @@ function dibujarFondo(ctx, W, H, resultado) {
 
     ctx.globalAlpha = 1
 
-    // Estrellas.
+    // Estrellas decorativas.
 
     for (let i = 0; i < 25; i++) {
 
@@ -1065,20 +955,9 @@ function dibujarFondo(ctx, W, H, resultado) {
         W, H
     )
 
-    marco.addColorStop(
-        0,
-        resultado.color
-    )
-
-    marco.addColorStop(
-        0.5,
-        '#FFD700'
-    )
-
-    marco.addColorStop(
-        1,
-        resultado.secundario
-    )
+    marco.addColorStop(0, resultado.color)
+    marco.addColorStop(0.5, '#FFD700')
+    marco.addColorStop(1, resultado.secundario)
 
     rectangulo(
         ctx,
@@ -1089,11 +968,8 @@ function dibujarFondo(ctx, W, H, resultado) {
     )
 
     ctx.strokeStyle = marco
-
     ctx.lineWidth = 5
-
     ctx.shadowColor = resultado.color
-
     ctx.shadowBlur = 15
 
     ctx.stroke()
@@ -1111,24 +987,20 @@ function dibujarFondo(ctx, W, H, resultado) {
     )
 
     ctx.strokeStyle = '#FFFFFF20'
-
     ctx.lineWidth = 2
-
     ctx.stroke()
 }
 
 // ============================================================
-// GENERAR TARJETA DEL CONSEJO
+// 🎨 GENERAR TARJETA DEL CONSEJO
 // ============================================================
 
 function crearImagen(nombre, resultado) {
 
     const W = CONFIG.width
-
     const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
-
     const ctx = canvas.getContext('2d')
 
     dibujarFondo(
@@ -1139,7 +1011,7 @@ function crearImagen(nombre, resultado) {
     )
 
     // ========================================================
-    // BOMBILLA PRINCIPAL
+    // 💡 BOMBILLA PRINCIPAL
     // ========================================================
 
     dibujarBombilla(
@@ -1187,7 +1059,6 @@ function crearImagen(nombre, resultado) {
         resultado.color
 
     ctx.lineWidth = 3
-
     ctx.stroke()
 
     texto(
@@ -1199,7 +1070,7 @@ function crearImagen(nombre, resultado) {
     )
 
     // ========================================================
-    // PARTICIPANTE
+    // NOMBRE DEL PARTICIPANTE
     // ========================================================
 
     texto(
@@ -1229,14 +1100,12 @@ function crearImagen(nombre, resultado) {
     )
 
     ctx.fillStyle = '#080F1CCC'
-
     ctx.fill()
 
     ctx.strokeStyle =
         resultado.color + '80'
 
     ctx.lineWidth = 3
-
     ctx.stroke()
 
     // Comillas decorativas.
@@ -1349,7 +1218,7 @@ function crearImagen(nombre, resultado) {
 }
 
 // ============================================================
-// MENÚ DE CATEGORÍAS
+// 📋 MENÚ DE CATEGORÍAS
 // ============================================================
 
 async function enviarMenu(conn, m, prefijo) {
@@ -1394,7 +1263,7 @@ async function enviarMenu(conn, m, prefijo) {
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -1408,41 +1277,34 @@ const handler = async (
     }
 ) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
-    if (
-        !String(m.chat || '').endsWith('@g.us')
-    ) {
+    if (!String(m.chat || '').endsWith('@g.us')) {
 
         return
     }
 
+    const prefijo = usedPrefix || '.'
+
     // ========================================================
-    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
     // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (
-        !db ||
-        !db.data ||
-        !db.data.chats
-    ) {
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat =
-        db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chat.games) return
-
     // ========================================================
-    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
     if (procesando.has(m.chat)) return
@@ -1459,16 +1321,14 @@ const handler = async (
     try {
 
         // ====================================================
-        // OBTENER CATEGORÍA SOLICITADA
+        // 📋 OBTENER CATEGORÍA SOLICITADA
         // ====================================================
 
         let entrada = String(
-
             text ||
             (Array.isArray(args)
                 ? args.join(' ')
                 : '')
-
         ).trim()
 
         // Eliminar menciones del argumento.
@@ -1484,11 +1344,8 @@ const handler = async (
         const cmd =
             normalizarTexto(command)
 
-        const prefijo =
-            usedPrefix || '.'
-
         // ====================================================
-        // MENÚ DE CONSEJOS
+        // 📋 MENÚ DE CONSEJOS
         // ====================================================
 
         if (
@@ -1498,14 +1355,16 @@ const handler = async (
             opcion === 'categorias'
         ) {
 
-            await enviarMenu(
+            return await enviarMenu(
                 conn,
                 m,
                 prefijo
             )
-
-            return
         }
+
+        // ====================================================
+        // 🎨 SELECCIONAR CATEGORÍA
+        // ====================================================
 
         let categoria = null
 
@@ -1527,37 +1386,28 @@ const handler = async (
 
             } else {
 
-                await enviarMenu(
+                return await enviarMenu(
                     conn,
                     m,
                     prefijo
                 )
-
-                return
             }
         }
 
         // ====================================================
-        // SELECCIONAR PARTICIPANTE
-        //
-        // Prioridad:
-        // 1. Mensaje citado.
-        // 2. Usuario mencionado.
-        // 3. Autor del comando.
+        // 👤 SELECCIONAR PARTICIPANTE
+        // Prioridad: citado > mencionado > autor.
         // ====================================================
 
         let who =
-
             (m.quoted && m.quoted.sender) ||
-
             (m.mentionedJid && m.mentionedJid[0]) ||
-
             m.sender
 
         if (!who) return
 
         // ====================================================
-        // NORMALIZAR IDENTIDAD
+        // 🔧 NORMALIZAR IDENTIDAD — PN Y LID
         // ====================================================
 
         try {
@@ -1580,43 +1430,56 @@ const handler = async (
         if (!jidValido(who)) return
 
         // ====================================================
-        // OBTENER NOMBRE
+        // 👤 OBTENER NOMBRE
         // ====================================================
 
         const nombre =
             await obtenerNombre(conn, who)
 
         // ====================================================
-        // SELECCIONAR CONSEJO SIN REPETIR
+        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
+        // Evitar generar imágenes si los juegos se
+        // desactivaron mientras se obtenía el nombre.
         // ====================================================
 
-        const resultado =
-            seleccionarConsejo(
-                m.chat,
-                categoria
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
             )
+        }
+
+        // ====================================================
+        // 🎲 SELECCIONAR CONSEJO SIN REPETIR
+        // ====================================================
+
+        const resultado = seleccionarConsejo(
+            m.chat,
+            categoria
+        )
 
         if (!resultado) return
 
         // ====================================================
-        // GENERAR IMAGEN
+        // 🎨 GENERAR IMAGEN
         // ====================================================
 
-        const imagen =
-            crearImagen(
-                nombre,
-                resultado
-            )
+        const imagen = crearImagen(
+            nombre,
+            resultado
+        )
 
         // ====================================================
-        // PREPARAR MENCIÓN REAL
+        // 🔔 PREPARAR MENCIÓN REAL
         // ====================================================
 
         const mention =
             '@' + who.split('@')[0]
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIÓN
+        // 📤 ENVIAR IMAGEN Y MENCIÓN
         // ====================================================
 
         await conn.sendMessage(
@@ -1626,17 +1489,15 @@ const handler = async (
 
                 caption: `💡 ${mention}`,
 
-                mentions: [
-                    who
-                ]
+                mentions: [who]
             },
             {
                 quoted: m
             }
         )
 
-        // Registrar solamente después
-        // de enviar correctamente la imagen.
+        // Registrar solamente después de enviar
+        // correctamente la imagen.
 
         registrarConsejo(
             m.chat,
@@ -1656,29 +1517,22 @@ const handler = async (
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command =
     /^(consejo|consejos|sabiduria|sabiduría|tip|menuconsejo)$/i
 
 handler.help = [
-
     'consejo',
-
     'consejo <categoría>',
-
     'consejo @usuario',
-
     'consejo amor @usuario',
-
     'menuconsejo'
 ]
 
 handler.tags = [
-
     'fun',
-
     'juego'
 ]
 

@@ -1,13 +1,16 @@
+
 /**
- * WHATSAPP-BOT — CORNUDAJE ULTRA V2.1
+ * ============================================================
+ * WHATSAPP-BOT — CORNUDAJE ULTRA V2.2
  * Broken Heart Edition
- *
- * Imagen con mención real
- * Compatible con PN y LID
- * Sin cooldown
- * Sin registros de consola
- * Exclusivamente en grupos
- * Sin mensajes adicionales
+ * ============================================================
+ * Imagen con mención real.
+ * Compatible con PN y LID.
+ * Sin cooldown de juego.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -15,7 +18,9 @@ import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
+
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
@@ -31,17 +36,18 @@ try {
 } catch (error) {}
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
     width: 1000,
     height: 1100,
-    maxConcurrent: 3
+    maxConcurrent: 3,
+    cooldownAviso: 15000
 }
 
 // ============================================================
-// TEMAS PERSONALIZADOS
+// 🎨 TEMAS PERSONALIZADOS
 // ============================================================
 
 const TEMAS = {
@@ -82,7 +88,7 @@ const TEMAS = {
 }
 
 // ============================================================
-// CLASIFICACIONES Y FRASES
+// 💔 CLASIFICACIONES Y FRASES
 // ============================================================
 
 const NIVELES = [
@@ -185,7 +191,74 @@ const NIVELES = [
 ]
 
 // ============================================================
-// OBTENER NIVEL
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Igual que CAPITAL WORLD.
+// Un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo) {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+
+            avisos.delete(chat)
+        }
+    }
+
+    // Evitar spam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
+
+// ============================================================
+// 🏅 OBTENER NIVEL
 // ============================================================
 
 function obtenerNivel(porcentaje) {
@@ -204,7 +277,7 @@ function obtenerNivel(porcentaje) {
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -245,7 +318,7 @@ function texto(
 }
 
 // ============================================================
-// RECTÁNGULOS REDONDEADOS
+// 🔲 RECTÁNGULOS REDONDEADOS
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -284,7 +357,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// CORAZÓN ROTO VECTORIAL
+// 💔 CORAZÓN ROTO VECTORIAL
 // ============================================================
 
 function corazonRoto(
@@ -373,7 +446,7 @@ function corazonRoto(
 }
 
 // ============================================================
-// PARTÍCULAS DECORATIVAS
+// ✨ PARTÍCULAS DECORATIVAS
 // ============================================================
 
 function dibujarParticulas(ctx, W, H, tema) {
@@ -423,7 +496,7 @@ function dibujarParticulas(ctx, W, H, tema) {
 }
 
 // ============================================================
-// GENERAR IMAGEN PREMIUM
+// 🎨 GENERAR IMAGEN PREMIUM
 // ============================================================
 
 function crearImagen(nombre, porcentaje, command) {
@@ -525,7 +598,9 @@ function crearImagen(nombre, porcentaje, command) {
         tema.secundario
     )
 
-    // Nombre del participante.
+    // ========================================================
+    // NOMBRE DEL PARTICIPANTE
+    // ========================================================
 
     texto(
         ctx,
@@ -541,7 +616,9 @@ function crearImagen(nombre, porcentaje, command) {
     // ========================================================
 
     const cx = 500
+
     const cy = 565
+
     const radio = 155
 
     // Anillos exteriores.
@@ -587,7 +664,9 @@ function crearImagen(nombre, porcentaje, command) {
 
     ctx.stroke()
 
-    // Progreso luminoso.
+    // ========================================================
+    // PROGRESO LUMINOSO
+    // ========================================================
 
     if (porcentaje > 0) {
 
@@ -614,7 +693,7 @@ function crearImagen(nombre, porcentaje, command) {
             radio,
             -Math.PI / 2,
             -Math.PI / 2 +
-            Math.PI * 2 * porcentaje / 100
+                Math.PI * 2 * porcentaje / 100
         )
 
         ctx.strokeStyle = progreso
@@ -751,38 +830,47 @@ function crearImagen(nombre, porcentaje, command) {
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, { conn, command }) => {
+const handler = async (
+    m,
+    { conn, command, usedPrefix }
+) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
         return
     }
 
-    // Comprobar juegos.
+    const prefijo = usedPrefix || '.'
 
-    const db = global.db
+    // ========================================================
+    // 🎮 JUEGOS DESACTIVADOS — NUEVO AVISO
+    // ========================================================
 
-    if (!db || !db.data || !db.data.chats) {
-        return
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat = db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chat.games) return
-
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.sender)) return
 
     if (procesando.size >= CONFIG.maxConcurrent) {
+
         return
     }
 
@@ -791,7 +879,7 @@ const handler = async (m, { conn, command }) => {
     try {
 
         // ====================================================
-        // OBTENER PARTICIPANTE
+        // 👤 OBTENER PARTICIPANTE
         // Prioridad: citado > mencionado > autor.
         // ====================================================
 
@@ -810,21 +898,22 @@ const handler = async (m, { conn, command }) => {
                 await conn.decodeJid(who) || who
         }
 
-        // Normalizar JID para menciones.
+        // ====================================================
+        // 🔧 NORMALIZAR JID — PN Y LID
+        // ====================================================
 
         who = String(who)
             .trim()
             .replace(/:\d+@/, '@')
             .replace(/@c\.us$/, '@s.whatsapp.net')
 
-        // Compatibilidad con PN y LID.
-
         if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(who)) {
+
             return
         }
 
         // ====================================================
-        // OBTENER NOMBRE
+        // 👤 OBTENER NOMBRE DEL PARTICIPANTE
         // ====================================================
 
         let nombre = 'Participante'
@@ -837,6 +926,7 @@ const handler = async (m, { conn, command }) => {
                     await conn.getName(who)
 
                 if (resultado) {
+
                     nombre = String(resultado)
                 }
             }
@@ -862,7 +952,22 @@ const handler = async (m, { conn, command }) => {
         }
 
         // ====================================================
-        // PORCENTAJE ALEATORIO
+        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
+        // Evitar generar imágenes si se desactivaron
+        // mientras se obtenía el nombre.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🎲 PORCENTAJE ALEATORIO
         // ====================================================
 
         const porcentaje = randomInt(0, 101)
@@ -870,7 +975,7 @@ const handler = async (m, { conn, command }) => {
         const tipo = String(command).toLowerCase()
 
         // ====================================================
-        // GENERAR TARJETA
+        // 🎨 GENERAR TARJETA PERSONALIZADA
         // ====================================================
 
         const imagen = crearImagen(
@@ -880,10 +985,11 @@ const handler = async (m, { conn, command }) => {
         )
 
         // ====================================================
-        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // 🔔 MENCIÓN REAL — IGUAL QUE .FIEL
         // ====================================================
 
-        const mention = '@' + who.split('@')[0]
+        const mention =
+            '@' + who.split('@')[0]
 
         const emoji =
             tipo === 'cornuda'
@@ -891,13 +997,12 @@ const handler = async (m, { conn, command }) => {
                 : '💔'
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // 📤 ENVIAR IMAGEN Y MENCIÓN
+        // Todo en un único mensaje.
         // ====================================================
 
         await conn.sendMessage(
-
             m.chat,
-
             {
                 image: imagen,
 
@@ -905,7 +1010,6 @@ const handler = async (m, { conn, command }) => {
 
                 mentions: [who]
             },
-
             {
                 quoted: m
             }
@@ -923,7 +1027,7 @@ const handler = async (m, { conn, command }) => {
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^(cornudo|cornuda)$/i

@@ -1,247 +1,225 @@
-// 📂 plugins/menuj.js — WhatsApp-Bot
-// ============================================================
-// 🎮 MENÚ DE MINI-JUEGOS
-// ============================================================
 
-let handler = async (m, { conn }) => {
-  try {
+// 📂 plugins/menuj.js
+// WHATSAPP-BOT — MINI-JUEGOS V3.1
+// Menú simplificado
 
-    const chatSettings =
-      global.db.data.chats[m.chat] || {}
+const handler = async (m, { conn, usedPrefix } = {}) => {
 
-    const gamesEnabled =
-      chatSettings.games !== false
+    if (!conn || !m.isGroup) return
+    if (!String(m.chat || '').endsWith('@g.us')) return
 
-    // ========================================================
-    // 🎮 ENCABEZADO
-    // ========================================================
+    const p = usedPrefix || '.'
 
-    let menuText = `╭━━━〔 🎮 *MINI-JUEGOS* 〕━━━╮
-┃
-┃ 🎲 *MENÚ DE JUEGOS*
-┃ 📱 WhatsApp-Bot
-┃
-┃ ⚙️ *Estado:* ${
-      gamesEnabled
-        ? '🟢 Activados'
-        : '🔴 Desactivados'
-    }
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯`
+    try {
 
-    // ========================================================
-    // 🟢 JUEGOS ACTIVADOS
-    // ========================================================
+        const chat = global.db?.data?.chats?.[m.chat]
 
-    if (gamesEnabled) {
+        const gamesEnabled = Boolean(
+            chat && chat.games && chat.juegos !== false
+        )
 
-      menuText += `
+        // 🎮 Encabezado
 
-╭━━━〔 🌟 *ESPECIAL* 〕━━━╮
+        let menu = `╭━━〔 🎮 *MINI-JUEGOS* 〕━━╮
 ┃
-┃ 🔮 *.aura <@usuario>*
-┃ └─ Descubre tu aura,
-┃    rango y estadísticas.
+┃ 📱 *WHATSAPP-BOT*
+┃ ⚙️ Estado: ${gamesEnabled ? '🟢 Activados' : '🔴 Desactivados'}
 ┃
-╰━━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━╯`
 
-╭━━━〔 🎲 *JUEGOS* 〕━━━╮
-┃
-┃ ✊ *.ppt <@usuario>*
-┃ └─ Piedra, papel o tijera
-┃
-┃ 💃 *.dance <@usuario>*
-┃ └─ Baila con un amigo
-┃
-┃ 🌍 *.bandera menu*
-┃ └─ Adivina la bandera
-┃
-┃ 😸 *.adivinanza menu*
-┃ └─ Resuelve una adivinanza
-┃
-┃ 🏛️ *.capital*
-┃ └─ Adivina la capital
-┃
-┃ 🎯 *.trivia menu*
-┃ └─ Preguntas de cultura general
-┃
-┃ 💡 *.consejo*
-┃ └─ Recibí un consejo aleatorio.
-┃
-┃ 💌 *.consejo @usuario*
-┃ └─ Dedicale un consejo a alguien.
-┃
-┃ 📚 *.menuconsejo*
-┃ └─ 10 categorías y 100 consejos.
-┃
-┃ 💭 *.pensar <pregunta>*
-┃ └─ Bola mágica
-┃
-┃ 🔮 *.pregunta <pregunta>*
-┃ └─ Hacé cualquier pregunta
-┃    y el bot mencionará a
-┃    alguien del grupo al azar.
-┃    Alias: *.quien*
-┃
-┃ 🥠 *.fortuna*
-┃ └─ Abre una galleta y
-┃    descubre tu fortuna.
-┃
-┃ 🔢 *.numero*
-┃ └─ Número aleatorio
-┃
-┃ 🎲 *.mayormenor*
-┃ └─ Mayor o Menor
-┃
-┃ 👑 *.top10*
-┃ └─ Top 10 del grupo
-┃
-┃ 🍽️ *.plato*
-┃ └─ Adivina la opción correcta
-┃
-┃ ❤️ *.match*
-┃ └─ Empareja dos personas
-┃
-┃ 💢 *.enemigo*
-┃ └─ Enfrenta dos personas
-┃
-┃ 🏳️‍🌈 *.gay*
-┃ └─ Juego del grupo
-┃
-┃ 😻 *.lindo*
-┃ └─ El bot elige uno
-┃
-┃ 💋 *.linda*
-┃ └─ El bot elige una
-┃
-┃ 😹 *.feo*
-┃ └─ El bot elige uno
-┃
-┃ 🙈 *.fea*
-┃ └─ El bot elige una
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯
+        // 🔴 Juegos desactivados
 
-╭━━━〔 💅 *TESTS* 〕━━━╮
+        if (!gamesEnabled) {
+
+            menu += `
+
+🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${p}juegos* para activarlos.
+
+> Solo administradores y owners.`
+
+        } else {
+
+            // 🟢 Juegos activados
+
+            menu += `
+
+╭━━〔 🏆 *COMPETITIVOS* 〕━━╮
 ┃
-┃ 💅 *.trolo <@usuario>*
-┃ └─ Test de trolez
+┃ 🌍 *${p}menubandera*
+┃ └ Adiviná las banderas.
 ┃
-┃ 🧢 *.cornudo <@usuario>*
-┃ └─ Test de cornudez
+┃ 🏛️ *${p}menucapital*
+┃ └ Adiviná las capitales.
 ┃
-┃ 🧢 *.cornuda <@usuario>*
-┃ └─ Test de cornudez
+┃ 🧠 *${p}menutrivia*
+┃ └ Preguntas de cultura general.
 ┃
-┃ 💚 *.fiel <@usuario>*
-┃ └─ Test de fidelidad
+┃ 🧩 *${p}menuadivinanza*
+┃ └ Resolvé adivinanzas.
 ┃
-┃ 💔 *.infiel <@usuario>*
-┃ └─ Test de infidelidad
+┃ 🔢 *${p}menumayormenor*
+┃ └ Adiviná el siguiente número.
 ┃
-┃ 🔥 *.zorra <@usuario>*
-┃ └─ Test de zorreada
+┃ 📌 Cada menú incluye sus modos,
+┃ reglas, rankings y perfiles.
 ┃
-┃ 🔥 *.zorro <@usuario>*
-┃ └─ Test de zorreada
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎲 *ENTRETENIMIENTO* 〕━━╮
 ┃
-┃ 😈 *.puta <@usuario>*
-┃ └─ Comando divertido
+┃ 🔮 *${p}aura*
+┃ └ Descubrí tu aura.
 ┃
-┃ 😂 *.puto <@usuario>*
-┃ └─ Comando divertido
+┃ 💡 *${p}consejo*
+┃ └ Recibí un consejo.
 ┃
-┃ 🎉 *.sortear <premio>*
-┃ └─ Sortea un ganador.
+┃ 📚 *${p}menuconsejo*
+┃ └ Menú de categorías.
 ┃
-┃ 🏆 *.sortear 3 | <premio>*
-┃ └─ Sortea varios ganadores.
+┃ 🔮 *${p}pensar <pregunta>*
+┃ └ Consultá la bola mágica.
+┃
+┃ ❓ *${p}pregunta <pregunta>*
+┃ └ Menciona a alguien al azar.
+┃
+┃ 🥠 *${p}fortuna*
+┃ └ Descubrí tu fortuna.
+┃
+┃ 🔢 *${p}numero*
+┃ └ Número aleatorio del 1 al 100.
+┃
+┃ ✊ *${p}ppt @usuario*
+┃ └ Piedra, papel o tijera.
+┃
+┃ 💃 *${p}dance @usuario*
+┃ └ Bailá con alguien.
+┃
+┃ 🍽️ *${p}plato*
+┃ └ Adiviná la opción correcta.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 👥 *JUEGOS GRUPALES* 〕━━╮
+┃
+┃ 🏆 *${p}top10 <categoría>*
+┃ └ Ranking aleatorio con podio.
+┃
+┃ 💘 *${p}match*
+┃ └ Empareja a dos personas.
+┃
+┃ ❤️ *${p}match @usuario*
+┃ └ Match personalizado.
+┃
+┃ 💞 *${p}match all*
+┃ └ Empareja a todo el grupo.
+┃
+┃ ⚔️ *${p}enemigos*
+┃ └ Enfrenta a dos personas.
+┃
+┃ 💢 *${p}duelo @usuario*
+┃ └ Enfrentate a alguien.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 💯 *TESTS* 〕━━╮
+┃
+┃ 🌈 *${p}gay*
+┃ 💅 *${p}trolo*
+┃ 😻 *${p}lindo*
+┃ 💋 *${p}linda*
+┃ 😹 *${p}feo*
+┃ 🙈 *${p}fea*
+┃ 🧢 *${p}cornudo*
+┃ 🧢 *${p}cornuda*
+┃ 💚 *${p}fiel*
+┃ 💔 *${p}infiel*
+┃ 🦊 *${p}zorro*
+┃ 🦊 *${p}zorra*
+┃ 😈 *${p}puta*
+┃ 😂 *${p}puto*
+┃
+┃ 📌 Mencioná a alguien o citá
+┃ su mensaje para hacerle un test.
+┃
+┃ 🎲 Resultados aleatorios.
+┃ Solo para divertirse.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎁 *SORTEOS* 〕━━╮
+┃
+┃ 🎉 *${p}sortear <premio>*
+┃ └ Sorteá un ganador.
+┃
+┃ 🏆 *${p}sortear 3 | <premio>*
+┃ └ Varios ganadores.
 ┃    Exclusivo para owners.
 ┃
-╰━━━━━━━━━━━━━━━━━━━━╯`
+╰━━━━━━━━━━━━━━━━━━╯
 
-    } else {
+╭━━〔 💡 *EJEMPLOS* 〕━━╮
+┃
+┃ ${p}bandera europa dificil
+┃ ${p}trivia uruguay
+┃ ${p}capital america
+┃ ${p}adivinanza animales
+┃ ${p}consejo amor
+┃ ${p}top10 más divertidos
+┃ ${p}pensar ¿Tendré suerte?
+┃ ${p}pregunta ¿Quién invita el mate?
+┃
+╰━━━━━━━━━━━━━━━━━━╯
 
-      // ======================================================
-      // 🔴 JUEGOS DESACTIVADOS
-      // ======================================================
+╭━━〔 ⚙️ *CONFIGURACIÓN* 〕━━╮
+┃
+┃ 🎮 *${p}juegos*
+┃ └ Activa o desactiva los juegos.
+┃
+┃ 📋 *${p}menuj* / *${p}mj*
+┃ └ Abre este menú.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
 
-      menuText += `
+> 🎮 WHATSAPP-BOT • ¡Elegí y jugá!`
+        }
 
-╭━━━〔 ⚠️ *MINI-JUEGOS* 〕━━━╮
-┃
-┃ 🔴 *Estado:* Desactivados
-┃
-┃ Los mini-juegos están
-┃ desactivados en este grupo.
-┃
-┃ 🔓 Un administrador puede
-┃ activarlos con:
-┃
-┃    *.juegos*
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯`
+        await conn.sendMessage(
+            m.chat,
+            { text: menu },
+            { quoted: m }
+        )
 
+    } catch {
+
+        try {
+
+            await conn.sendMessage(
+                m.chat,
+                {
+                    text: '❌ No se pudo mostrar el menú de mini-juegos.'
+                },
+                { quoted: m }
+            )
+
+        } catch {}
     }
-
-    // ========================================================
-    // 📌 PIE DEL MENÚ
-    // ========================================================
-
-    menuText += `
-
-╭━━━━━━━━━━━━━━━━━━━━╮
-┃ 🎮 *MINI-JUEGOS*
-┃ ⚡ ¡Elegí un comando y jugá!
-╰━━━━━━━━━━━━━━━━━━━━╯`
-
-    // ========================================================
-    // 📤 ENVIAR
-    // ========================================================
-
-    await conn.sendMessage(
-      m.chat,
-      {
-        text: menuText
-      },
-      {
-        quoted: m
-      }
-    )
-
-  } catch (e) {
-
-    console.error(
-      '❌ Error en menuj:',
-      e
-    )
-
-    await conn.reply(
-      m.chat,
-      `╭━━━〔 ❌ *ERROR* 〕━━━╮
-┃
-┃ No se pudo mostrar
-┃ el menú de mini-juegos.
-┃
-╰━━━━━━━━━━━━━━━━━━╯`,
-      m
-    )
-  }
 }
 
-// ============================================================
-// 📌 COMANDOS
-// ============================================================
+// 📌 Configuración del plugin
 
-handler.command = [
-  'menuj',
-  'mj'
-]
+handler.command = /^(menuj|mj)$/i
+
+handler.help = ['menuj', 'mj']
+handler.tags = ['main', 'juegos']
 
 handler.group = true
-
-// ============================================================
-// 📤 EXPORTAR
-// ============================================================
+handler.register = false
+handler.limit = false
+handler.admin = false
+handler.botAdmin = false
+handler.owner = false
+handler.rowner = false
 
 export default handler

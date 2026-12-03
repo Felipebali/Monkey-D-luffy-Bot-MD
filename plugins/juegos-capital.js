@@ -1,405 +1,1308 @@
-// 📂 plugins/juegos-capital.js
-// 🌍 Juego de capitales — FelixCat-Bot 🐾
+
+/**
+ * ============================================================
+ * 🌍 WHATSAPP-BOT — CAPITAL WORLD EDITION
+ * 📂 plugins/juegos-capital.js
+ * ============================================================
+ *
+ * • Menú interactivo mediante comandos.
+ * • Dificultades y continentes.
+ * • Ranking por grupo.
+ * • Estadísticas persistentes.
+ * • Puntos, rachas y pistas.
+ * • Protección contra spam.
+ * • Exclusivamente grupos.
+ * • Sin dependencias externas.
+ *
+ * ============================================================
+ */
+
+const CONFIG = {
+    cooldownError: 3500,
+    cooldownPista: 8000,
+    maxRanking: 10,
+
+    niveles: {
+        facil: {
+            nombre: 'Fácil',
+            emoji: '🟢',
+            tiempo: 30,
+            puntos: 10
+        },
+
+        normal: {
+            nombre: 'Normal',
+            emoji: '🟡',
+            tiempo: 25,
+            puntos: 20
+        },
+
+        dificil: {
+            nombre: 'Difícil',
+            emoji: '🔴',
+            tiempo: 20,
+            puntos: 30
+        }
+    }
+}
 
 // ============================================================
-// 🌎 BASE DE DATOS DE PAÍSES Y CAPITALES
+// 🌎 BASE DE DATOS
+// ============================================================
+//
+// Formato:
+// [País, Capital, Bandera, Continente, Dificultad, Alias]
+//
 // ============================================================
 
-const capitales = {
-  "Uruguay": "Montevideo",
-  "Argentina": "Buenos Aires",
-  "Brasil": "Brasilia",
-  "Chile": "Santiago",
-  "Paraguay": "Asunción",
-  "Perú": "Lima",
-  "Bolivia": "Sucre",
-  "Ecuador": "Quito",
-  "Colombia": "Bogotá",
-  "Venezuela": "Caracas",
-  "Guyana": "Georgetown",
-  "Surinam": "Paramaribo",
-  "México": "Ciudad de México",
-  "Guatemala": "Ciudad de Guatemala",
-  "Belice": "Belmopán",
-  "Honduras": "Tegucigalpa",
-  "El Salvador": "San Salvador",
-  "Nicaragua": "Managua",
-  "Costa Rica": "San José",
-  "Panamá": "Ciudad de Panamá",
-  "Cuba": "La Habana",
-  "Haití": "Puerto Príncipe",
-  "República Dominicana": "Santo Domingo",
+const PAISES = [
 
-  "España": "Madrid",
-  "Portugal": "Lisboa",
-  "Francia": "París",
-  "Alemania": "Berlín",
-  "Italia": "Roma",
-  "Reino Unido": "Londres",
-  "Irlanda": "Dublín",
-  "Bélgica": "Bruselas",
-  "Países Bajos": "Ámsterdam",
-  "Suiza": "Berna",
-  "Austria": "Viena",
-  "Polonia": "Varsovia",
-  "Grecia": "Atenas",
-  "Noruega": "Oslo",
-  "Suecia": "Estocolmo",
-  "Dinamarca": "Copenhague",
-  "Finlandia": "Helsinki",
-  "Islandia": "Reikiavik",
-  "Ucrania": "Kiev",
-  "Rumania": "Bucarest",
-  "Hungría": "Budapest",
-  "Croacia": "Zagreb",
-  "Serbia": "Belgrado",
-  "Bulgaria": "Sofía",
-  "Eslovaquia": "Bratislava",
-  "Eslovenia": "Liubliana",
-  "Albania": "Tirana",
+    // ========================================================
+    // 🌎 AMÉRICA
+    // ========================================================
 
-  "Rusia": "Moscú",
-  "China": "Pekín",
-  "Japón": "Tokio",
-  "Corea del Sur": "Seúl",
-  "India": "Nueva Delhi",
-  "Pakistán": "Islamabad",
-  "Afganistán": "Kabul",
-  "Irán": "Teherán",
-  "Irak": "Bagdad",
-  "Israel": "Jerusalén",
-  "Turquía": "Ankara",
-  "Arabia Saudita": "Riad",
-  "Emiratos Árabes Unidos": "Abu Dabi",
-  "Qatar": "Doha",
-  "Jordania": "Amán",
+    ['Uruguay', 'Montevideo', '🇺🇾', 'america', 'facil'],
+    ['Argentina', 'Buenos Aires', '🇦🇷', 'america', 'facil'],
+    ['Brasil', 'Brasilia', '🇧🇷', 'america', 'facil'],
+    ['Chile', 'Santiago', '🇨🇱', 'america', 'facil', ['Santiago de Chile']],
+    ['Paraguay', 'Asunción', '🇵🇾', 'america', 'facil'],
+    ['Perú', 'Lima', '🇵🇪', 'america', 'facil'],
+    ['Bolivia', 'Sucre', '🇧🇴', 'america', 'normal'],
+    ['Ecuador', 'Quito', '🇪🇨', 'america', 'facil'],
+    ['Colombia', 'Bogotá', '🇨🇴', 'america', 'facil'],
+    ['Venezuela', 'Caracas', '🇻🇪', 'america', 'facil'],
+    ['Guyana', 'Georgetown', '🇬🇾', 'america', 'dificil'],
+    ['Surinam', 'Paramaribo', '🇸🇷', 'america', 'dificil'],
+    ['México', 'Ciudad de México', '🇲🇽', 'america', 'facil', ['CDMX', 'Mexico DF', 'Distrito Federal']],
+    ['Guatemala', 'Ciudad de Guatemala', '🇬🇹', 'america', 'normal', ['Guatemala']],
+    ['Belice', 'Belmopán', '🇧🇿', 'america', 'dificil'],
+    ['Honduras', 'Tegucigalpa', '🇭🇳', 'america', 'normal'],
+    ['El Salvador', 'San Salvador', '🇸🇻', 'america', 'normal'],
+    ['Nicaragua', 'Managua', '🇳🇮', 'america', 'normal'],
+    ['Costa Rica', 'San José', '🇨🇷', 'america', 'normal'],
+    ['Panamá', 'Ciudad de Panamá', '🇵🇦', 'america', 'normal', ['Panama']],
+    ['Cuba', 'La Habana', '🇨🇺', 'america', 'facil', ['Habana']],
+    ['Haití', 'Puerto Príncipe', '🇭🇹', 'america', 'normal', ['Port au Prince']],
+    ['República Dominicana', 'Santo Domingo', '🇩🇴', 'america', 'facil'],
+    ['Estados Unidos', 'Washington D. C.', '🇺🇸', 'america', 'facil', ['Washington', 'Washington DC', 'Washington D C']],
+    ['Canadá', 'Ottawa', '🇨🇦', 'america', 'normal'],
+    ['Jamaica', 'Kingston', '🇯🇲', 'america', 'normal'],
+    ['Bahamas', 'Nasáu', '🇧🇸', 'america', 'dificil', ['Nassau']],
+    ['Barbados', 'Bridgetown', '🇧🇧', 'america', 'dificil'],
+    ['Trinidad y Tobago', 'Puerto España', '🇹🇹', 'america', 'dificil', ['Puerto de España', 'Port of Spain']],
+    ['Granada', 'Saint George’s', '🇬🇩', 'america', 'dificil', ['Saint Georges']],
+    ['Dominica', 'Roseau', '🇩🇲', 'america', 'dificil'],
+    ['Santa Lucía', 'Castries', '🇱🇨', 'america', 'dificil'],
+    ['Antigua y Barbuda', 'Saint John’s', '🇦🇬', 'america', 'dificil', ['Saint Johns']],
+    ['San Cristóbal y Nieves', 'Basseterre', '🇰🇳', 'america', 'dificil'],
+    ['San Vicente y las Granadinas', 'Kingstown', '🇻🇨', 'america', 'dificil'],
 
-  "Egipto": "El Cairo",
-  "Marruecos": "Rabat",
-  "Argelia": "Argel",
-  "Túnez": "Túnez",
-  "Libia": "Trípoli",
-  "Sudáfrica": "Pretoria",
-  "Nigeria": "Abuya",
-  "Kenia": "Nairobi",
-  "Etiopía": "Adís Abeba",
-  "Ghana": "Acra",
-  "Senegal": "Dakar",
-  "Tanzania": "Dodoma",
-  "Uganda": "Kampala",
-  "Angola": "Luanda",
+    // ========================================================
+    // 🌍 EUROPA
+    // ========================================================
 
-  "Estados Unidos": "Washington D.C.",
-  "Canadá": "Ottawa",
-  "Australia": "Canberra",
-  "Nueva Zelanda": "Wellington"
+    ['España', 'Madrid', '🇪🇸', 'europa', 'facil'],
+    ['Portugal', 'Lisboa', '🇵🇹', 'europa', 'facil'],
+    ['Francia', 'París', '🇫🇷', 'europa', 'facil'],
+    ['Alemania', 'Berlín', '🇩🇪', 'europa', 'facil'],
+    ['Italia', 'Roma', '🇮🇹', 'europa', 'facil'],
+    ['Reino Unido', 'Londres', '🇬🇧', 'europa', 'facil', ['London']],
+    ['Irlanda', 'Dublín', '🇮🇪', 'europa', 'normal'],
+    ['Bélgica', 'Bruselas', '🇧🇪', 'europa', 'normal'],
+    ['Países Bajos', 'Ámsterdam', '🇳🇱', 'europa', 'normal'],
+    ['Suiza', 'Berna', '🇨🇭', 'europa', 'normal'],
+    ['Austria', 'Viena', '🇦🇹', 'europa', 'normal'],
+    ['Polonia', 'Varsovia', '🇵🇱', 'europa', 'normal'],
+    ['Grecia', 'Atenas', '🇬🇷', 'europa', 'facil'],
+    ['Noruega', 'Oslo', '🇳🇴', 'europa', 'normal'],
+    ['Suecia', 'Estocolmo', '🇸🇪', 'europa', 'normal'],
+    ['Dinamarca', 'Copenhague', '🇩🇰', 'europa', 'normal'],
+    ['Finlandia', 'Helsinki', '🇫🇮', 'europa', 'normal'],
+    ['Islandia', 'Reikiavik', '🇮🇸', 'europa', 'dificil', ['Reykjavik']],
+    ['Ucrania', 'Kiev', '🇺🇦', 'europa', 'normal', ['Kyiv', 'Kyiv']],
+    ['Rumania', 'Bucarest', '🇷🇴', 'europa', 'normal'],
+    ['Hungría', 'Budapest', '🇭🇺', 'europa', 'normal'],
+    ['Croacia', 'Zagreb', '🇭🇷', 'europa', 'dificil'],
+    ['Serbia', 'Belgrado', '🇷🇸', 'europa', 'normal'],
+    ['Bulgaria', 'Sofía', '🇧🇬', 'europa', 'normal'],
+    ['Eslovaquia', 'Bratislava', '🇸🇰', 'europa', 'dificil'],
+    ['Eslovenia', 'Liubliana', '🇸🇮', 'europa', 'dificil', ['Ljubljana']],
+    ['Albania', 'Tirana', '🇦🇱', 'europa', 'dificil'],
+    ['Rusia', 'Moscú', '🇷🇺', 'europa', 'facil'],
+    ['República Checa', 'Praga', '🇨🇿', 'europa', 'normal'],
+    ['Estonia', 'Tallin', '🇪🇪', 'europa', 'dificil', ['Tallinn']],
+    ['Letonia', 'Riga', '🇱🇻', 'europa', 'dificil'],
+    ['Lituania', 'Vilna', '🇱🇹', 'europa', 'dificil', ['Vilnius']],
+    ['Bielorrusia', 'Minsk', '🇧🇾', 'europa', 'dificil'],
+    ['Moldavia', 'Chisináu', '🇲🇩', 'europa', 'dificil', ['Chisinau', 'Kishinev']],
+    ['Montenegro', 'Podgorica', '🇲🇪', 'europa', 'dificil'],
+    ['Bosnia y Herzegovina', 'Sarajevo', '🇧🇦', 'europa', 'dificil'],
+    ['Macedonia del Norte', 'Skopie', '🇲🇰', 'europa', 'dificil', ['Skopje']],
+    ['Andorra', 'Andorra la Vieja', '🇦🇩', 'europa', 'dificil', ['Andorra la Vella']],
+    ['Mónaco', 'Mónaco', '🇲🇨', 'europa', 'normal'],
+    ['San Marino', 'San Marino', '🇸🇲', 'europa', 'normal'],
+    ['Malta', 'La Valeta', '🇲🇹', 'europa', 'dificil', ['Valletta']],
+    ['Liechtenstein', 'Vaduz', '🇱🇮', 'europa', 'dificil'],
+    ['Luxemburgo', 'Luxemburgo', '🇱🇺', 'europa', 'normal'],
+    ['Ciudad del Vaticano', 'Ciudad del Vaticano', '🇻🇦', 'europa', 'normal', ['Vaticano']],
+
+    // ========================================================
+    // 🌏 ASIA
+    // ========================================================
+
+    ['China', 'Pekín', '🇨🇳', 'asia', 'facil', ['Beijing']],
+    ['Japón', 'Tokio', '🇯🇵', 'asia', 'facil', ['Tokyo']],
+    ['Corea del Sur', 'Seúl', '🇰🇷', 'asia', 'facil', ['Seoul']],
+    ['Corea del Norte', 'Pionyang', '🇰🇵', 'asia', 'dificil', ['Pyongyang']],
+    ['India', 'Nueva Delhi', '🇮🇳', 'asia', 'normal', ['New Delhi']],
+    ['Pakistán', 'Islamabad', '🇵🇰', 'asia', 'normal'],
+    ['Afganistán', 'Kabul', '🇦🇫', 'asia', 'normal'],
+    ['Irán', 'Teherán', '🇮🇷', 'asia', 'normal'],
+    ['Irak', 'Bagdad', '🇮🇶', 'asia', 'normal'],
+    ['Turquía', 'Ankara', '🇹🇷', 'asia', 'normal'],
+    ['Arabia Saudita', 'Riad', '🇸🇦', 'asia', 'normal', ['Riyadh']],
+    ['Emiratos Árabes Unidos', 'Abu Dabi', '🇦🇪', 'asia', 'normal', ['Abu Dhabi']],
+    ['Qatar', 'Doha', '🇶🇦', 'asia', 'normal'],
+    ['Jordania', 'Amán', '🇯🇴', 'asia', 'dificil', ['Amman']],
+    ['Israel', 'Jerusalén', '🇮🇱', 'asia', 'normal', ['Jerusalem']],
+    ['Tailandia', 'Bangkok', '🇹🇭', 'asia', 'normal'],
+    ['Vietnam', 'Hanói', '🇻🇳', 'asia', 'normal'],
+    ['Filipinas', 'Manila', '🇵🇭', 'asia', 'normal'],
+    ['Singapur', 'Singapur', '🇸🇬', 'asia', 'normal'],
+    ['Nepal', 'Katmandú', '🇳🇵', 'asia', 'dificil', ['Kathmandu']],
+    ['Bangladés', 'Daca', '🇧🇩', 'asia', 'dificil', ['Dhaka']],
+    ['Mongolia', 'Ulán Bator', '🇲🇳', 'asia', 'dificil', ['Ulaanbaatar']],
+    ['Camboya', 'Nom Pen', '🇰🇭', 'asia', 'dificil', ['Phnom Penh']],
+    ['Laos', 'Vientián', '🇱🇦', 'asia', 'dificil', ['Vientiane']],
+    ['Myanmar', 'Naipyidó', '🇲🇲', 'asia', 'dificil', ['Naypyidaw']],
+    ['Kazajistán', 'Astaná', '🇰🇿', 'asia', 'dificil', ['Astana']],
+    ['Uzbekistán', 'Taskent', '🇺🇿', 'asia', 'dificil', ['Tashkent']],
+    ['Kirguistán', 'Biskek', '🇰🇬', 'asia', 'dificil', ['Bishkek']],
+    ['Tayikistán', 'Dusambé', '🇹🇯', 'asia', 'dificil', ['Dushanbe']],
+    ['Turkmenistán', 'Asjabad', '🇹🇲', 'asia', 'dificil', ['Ashgabat']],
+    ['Omán', 'Mascate', '🇴🇲', 'asia', 'dificil', ['Muscat']],
+    ['Kuwait', 'Ciudad de Kuwait', '🇰🇼', 'asia', 'normal', ['Kuwait']],
+    ['Baréin', 'Manama', '🇧🇭', 'asia', 'dificil'],
+    ['Líbano', 'Beirut', '🇱🇧', 'asia', 'normal'],
+    ['Siria', 'Damasco', '🇸🇾', 'asia', 'normal'],
+    ['Bután', 'Timbu', '🇧🇹', 'asia', 'dificil', ['Thimphu']],
+    ['Maldivas', 'Malé', '🇲🇻', 'asia', 'dificil'],
+    ['Brunéi', 'Bandar Seri Begawan', '🇧🇳', 'asia', 'dificil'],
+    ['Timor Oriental', 'Dili', '🇹🇱', 'asia', 'dificil'],
+    ['Armenia', 'Ereván', '🇦🇲', 'asia', 'dificil', ['Yerevan']],
+    ['Georgia', 'Tiflis', '🇬🇪', 'asia', 'dificil', ['Tbilisi']],
+    ['Azerbaiyán', 'Bakú', '🇦🇿', 'asia', 'dificil', ['Baku']],
+    ['Chipre', 'Nicosia', '🇨🇾', 'asia', 'dificil'],
+    ['Malasia', 'Kuala Lumpur', '🇲🇾', 'asia', 'normal'],
+
+    // ========================================================
+    // 🌍 ÁFRICA
+    // ========================================================
+
+    ['Egipto', 'El Cairo', '🇪🇬', 'africa', 'facil', ['Cairo']],
+    ['Marruecos', 'Rabat', '🇲🇦', 'africa', 'normal'],
+    ['Argelia', 'Argel', '🇩🇿', 'africa', 'normal'],
+    ['Túnez', 'Túnez', '🇹🇳', 'africa', 'normal'],
+    ['Libia', 'Trípoli', '🇱🇾', 'africa', 'normal'],
+    ['Sudáfrica', 'Pretoria', '🇿🇦', 'africa', 'normal', ['Ciudad del Cabo', 'Cape Town', 'Bloemfontein']],
+    ['Nigeria', 'Abuya', '🇳🇬', 'africa', 'dificil', ['Abuja']],
+    ['Kenia', 'Nairobi', '🇰🇪', 'africa', 'normal'],
+    ['Etiopía', 'Adís Abeba', '🇪🇹', 'africa', 'dificil', ['Addis Ababa']],
+    ['Ghana', 'Acra', '🇬🇭', 'africa', 'dificil', ['Accra']],
+    ['Senegal', 'Dakar', '🇸🇳', 'africa', 'normal'],
+    ['Tanzania', 'Dodoma', '🇹🇿', 'africa', 'dificil'],
+    ['Uganda', 'Kampala', '🇺🇬', 'africa', 'dificil'],
+    ['Angola', 'Luanda', '🇦🇴', 'africa', 'normal'],
+    ['Mozambique', 'Maputo', '🇲🇿', 'africa', 'dificil'],
+    ['Madagascar', 'Antananarivo', '🇲🇬', 'africa', 'dificil'],
+    ['Zambia', 'Lusaka', '🇿🇲', 'africa', 'dificil'],
+    ['Zimbabue', 'Harare', '🇿🇼', 'africa', 'dificil'],
+    ['Botsuana', 'Gaborone', '🇧🇼', 'africa', 'dificil'],
+    ['Namibia', 'Windhoek', '🇳🇦', 'africa', 'dificil'],
+    ['Ruanda', 'Kigali', '🇷🇼', 'africa', 'dificil'],
+    ['Somalia', 'Mogadiscio', '🇸🇴', 'africa', 'dificil', ['Mogadishu']],
+    ['Camerún', 'Yaundé', '🇨🇲', 'africa', 'dificil', ['Yaounde']],
+    ['Malí', 'Bamako', '🇲🇱', 'africa', 'dificil'],
+    ['Níger', 'Niamey', '🇳🇪', 'africa', 'dificil'],
+    ['Chad', 'Yamena', '🇹🇩', 'africa', 'dificil', ['Ndjamena', 'N Djamena']],
+    ['Mauritania', 'Nuakchot', '🇲🇷', 'africa', 'dificil', ['Nouakchott']],
+    ['Burkina Faso', 'Uagadugú', '🇧🇫', 'africa', 'dificil', ['Ouagadougou']],
+    ['República Democrática del Congo', 'Kinsasa', '🇨🇩', 'africa', 'dificil', ['Kinshasa']],
+    ['República del Congo', 'Brazzaville', '🇨🇬', 'africa', 'dificil'],
+    ['Gabón', 'Libreville', '🇬🇦', 'africa', 'dificil'],
+    ['Guinea', 'Conakri', '🇬🇳', 'africa', 'dificil', ['Conakry']],
+    ['Guinea-Bisáu', 'Bisáu', '🇬🇼', 'africa', 'dificil', ['Bissau']],
+    ['Sierra Leona', 'Freetown', '🇸🇱', 'africa', 'dificil'],
+    ['Liberia', 'Monrovia', '🇱🇷', 'africa', 'dificil'],
+    ['Costa de Marfil', 'Yamusukro', '🇨🇮', 'africa', 'dificil', ['Yamoussoukro']],
+    ['Togo', 'Lomé', '🇹🇬', 'africa', 'dificil'],
+    ['Benín', 'Porto Novo', '🇧🇯', 'africa', 'dificil'],
+    ['Gambia', 'Banjul', '🇬🇲', 'africa', 'dificil'],
+    ['Cabo Verde', 'Praia', '🇨🇻', 'africa', 'dificil'],
+    ['Burundi', 'Gitega', '🇧🇮', 'africa', 'dificil'],
+    ['Malaui', 'Lilongüe', '🇲🇼', 'africa', 'dificil', ['Lilongwe']],
+    ['Lesoto', 'Maseru', '🇱🇸', 'africa', 'dificil'],
+    ['Eritrea', 'Asmara', '🇪🇷', 'africa', 'dificil'],
+    ['Yibuti', 'Yibuti', '🇩🇯', 'africa', 'dificil', ['Djibouti']],
+    ['Sudán del Sur', 'Yuba', '🇸🇸', 'africa', 'dificil', ['Juba']],
+    ['Mauricio', 'Port Louis', '🇲🇺', 'africa', 'dificil'],
+    ['Seychelles', 'Victoria', '🇸🇨', 'africa', 'dificil'],
+    ['Comoras', 'Moroni', '🇰🇲', 'africa', 'dificil'],
+    ['República Centroafricana', 'Bangui', '🇨🇫', 'africa', 'dificil'],
+    ['Santo Tomé y Príncipe', 'Santo Tomé', '🇸🇹', 'africa', 'dificil'],
+
+    // ========================================================
+    // 🌊 OCEANÍA
+    // ========================================================
+
+    ['Australia', 'Canberra', '🇦🇺', 'oceania', 'facil'],
+    ['Nueva Zelanda', 'Wellington', '🇳🇿', 'oceania', 'normal'],
+    ['Fiyi', 'Suva', '🇫🇯', 'oceania', 'dificil'],
+    ['Samoa', 'Apia', '🇼🇸', 'oceania', 'dificil'],
+    ['Tonga', 'Nukualofa', '🇹🇴', 'oceania', 'dificil', ["Nuku'alofa"]],
+    ['Vanuatu', 'Port Vila', '🇻🇺', 'oceania', 'dificil'],
+    ['Papúa Nueva Guinea', 'Puerto Moresby', '🇵🇬', 'oceania', 'dificil', ['Port Moresby']],
+    ['Islas Salomón', 'Honiara', '🇸🇧', 'oceania', 'dificil'],
+    ['Kiribati', 'Tarawa Sur', '🇰🇮', 'oceania', 'dificil', ['South Tarawa']],
+    ['Tuvalu', 'Funafuti', '🇹🇻', 'oceania', 'dificil'],
+    ['Palaos', 'Ngerulmud', '🇵🇼', 'oceania', 'dificil'],
+    ['Micronesia', 'Palikir', '🇫🇲', 'oceania', 'dificil'],
+    ['Islas Marshall', 'Majuro', '🇲🇭', 'oceania', 'dificil']
+]
+
+// ============================================================
+// 🧠 MEMORIA GLOBAL
+// ============================================================
+
+const memoria = global.capitalWorld ||= {
+    partidas: new Map(),
+    recientes: new Map(),
+    iniciando: new Set(),
+    avisos: new Map()
 }
 
 // ============================================================
 // 🧹 NORMALIZAR TEXTO
 // ============================================================
 
-function normalizeText(text) {
-  if (!text) return ''
-
-  return String(text)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[.,!?¡¿'"]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
+function normalizar(texto = '') {
+    return String(texto)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[’'".,!?¡¿]/g, '')
+        .replace(/[-_]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
 }
 
 // ============================================================
-// 🎲 OBTENER PAÍS ALEATORIO
+// 🔧 FUNCIONES AUXILIARES
 // ============================================================
 
-function obtenerPais() {
-  const paises = Object.keys(capitales)
-  return paises[Math.floor(Math.random() * paises.length)]
+function aleatorio(lista) {
+    return lista[Math.floor(Math.random() * lista.length)]
 }
 
-// ============================================================
-// 👤 OBTENER JID DEL USUARIO
-// ============================================================
+function obtenerJid(m, conn) {
+    const jid = m.sender || m.key?.participant || ''
 
-function getUserJid(m, conn) {
-  try {
-    return conn.decodeJid
-      ? conn.decodeJid(m.sender)
-      : m.sender
-  } catch {
-    return m.sender
-  }
+    try {
+        return conn.decodeJid?.(jid) || jid
+    } catch {
+        return jid
+    }
 }
 
-// ============================================================
-// 🌍 HANDLER PRINCIPAL
-// ============================================================
+function mencionar(jid) {
+    return `@${String(jid).split('@')[0]}`
+}
 
-let handler = async (m, { conn }) => {
+function esGrupo(m) {
+    return Boolean(
+        m.isGroup &&
+        String(m.chat || '').endsWith('@g.us')
+    )
+}
 
-  const chatSettings =
-    global.db?.data?.chats?.[m.chat] || {}
+function juegosActivos(chat) {
+    const config = global.db?.data?.chats?.[chat] || {}
 
-  if (chatSettings.games === false) {
+    return config.games !== false &&
+        config.juegos !== false
+}
+
+async function reaccionar(conn, m, emoji) {
+    try {
+        await conn.sendMessage(m.chat, {
+            react: {
+                text: emoji,
+                key: m.key
+            }
+        })
+    } catch {}
+}
+
+async function responder(conn, m, text, mentions = []) {
     return conn.sendMessage(
-      m.chat,
-      {
-        text:
-          '🎮 *Los mini-juegos están desactivados.*\n\n' +
-          '💡 Usa *.juegos* para activarlos.'
-      },
-      { quoted: m }
+        m.chat,
+        {
+            text,
+            mentions
+        },
+        {
+            quoted: m
+        }
     )
-  }
+}
 
-  global.capitalGame = global.capitalGame || {}
-
-  if (global.capitalGame[m.chat]) {
-    return conn.sendMessage(
-      m.chat,
-      {
-        text:
-          '🌍 *Ya hay una partida activa.*\n\n' +
-          '💬 Responde a la pregunta actual antes de iniciar otra.'
-      },
-      { quoted: m }
-    )
-  }
-
-  const pais = obtenerPais()
-  const capital = capitales[pais]
-
-  try {
-
-    const msg = await conn.sendMessage(
-      m.chat,
-      {
-        text:
-`╭━━━〔 🌍 *CAPITALES* 〕━━━╮
-┃
-┃ ❓ *¿Cuál es la capital de:*
-┃
-┃ 🌎 *${pais}*
-┃
-┃ 💬 Responde citando este mensaje
-┃ con el nombre de la capital.
-┃
-┃ ⏱️ *Tiempo:* 25 segundos
-┃ 🎯 *Intentos:* ilimitados
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯`
-      },
-      { quoted: m }
-    )
-
-    const messageId = msg?.key?.id
-
-    if (!messageId) {
-      throw new Error('No se pudo obtener el ID del mensaje.')
+function cerrarPartida(chat, game) {
+    if (memoria.partidas.get(chat) !== game) {
+        return false
     }
 
-    const timeout = setTimeout(async () => {
+    clearTimeout(game.timeout)
+    memoria.partidas.delete(chat)
 
-      const game = global.capitalGame?.[m.chat]
+    return true
+}
 
-      if (!game) return
-      if (game.messageId !== messageId) return
+// ============================================================
+// 💾 BASE DE DATOS PERSISTENTE
+// ============================================================
 
-      try {
-        await conn.sendMessage(
-          m.chat,
-          {
-            text:
-`⏰ *¡TIEMPO AGOTADO!*
+function obtenerGrupo(chat) {
+    if (!global.db?.data) {
+        throw new Error('Base de datos no disponible')
+    }
 
-🌎 País: *${game.country}*
-🏙️ Capital: *${game.answer}*
+    global.db.data.capitalWorld ||= {}
 
-🎮 ¡Inténtalo nuevamente!`
-          },
-          { quoted: msg }
+    global.db.data.capitalWorld[chat] ||= {
+        partidas: 0,
+        acertadas: 0,
+        usuarios: {}
+    }
+
+    return global.db.data.capitalWorld[chat]
+}
+
+function obtenerUsuario(chat, jid, nombre) {
+    const grupo = obtenerGrupo(chat)
+
+    grupo.usuarios[jid] ||= {
+        nombre: nombre || 'Jugador',
+        puntos: 0,
+        victorias: 0,
+        errores: 0,
+        racha: 0,
+        mejorRacha: 0
+    }
+
+    const usuario = grupo.usuarios[jid]
+
+    if (nombre) {
+        usuario.nombre = String(nombre)
+            .replace(/[\r\n]/g, ' ')
+            .slice(0, 40)
+    }
+
+    return usuario
+}
+
+// ============================================================
+// 🏅 RANGOS
+// ============================================================
+
+function obtenerRango(puntos) {
+    if (puntos >= 5000) return '👑 Leyenda Mundial'
+    if (puntos >= 2500) return '💎 Maestro Mundial'
+    if (puntos >= 1000) return '🏆 Experto Geográfico'
+    if (puntos >= 500) return '🥇 Explorador Élite'
+    if (puntos >= 250) return '🥈 Viajero Experto'
+    if (puntos >= 100) return '🥉 Aventurero'
+
+    return '🌱 Principiante'
+}
+
+// ============================================================
+// 🌍 SELECCIONAR PAÍS
+// ============================================================
+
+function seleccionarPais(chat, nivel, continente) {
+
+    let disponibles = PAISES.filter(pais => {
+
+        const nivelCorrecto =
+            !nivel || pais[4] === nivel
+
+        const continenteCorrecto =
+            !continente || pais[3] === continente
+
+        return nivelCorrecto && continenteCorrecto
+    })
+
+    if (!disponibles.length) {
+        return null
+    }
+
+    const recientes =
+        memoria.recientes.get(chat) || []
+
+    const nuevos = disponibles.filter(
+        pais => !recientes.includes(pais[0])
+    )
+
+    if (nuevos.length) {
+        disponibles = nuevos
+    }
+
+    const elegido = aleatorio(disponibles)
+
+    memoria.recientes.set(
+        chat,
+        [...recientes, elegido[0]].slice(-15)
+    )
+
+    return elegido
+}
+
+// ============================================================
+// 📋 MENÚ PRINCIPAL
+// ============================================================
+
+function crearMenu(prefijo = '.') {
+
+    return `
+╭━━━〔 🌍 *CAPITAL WORLD* 〕━━━╮
+┃
+┃ 🏆 *Desafío Mundial de Capitales*
+┃ 🌐 Países disponibles: *${PAISES.length}*
+┃
+┣━━〔 🎮 *MODOS DE JUEGO* 〕
+┃
+┃ ⌗ ${prefijo}Capital jugar
+┃ ⌗ ${prefijo}Capital facil
+┃ ⌗ ${prefijo}Capital normal
+┃ ⌗ ${prefijo}Capital dificil
+┃
+┣━━〔 🌎 *CONTINENTES* 〕
+┃
+┃ ⌗ ${prefijo}Capital america
+┃ ⌗ ${prefijo}Capital europa
+┃ ⌗ ${prefijo}Capital asia
+┃ ⌗ ${prefijo}Capital africa
+┃ ⌗ ${prefijo}Capital oceania
+┃
+┣━━〔 📊 *COMPETICIÓN* 〕
+┃
+┃ ⌗ ${prefijo}Capital ranking
+┃ ⌗ ${prefijo}Capital perfil
+┃ ⌗ ${prefijo}Capital pista
+┃ ⌗ ${prefijo}Capital estado
+┃ ⌗ ${prefijo}Capital cancelar
+┃
+┣━━〔 💎 *RECOMPENSAS* 〕
+┃
+┃ 🟢 Fácil: 10 puntos
+┃ 🟡 Normal: 20 puntos
+┃ 🔴 Difícil: 30 puntos
+┃ 🔥 Racha: puntos adicionales
+┃ 💡 Pista: reduce la recompensa
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+> WHATSAPP-BOT • World Edition
+`.trim()
+}
+
+// ============================================================
+// 🏆 RANKING DEL GRUPO
+// ============================================================
+
+async function mostrarRanking(m, conn) {
+
+    const grupo = obtenerGrupo(m.chat)
+
+    const jugadores = Object.entries(grupo.usuarios)
+        .filter(([, usuario]) => usuario.puntos > 0)
+        .sort((a, b) =>
+            b[1].puntos - a[1].puntos ||
+            b[1].victorias - a[1].victorias
         )
-      } catch (e) {
-        console.error('Error enviando resultado:', e)
-      }
+        .slice(0, CONFIG.maxRanking)
 
-      delete global.capitalGame[m.chat]
-
-    }, 25000)
-
-    global.capitalGame[m.chat] = {
-      country: pais,
-      answer: capital,
-      messageId,
-      answered: false,
-      timeout
+    if (!jugadores.length) {
+        return responder(
+            conn,
+            m,
+            '🏆 Todavía no hay jugadores en el ranking.\n\n🎮 ¡Iniciá una partida!'
+        )
     }
 
-  } catch (error) {
+    const medallas = ['🥇', '🥈', '🥉']
 
-    console.error('❌ Error iniciando juego:', error)
+    const lista = jugadores.map(([jid, usuario], i) => {
 
-    return conn.sendMessage(
-      m.chat,
-      {
-        text: '❌ No se pudo iniciar el juego de capitales.'
-      },
-      { quoted: m }
+        const posicion =
+            medallas[i] || `${i + 1}.`
+
+        return `${posicion} *${mencionar(jid)}*
+   💎 ${usuario.puntos} puntos
+   🎯 ${usuario.victorias} aciertos
+   🔥 Récord: ${usuario.mejorRacha}`
+
+    }).join('\n\n')
+
+    return responder(
+        conn,
+        m,
+        `╭━━〔 🏆 *RANKING MUNDIAL* 〕━━╮
+
+${lista}
+
+━━━━━━━━━━━━━━━━━━
+🎮 Partidas: ${grupo.partidas}
+👥 Jugadores: ${Object.keys(grupo.usuarios).length}
+
+> WHATSAPP-BOT`,
+        jugadores.map(([jid]) => jid)
     )
-  }
 }
 
 // ============================================================
-// 🧠 COMPROBAR RESPUESTAS
+// 👤 PERFIL DEL JUGADOR
+// ============================================================
+
+async function mostrarPerfil(m, conn) {
+
+    const jid = obtenerJid(m, conn)
+
+    if (!jid) return
+
+    const usuario = obtenerUsuario(
+        m.chat,
+        jid,
+        m.pushName
+    )
+
+    const total =
+        usuario.victorias + usuario.errores
+
+    const precision = total
+        ? Math.round(usuario.victorias / total * 100)
+        : 0
+
+    return responder(
+        conn,
+        m,
+        `╭━━〔 👤 *PERFIL GEOGRÁFICO* 〕━━╮
+┃
+┃ 👤 ${mencionar(jid)}
+┃
+┃ ${obtenerRango(usuario.puntos)}
+┃
+┃ 💎 Puntos: *${usuario.puntos}*
+┃ 🏆 Victorias: *${usuario.victorias}*
+┃ ❌ Errores: *${usuario.errores}*
+┃ 🎯 Precisión: *${precision}%*
+┃ 🔥 Racha actual: *${usuario.racha}*
+┃ ⚡ Mejor racha: *${usuario.mejorRacha}*
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+> WHATSAPP-BOT`,
+        [jid]
+    )
+}
+
+// ============================================================
+// 💡 SISTEMA DE PISTAS
+// ============================================================
+
+async function mostrarPista(m, conn) {
+
+    const game = memoria.partidas.get(m.chat)
+
+    if (!game) {
+        return responder(
+            conn,
+            m,
+            '🌍 No hay ninguna partida activa.'
+        )
+    }
+
+    if (game.pistaUsada) {
+        return reaccionar(conn, m, '💡')
+    }
+
+    if (Date.now() - game.inicio < CONFIG.cooldownPista) {
+        return reaccionar(conn, m, '⏳')
+    }
+
+    game.pistaUsada = true
+
+    const pista = game.capital
+        .split(' ')
+        .map(palabra =>
+            palabra.charAt(0).toUpperCase() +
+            ' _'.repeat(
+                Math.max(0, palabra.length - 1)
+            )
+        )
+        .join('   ')
+
+    return responder(
+        conn,
+        m,
+        `╭━━〔 💡 *PISTA DESBLOQUEADA* 〕━━╮
+
+${game.bandera} *${game.pais}*
+
+🔤 ${pista}
+
+📏 Letras: ${game.capital.replace(/\s/g, '').length}
+💎 Recompensa reducida al 50%.
+
+╰━━━━━━━━━━━━━━━━━━━━╯`
+    )
+}
+
+// ============================================================
+// 📊 ESTADO DE LA PARTIDA
+// ============================================================
+
+async function mostrarEstado(m, conn) {
+
+    const game = memoria.partidas.get(m.chat)
+
+    if (!game) {
+        return responder(
+            conn,
+            m,
+            '🌍 No hay una partida activa.'
+        )
+    }
+
+    const restante = Math.max(
+        0,
+        Math.ceil((game.fin - Date.now()) / 1000)
+    )
+
+    return responder(
+        conn,
+        m,
+        `🌍 *PARTIDA ACTUAL*
+
+${game.bandera} País: *${game.pais}*
+${game.nivel.emoji} Nivel: *${game.nivel.nombre}*
+⏱️ Tiempo restante: *${restante}s*
+🎯 Intentos: *${game.intentos}*
+💡 Pista: *${game.pistaUsada ? 'Utilizada' : 'Disponible'}*`
+    )
+}
+
+// ============================================================
+// 🎮 INICIAR PARTIDA
+// ============================================================
+
+async function iniciarPartida(
+    m,
+    conn,
+    nivel,
+    continente,
+    prefijo
+) {
+
+    if (
+        memoria.partidas.has(m.chat) ||
+        memoria.iniciando.has(m.chat)
+    ) {
+        return reaccionar(conn, m, '⏳')
+    }
+
+    memoria.iniciando.add(m.chat)
+
+    let game
+
+    try {
+
+        const seleccionado = seleccionarPais(
+            m.chat,
+            nivel,
+            continente
+        )
+
+        if (!seleccionado) {
+            return responder(
+                conn,
+                m,
+                '⚠️ No hay países disponibles para ese modo.'
+            )
+        }
+
+        const [
+            pais,
+            capital,
+            bandera,
+            region,
+            dificultad,
+            alias = []
+        ] = seleccionado
+
+        const datosNivel =
+            CONFIG.niveles[dificultad]
+
+        const grupo = obtenerGrupo(m.chat)
+
+        const pregunta = await responder(
+            conn,
+            m,
+            `╭━━〔 🌍 *CAPITAL WORLD* 〕━━╮
+┃
+┃ ${datosNivel.emoji} Nivel: *${datosNivel.nombre}*
+┃
+┃ ❓ ¿Cuál es la capital de...?
+┃
+┃ ${bandera} *${pais.toUpperCase()}*
+┃
+┃ ⏱️ Tiempo: *${datosNivel.tiempo}s*
+┃ 💎 Recompensa: *${datosNivel.puntos} puntos*
+┃ 🎯 Intentos: Ilimitados
+┃
+┣━━━━━━━━━━━━━━━━━━━━
+┃ 💬 Respondé citando este mensaje.
+┃ 💡 ${prefijo}Capital pista
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+> WHATSAPP-BOT`
+        )
+
+        if (!pregunta?.key?.id) {
+            throw new Error('Mensaje sin ID')
+        }
+
+        game = {
+            pais,
+            capital,
+            bandera,
+            region,
+            nivel: datosNivel,
+
+            respuestas: [
+                capital,
+                ...alias
+            ].map(normalizar),
+
+            messageId: pregunta.key.id,
+            mensaje: pregunta,
+
+            inicio: Date.now(),
+            fin: Date.now() + datosNivel.tiempo * 1000,
+
+            intentos: 0,
+            pistaUsada: false,
+            errores: new Map(),
+            timeout: null
+        }
+
+        memoria.partidas.set(m.chat, game)
+
+        grupo.partidas++
+
+        // ====================================================
+        // ⏰ TIEMPO AGOTADO
+        // ====================================================
+
+        game.timeout = setTimeout(async () => {
+
+            if (!cerrarPartida(m.chat, game)) {
+                return
+            }
+
+            if (!juegosActivos(m.chat)) return
+
+            try {
+
+                await conn.sendMessage(
+                    m.chat,
+                    {
+                        text:
+`╭━━〔 ⏰ *TIEMPO AGOTADO* 〕━━╮
+
+${game.bandera} País: *${game.pais}*
+🏙️ Capital: *${game.capital}*
+
+🎯 Intentos: ${game.intentos}
+💎 Nadie ganó puntos.
+
+🎮 ¡Vamos por otra partida!
+
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+> WHATSAPP-BOT`
+                    },
+                    {
+                        quoted: game.mensaje
+                    }
+                )
+
+            } catch {}
+
+        }, datosNivel.tiempo * 1000)
+
+        game.timeout.unref?.()
+
+        await reaccionar(conn, m, '🌍')
+
+    } catch (error) {
+
+        if (game) {
+            cerrarPartida(m.chat, game)
+        }
+
+        await reaccionar(conn, m, '⚠️')
+
+        return responder(
+            conn,
+            m,
+            '❌ No pude iniciar la partida. Probá nuevamente.'
+        )
+
+    } finally {
+
+        memoria.iniciando.delete(m.chat)
+    }
+}
+
+// ============================================================
+// ⚙️ HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (m, contexto = {}) => {
+
+    const {
+        conn,
+        text,
+        command,
+        usedPrefix,
+        isAdmin,
+        isOwner,
+        isROwner
+    } = contexto
+
+    if (!conn || !esGrupo(m)) return
+
+    const prefijo = usedPrefix || '.'
+
+    const opcion = normalizar(text || '')
+
+    // ========================================================
+    // 📋 MENÚ
+    // ========================================================
+
+    if (
+        (!opcion && normalizar(command) === 'capital') ||
+        ['menu', 'ayuda', 'help'].includes(opcion)
+    ) {
+        return responder(
+            conn,
+            m,
+            crearMenu(prefijo)
+        )
+    }
+
+    // ========================================================
+    // 📊 ESTADÍSTICAS
+    // ========================================================
+
+    try {
+
+        if (['ranking', 'top', 'tabla'].includes(opcion)) {
+            return await mostrarRanking(m, conn)
+        }
+
+        if (['perfil', 'puntos', 'stats'].includes(opcion)) {
+            return await mostrarPerfil(m, conn)
+        }
+
+    } catch {
+        return responder(
+            conn,
+            m,
+            '⚠️ Las estadísticas no están disponibles.'
+        )
+    }
+
+    // ========================================================
+    // 🛑 CANCELAR PARTIDA
+    // ========================================================
+
+    if (['cancelar', 'stop', 'terminar'].includes(opcion)) {
+
+        if (!isAdmin && !isOwner && !isROwner) {
+            return reaccionar(conn, m, '🔒')
+        }
+
+        const game = memoria.partidas.get(m.chat)
+
+        if (!game) {
+            return reaccionar(conn, m, '❌')
+        }
+
+        cerrarPartida(m.chat, game)
+
+        return responder(
+            conn,
+            m,
+            '🛑 *Partida cancelada por la administración.*'
+        )
+    }
+
+    // ========================================================
+    // 🎮 VERIFICAR CONFIGURACIÓN
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        const game = memoria.partidas.get(m.chat)
+
+        if (game) {
+            cerrarPartida(m.chat, game)
+        }
+
+        const ahora = Date.now()
+
+        if (
+            ahora - (memoria.avisos.get(m.chat) || 0)
+            < 15000
+        ) {
+            return
+        }
+
+        memoria.avisos.set(m.chat, ahora)
+
+        return responder(
+            conn,
+            m,
+            '🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.'
+        )
+    }
+
+    // ========================================================
+    // 💡 PISTA Y ESTADO
+    // ========================================================
+
+    if (['pista', 'ayudita'].includes(opcion)) {
+        return mostrarPista(m, conn)
+    }
+
+    if (['estado', 'partida'].includes(opcion)) {
+        return mostrarEstado(m, conn)
+    }
+
+    // ========================================================
+    // 🌎 MODOS DE JUEGO
+    // ========================================================
+
+    const continentes = [
+        'america',
+        'europa',
+        'asia',
+        'africa',
+        'oceania'
+    ]
+
+    let nivel = null
+    let continente = null
+
+    if (CONFIG.niveles[opcion]) {
+
+        nivel = opcion
+
+    } else if (continentes.includes(opcion)) {
+
+        continente = opcion
+
+    } else if (
+        !opcion ||
+        ['jugar', 'random', 'azar', 'sorpresa'].includes(opcion)
+    ) {
+
+        // Selección mundial aleatoria.
+
+    } else {
+
+        const partes = opcion.split(' ')
+
+        if (
+            partes.length === 2 &&
+            continentes.includes(partes[0]) &&
+            CONFIG.niveles[partes[1]]
+        ) {
+
+            continente = partes[0]
+            nivel = partes[1]
+
+        } else {
+
+            return responder(
+                conn,
+                m,
+                crearMenu(prefijo)
+            )
+        }
+    }
+
+    return iniciarPartida(
+        m,
+        conn,
+        nivel,
+        continente,
+        prefijo
+    )
+}
+
+// ============================================================
+// 🧠 DETECTAR RESPUESTAS
 // ============================================================
 
 handler.before = async (m, { conn }) => {
 
-  if (!m.isGroup) return
-  if (!m.text) return
+    if (!conn || !esGrupo(m)) return
+    if (m.fromMe || m.key?.fromMe) return
+    if (!m.text) return
 
-  global.capitalGame = global.capitalGame || {}
+    const game = memoria.partidas.get(m.chat)
 
-  const game = global.capitalGame[m.chat]
+    if (!game) return
 
-  if (!game) return
-  if (game.answered) return
+    if (!juegosActivos(m.chat)) {
 
-  // ==========================================================
-  // 📌 SOLO RESPUESTAS CITANDO LA PREGUNTA
-  // ==========================================================
+        cerrarPartida(m.chat, game)
 
-  const quotedId =
-    m.quoted?.key?.id ||
-    m.quoted?.id ||
-    m.message?.extendedTextMessage?.contextInfo?.stanzaId
+        return
+    }
 
-  if (!quotedId) return
-  if (quotedId !== game.messageId) return
+    if (Date.now() >= game.fin) return
 
-  // ==========================================================
-  // 👤 DATOS DEL USUARIO
-  // ==========================================================
+    // ========================================================
+    // 📌 SOLO RESPUESTAS CITADAS
+    // ========================================================
 
-  const userJid = getUserJid(m, conn)
+    const quotedId =
+        m.quoted?.key?.id ||
+        m.quoted?.id ||
+        m.message?.extendedTextMessage
+            ?.contextInfo?.stanzaId
 
-  const nombre =
-    m.pushName ||
-    `Usuario ${userJid?.split('@')[0] || ''}`
+    if (quotedId !== game.messageId) return
 
-  const mention =
-    `@${userJid.split('@')[0]}`
+    const texto = String(m.text).trim()
 
-  // ==========================================================
-  // 🔎 COMPARAR RESPUESTA
-  // ==========================================================
+    if (!texto || texto.length > 100) return
 
-  const respuestaUsuario =
-    normalizeText(m.text)
+    // Ignorar comandos citados.
 
-  const respuestaCorrecta =
-    normalizeText(game.answer)
+    if (/^[.!/#]/.test(texto)) return
 
-  // ==========================================================
-  // ❌ RESPUESTA INCORRECTA
-  // ==========================================================
+    const jid = obtenerJid(m, conn)
 
-  if (respuestaUsuario !== respuestaCorrecta) {
+    if (!jid) return
 
-    const mensajes = [
-      `❌ @${userJid.split('@')[0]} *¡Incorrecto!* 😅\n\n💬 Tu respuesta: *${m.text}*\n🔄 Sigue intentando.`,
-      
-      `🤔 @${userJid.split('@')[0]} *no es esa.*\n\n💬 Respondiste: *${m.text}*\n🎯 ¡Probá nuevamente!`,
-      
-      `❌ @${userJid.split('@')[0]} *respuesta incorrecta.*\n\n🧠 Esa no era la capital.\n🔥 ¡Todavía podés intentarlo!`,
-      
-      `😅 @${userJid.split('@')[0]} *casi... pero no.*\n\n💬 Respuesta recibida: *${m.text}*\n🌍 ¡Seguí intentando!`
-    ]
+    const respuesta = normalizar(texto)
 
-    return conn.sendMessage(
-      m.chat,
-      {
-        text: mensajes[
-          Math.floor(Math.random() * mensajes.length)
-        ],
-        mentions: [userJid]
-      },
-      { quoted: m }
+    const correcta = game.respuestas.includes(
+        respuesta
     )
-  }
 
-  // ==========================================================
-  // 🏆 RESPUESTA CORRECTA
-  // ==========================================================
+    let usuario
 
-  game.answered = true
+    try {
 
-  clearTimeout(game.timeout)
-
-  const mensajesCorrectos = [
-    `🎉 *¡CORRECTO!* 🎉
-
-👤 @${userJid.split('@')[0]}
-🌎 País: *${game.country}*
-🏙️ Capital: *${game.answer}*
-
-🏆 ¡Excelente respuesta!`,
-
-    `🏆 *¡MUY BIEN!* 🏆
-
-🎯 @${userJid.split('@')[0]} acertó correctamente.
-
-🌎 *${game.country}*
-🏙️ *${game.answer}*
-
-🔥 ¡Punto para vos!`,
-
-    `🔥 *¡ACERTASTE!* 🔥
-
-👤 @${userJid.split('@')[0]}
-💡 Respuesta: *${game.answer}*
-
-🌍 *${game.country}* → 🏙️ *${game.answer}*`
-  ]
-
-  await conn.sendMessage(
-    m.chat,
-    {
-      text: mensajesCorrectos[
-        Math.floor(
-          Math.random() *
-          mensajesCorrectos.length
+        usuario = obtenerUsuario(
+            m.chat,
+            jid,
+            m.pushName
         )
-      ],
-      mentions: [userJid]
-    },
-    { quoted: m }
-  )
 
-  delete global.capitalGame[m.chat]
+    } catch {
+        return
+    }
+
+    // ========================================================
+    // ❌ RESPUESTA INCORRECTA
+    // ========================================================
+
+    if (!correcta) {
+
+        const ahora = Date.now()
+
+        const ultimoError =
+            game.errores.get(jid) || 0
+
+        // Evita contabilizar y responder spam.
+
+        if (
+            ahora - ultimoError <
+            CONFIG.cooldownError
+        ) {
+            return
+        }
+
+        game.errores.set(jid, ahora)
+
+        game.intentos++
+
+        usuario.errores++
+        usuario.racha = 0
+
+        await reaccionar(
+            conn,
+            m,
+            aleatorio(['❌', '😅', '🤔', '🙈'])
+        )
+
+        return
+    }
+
+    // ========================================================
+    // 🏆 RESPUESTA CORRECTA
+    // ========================================================
+
+    // Cerrar antes de enviar mensajes para evitar
+    // múltiples ganadores simultáneos.
+
+    if (!cerrarPartida(m.chat, game)) {
+        return
+    }
+
+    game.intentos++
+
+    usuario.victorias++
+    usuario.racha++
+
+    usuario.mejorRacha = Math.max(
+        usuario.mejorRacha,
+        usuario.racha
+    )
+
+    const puntosBase = game.pistaUsada
+        ? Math.floor(game.nivel.puntos / 2)
+        : game.nivel.puntos
+
+    // ========================================================
+    // ⚡ BONIFICACIONES
+    // ========================================================
+
+    const segundos = Math.max(
+        0,
+        (Date.now() - game.inicio) / 1000
+    )
+
+    const bonusRapidez =
+        segundos <= 5 ? 5 : 0
+
+    const bonusRacha =
+        usuario.racha >= 3
+            ? Math.min(usuario.racha * 2, 20)
+            : 0
+
+    const puntos =
+        puntosBase +
+        bonusRapidez +
+        bonusRacha
+
+    usuario.puntos += puntos
+
+    obtenerGrupo(m.chat).acertadas++
+
+    const titulo = aleatorio([
+        '🎉 ¡RESPUESTA CORRECTA!',
+        '🏆 ¡VICTORIA MUNDIAL!',
+        '🔥 ¡CAPITAL CONQUISTADA!',
+        '👑 ¡EXCELENTE JUGADA!',
+        '🌍 ¡SOS UN CRACK!'
+    ])
+
+    const bonificaciones = [
+        bonusRapidez
+            ? `┃ ⚡ Rapidez: +${bonusRapidez}`
+            : '',
+
+        bonusRacha
+            ? `┃ 🔥 Bonus de racha: +${bonusRacha}`
+            : '',
+
+        game.pistaUsada
+            ? '┃ 💡 Pista utilizada: -50% base'
+            : ''
+    ].filter(Boolean).join('\n')
+
+    const resultado = `
+╭━━〔 ${titulo} 〕━━╮
+┃
+┃ 👤 ${mencionar(jid)}
+┃
+┃ ${game.bandera} País: *${game.pais}*
+┃ 🏙️ Capital: *${game.capital}*
+┃
+┃ ⏱️ Tiempo: *${segundos.toFixed(1)}s*
+┃ 💎 Puntos base: +${puntosBase}
+${bonificaciones ? bonificaciones + '\n' : ''}┃
+┃ 🏆 Ganaste: *+${puntos} puntos*
+┃ 💰 Total: *${usuario.puntos} puntos*
+┃ 🔥 Racha: *${usuario.racha}*
+┃
+┃ ${obtenerRango(usuario.puntos)}
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+> WHATSAPP-BOT • World Edition
+`.trim()
+
+    try {
+
+        await responder(
+            conn,
+            m,
+            resultado,
+            [jid]
+        )
+
+        await reaccionar(conn, m, '🏆')
+
+    } catch {}
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.help = [
-  'capital',
-  'capitales'
+    'capital',
+    'capital jugar',
+    'capital facil',
+    'capital normal',
+    'capital dificil',
+    'capital ranking',
+    'capital perfil',
+    'capital pista',
+    'capital estado',
+    'capital cancelar',
+    'capitales'
 ]
 
-handler.tags = [
-  'game'
-]
+handler.tags = ['game']
 
-handler.command = [
-  'capital',
-  'capitales'
-]
+handler.command = /^(capital|capitales|menucapital|mundialcapital)$/i
 
 handler.group = true
+handler.admin = false
+handler.botAdmin = false
+handler.owner = false
+handler.rowner = false
+handler.register = false
+handler.limit = false
 
 export default handler

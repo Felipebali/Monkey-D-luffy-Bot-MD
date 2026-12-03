@@ -4,16 +4,15 @@
  * 🌍 WHATSAPP-BOT — CAPITAL WORLD EDITION
  * 📂 plugins/juegos-capital.js
  * ============================================================
- *
- * • Menú interactivo mediante comandos.
+ * • 187 países y capitales.
  * • Dificultades y continentes.
- * • Ranking por grupo.
+ * • Ranking independiente por grupo.
  * • Estadísticas persistentes.
  * • Puntos, rachas y pistas.
  * • Protección contra spam.
  * • Exclusivamente grupos.
  * • Sin dependencias externas.
- *
+ * • Sintaxis compatible sin ||= ni encadenamiento opcional.
  * ============================================================
  */
 
@@ -47,19 +46,13 @@ const CONFIG = {
 }
 
 // ============================================================
-// 🌎 BASE DE DATOS
+// 🌎 BASE DE DATOS DE PAÍSES Y CAPITALES
 // ============================================================
-//
-// Formato:
 // [País, Capital, Bandera, Continente, Dificultad, Alias]
-//
-// ============================================================
 
 const PAISES = [
 
-    // ========================================================
     // 🌎 AMÉRICA
-    // ========================================================
 
     ['Uruguay', 'Montevideo', '🇺🇾', 'america', 'facil'],
     ['Argentina', 'Buenos Aires', '🇦🇷', 'america', 'facil'],
@@ -97,9 +90,7 @@ const PAISES = [
     ['San Cristóbal y Nieves', 'Basseterre', '🇰🇳', 'america', 'dificil'],
     ['San Vicente y las Granadinas', 'Kingstown', '🇻🇨', 'america', 'dificil'],
 
-    // ========================================================
     // 🌍 EUROPA
-    // ========================================================
 
     ['España', 'Madrid', '🇪🇸', 'europa', 'facil'],
     ['Portugal', 'Lisboa', '🇵🇹', 'europa', 'facil'],
@@ -119,7 +110,7 @@ const PAISES = [
     ['Dinamarca', 'Copenhague', '🇩🇰', 'europa', 'normal'],
     ['Finlandia', 'Helsinki', '🇫🇮', 'europa', 'normal'],
     ['Islandia', 'Reikiavik', '🇮🇸', 'europa', 'dificil', ['Reykjavik']],
-    ['Ucrania', 'Kiev', '🇺🇦', 'europa', 'normal', ['Kyiv', 'Kyiv']],
+    ['Ucrania', 'Kiev', '🇺🇦', 'europa', 'normal', ['Kyiv']],
     ['Rumania', 'Bucarest', '🇷🇴', 'europa', 'normal'],
     ['Hungría', 'Budapest', '🇭🇺', 'europa', 'normal'],
     ['Croacia', 'Zagreb', '🇭🇷', 'europa', 'dificil'],
@@ -146,9 +137,7 @@ const PAISES = [
     ['Luxemburgo', 'Luxemburgo', '🇱🇺', 'europa', 'normal'],
     ['Ciudad del Vaticano', 'Ciudad del Vaticano', '🇻🇦', 'europa', 'normal', ['Vaticano']],
 
-    // ========================================================
     // 🌏 ASIA
-    // ========================================================
 
     ['China', 'Pekín', '🇨🇳', 'asia', 'facil', ['Beijing']],
     ['Japón', 'Tokio', '🇯🇵', 'asia', 'facil', ['Tokyo']],
@@ -195,9 +184,7 @@ const PAISES = [
     ['Chipre', 'Nicosia', '🇨🇾', 'asia', 'dificil'],
     ['Malasia', 'Kuala Lumpur', '🇲🇾', 'asia', 'normal'],
 
-    // ========================================================
     // 🌍 ÁFRICA
-    // ========================================================
 
     ['Egipto', 'El Cairo', '🇪🇬', 'africa', 'facil', ['Cairo']],
     ['Marruecos', 'Rabat', '🇲🇦', 'africa', 'normal'],
@@ -251,9 +238,7 @@ const PAISES = [
     ['República Centroafricana', 'Bangui', '🇨🇫', 'africa', 'dificil'],
     ['Santo Tomé y Príncipe', 'Santo Tomé', '🇸🇹', 'africa', 'dificil'],
 
-    // ========================================================
     // 🌊 OCEANÍA
-    // ========================================================
 
     ['Australia', 'Canberra', '🇦🇺', 'oceania', 'facil'],
     ['Nueva Zelanda', 'Wellington', '🇳🇿', 'oceania', 'normal'],
@@ -271,15 +256,19 @@ const PAISES = [
 ]
 
 // ============================================================
-// 🧠 MEMORIA GLOBAL
+// 🧠 MEMORIA GLOBAL — CORREGIDA
 // ============================================================
 
-const memoria = global.capitalWorld ||= {
-    partidas: new Map(),
-    recientes: new Map(),
-    iniciando: new Set(),
-    avisos: new Map()
+if (!global.capitalWorld) {
+    global.capitalWorld = {
+        partidas: new Map(),
+        recientes: new Map(),
+        iniciando: new Set(),
+        avisos: new Map()
+    }
 }
+
+const memoria = global.capitalWorld
 
 // ============================================================
 // 🧹 NORMALIZAR TEXTO
@@ -305,17 +294,22 @@ function aleatorio(lista) {
 }
 
 function obtenerJid(m, conn) {
-    const jid = m.sender || m.key?.participant || ''
+    const jid = m.sender || (m.key && m.key.participant) || ''
 
     try {
-        return conn.decodeJid?.(jid) || jid
-    } catch {
+        if (typeof conn.decodeJid === 'function') {
+            return conn.decodeJid(jid) || jid
+        }
+
+        return jid
+
+    } catch (error) {
         return jid
     }
 }
 
 function mencionar(jid) {
-    return `@${String(jid).split('@')[0]}`
+    return '@' + String(jid).split('@')[0]
 }
 
 function esGrupo(m) {
@@ -326,7 +320,10 @@ function esGrupo(m) {
 }
 
 function juegosActivos(chat) {
-    const config = global.db?.data?.chats?.[chat] || {}
+    const data = global.db && global.db.data
+
+    const config =
+        (data && data.chats && data.chats[chat]) || {}
 
     return config.games !== false &&
         config.juegos !== false
@@ -340,15 +337,15 @@ async function reaccionar(conn, m, emoji) {
                 key: m.key
             }
         })
-    } catch {}
+    } catch (error) {}
 }
 
 async function responder(conn, m, text, mentions = []) {
     return conn.sendMessage(
         m.chat,
         {
-            text,
-            mentions
+            text: text,
+            mentions: mentions
         },
         {
             quoted: m
@@ -368,20 +365,24 @@ function cerrarPartida(chat, game) {
 }
 
 // ============================================================
-// 💾 BASE DE DATOS PERSISTENTE
+// 💾 BASE DE DATOS PERSISTENTE — CORREGIDA
 // ============================================================
 
 function obtenerGrupo(chat) {
-    if (!global.db?.data) {
+    if (!global.db || !global.db.data) {
         throw new Error('Base de datos no disponible')
     }
 
-    global.db.data.capitalWorld ||= {}
+    if (!global.db.data.capitalWorld) {
+        global.db.data.capitalWorld = {}
+    }
 
-    global.db.data.capitalWorld[chat] ||= {
-        partidas: 0,
-        acertadas: 0,
-        usuarios: {}
+    if (!global.db.data.capitalWorld[chat]) {
+        global.db.data.capitalWorld[chat] = {
+            partidas: 0,
+            acertadas: 0,
+            usuarios: {}
+        }
     }
 
     return global.db.data.capitalWorld[chat]
@@ -390,13 +391,15 @@ function obtenerGrupo(chat) {
 function obtenerUsuario(chat, jid, nombre) {
     const grupo = obtenerGrupo(chat)
 
-    grupo.usuarios[jid] ||= {
-        nombre: nombre || 'Jugador',
-        puntos: 0,
-        victorias: 0,
-        errores: 0,
-        racha: 0,
-        mejorRacha: 0
+    if (!grupo.usuarios[jid]) {
+        grupo.usuarios[jid] = {
+            nombre: nombre || 'Jugador',
+            puntos: 0,
+            victorias: 0,
+            errores: 0,
+            racha: 0,
+            mejorRacha: 0
+        }
     }
 
     const usuario = grupo.usuarios[jid]
@@ -411,7 +414,7 @@ function obtenerUsuario(chat, jid, nombre) {
 }
 
 // ============================================================
-// 🏅 RANGOS
+// 🏅 SISTEMA DE RANGOS
 // ============================================================
 
 function obtenerRango(puntos) {
@@ -430,9 +433,7 @@ function obtenerRango(puntos) {
 // ============================================================
 
 function seleccionarPais(chat, nivel, continente) {
-
     let disponibles = PAISES.filter(pais => {
-
         const nivelCorrecto =
             !nivel || pais[4] === nivel
 
@@ -472,7 +473,6 @@ function seleccionarPais(chat, nivel, continente) {
 // ============================================================
 
 function crearMenu(prefijo = '.') {
-
     return `
 ╭━━━〔 🌍 *CAPITAL WORLD* 〕━━━╮
 ┃
@@ -521,7 +521,6 @@ function crearMenu(prefijo = '.') {
 // ============================================================
 
 async function mostrarRanking(m, conn) {
-
     const grupo = obtenerGrupo(m.chat)
 
     const jugadores = Object.entries(grupo.usuarios)
@@ -543,7 +542,6 @@ async function mostrarRanking(m, conn) {
     const medallas = ['🥇', '🥈', '🥉']
 
     const lista = jugadores.map(([jid, usuario], i) => {
-
         const posicion =
             medallas[i] || `${i + 1}.`
 
@@ -551,7 +549,6 @@ async function mostrarRanking(m, conn) {
    💎 ${usuario.puntos} puntos
    🎯 ${usuario.victorias} aciertos
    🔥 Récord: ${usuario.mejorRacha}`
-
     }).join('\n\n')
 
     return responder(
@@ -575,7 +572,6 @@ ${lista}
 // ============================================================
 
 async function mostrarPerfil(m, conn) {
-
     const jid = obtenerJid(m, conn)
 
     if (!jid) return
@@ -621,7 +617,6 @@ async function mostrarPerfil(m, conn) {
 // ============================================================
 
 async function mostrarPista(m, conn) {
-
     const game = memoria.partidas.get(m.chat)
 
     if (!game) {
@@ -662,7 +657,7 @@ ${game.bandera} *${game.pais}*
 🔤 ${pista}
 
 📏 Letras: ${game.capital.replace(/\s/g, '').length}
-💎 Recompensa reducida al 50%.
+💎 Recompensa base reducida al 50%.
 
 ╰━━━━━━━━━━━━━━━━━━━━╯`
     )
@@ -673,7 +668,6 @@ ${game.bandera} *${game.pais}*
 // ============================================================
 
 async function mostrarEstado(m, conn) {
-
     const game = memoria.partidas.get(m.chat)
 
     if (!game) {
@@ -713,7 +707,6 @@ async function iniciarPartida(
     continente,
     prefijo
 ) {
-
     if (
         memoria.partidas.has(m.chat) ||
         memoria.iniciando.has(m.chat)
@@ -726,7 +719,6 @@ async function iniciarPartida(
     let game
 
     try {
-
         const seleccionado = seleccionarPais(
             m.chat,
             nivel,
@@ -778,15 +770,19 @@ async function iniciarPartida(
 > WHATSAPP-BOT`
         )
 
-        if (!pregunta?.key?.id) {
+        if (
+            !pregunta ||
+            !pregunta.key ||
+            !pregunta.key.id
+        ) {
             throw new Error('Mensaje sin ID')
         }
 
         game = {
-            pais,
-            capital,
-            bandera,
-            region,
+            pais: pais,
+            capital: capital,
+            bandera: bandera,
+            region: region,
             nivel: datosNivel,
 
             respuestas: [
@@ -815,7 +811,6 @@ async function iniciarPartida(
         // ====================================================
 
         game.timeout = setTimeout(async () => {
-
             if (!cerrarPartida(m.chat, game)) {
                 return
             }
@@ -823,12 +818,10 @@ async function iniciarPartida(
             if (!juegosActivos(m.chat)) return
 
             try {
-
                 await conn.sendMessage(
                     m.chat,
                     {
-                        text:
-`╭━━〔 ⏰ *TIEMPO AGOTADO* 〕━━╮
+                        text: `╭━━〔 ⏰ *TIEMPO AGOTADO* 〕━━╮
 
 ${game.bandera} País: *${game.pais}*
 🏙️ Capital: *${game.capital}*
@@ -847,11 +840,16 @@ ${game.bandera} País: *${game.pais}*
                     }
                 )
 
-            } catch {}
+            } catch (error) {}
 
         }, datosNivel.tiempo * 1000)
 
-        game.timeout.unref?.()
+        if (
+            game.timeout &&
+            typeof game.timeout.unref === 'function'
+        ) {
+            game.timeout.unref()
+        }
 
         await reaccionar(conn, m, '🌍')
 
@@ -860,6 +858,8 @@ ${game.bandera} País: *${game.pais}*
         if (game) {
             cerrarPartida(m.chat, game)
         }
+
+        console.error('[CAPITAL WORLD]', error)
 
         await reaccionar(conn, m, '⚠️')
 
@@ -870,7 +870,6 @@ ${game.bandera} País: *${game.pais}*
         )
 
     } finally {
-
         memoria.iniciando.delete(m.chat)
     }
 }
@@ -880,7 +879,6 @@ ${game.bandera} País: *${game.pais}*
 // ============================================================
 
 const handler = async (m, contexto = {}) => {
-
     const {
         conn,
         text,
@@ -894,7 +892,6 @@ const handler = async (m, contexto = {}) => {
     if (!conn || !esGrupo(m)) return
 
     const prefijo = usedPrefix || '.'
-
     const opcion = normalizar(text || '')
 
     // ========================================================
@@ -902,7 +899,10 @@ const handler = async (m, contexto = {}) => {
     // ========================================================
 
     if (
-        (!opcion && normalizar(command) === 'capital') ||
+        (
+            !opcion &&
+            normalizar(command) === 'capital'
+        ) ||
         ['menu', 'ayuda', 'help'].includes(opcion)
     ) {
         return responder(
@@ -917,16 +917,19 @@ const handler = async (m, contexto = {}) => {
     // ========================================================
 
     try {
-
-        if (['ranking', 'top', 'tabla'].includes(opcion)) {
+        if (
+            ['ranking', 'top', 'tabla'].includes(opcion)
+        ) {
             return await mostrarRanking(m, conn)
         }
 
-        if (['perfil', 'puntos', 'stats'].includes(opcion)) {
+        if (
+            ['perfil', 'puntos', 'stats'].includes(opcion)
+        ) {
             return await mostrarPerfil(m, conn)
         }
 
-    } catch {
+    } catch (error) {
         return responder(
             conn,
             m,
@@ -938,8 +941,9 @@ const handler = async (m, contexto = {}) => {
     // 🛑 CANCELAR PARTIDA
     // ========================================================
 
-    if (['cancelar', 'stop', 'terminar'].includes(opcion)) {
-
+    if (
+        ['cancelar', 'stop', 'terminar'].includes(opcion)
+    ) {
         if (!isAdmin && !isOwner && !isROwner) {
             return reaccionar(conn, m, '🔒')
         }
@@ -960,11 +964,10 @@ const handler = async (m, contexto = {}) => {
     }
 
     // ========================================================
-    // 🎮 VERIFICAR CONFIGURACIÓN
+    // 🎮 VERIFICAR CONFIGURACIÓN DEL GRUPO
     // ========================================================
 
     if (!juegosActivos(m.chat)) {
-
         const game = memoria.partidas.get(m.chat)
 
         if (game) {
@@ -993,11 +996,15 @@ const handler = async (m, contexto = {}) => {
     // 💡 PISTA Y ESTADO
     // ========================================================
 
-    if (['pista', 'ayudita'].includes(opcion)) {
+    if (
+        ['pista', 'ayudita'].includes(opcion)
+    ) {
         return mostrarPista(m, conn)
     }
 
-    if (['estado', 'partida'].includes(opcion)) {
+    if (
+        ['estado', 'partida'].includes(opcion)
+    ) {
         return mostrarEstado(m, conn)
     }
 
@@ -1016,36 +1023,38 @@ const handler = async (m, contexto = {}) => {
     let nivel = null
     let continente = null
 
-    if (CONFIG.niveles[opcion]) {
-
+    if (
+        Object.prototype.hasOwnProperty.call(
+            CONFIG.niveles,
+            opcion
+        )
+    ) {
         nivel = opcion
 
     } else if (continentes.includes(opcion)) {
-
         continente = opcion
 
     } else if (
         !opcion ||
         ['jugar', 'random', 'azar', 'sorpresa'].includes(opcion)
     ) {
-
         // Selección mundial aleatoria.
 
     } else {
-
         const partes = opcion.split(' ')
 
         if (
             partes.length === 2 &&
             continentes.includes(partes[0]) &&
-            CONFIG.niveles[partes[1]]
+            Object.prototype.hasOwnProperty.call(
+                CONFIG.niveles,
+                partes[1]
+            )
         ) {
-
             continente = partes[0]
             nivel = partes[1]
 
         } else {
-
             return responder(
                 conn,
                 m,
@@ -1067,10 +1076,16 @@ const handler = async (m, contexto = {}) => {
 // 🧠 DETECTAR RESPUESTAS
 // ============================================================
 
-handler.before = async (m, { conn }) => {
+handler.before = async (m, contexto = {}) => {
+    const conn = contexto.conn
 
     if (!conn || !esGrupo(m)) return
-    if (m.fromMe || m.key?.fromMe) return
+
+    if (
+        m.fromMe ||
+        (m.key && m.key.fromMe)
+    ) return
+
     if (!m.text) return
 
     const game = memoria.partidas.get(m.chat)
@@ -1078,23 +1093,28 @@ handler.before = async (m, { conn }) => {
     if (!game) return
 
     if (!juegosActivos(m.chat)) {
-
         cerrarPartida(m.chat, game)
-
         return
     }
 
     if (Date.now() >= game.fin) return
 
     // ========================================================
-    // 📌 SOLO RESPUESTAS CITADAS
+    // 📌 SOLO RESPUESTAS CITADAS — CORREGIDO
     // ========================================================
 
+    const quoted = m.quoted
+
+    const extended =
+        m.message && m.message.extendedTextMessage
+
+    const contextInfo =
+        extended && extended.contextInfo
+
     const quotedId =
-        m.quoted?.key?.id ||
-        m.quoted?.id ||
-        m.message?.extendedTextMessage
-            ?.contextInfo?.stanzaId
+        (quoted && quoted.key && quoted.key.id) ||
+        (quoted && quoted.id) ||
+        (contextInfo && contextInfo.stanzaId)
 
     if (quotedId !== game.messageId) return
 
@@ -1112,21 +1132,19 @@ handler.before = async (m, { conn }) => {
 
     const respuesta = normalizar(texto)
 
-    const correcta = game.respuestas.includes(
-        respuesta
-    )
+    const correcta =
+        game.respuestas.includes(respuesta)
 
     let usuario
 
     try {
-
         usuario = obtenerUsuario(
             m.chat,
             jid,
             m.pushName
         )
 
-    } catch {
+    } catch (error) {
         return
     }
 
@@ -1135,13 +1153,12 @@ handler.before = async (m, { conn }) => {
     // ========================================================
 
     if (!correcta) {
-
         const ahora = Date.now()
 
         const ultimoError =
             game.errores.get(jid) || 0
 
-        // Evita contabilizar y responder spam.
+        // Protección contra spam de respuestas.
 
         if (
             ahora - ultimoError <
@@ -1262,7 +1279,6 @@ ${bonificaciones ? bonificaciones + '\n' : ''}┃
 `.trim()
 
     try {
-
         await responder(
             conn,
             m,
@@ -1272,7 +1288,7 @@ ${bonificaciones ? bonificaciones + '\n' : ''}┃
 
         await reaccionar(conn, m, '🏆')
 
-    } catch {}
+    } catch (error) {}
 }
 
 // ============================================================

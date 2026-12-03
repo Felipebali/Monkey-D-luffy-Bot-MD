@@ -1,12 +1,19 @@
+
 /**
- * WHATSAPP-BOT — INFIEL ULTRA V2
+ * ============================================================
+ * WHATSAPP-BOT — INFIEL ULTRA V2.1
  * Dark Love Edition
+ * ============================================================
  *
- * Solo imágenes
- * Sin cooldown
- * Sin spam
- * Sin registros de consola
- * Exclusivamente en grupos
+ * Imagen con mención real.
+ * Compatible con PN y LID.
+ * Sin cooldown.
+ * Sin spam.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * Sin mensajes adicionales.
+ *
+ * ============================================================
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -32,6 +39,7 @@ const COLORES = {
     acento: '#FDA4AF',
     fondo: '#481026',
     oscuro: '#140910',
+
     particulas: [
         '#FF1744',
         '#F43F5E',
@@ -48,7 +56,6 @@ const COLORES = {
 let FUENTE = 'sans-serif'
 
 try {
-
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
@@ -70,17 +77,11 @@ const NIVELES = [
         rango: 'TENTACIÓN LEGENDARIA',
 
         frases: [
-
             '¡Cupido acaba de desinstalar WhatsApp!',
-
             'Netflix quiere los derechos de esta novela.',
-
             '¡El drama desbloqueó su nivel máximo!',
-
             'Cupido presentó su renuncia definitiva.',
-
             '¡Se desbloqueó el final secreto de la novela!'
-
         ]
     },
 
@@ -89,17 +90,11 @@ const NIVELES = [
         rango: 'TENTACIÓN SUPREMA',
 
         frases: [
-
             '¡Cupido necesita refuerzos!',
-
             'Tenemos material para cinco temporadas.',
-
             'El corazón activó el modo incógnito.',
-
             'Cupido perdió el manual de instrucciones.',
-
             '¡Que alguien llame al director de la novela!'
-
         ]
     },
 
@@ -108,17 +103,11 @@ const NIVELES = [
         rango: 'MODO TELENOVELA',
 
         frases: [
-
             'Falta la música dramática de fondo.',
-
             'Cupido está improvisando el guion.',
-
             'El corazón necesita una actualización.',
-
             '¡Continuará en el próximo capítulo!',
-
             'La novela viene con escenas eliminadas.'
-
         ]
     },
 
@@ -127,17 +116,11 @@ const NIVELES = [
         rango: 'CORAZÓN MISTERIOSO',
 
         frases: [
-
             'Cupido todavía está haciendo los cálculos.',
-
             'Mitad romance, mitad misterio.',
-
             'El corazón está recalculando la ruta.',
-
             'La historia necesita otro capítulo.',
-
             'Cupido tiene demasiadas pestañas abiertas.'
-
         ]
     },
 
@@ -146,17 +129,11 @@ const NIVELES = [
         rango: 'TENTACIÓN MODERADA',
 
         frases: [
-
             'El corazón sigue en mantenimiento.',
-
             'Cupido mantiene la situación bajo control.',
-
             'La novela está en pausa comercial.',
-
             'El romanticismo necesita un reinicio.',
-
             'Todavía queda batería para el amor.'
-
         ]
     },
 
@@ -165,17 +142,11 @@ const NIVELES = [
         rango: 'CORAZÓN TRANQUILO',
 
         frases: [
-
             'Cupido se fue a tomar unos mates.',
-
             'Hoy no hay presupuesto para el drama.',
-
             'El corazón funciona con normalidad.',
-
             'Modo tranquilidad activado.',
-
             'La novela fue suspendida por falta de drama.'
-
         ]
     },
 
@@ -184,17 +155,11 @@ const NIVELES = [
         rango: 'ESCUDO DE FIDELIDAD',
 
         frases: [
-
             '¡Protección romántica premium activada!',
-
             'Cupido desbloqueó el escudo legendario.',
-
             'Corazón blindado, edición especial.',
-
             'El drama no tiene acceso al servidor.',
-
             'Sistema romántico funcionando al máximo.'
-
         ]
     },
 
@@ -203,35 +168,30 @@ const NIVELES = [
         rango: 'FIDELIDAD LEGENDARIA',
 
         frases: [
-
             'Error 404: tentación no encontrada.',
-
             '¡Cupido completó todas las misiones!',
-
             'Modo corazón de acero desbloqueado.',
-
             'El drama quedó fuera de servicio.',
-
             '¡Cupido te entrega su medalla de oro!'
-
         ]
     }
 ]
 
-function obtenerNivel(porcentaje) {
+// ============================================================
+// OBTENER NIVEL
+// ============================================================
 
+function obtenerNivel(porcentaje) {
     const nivel = NIVELES.find(
         item => porcentaje >= item.min
     )
 
     return {
-
         rango: nivel.rango,
 
         frase: nivel.frases[
             randomInt(nivel.frases.length)
         ]
-
     }
 }
 
@@ -240,20 +200,35 @@ function obtenerNivel(porcentaje) {
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
-
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
 
     ctx.moveTo(x + r, y)
 
-    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(
+        x + w, y,
+        x + w, y + h,
+        r
+    )
 
-    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(
+        x + w, y + h,
+        x, y + h,
+        r
+    )
 
-    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(
+        x, y + h,
+        x, y,
+        r
+    )
 
-    ctx.arcTo(x, y, x + w, y, r)
+    ctx.arcTo(
+        x, y,
+        x + w, y,
+        r
+    )
 
     ctx.closePath()
 }
@@ -271,20 +246,16 @@ function texto(
     color,
     ancho = 850
 ) {
-
     contenido = String(contenido || '')
 
     ctx.font = `bold ${size}px ${FUENTE}`
-
     ctx.textAlign = 'center'
-
     ctx.textBaseline = 'middle'
 
     while (
         ctx.measureText(contenido).width > ancho &&
         size > 16
     ) {
-
         size -= 2
 
         ctx.font = `bold ${size}px ${FUENTE}`
@@ -292,36 +263,53 @@ function texto(
 
     ctx.fillStyle = color
 
-    ctx.fillText(contenido, x, y, ancho)
+    ctx.fillText(
+        contenido,
+        x,
+        y,
+        ancho
+    )
 }
 
 // ============================================================
 // CORAZÓN ROTO VECTORIAL
 // ============================================================
 
-function corazonRoto(ctx, x, y, size, brillo = true) {
-
+function corazonRoto(
+    ctx,
+    x,
+    y,
+    size,
+    brillo = true
+) {
     ctx.save()
 
     ctx.translate(x, y)
 
-    ctx.scale(size / 100, size / 100)
+    ctx.scale(
+        size / 100,
+        size / 100
+    )
 
     const gradiente = ctx.createLinearGradient(
         -60, -60,
         60, 60
     )
 
-    gradiente.addColorStop(0, COLORES.principal)
+    gradiente.addColorStop(
+        0,
+        COLORES.principal
+    )
 
-    gradiente.addColorStop(1, COLORES.secundario)
+    gradiente.addColorStop(
+        1,
+        COLORES.secundario
+    )
 
     ctx.fillStyle = gradiente
 
     if (brillo) {
-
         ctx.shadowColor = COLORES.principal
-
         ctx.shadowBlur = 30
     }
 
@@ -338,13 +326,10 @@ function corazonRoto(ctx, x, y, size, brillo = true) {
     )
 
     ctx.lineTo(-18, -5)
-
     ctx.lineTo(-2, 10)
-
     ctx.lineTo(-15, 25)
 
     ctx.closePath()
-
     ctx.fill()
 
     // Mitad derecha.
@@ -360,13 +345,10 @@ function corazonRoto(ctx, x, y, size, brillo = true) {
     )
 
     ctx.lineTo(-6, -5)
-
     ctx.lineTo(10, 10)
-
     ctx.lineTo(-3, 25)
 
     ctx.closePath()
-
     ctx.fill()
 
     ctx.restore()
@@ -380,11 +362,13 @@ function dibujarParticulas(ctx, W, H) {
 
     for (let i = 0; i < 150; i++) {
 
-        ctx.globalAlpha = randomInt(10, 45) / 100
+        ctx.globalAlpha =
+            randomInt(10, 45) / 100
 
-        ctx.fillStyle = COLORES.particulas[
-            randomInt(COLORES.particulas.length)
-        ]
+        ctx.fillStyle =
+            COLORES.particulas[
+                randomInt(COLORES.particulas.length)
+            ]
 
         ctx.beginPath()
 
@@ -426,17 +410,15 @@ function dibujarParticulas(ctx, W, H) {
 function crearImagen(nombre, porcentaje) {
 
     const W = CONFIG.width
-
     const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
-
     const ctx = canvas.getContext('2d')
 
     const nivel = obtenerNivel(porcentaje)
 
     // ========================================================
-    // FONDO
+    // FONDO DARK LOVE
     // ========================================================
 
     const fondo = ctx.createRadialGradient(
@@ -444,15 +426,27 @@ function crearImagen(nombre, porcentaje) {
         500, 430, 850
     )
 
-    fondo.addColorStop(0, COLORES.fondo)
+    fondo.addColorStop(
+        0,
+        COLORES.fondo
+    )
 
-    fondo.addColorStop(0.5, COLORES.oscuro)
+    fondo.addColorStop(
+        0.5,
+        COLORES.oscuro
+    )
 
-    fondo.addColorStop(1, '#090609')
+    fondo.addColorStop(
+        1,
+        '#090609'
+    )
 
     ctx.fillStyle = fondo
 
-    ctx.fillRect(0, 0, W, H)
+    ctx.fillRect(
+        0, 0,
+        W, H
+    )
 
     dibujarParticulas(ctx, W, H)
 
@@ -461,12 +455,19 @@ function crearImagen(nombre, porcentaje) {
     // ========================================================
 
     const marco = ctx.createLinearGradient(
-        0, 0, W, H
+        0, 0,
+        W, H
     )
 
-    marco.addColorStop(0, COLORES.principal)
+    marco.addColorStop(
+        0,
+        COLORES.principal
+    )
 
-    marco.addColorStop(1, COLORES.secundario)
+    marco.addColorStop(
+        1,
+        COLORES.secundario
+    )
 
     rectangulo(
         ctx,
@@ -477,7 +478,6 @@ function crearImagen(nombre, porcentaje) {
     )
 
     ctx.strokeStyle = marco
-
     ctx.lineWidth = 4
 
     ctx.stroke()
@@ -491,7 +491,6 @@ function crearImagen(nombre, porcentaje) {
     )
 
     ctx.strokeStyle = '#FFFFFF15'
-
     ctx.lineWidth = 2
 
     ctx.stroke()
@@ -509,14 +508,16 @@ function crearImagen(nombre, porcentaje) {
     texto(
         ctx,
         'INFIEL ULTRA',
-        500, 225, 70,
+        500, 225,
+        70,
         '#FFFFFF'
     )
 
     texto(
         ctx,
         'DARK LOVE EDITION',
-        500, 280, 25,
+        500, 280,
+        25,
         COLORES.acento
     )
 
@@ -527,7 +528,8 @@ function crearImagen(nombre, porcentaje) {
     texto(
         ctx,
         nombre.toUpperCase(),
-        500, 345, 38,
+        500, 345,
+        38,
         '#FFFFFF',
         850
     )
@@ -537,9 +539,7 @@ function crearImagen(nombre, porcentaje) {
     // ========================================================
 
     const cx = 500
-
     const cy = 565
-
     const radio = 155
 
     // Anillos exteriores.
@@ -557,7 +557,6 @@ function crearImagen(nombre, porcentaje) {
         )
 
         ctx.strokeStyle = '#FFFFFF15'
-
         ctx.lineWidth = 2
 
         ctx.stroke()
@@ -580,12 +579,13 @@ function crearImagen(nombre, porcentaje) {
     ctx.fill()
 
     ctx.strokeStyle = '#FFFFFF18'
-
     ctx.lineWidth = 24
 
     ctx.stroke()
 
-    // Progreso luminoso.
+    // ========================================================
+    // PROGRESO LUMINOSO
+    // ========================================================
 
     if (porcentaje > 0) {
 
@@ -612,34 +612,31 @@ function crearImagen(nombre, porcentaje) {
             radio,
             -Math.PI / 2,
             -Math.PI / 2 +
-            Math.PI * 2 * porcentaje / 100
+                Math.PI * 2 * porcentaje / 100
         )
 
         ctx.strokeStyle = progreso
-
         ctx.lineWidth = 24
-
         ctx.lineCap = 'round'
 
         ctx.shadowColor = COLORES.principal
-
         ctx.shadowBlur = 30
 
         ctx.stroke()
 
         ctx.shadowBlur = 0
-
         ctx.lineCap = 'butt'
     }
 
     // ========================================================
-    // PORCENTAJE
+    // PORCENTAJE PRINCIPAL
     // ========================================================
 
     texto(
         ctx,
         `${porcentaje}%`,
-        500, 550, 105,
+        500, 550,
+        105,
         '#FFFFFF',
         280
     )
@@ -647,7 +644,8 @@ function crearImagen(nombre, porcentaje) {
     texto(
         ctx,
         'NIVEL DE TENTACIÓN',
-        500, 630, 23,
+        500, 630,
+        23,
         COLORES.acento,
         280
     )
@@ -663,17 +661,11 @@ function crearImagen(nombre, porcentaje) {
     )
 
     const coloresBarra = [
-
         '#FF1744',
-
         '#F43F5E',
-
         '#EC4899',
-
         '#D946EF',
-
         '#C026D3'
-
     ]
 
     for (let i = 0; i < total; i++) {
@@ -702,7 +694,8 @@ function crearImagen(nombre, porcentaje) {
     texto(
         ctx,
         nivel.rango,
-        500, 875, 36,
+        500, 875,
+        36,
         COLORES.acento
     )
 
@@ -718,11 +711,9 @@ function crearImagen(nombre, porcentaje) {
     )
 
     ctx.fillStyle = '#FFFFFF12'
-
     ctx.fill()
 
     ctx.strokeStyle = '#FFFFFF20'
-
     ctx.lineWidth = 2
 
     ctx.stroke()
@@ -730,7 +721,8 @@ function crearImagen(nombre, porcentaje) {
     texto(
         ctx,
         nivel.frase,
-        500, 952, 28,
+        500, 952,
+        28,
         '#FFFFFF',
         820
     )
@@ -742,14 +734,16 @@ function crearImagen(nombre, porcentaje) {
     texto(
         ctx,
         'WHATSAPP-BOT • DARK LOVE',
-        500, 1020, 21,
+        500, 1020,
+        21,
         COLORES.acento
     )
 
     texto(
         ctx,
         'Resultado aleatorio • Solo diversión',
-        500, 1048, 17,
+        500, 1048,
+        17,
         '#94A3B8'
     )
 
@@ -762,21 +756,23 @@ function crearImagen(nombre, porcentaje) {
 
 const handler = async (m, { conn }) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
     if (!m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
-
         return
     }
 
-    // Comprobar juegos.
+    // ========================================================
+    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // ========================================================
 
     const db = global.db
 
     if (!db || !db.data || !db.data.chats) {
-
         return
     }
 
@@ -786,12 +782,13 @@ const handler = async (m, { conn }) => {
 
     if (!chat.games) return
 
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // PROTECCIÓN CONTRA EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.sender)) return
 
     if (procesando.size >= CONFIG.maxConcurrent) {
-
         return
     }
 
@@ -799,27 +796,49 @@ const handler = async (m, { conn }) => {
 
     try {
 
-        // Prioridad:
-        // Citado > mencionado > autor.
+        // ====================================================
+        // OBTENER PARTICIPANTE
+        // Prioridad: citado > mencionado > autor.
+        // ====================================================
 
         let who =
-
             (m.quoted && m.quoted.sender) ||
-
             (m.mentionedJid && m.mentionedJid[0]) ||
-
             m.sender
 
         if (!who) return
 
-        // Decodificar JID.
+        // ====================================================
+        // DECODIFICAR IDENTIDAD
+        // ====================================================
 
         if (typeof conn.decodeJid === 'function') {
 
-            who = await conn.decodeJid(who) || who
+            who =
+                await conn.decodeJid(who) || who
         }
 
-        // Obtener nombre.
+        // ====================================================
+        // NORMALIZAR JID
+        // Compatible con números normales y LID.
+        // Igual que el comando .fiel
+        // ====================================================
+
+        who = String(who)
+
+            .trim()
+
+            .replace(/:\d+@/, '@')
+
+            .replace(/@c\.us$/, '@s.whatsapp.net')
+
+        if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(who)) {
+            return
+        }
+
+        // ====================================================
+        // OBTENER NOMBRE DEL PARTICIPANTE
+        // ====================================================
 
         let nombre = 'Participante'
 
@@ -827,7 +846,8 @@ const handler = async (m, { conn }) => {
 
             if (typeof conn.getName === 'function') {
 
-                const resultado = await conn.getName(who)
+                const resultado =
+                    await conn.getName(who)
 
                 if (resultado) {
 
@@ -845,39 +865,56 @@ const handler = async (m, { conn }) => {
 
             .slice(0, 40)
 
-        // Evitar mostrar números o identidades LID.
+        // Evitar mostrar números o identificadores
+        // LID dentro de la imagen.
 
         if (
             !nombre ||
-
             /^\+?[\d\s-]+$/.test(nombre) ||
-
             nombre.includes('@lid') ||
-
             nombre.includes('@s.whatsapp.net')
         ) {
-
             nombre = 'Participante'
         }
 
-        // Porcentaje aleatorio entre 0 y 100.
+        // ====================================================
+        // PORCENTAJE ALEATORIO ENTRE 0 Y 100
+        // ====================================================
 
         const porcentaje = randomInt(0, 101)
 
-        // Generar imagen.
+        // ====================================================
+        // GENERAR IMAGEN PERSONALIZADA
+        // ====================================================
 
         const imagen = crearImagen(
             nombre,
             porcentaje
         )
 
-        // Enviar únicamente la imagen.
+        // ====================================================
+        // MENCIÓN REAL — IGUAL QUE .FIEL
+        // ====================================================
+
+        const mention =
+            '@' + who.split('@')[0]
+
+        // ====================================================
+        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // ====================================================
 
         await conn.sendMessage(
+
             m.chat,
+
             {
-                image: imagen
+                image: imagen,
+
+                caption: `💔 ${mention}`,
+
+                mentions: [who]
             },
+
             {
                 quoted: m
             }
@@ -885,7 +922,10 @@ const handler = async (m, { conn }) => {
 
     } catch (error) {
 
-        // Sin spam ni registros de consola.
+        // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
+        // Sin spam.
 
     } finally {
 

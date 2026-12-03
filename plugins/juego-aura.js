@@ -1,16 +1,21 @@
+
 /**
- * WHATSAPP-BOT — AURA PRO ULTRA V2.1
+ * ============================================================
+ * WHATSAPP-BOT — AURA PRO ULTRA V2.2
  * Mystic Mention Edition
- *
- * 14 auras personalizadas
- * 4 auras exclusivas para owners
- * 5 atributos de poder
- * 7 rangos de clasificación
- * Historial permanente
- * Imagen con mención real
- * Compatible con PN y LID
- * Sin cooldown
- * Sin registros de consola
+ * ============================================================
+ * 10 auras normales.
+ * 4 auras exclusivas para owners.
+ * 5 atributos de poder.
+ * 7 rangos de clasificación.
+ * Historial permanente.
+ * Imagen con mención real.
+ * Compatible con PN y LID.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin cooldown de juego.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import fs from 'node:fs'
@@ -25,16 +30,18 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.1 ULTRA',
+    version: '2.2 ULTRA',
     archivo: './database/aura.json',
     maxHistorial: 10,
     maxConcurrent: 3,
+    cooldownAviso: 15000,
     width: 1000,
     height: 1450
 }
 
 const require = createRequire(import.meta.url)
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
@@ -49,7 +56,66 @@ try {
 } catch (error) {}
 
 // ============================================================
-// BASE DE DATOS
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo = '.') {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+        if (ahora - tiempo >= CONFIG.cooldownAviso) {
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo || '.'}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+    } catch (error) {}
+}
+
+// ============================================================
+// 💾 BASE DE DATOS
 // ============================================================
 
 function cargarBase() {
@@ -132,7 +198,7 @@ function guardarResultado(who, registro) {
 }
 
 // ============================================================
-// IDENTIDAD PN / LID
+// 👤 IDENTIDAD PN Y LID
 // ============================================================
 
 function normalizarJid(jid = '') {
@@ -152,7 +218,6 @@ async function resolverIdentidad(conn, jid) {
     }
 
     try {
-
         const repository =
             conn.signalRepository || {}
 
@@ -163,7 +228,6 @@ async function resolverIdentidad(conn, jid) {
             mapping &&
             typeof mapping.getPNForLID === 'function'
         ) {
-
             const pn =
                 await mapping.getPNForLID(id)
 
@@ -171,14 +235,13 @@ async function resolverIdentidad(conn, jid) {
                 return normalizarJid(pn)
             }
         }
-
     } catch (error) {}
 
     return id
 }
 
 // ============================================================
-// OWNERS
+// 👑 OWNERS
 // ============================================================
 
 function obtenerOwners() {
@@ -254,7 +317,7 @@ async function comprobarOwner(
 }
 
 // ============================================================
-// AURAS NORMALES
+// 🔮 AURAS NORMALES
 // ============================================================
 
 const AURAS = [
@@ -381,7 +444,7 @@ const AURAS = [
 ]
 
 // ============================================================
-// AURAS EXCLUSIVAS PARA OWNERS
+// 👑 AURAS EXCLUSIVAS PARA OWNERS
 // ============================================================
 
 const AURAS_OWNER = [
@@ -436,7 +499,7 @@ const AURAS_OWNER = [
 ]
 
 // ============================================================
-// ATRIBUTOS
+// ⚡ ATRIBUTOS
 // ============================================================
 
 const ATRIBUTOS = [
@@ -448,7 +511,7 @@ const ATRIBUTOS = [
 ]
 
 // ============================================================
-// RANGOS
+// 🏆 RANGOS
 // ============================================================
 
 const RANGOS = [
@@ -504,7 +567,7 @@ function clasificar(promedio) {
 }
 
 // ============================================================
-// FRASES PERSONALIZADAS
+// ✨ FRASES PERSONALIZADAS
 // ============================================================
 
 const FRASES = [
@@ -532,7 +595,7 @@ const FRASES = [
 ]
 
 // ============================================================
-// GENERAR ESTADÍSTICAS
+// 📊 GENERAR ESTADÍSTICAS
 // ============================================================
 
 function generarEstadisticas() {
@@ -560,7 +623,7 @@ function generarEstadisticas() {
 }
 
 // ============================================================
-// UTILIDADES CANVAS
+// 🎨 UTILIDADES CANVAS
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -568,31 +631,26 @@ function rectangulo(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
-
     ctx.moveTo(x + r, y)
 
     ctx.arcTo(
         x + w, y,
-        x + w, y + h,
-        r
+        x + w, y + h, r
     )
 
     ctx.arcTo(
         x + w, y + h,
-        x, y + h,
-        r
+        x, y + h, r
     )
 
     ctx.arcTo(
         x, y + h,
-        x, y,
-        r
+        x, y, r
     )
 
     ctx.arcTo(
         x, y,
-        x + w, y,
-        r
+        x + w, y, r
     )
 
     ctx.closePath()
@@ -612,7 +670,6 @@ function texto(
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
-
     ctx.textAlign = alineacion
     ctx.textBaseline = 'middle'
 
@@ -620,20 +677,12 @@ function texto(
         ctx.measureText(contenido).width > ancho &&
         size > 14
     ) {
-
         size -= 2
-
         ctx.font = `bold ${size}px ${FUENTE}`
     }
 
     ctx.fillStyle = color
-
-    ctx.fillText(
-        contenido,
-        x,
-        y,
-        ancho
-    )
+    ctx.fillText(contenido, x, y, ancho)
 }
 
 function textoMultilinea(
@@ -648,7 +697,6 @@ function textoMultilinea(
 ) {
 
     ctx.font = `${size}px ${FUENTE}`
-
     ctx.fillStyle = color
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -670,12 +718,9 @@ function textoMultilinea(
             linea &&
             ctx.measureText(prueba).width > ancho
         ) {
-
             lineas.push(linea)
             linea = palabra
-
         } else {
-
             linea = prueba
         }
     }
@@ -700,11 +745,8 @@ function circulo(ctx, x, y, radio, color) {
     ctx.beginPath()
 
     ctx.arc(
-        x,
-        y,
-        radio,
-        0,
-        Math.PI * 2
+        x, y, radio,
+        0, Math.PI * 2
     )
 
     ctx.fillStyle = color
@@ -722,19 +764,17 @@ function linea(
 ) {
 
     ctx.beginPath()
-
     ctx.moveTo(x1, y1)
     ctx.lineTo(x2, y2)
 
     ctx.strokeStyle = color
     ctx.lineWidth = ancho
     ctx.lineCap = 'round'
-
     ctx.stroke()
 }
 
 // ============================================================
-// FONDO MÍSTICO
+// 🌌 FONDO MÍSTICO
 // ============================================================
 
 function dibujarFondo(ctx, W, H, aura) {
@@ -818,7 +858,7 @@ function dibujarFondo(ctx, W, H, aura) {
 }
 
 // ============================================================
-// SÍMBOLOS VECTORIALES
+// 🔮 SÍMBOLOS VECTORIALES
 // ============================================================
 
 function dibujarSimbolo(
@@ -845,12 +885,11 @@ function dibujarSimbolo(
 
     switch (aura.id) {
 
-        // FUEGO
+        // 🔥 FUEGO
 
         case 'fuego':
 
             ctx.beginPath()
-
             ctx.moveTo(0, -100)
 
             ctx.bezierCurveTo(
@@ -893,14 +932,17 @@ function dibujarSimbolo(
 
             break
 
-        // HIELO
+        // ❄️ HIELO
 
         case 'hielo':
 
             for (let i = 0; i < 6; i++) {
 
                 ctx.save()
-                ctx.rotate(i * Math.PI / 3)
+
+                ctx.rotate(
+                    i * Math.PI / 3
+                )
 
                 linea(
                     ctx,
@@ -931,7 +973,7 @@ function dibujarSimbolo(
 
             break
 
-        // ELECTRICIDAD
+        // ⚡ ELÉCTRICA
 
         case 'electrica':
 
@@ -949,7 +991,7 @@ function dibujarSimbolo(
 
             break
 
-        // CÓSMICA
+        // 🌌 CÓSMICA
 
         case 'cosmica':
 
@@ -966,14 +1008,11 @@ function dibujarSimbolo(
                 ctx.ellipse(
                     0, 0,
                     105, 35,
-                    0,
-                    0,
+                    0, 0,
                     Math.PI * 2
                 )
 
-                ctx.strokeStyle =
-                    aura.secundario
-
+                ctx.strokeStyle = aura.secundario
                 ctx.lineWidth = 5
                 ctx.stroke()
 
@@ -988,7 +1027,7 @@ function dibujarSimbolo(
 
             break
 
-        // LUNAR
+        // 🌙 LUNAR
 
         case 'lunar':
 
@@ -1011,7 +1050,7 @@ function dibujarSimbolo(
 
             break
 
-        // SOLAR
+        // ☀️ SOLAR
 
         case 'solar':
 
@@ -1039,7 +1078,7 @@ function dibujarSimbolo(
 
             break
 
-        // SOMBRÍA Y VACÍO
+        // 🌑 SOMBRÍA Y VACÍO
 
         case 'sombria':
         case 'vacio':
@@ -1058,8 +1097,7 @@ function dibujarSimbolo(
                 ctx.strokeStyle =
                     aura.principal
 
-                ctx.lineWidth =
-                    9 - i
+                ctx.lineWidth = 9 - i
 
                 ctx.stroke()
             }
@@ -1072,7 +1110,7 @@ function dibujarSimbolo(
 
             break
 
-        // ESPIRITUAL
+        // 🔮 ESPIRITUAL
 
         case 'espiritual':
 
@@ -1096,17 +1134,17 @@ function dibujarSimbolo(
             ctx.lineTo(-65, 95)
 
             ctx.closePath()
+
             ctx.fillStyle = aura.secundario
             ctx.fill()
 
             break
 
-        // ACUÁTICA
+        // 🌊 ACUÁTICA
 
         case 'acuatica':
 
             ctx.beginPath()
-
             ctx.moveTo(0, -100)
 
             ctx.bezierCurveTo(
@@ -1141,7 +1179,7 @@ function dibujarSimbolo(
 
             break
 
-        // NATURAL
+        // 🌿 NATURAL
 
         case 'natural':
 
@@ -1172,7 +1210,7 @@ function dibujarSimbolo(
 
             break
 
-        // IMPERIAL
+        // 👑 IMPERIAL
 
         case 'imperial':
 
@@ -1200,7 +1238,7 @@ function dibujarSimbolo(
 
             break
 
-        // DIVINA
+        // ✨ DIVINA
 
         case 'divina':
 
@@ -1228,7 +1266,7 @@ function dibujarSimbolo(
 
             break
 
-        // ABSOLUTA
+        // 💠 ABSOLUTA
 
         case 'absoluta':
 
@@ -1276,7 +1314,7 @@ function dibujarSimbolo(
 }
 
 // ============================================================
-// CÍRCULO DE ENERGÍA
+// 🌌 CÍRCULO DE ENERGÍA
 // ============================================================
 
 function dibujarAura(ctx, aura, x, y) {
@@ -1313,8 +1351,7 @@ function dibujarAura(ctx, aura, x, y) {
         ctx.beginPath()
 
         ctx.arc(
-            x,
-            y,
+            x, y,
             115 + i * 15,
             0,
             Math.PI * 2
@@ -1362,7 +1399,7 @@ function dibujarAura(ctx, aura, x, y) {
 }
 
 // ============================================================
-// BARRAS DE ATRIBUTOS
+// 📊 BARRAS DE ATRIBUTOS
 // ============================================================
 
 function dibujarAtributo(
@@ -1434,7 +1471,7 @@ function dibujarAtributo(
 }
 
 // ============================================================
-// GENERAR TARJETA COMPLETA
+// 🎨 GENERAR TARJETA COMPLETA
 // ============================================================
 
 function crearImagen(
@@ -1460,27 +1497,18 @@ function crearImagen(
         aura
     )
 
-    // Marco exterior.
+    // ========================================================
+    // MARCO EXTERIOR
+    // ========================================================
 
     const marco =
         ctx.createLinearGradient(
             0, 0, W, H
         )
 
-    marco.addColorStop(
-        0,
-        aura.principal
-    )
-
-    marco.addColorStop(
-        0.5,
-        aura.secundario
-    )
-
-    marco.addColorStop(
-        1,
-        aura.principal
-    )
+    marco.addColorStop(0, aura.principal)
+    marco.addColorStop(0.5, aura.secundario)
+    marco.addColorStop(1, aura.principal)
 
     rectangulo(
         ctx,
@@ -1494,7 +1522,9 @@ function crearImagen(
     ctx.lineWidth = 5
     ctx.stroke()
 
-    // Encabezado.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
     texto(
         ctx,
@@ -1512,7 +1542,9 @@ function crearImagen(
         aura.secundario
     )
 
-    // Nombre del participante.
+    // ========================================================
+    // NOMBRE DEL PARTICIPANTE
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -1532,7 +1564,9 @@ function crearImagen(
         740
     )
 
-    // Símbolo del aura.
+    // ========================================================
+    // SÍMBOLO DEL AURA
+    // ========================================================
 
     dibujarAura(
         ctx,
@@ -1541,7 +1575,9 @@ function crearImagen(
         420
     )
 
-    // Nombre del aura.
+    // ========================================================
+    // NOMBRE Y COLOR DEL AURA
+    // ========================================================
 
     texto(
         ctx,
@@ -1557,7 +1593,9 @@ function crearImagen(
         '#D5D5E5'
     )
 
-    // Rango y porcentaje.
+    // ========================================================
+    // RANGO Y PORCENTAJE
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -1606,7 +1644,9 @@ function crearImagen(
         350
     )
 
-    // Estadísticas.
+    // ========================================================
+    // ESTADÍSTICAS DE ENERGÍA
+    // ========================================================
 
     texto(
         ctx,
@@ -1628,7 +1668,9 @@ function crearImagen(
         }
     )
 
-    // Descripción.
+    // ========================================================
+    // DESCRIPCIÓN DEL AURA
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -1651,7 +1693,9 @@ function crearImagen(
         30
     )
 
-    // Frase final.
+    // ========================================================
+    // FRASE FINAL
+    // ========================================================
 
     texto(
         ctx,
@@ -1672,7 +1716,7 @@ function crearImagen(
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -1680,48 +1724,44 @@ const handler = async (
     {
         conn,
         isOwner,
-        isROwner
+        isROwner,
+        usedPrefix
     }
 ) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
         return
     }
 
+    const prefijo = usedPrefix || '.'
+
     // ========================================================
-    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
     // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (
-        !db ||
-        !db.data ||
-        !db.data.chats
-    ) {
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chatData =
-        db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chatData.games) return
-
     // ========================================================
-    // CONTROL DE EJECUCIONES SIMULTÁNEAS
+    // 🛡️ CONTROL DE EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
     if (procesando.has(m.sender)) return
 
     if (
-        procesando.size >=
-        CONFIG.maxConcurrent
+        procesando.size >= CONFIG.maxConcurrent
     ) {
         return
     }
@@ -1731,7 +1771,7 @@ const handler = async (
     try {
 
         // ====================================================
-        // OBTENER PARTICIPANTE
+        // 👤 OBTENER PARTICIPANTE
         // Prioridad: mencionado > citado > autor.
         // ====================================================
 
@@ -1743,7 +1783,7 @@ const handler = async (
         if (!who) return
 
         // ====================================================
-        // NORMALIZAR MENCIÓN PN / LID
+        // 🔧 NORMALIZAR MENCIÓN PN Y LID
         // ====================================================
 
         let jidMencion = normalizarJid(who)
@@ -1779,7 +1819,7 @@ const handler = async (
         }
 
         // ====================================================
-        // OBTENER NOMBRE
+        // 👤 OBTENER NOMBRE
         // ====================================================
 
         let nombre = 'Participante'
@@ -1805,7 +1845,7 @@ const handler = async (
             .trim()
             .slice(0, 40)
 
-        // Evitar mostrar números o LID en la imagen.
+        // Evitar números o LID dentro de la imagen.
 
         if (
             !nombre ||
@@ -1817,7 +1857,7 @@ const handler = async (
         }
 
         // ====================================================
-        // COMPROBAR SI EL PARTICIPANTE ES OWNER
+        // 👑 COMPROBAR SI EL PARTICIPANTE ES OWNER
         // ====================================================
 
         const owner =
@@ -1830,16 +1870,29 @@ const handler = async (
             )
 
         // ====================================================
-        // SELECCIONAR AURA ALEATORIA
+        // 🎮 SEGUNDA COMPROBACIÓN DE JUEGOS
+        // Evitar generar imágenes si fueron desactivados
+        // mientras se consultaba la identidad.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🔮 SELECCIONAR AURA ALEATORIA
         // ====================================================
 
         const lista = owner
-
             ? [
                 ...AURAS,
                 ...AURAS_OWNER
             ]
-
             : AURAS
 
         const aura =
@@ -1851,7 +1904,7 @@ const handler = async (
             )
 
         // ====================================================
-        // GENERAR ESTADÍSTICAS
+        // 📊 GENERAR ESTADÍSTICAS
         // ====================================================
 
         const {
@@ -1866,7 +1919,7 @@ const handler = async (
             FRASES[randomInt(FRASES.length)]
 
         // ====================================================
-        // GENERAR IMAGEN
+        // 🎨 GENERAR IMAGEN
         // ====================================================
 
         const imagen = crearImagen(
@@ -1880,7 +1933,7 @@ const handler = async (
         )
 
         // ====================================================
-        // REGISTRO COMPATIBLE CON LA BASE ORIGINAL
+        // 💾 REGISTRO COMPATIBLE CON LA BASE ORIGINAL
         // ====================================================
 
         const registro = {
@@ -1903,14 +1956,15 @@ const handler = async (
         }
 
         // ====================================================
-        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // 🔔 MENCIÓN REAL — PN Y LID
         // ====================================================
 
         const mention =
             '@' + jidMencion.split('@')[0]
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // 📤 ENVIAR IMAGEN Y MENCIÓN
+        // Un único mensaje.
         // ====================================================
 
         await conn.sendMessage(
@@ -1928,7 +1982,7 @@ const handler = async (
         )
 
         // ====================================================
-        // GUARDAR HISTORIAL DESPUÉS DEL ENVÍO
+        // 💾 GUARDAR HISTORIAL DESPUÉS DEL ENVÍO
         // ====================================================
 
         try {
@@ -1953,7 +2007,7 @@ const handler = async (
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command =

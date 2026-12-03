@@ -1,11 +1,20 @@
+
 /**
- * WHATSAPP-BOT — BOLA MÁGICA V2
+ * ============================================================
+ * WHATSAPP-BOT — BOLA MÁGICA V2.1
  * Mystic Edition
- *
- * Solo imágenes
- * Sin caption ni reacciones
- * Sin registros de consola
- * Sin API Key
+ * ============================================================
+ * 68 respuestas.
+ * 8 categorías.
+ * Detección de tonos emocionales.
+ * Solo imágenes con juegos activos.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin cooldown de juego.
+ * Sin caption ni reacciones.
+ * Sin registros de consola.
+ * Sin API Key.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -16,21 +25,98 @@ const require = createRequire(import.meta.url)
 
 const usados = new Map()
 const procesando = new Set()
+const avisos = new Map()
+
+const COOLDOWN_AVISO = 15000
 
 let FUENTE = 'sans-serif'
 
 try {
+
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
     if (GlobalFonts.registerFromPath(font, 'MysticRoboto')) {
+
         FUENTE = 'MysticRoboto'
     }
+
 } catch {}
 
 // ============================================================
-// RESPUESTAS POR CATEGORÍA
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Igual que Capital World.
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(
+    m,
+    conn,
+    prefijo = '.'
+) {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= COOLDOWN_AVISO
+        ) {
+
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch {}
+}
+
+// ============================================================
+// 🔮 RESPUESTAS POR CATEGORÍA
 // ============================================================
 
 const RESPUESTAS = {
@@ -129,18 +215,35 @@ const RESPUESTAS = {
 }
 
 // ============================================================
-// TONOS EMOCIONALES
+// 💜 TONOS EMOCIONALES
 // ============================================================
 
 const TONOS = {
-    triste: 'Un día difícil no define toda tu historia.',
-    enojado: 'Date un momento antes de decidir.',
-    ansiedad: 'No tenés que resolver todo de inmediato.',
-    feliz: '¡Que siga esa buena energía!',
-    duda: 'Está bien tener dudas.',
-    picante: 'La bola se puso colorada.',
+
+    triste:
+        'Un día difícil no define toda tu historia.',
+
+    enojado:
+        'Date un momento antes de decidir.',
+
+    ansiedad:
+        'No tenés que resolver todo de inmediato.',
+
+    feliz:
+        '¡Que siga esa buena energía!',
+
+    duda:
+        'Está bien tener dudas.',
+
+    picante:
+        'La bola se puso colorada.',
+
     neutral: ''
 }
+
+// ============================================================
+// 📚 CATEGORÍAS
+// ============================================================
 
 const CATEGORIAS = {
     amor: 'Amor',
@@ -154,50 +257,76 @@ const CATEGORIAS = {
 }
 
 // ============================================================
-// NORMALIZAR PREGUNTA
+// 🧹 NORMALIZAR PREGUNTA
 // ============================================================
 
 function normalizar(texto) {
+
     return String(texto)
+
         .normalize('NFD')
+
         .replace(/[\u0300-\u036f]/g, '')
+
         .toLowerCase()
+
         .trim()
 }
 
 // ============================================================
-// DETECTAR CATEGORÍA
+// 🔍 DETECTAR CATEGORÍA
 // ============================================================
 
 function detectarCategoria(pregunta) {
 
     const p = normalizar(pregunta)
 
-    if (/\b(sexo|coger|beso|besar|picante)\b/.test(p)) {
+    if (
+        /\b(sexo|coger|beso|besar|picante)\b/.test(p)
+    ) {
+
         return 'picante'
     }
 
-    if (/(me quiere|amor|gusta|novi|enamora|pareja)/.test(p)) {
+    if (
+        /(me quiere|amor|gusta|novi|enamora|pareja)/.test(p)
+    ) {
+
         return 'amor'
     }
 
-    if (/(dinero|plata|trabajo|rico|pagar|sueldo|ahorro)/.test(p)) {
+    if (
+        /(dinero|plata|trabajo|rico|pagar|sueldo|ahorro)/.test(p)
+    ) {
+
         return 'dinero'
     }
 
-    if (/(suerte|azar|ganar|loteria|destino)/.test(p)) {
+    if (
+        /(suerte|azar|ganar|loteria|destino)/.test(p)
+    ) {
+
         return 'suerte'
     }
 
-    if (/(amigo|amiga|amistad|companero)/.test(p)) {
+    if (
+        /(amigo|amiga|amistad|companero)/.test(p)
+    ) {
+
         return 'amistad'
     }
 
-    if (/(deberia|hago|decision|problema|conviene)/.test(p)) {
+    if (
+        /(deberia|hago|decision|problema|conviene)/.test(p)
+    ) {
+
         return 'decision'
     }
 
-    if (/\b(el|ella|esa persona|ese chico|esa chica)\b|@/.test(p)) {
+    if (
+        /\b(el|ella|esa persona|ese chico|esa chica)\b|@/.test(p)
+    ) {
+
         return 'persona'
     }
 
@@ -205,34 +334,52 @@ function detectarCategoria(pregunta) {
 }
 
 // ============================================================
-// DETECTAR EMOCIÓN
+// 💭 DETECTAR EMOCIÓN
 // ============================================================
 
 function detectarEmocion(pregunta) {
 
     const p = normalizar(pregunta)
 
-    if (/\b(triste|deprimido|deprimida|solo|sola|abandonado)\b/.test(p)) {
+    if (
+        /\b(triste|deprimido|deprimida|solo|sola|abandonado)\b/.test(p)
+    ) {
+
         return 'triste'
     }
 
-    if (/(enojado|enojada|bronca|molesto|harto)/.test(p)) {
+    if (
+        /(enojado|enojada|bronca|molesto|harto)/.test(p)
+    ) {
+
         return 'enojado'
     }
 
-    if (/(miedo|temor|preocupad|ansios)/.test(p)) {
+    if (
+        /(miedo|temor|preocupad|ansios)/.test(p)
+    ) {
+
         return 'ansiedad'
     }
 
-    if (/(feliz|contento|contenta|alegre)/.test(p)) {
+    if (
+        /(feliz|contento|contenta|alegre)/.test(p)
+    ) {
+
         return 'feliz'
     }
 
-    if (/(duda|no se|quizas)/.test(p)) {
+    if (
+        /(duda|no se|quizas)/.test(p)
+    ) {
+
         return 'duda'
     }
 
-    if (/(caliente|picante)/.test(p)) {
+    if (
+        /(caliente|picante)/.test(p)
+    ) {
+
         return 'picante'
     }
 
@@ -240,54 +387,76 @@ function detectarEmocion(pregunta) {
 }
 
 // ============================================================
-// RESPUESTAS SIN REPETIR
+// 🎲 RESPUESTAS SIN REPETIR
 // ============================================================
 
 function obtenerRespuesta(chat, categoria) {
 
-    const clave = `${chat}:${categoria}`
-    const lista = RESPUESTAS[categoria]
+    const clave =
+        `${chat}:${categoria}`
 
-    let historial = usados.get(clave) || []
+    const lista =
+        RESPUESTAS[categoria]
 
-    const anterior = historial[historial.length - 1]
+    let historial =
+        usados.get(clave) || []
+
+    const anterior =
+        historial[historial.length - 1]
 
     let disponibles = lista.filter(
-        respuesta => !historial.includes(respuesta)
+
+        respuesta =>
+            !historial.includes(respuesta)
     )
+
+    // Reiniciar después de utilizar todas
+    // las respuestas de la categoría.
 
     if (!disponibles.length) {
 
         historial = []
 
         disponibles = lista.filter(
-            respuesta => respuesta !== anterior
+
+            respuesta =>
+                respuesta !== anterior
         )
 
         if (!disponibles.length) {
+
             disponibles = lista
         }
     }
 
     const respuesta =
-        disponibles[randomInt(disponibles.length)]
+        disponibles[
+            randomInt(disponibles.length)
+        ]
 
     historial.push(respuesta)
 
     usados.delete(clave)
-    usados.set(clave, historial)
+
+    usados.set(
+        clave,
+        historial
+    )
 
     // Limitar memoria utilizada.
 
     while (usados.size > 1000) {
-        usados.delete(usados.keys().next().value)
+
+        usados.delete(
+            usados.keys().next().value
+        )
     }
 
     return respuesta
 }
 
 // ============================================================
-// RECTÁNGULO REDONDEADO
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -295,23 +464,56 @@ function rectangulo(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
+
     ctx.moveTo(x + r, y)
-    ctx.arcTo(x + w, y, x + w, y + h, r)
-    ctx.arcTo(x + w, y + h, x, y + h, r)
-    ctx.arcTo(x, y + h, x, y, r)
-    ctx.arcTo(x, y, x + w, y, r)
+
+    ctx.arcTo(
+        x + w, y,
+        x + w, y + h,
+        r
+    )
+
+    ctx.arcTo(
+        x + w, y + h,
+        x, y + h,
+        r
+    )
+
+    ctx.arcTo(
+        x, y + h,
+        x, y,
+        r
+    )
+
+    ctx.arcTo(
+        x, y,
+        x + w, y,
+        r
+    )
+
     ctx.closePath()
 }
 
 // ============================================================
-// TEXTO CENTRADO
+// 🔤 TEXTO CENTRADO
 // ============================================================
 
-function texto(ctx, contenido, x, y, size, color, ancho = 800) {
+function texto(
+    ctx,
+    contenido,
+    x,
+    y,
+    size,
+    color,
+    ancho = 800
+) {
 
     ctx.font = `bold ${size}px ${FUENTE}`
+
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
+
     ctx.fillStyle = color
 
     ctx.fillText(
@@ -323,14 +525,20 @@ function texto(ctx, contenido, x, y, size, color, ancho = 800) {
 }
 
 // ============================================================
-// DIVIDIR TEXTO EN LÍNEAS
+// 📝 DIVIDIR TEXTO EN LÍNEAS
 // ============================================================
 
-function dividirTexto(ctx, contenido, ancho, size) {
+function dividirTexto(
+    ctx,
+    contenido,
+    ancho,
+    size
+) {
 
     ctx.font = `bold ${size}px ${FUENTE}`
 
-    const palabras = String(contenido).split(/\s+/)
+    const palabras =
+        String(contenido).split(/\s+/)
 
     const lineas = []
 
@@ -339,26 +547,37 @@ function dividirTexto(ctx, contenido, ancho, size) {
     for (const palabra of palabras) {
 
         const prueba = linea
+
             ? `${linea} ${palabra}`
+
             : palabra
 
         if (
             linea &&
             ctx.measureText(prueba).width > ancho
         ) {
+
             lineas.push(linea)
+
             linea = palabra
+
         } else {
+
             linea = prueba
         }
     }
 
     if (linea) {
+
         lineas.push(linea)
     }
 
     return lineas
 }
+
+// ============================================================
+// 🔤 TEXTO MULTILÍNEA ADAPTABLE
+// ============================================================
 
 function textoMultiple(
     ctx,
@@ -378,7 +597,10 @@ function textoMultiple(
         size
     )
 
-    while (lineas.length > maxLineas && size > 18) {
+    while (
+        lineas.length > maxLineas &&
+        size > 18
+    ) {
 
         size -= 2
 
@@ -392,7 +614,10 @@ function textoMultiple(
 
     if (lineas.length > maxLineas) {
 
-        lineas = lineas.slice(0, maxLineas)
+        lineas = lineas.slice(
+            0,
+            maxLineas
+        )
 
         lineas[maxLineas - 1] += '...'
     }
@@ -400,7 +625,9 @@ function textoMultiple(
     const salto = size * 1.3
 
     const inicio =
-        y - (lineas.length - 1) * salto / 2
+        y -
+        (lineas.length - 1) *
+        salto / 2
 
     lineas.forEach((linea, i) => {
 
@@ -417,7 +644,7 @@ function textoMultiple(
 }
 
 // ============================================================
-// GENERAR IMAGEN MÁGICA
+// 🎨 GENERAR IMAGEN MÁGICA
 // ============================================================
 
 function crearImagen(
@@ -428,25 +655,47 @@ function crearImagen(
 ) {
 
     const W = 900
+
     const H = 1000
 
     const canvas = createCanvas(W, H)
+
     const ctx = canvas.getContext('2d')
 
-    // Fondo.
+    // ========================================================
+    // 🌌 FONDO MÍSTICO
+    // ========================================================
 
     const fondo = ctx.createLinearGradient(
-        0, 0, W, H
+        0, 0,
+        W, H
     )
 
-    fondo.addColorStop(0, '#10091F')
-    fondo.addColorStop(0.5, '#241039')
-    fondo.addColorStop(1, '#150B2B')
+    fondo.addColorStop(
+        0,
+        '#10091F'
+    )
+
+    fondo.addColorStop(
+        0.5,
+        '#241039'
+    )
+
+    fondo.addColorStop(
+        1,
+        '#150B2B'
+    )
 
     ctx.fillStyle = fondo
-    ctx.fillRect(0, 0, W, H)
 
-    // Estrellas.
+    ctx.fillRect(
+        0, 0,
+        W, H
+    )
+
+    // ========================================================
+    // ✨ ESTRELLAS DECORATIVAS
+    // ========================================================
 
     for (let i = 0; i < 100; i++) {
 
@@ -470,7 +719,9 @@ function crearImagen(
 
     ctx.globalAlpha = 1
 
-    // Marco.
+    // ========================================================
+    // MARCO EXTERIOR
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -481,29 +732,39 @@ function crearImagen(
     )
 
     ctx.strokeStyle = '#A78BFA'
+
     ctx.lineWidth = 3
+
     ctx.stroke()
 
-    // Encabezado.
+    // ========================================================
+    // ENCABEZADO
+    // ========================================================
 
     texto(
         ctx,
         'BOLA MÁGICA',
-        450, 95, 65,
+        450, 95,
+        65,
         '#FFFFFF'
     )
 
     texto(
         ctx,
         'MYSTIC EDITION',
-        450, 150, 24,
+        450, 150,
+        24,
         '#C4B5FD'
     )
 
-    // Esfera mágica.
+    // ========================================================
+    // 🔮 ESFERA MÁGICA
+    // ========================================================
 
     const cx = 450
+
     const cy = 315
+
     const radio = 125
 
     const esfera = ctx.createRadialGradient(
@@ -515,12 +776,28 @@ function crearImagen(
         radio
     )
 
-    esfera.addColorStop(0, '#F5D0FE')
-    esfera.addColorStop(0.3, '#C084FC')
-    esfera.addColorStop(0.7, '#7C3AED')
-    esfera.addColorStop(1, '#251044')
+    esfera.addColorStop(
+        0,
+        '#F5D0FE'
+    )
+
+    esfera.addColorStop(
+        0.3,
+        '#C084FC'
+    )
+
+    esfera.addColorStop(
+        0.7,
+        '#7C3AED'
+    )
+
+    esfera.addColorStop(
+        1,
+        '#251044'
+    )
 
     ctx.shadowColor = '#A855F7'
+
     ctx.shadowBlur = 45
 
     ctx.beginPath()
@@ -534,12 +811,15 @@ function crearImagen(
     )
 
     ctx.fillStyle = esfera
+
     ctx.fill()
 
     ctx.shadowBlur = 0
 
     ctx.strokeStyle = '#D8B4FE'
+
     ctx.lineWidth = 3
+
     ctx.stroke()
 
     texto(
@@ -551,7 +831,9 @@ function crearImagen(
         '#FFFFFF'
     )
 
-    // Base de la esfera.
+    // ========================================================
+    // BASE DE LA ESFERA
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -561,13 +843,18 @@ function crearImagen(
     )
 
     ctx.fillStyle = '#604078'
+
     ctx.fill()
 
     ctx.strokeStyle = '#C4B5FD'
+
     ctx.lineWidth = 2
+
     ctx.stroke()
 
-    // Tarjeta de pregunta.
+    // ========================================================
+    // ❓ TARJETA DE PREGUNTA
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -577,29 +864,36 @@ function crearImagen(
     )
 
     ctx.fillStyle = '#FFFFFF0D'
+
     ctx.fill()
 
     ctx.strokeStyle = '#FFFFFF25'
+
     ctx.lineWidth = 2
+
     ctx.stroke()
 
     texto(
         ctx,
         'TU PREGUNTA',
-        450, 535, 22,
+        450, 535,
+        22,
         '#C4B5FD'
     )
 
     textoMultiple(
         ctx,
         pregunta,
-        450, 598, 32,
+        450, 598,
+        32,
         '#FFFFFF',
         730,
         3
     )
 
-    // Tarjeta de respuesta.
+    // ========================================================
+    // 🔮 TARJETA DE RESPUESTA
+    // ========================================================
 
     rectangulo(
         ctx,
@@ -609,62 +903,79 @@ function crearImagen(
     )
 
     ctx.fillStyle = '#A855F71A'
+
     ctx.fill()
 
     ctx.strokeStyle = '#A78BFA'
+
     ctx.lineWidth = 2
+
     ctx.stroke()
 
     texto(
         ctx,
         'RESPUESTA MÁGICA',
-        450, 710, 24,
+        450, 710,
+        24,
         '#D8B4FE'
     )
 
     textoMultiple(
         ctx,
         respuesta,
-        450, 780, 36,
+        450, 780,
+        36,
         '#FFFFFF',
         730,
         3
     )
 
+    // ========================================================
+    // 📚 CATEGORÍA
+    // ========================================================
+
     texto(
         ctx,
         `Categoría: ${CATEGORIAS[categoria]}`,
-        450, 840, 20,
+        450, 840,
+        20,
         '#C4B5FD'
     )
 
-    // Tono emocional.
+    // ========================================================
+    // 💜 TONO EMOCIONAL
+    // ========================================================
 
     if (TONOS[emocion]) {
 
         textoMultiple(
             ctx,
             TONOS[emocion],
-            450, 890, 20,
+            450, 890,
+            20,
             '#E9D5FF',
             760,
             2
         )
     }
 
-    // Pie.
+    // ========================================================
+    // PIE DE IMAGEN
+    // ========================================================
 
     texto(
         ctx,
         'WHATSAPP-BOT • MYSTIC EDITION',
-        450, 930, 20,
+        450, 930,
+        20,
         '#C4B5FD'
     )
 
     texto(
         ctx,
         'Respuestas recreativas • No son predicciones reales',
-        450, 952, 15,
+        450, 952,
+        15,
         '#94A3B8'
     )
 
@@ -672,47 +983,76 @@ function crearImagen(
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, { conn, text }) => {
+const handler = async (
+    m,
+    {
+        conn,
+        text,
+        usedPrefix
+    } = {}
+) => {
 
-    if (!m.isGroup) return
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
+
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
+
         return
     }
 
-    const db = global.db
+    const prefijo = usedPrefix || '.'
 
-    if (!db || !db.data || !db.data.chats) {
-        return
+    // ========================================================
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
+    // No generar respuestas ni imágenes.
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat = db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chat.games) return
-
-    // Evitar ejecuciones simultáneas.
+    // ========================================================
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
+    // ========================================================
 
     if (procesando.has(m.sender)) return
+
     if (procesando.size >= 3) return
 
     procesando.add(m.sender)
 
     try {
 
+        // ====================================================
+        // ❓ OBTENER PREGUNTA
+        // ====================================================
+
         const pregunta = String(text || '')
+
             .replace(/^\.pensar\s*/i, '')
+
             .replace(/\s+/g, ' ')
+
             .trim()
+
             .slice(0, 240)
 
         let imagen
 
-        // Menú también en imagen.
+        // ====================================================
+        // 📋 MENÚ TAMBIÉN EN IMAGEN
+        // ====================================================
 
         if (!pregunta) {
 
@@ -725,17 +1065,33 @@ const handler = async (m, { conn, text }) => {
 
         } else {
 
+            // =================================================
+            // 📚 DETECTAR CATEGORÍA
+            // =================================================
+
             const categoria =
                 detectarCategoria(pregunta)
 
+            // =================================================
+            // 💭 DETECTAR EMOCIÓN
+            // =================================================
+
             const emocion =
                 detectarEmocion(pregunta)
+
+            // =================================================
+            // 🎲 OBTENER RESPUESTA SIN REPETIR
+            // =================================================
 
             const respuesta =
                 obtenerRespuesta(
                     m.chat,
                     categoria
                 )
+
+            // =================================================
+            // 🎨 GENERAR IMAGEN MÁGICA
+            // =================================================
 
             imagen = crearImagen(
                 pregunta,
@@ -745,7 +1101,10 @@ const handler = async (m, { conn, text }) => {
             )
         }
 
-        // Solo imagen.
+        // ====================================================
+        // 📤 ENVIAR ÚNICAMENTE LA IMAGEN
+        // Sin caption ni reacciones.
+        // ====================================================
 
         await conn.sendMessage(
             m.chat,
@@ -760,6 +1119,8 @@ const handler = async (m, { conn, text }) => {
     } catch {
 
         // Silencio total ante errores.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
 
     } finally {
 
@@ -768,7 +1129,7 @@ const handler = async (m, { conn, text }) => {
 }
 
 // ============================================================
-// CONFIGURACIÓN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^pensar$/i

@@ -1,11 +1,27 @@
 
 /**
- * plugins/_qc.js — QUOTE STICKER ULTRA V4
- * Premium Edition | 10 estilos | PNG transparente → WebP 512x512
- * Solo grupos, sin cooldown, independiente de .juegos.
+ * 📂 plugins/_qc.js
+ * ============================================================
+ * WHATSAPP-BOT — QUOTE STICKER ULTRA V4.1
+ * Premium Edition
+ * ============================================================
+ * 10 estilos premium.
+ * Avatares aleatorios.
+ * Compatible con PN / LID.
+ * Fuentes alternativas.
+ * WebP transparente de 512x512.
+ * Sin cooldown.
+ * Independiente de .juegos.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
-import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas'
+import {
+    createCanvas,
+    loadImage,
+    GlobalFonts
+} from '@napi-rs/canvas'
+
 import sharp from 'sharp'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
@@ -39,7 +55,6 @@ const graphemes = text =>
 
 // ============================================================
 // 🎨 10 ESTILOS PREMIUM
-// Nombre, fondo inicial, fondo final, texto y acento.
 // ============================================================
 
 const STYLES = {
@@ -126,7 +141,7 @@ const STYLES = {
 }
 
 // ============================================================
-// 🔔 ALIAS DE ESTILOS
+// 🎨 ALIAS DE ESTILOS
 // ============================================================
 
 const ALIASES = new Map([
@@ -151,10 +166,13 @@ const COLORS = [
 ]
 
 const hasStyle = key =>
-    Object.hasOwn(STYLES, key)
+    Object.prototype.hasOwnProperty.call(
+        STYLES,
+        key
+    )
 
 // ============================================================
-// 🔤 FUENTES ROBOTO Y RESPALDO AUTOMÁTICO
+// 🔤 FUENTES ROBOTO
 // ============================================================
 
 function registerFont(file, family) {
@@ -197,29 +215,39 @@ function setFont(ctx, size, strong = false) {
 }
 
 // ============================================================
-// 📚 MENÚ DE QUOTE STICKER
+// 📚 MENÚ DEL QC
 // ============================================================
 
 function menu(p) {
 
-    return `╭━━〔 💬 *QC ULTRA V4* 〕━━╮
+    return `╭━━〔 💬 *QC ULTRA V4.1* 〕━━╮
+┃
 ┃ 📝 ${p}qc Hola mundo
 ┃ 💬 Citá un mensaje con ${p}qc
 ┃ 🎨 Elegí un estilo con --estilo
+┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-*🎨 ESTILOS*
+*🎨 ESTILOS DISPONIBLES*
+
 ${Object.entries(STYLES)
     .map(([k, v]) => `• --${k} — ${v[0]}`)
     .join('\n')}
+
 • --random — Aleatorio
 
-*Ejemplos:*
+*💡 EJEMPLOS*
+
 ${p}qc --gold Hola mundo
-Citá un mensaje y escribí ${p}qc --neon
+${p}qc --love Te quiero
+${p}qc --neon Buenas noches
+
+También podés citar un mensaje y escribir:
+${p}qc --random
 
 📏 Máximo ${CONFIG.maxLength} caracteres.
-📚 ${p}menuqc
+📚 Menú: ${p}menuqc
+
 > WHATSAPP-BOT • Premium Edition`
 }
 
@@ -232,8 +260,6 @@ function parseInput(input) {
     const match = input.match(
         /^--([^\s]+)(?:\s+|$)/u
     )
-
-    // Estilo oscuro por defecto.
 
     if (!match) {
 
@@ -298,7 +324,7 @@ function addIds(set, values) {
 }
 
 // ============================================================
-// ⏱️ PROTECCIÓN CONTRA CONSULTAS LENTAS
+// ⏱️ CONTROL DE CONSULTAS LENTAS
 // ============================================================
 
 async function timed(
@@ -378,7 +404,7 @@ async function resolveIdentity(
     const mapping =
         conn.signalRepository?.lidMapping
 
-    // Resolver PN y LID simultáneamente.
+    // Resolver identidades simultáneamente.
 
     const mapped = await Promise.all(
 
@@ -423,7 +449,7 @@ async function resolveIdentity(
 
     addIds(ids, mapped.flat())
 
-    // Reutilizar la metadata del handler.
+    // Reutilizar metadata del handler.
 
     let members =
         groupMetadata?.participants ||
@@ -462,16 +488,22 @@ async function resolveIdentity(
             participantIds(member)
         )
 
-        name ||=
-            member.notify ||
-            member.name ||
-            ''
+        // CORREGIDO V4.1
+        // Compatible con analizadores antiguos.
+
+        if (!name) {
+
+            name =
+                member.notify ||
+                member.name ||
+                ''
+        }
     }
 
     const candidates =
         [...ids].slice(0, 4)
 
-    // Evitar mostrar números o identificadores LID.
+    // Evitar números e identificadores como nombre.
 
     const validName = value => {
 
@@ -488,7 +520,7 @@ async function resolveIdentity(
 
         name = ''
 
-        // Buscar nombre en contactos locales.
+        // Buscar en contactos locales.
 
         for (const id of candidates) {
 
@@ -530,7 +562,7 @@ async function resolveIdentity(
         }
     }
 
-    // Limpiar y limitar nombre.
+    // Limpiar nombre.
 
     name = graphemes(
 
@@ -559,7 +591,7 @@ async function resolveIdentity(
 }
 
 // ============================================================
-// 🔐 VALIDAR URL DE FOTOGRAFÍA
+// 🔐 VALIDAR URL DE FOTO DE PERFIL
 // ============================================================
 
 function allowedUrl(value) {
@@ -590,12 +622,15 @@ function allowedUrl(value) {
 }
 
 // ============================================================
-// 📥 DESCARGAR FOTO CON LÍMITE DE TAMAÑO
+// 📥 DESCARGAR FOTO CON LÍMITE
 // ============================================================
 
 async function downloadPhoto(url, ms) {
 
-    if (!allowedUrl(url) || ms <= 0) {
+    if (
+        !allowedUrl(url) ||
+        ms <= 0
+    ) {
 
         return null
     }
@@ -607,7 +642,10 @@ async function downloadPhoto(url, ms) {
         signal: AbortSignal.timeout(ms)
     })
 
-    if (!response.ok || !response.body) {
+    if (
+        !response.ok ||
+        !response.body
+    ) {
 
         await response.body?.cancel().catch(() => {})
 
@@ -718,8 +756,6 @@ async function getAvatar(conn, candidates) {
 
             if (!buffer) continue
 
-            // Corregir orientación y recortar.
-
             const png = await sharp(
                 buffer,
                 {
@@ -750,8 +786,6 @@ async function getAvatar(conn, candidates) {
 
         } catch {}
     }
-
-    // Generar avatar aleatorio local.
 
     return null
 }
@@ -835,7 +869,6 @@ function polygon(ctx, points, color) {
 // ============================================================
 // 🤖 AVATARES ALEATORIOS
 // Robot, gatito, corona y panda.
-// 6 paletas, 4 personajes.
 // ============================================================
 
 function randomAvatar(ctx, x, y, size) {
@@ -1060,7 +1093,7 @@ function randomAvatar(ctx, x, y, size) {
 }
 
 // ============================================================
-// 👤 DIBUJAR FOTO O AVATAR CIRCULAR
+// 👤 FOTO O AVATAR CIRCULAR
 // ============================================================
 
 function drawAvatar(
@@ -1090,8 +1123,6 @@ function drawAvatar(
 
         let drawn = false
 
-        // Intentar dibujar foto real.
-
         if (
             avatar?.width &&
             avatar?.height
@@ -1112,7 +1143,7 @@ function drawAvatar(
             } catch {}
         }
 
-        // Foto privada o inaccesible.
+        // Si no hay foto, avatar aleatorio.
 
         if (!drawn) {
 
@@ -1129,7 +1160,7 @@ function drawAvatar(
         ctx.restore()
     }
 
-    // Borde circular del avatar.
+    // Borde circular.
 
     ctx.beginPath()
 
@@ -1150,7 +1181,6 @@ function drawAvatar(
 
 // ============================================================
 // 📝 DIVIDIR TEXTO AUTOMÁTICAMENTE
-// Compatible con caracteres Unicode y emojis.
 // ============================================================
 
 function wrapText(ctx, text, maxWidth) {
@@ -1194,7 +1224,7 @@ function wrapText(ctx, text, maxWidth) {
                 line = ''
             }
 
-            // Evitar cortar secuencias de emojis.
+            // Respetar emojis y caracteres Unicode.
 
             for (const part of graphemes(word)) {
 
@@ -1255,7 +1285,7 @@ function truncate(ctx, text, maxWidth) {
 }
 
 // ============================================================
-// 🎨 COLOR PERSONAL DEL USUARIO
+// 🎨 COLOR PERSONAL
 // ============================================================
 
 function getColor(value) {
@@ -1276,7 +1306,7 @@ function getColor(value) {
 }
 
 // ============================================================
-// 💬 GENERADOR PRINCIPAL DEL QUOTE STICKER
+// 💬 GENERADOR DE QUOTE STICKER
 // ============================================================
 
 function generateQuote({
@@ -1315,8 +1345,6 @@ function generateQuote({
 
         : accent
 
-    // Dimensiones.
-
     const A = 82
     const GAP = 16
     const PAD = 20
@@ -1334,7 +1362,7 @@ function generateQuote({
     let height
 
     // ========================================================
-    // 📐 AJUSTAR TEXTO AL ESPACIO DISPONIBLE
+    // 📐 AJUSTAR TAMAÑO DEL TEXTO
     // ========================================================
 
     for (; size >= 12; size--) {
@@ -1373,7 +1401,7 @@ function generateQuote({
     )
 
     // ========================================================
-    // 📛 AJUSTAR NOMBRE DEL AUTOR
+    // 📛 NOMBRE DEL AUTOR
     // ========================================================
 
     setFont(ctx, 27, true)
@@ -1400,7 +1428,7 @@ function generateQuote({
     )
 
     // ========================================================
-    // 📍 CENTRAR EL STICKER
+    // 📍 CENTRAR STICKER
     // ========================================================
 
     const ax = Math.round(
@@ -1419,7 +1447,7 @@ function generateQuote({
         ax + A + GAP
 
     // ========================================================
-    // 🎨 FONDO SEGÚN EL ESTILO
+    // 🎨 FONDO SEGÚN ESTILO
     // ========================================================
 
     const bg = ctx.createLinearGradient(
@@ -1446,7 +1474,7 @@ function generateQuote({
 
     ctx.fill()
 
-    // Borde especial para estilos premium.
+    // Borde premium.
 
     if (
         style !== 'dark' &&
@@ -1461,7 +1489,7 @@ function generateQuote({
         ctx.stroke()
     }
 
-    // Punta de la burbuja.
+    // Punta de burbuja.
 
     polygon(
         ctx,
@@ -1474,7 +1502,7 @@ function generateQuote({
     )
 
     // ========================================================
-    // 👤 FOTO DE PERFIL O AVATAR
+    // 👤 FOTO O AVATAR ALEATORIO
     // ========================================================
 
     drawAvatar(
@@ -1487,7 +1515,7 @@ function generateQuote({
     )
 
     // ========================================================
-    // 📛 NOMBRE DEL AUTOR
+    // 📛 DIBUJAR NOMBRE
     // ========================================================
 
     ctx.textAlign = 'left'
@@ -1510,7 +1538,7 @@ function generateQuote({
     )
 
     // ========================================================
-    // 📝 MENSAJE PRINCIPAL
+    // 📝 DIBUJAR MENSAJE
     // ========================================================
 
     setFont(ctx, size)
@@ -1539,7 +1567,6 @@ function generateQuote({
 
 // ============================================================
 // 🧩 CONVERTIR A WEBP
-// Mantener transparencia y máximo 100 KB.
 // ============================================================
 
 async function encodeSticker(png) {
@@ -1601,7 +1628,7 @@ async function react(conn, m, emoji) {
 }
 
 // ============================================================
-// 💬 EXTRAER TEXTO DE MENSAJE CITADO
+// 💬 EXTRAER MENSAJE CITADO
 // ============================================================
 
 function quotedText(q) {
@@ -1832,7 +1859,7 @@ const handler = async (
         )
 
         // ====================================================
-        // 👤 RESOLVER PN / LID Y NOMBRE
+        // 👤 RESOLVER IDENTIDADES
         // ====================================================
 
         const identity = await resolveIdentity(
@@ -1889,7 +1916,7 @@ const handler = async (
         })
 
         // ====================================================
-        // 🧩 GENERAR STICKER WEBP
+        // 🧩 CONVERTIR A WEBP
         // ====================================================
 
         const sticker =
@@ -1912,7 +1939,7 @@ const handler = async (
             }
         )
 
-        // Confirmación mediante reacción.
+        // Confirmación.
 
         await react(
             conn,

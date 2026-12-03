@@ -1,17 +1,20 @@
+
 /**
- * WHATSAPP-BOT — MATCH ULTRA V2.2
+ * ============================================================
+ * WHATSAPP-BOT — MATCH ULTRA V2.3
  * Cupid Everyone Edition
- *
- * Imagen con menciones reales
- * Fotos de perfil
- * Match individual y grupal
- * Owners incluidos
- * Administradores incluidos
- * Compatible con PN / LID
- * Sin cooldown
- * Sin reacciones
- * Sin registros de consola
- * Exclusivamente en grupos
+ * ============================================================
+ * Imagen con menciones reales.
+ * Fotos de perfil.
+ * Match individual y grupal.
+ * Owners y administradores incluidos.
+ * Compatible con PN / LID.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin cooldown de juego.
+ * Sin reacciones.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import {
@@ -27,24 +30,25 @@ import axios from 'axios'
 const require = createRequire(import.meta.url)
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.2 ULTRA',
+    version: '2.3 ULTRA',
     maxConcurrent: 2,
     parejasPorImagen: 8,
+    cooldownAviso: 15000,
     timeoutFoto: 5000,
     maxFoto: 3 * 1024 * 1024
 }
 
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
 try {
-
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
@@ -56,10 +60,74 @@ try {
 } catch (error) {}
 
 // ============================================================
-// FRASES Y CLASIFICACIONES
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo = '.') {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (ahora - tiempo >= CONFIG.cooldownAviso) {
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
+
+// ============================================================
+// 💘 FRASES Y CLASIFICACIONES
 // ============================================================
 
 const NIVELES = [
+
     {
         min: 95,
         rango: 'ALMAS GEMELAS',
@@ -72,6 +140,7 @@ const NIVELES = [
             'Una historia digna de película'
         ]
     },
+
     {
         min: 80,
         rango: 'MATCH PERFECTO',
@@ -84,6 +153,7 @@ const NIVELES = [
             'Una combinación espectacular'
         ]
     },
+
     {
         min: 65,
         rango: 'GRAN CONEXIÓN',
@@ -96,6 +166,7 @@ const NIVELES = [
             'Una combinación bastante especial'
         ]
     },
+
     {
         min: 50,
         rango: 'BUENA QUÍMICA',
@@ -108,6 +179,7 @@ const NIVELES = [
             'Una conexión inesperada'
         ]
     },
+
     {
         min: 35,
         rango: 'EN DESARROLLO',
@@ -120,6 +192,7 @@ const NIVELES = [
             'Match en construcción'
         ]
     },
+
     {
         min: 20,
         rango: 'CONEXIÓN MISTERIOSA',
@@ -132,6 +205,7 @@ const NIVELES = [
             'El radar necesita calibración'
         ]
     },
+
     {
         min: 0,
         rango: 'AMISTAD EDITION',
@@ -155,6 +229,7 @@ function obtenerNivel(porcentaje) {
     return {
         rango: nivel.rango,
         color: nivel.color,
+
         frase: nivel.frases[
             randomInt(nivel.frases.length)
         ]
@@ -162,7 +237,7 @@ function obtenerNivel(porcentaje) {
 }
 
 // ============================================================
-// NORMALIZACIÓN DE IDENTIDADES
+// 👤 NORMALIZACIÓN DE IDENTIDADES
 // ============================================================
 
 function normalizarJid(jid) {
@@ -202,7 +277,7 @@ function jidValido(jid) {
 }
 
 // ============================================================
-// OBTENER IDENTIDADES PN / LID
+// 🔧 OBTENER IDENTIDADES PN / LID
 // ============================================================
 
 async function obtenerIdentidades(conn, valores) {
@@ -296,7 +371,7 @@ function coinciden(a, b) {
 }
 
 // ============================================================
-// PREPARAR MENCIONES REALES
+// 🔔 PREPARAR MENCIONES REALES
 // ============================================================
 
 function obtenerJidMencion(participante) {
@@ -308,7 +383,6 @@ function obtenerJidMencion(participante) {
     )
 
     if (jidValido(jid)) {
-
         return jid
     }
 
@@ -318,7 +392,6 @@ function obtenerJidMencion(participante) {
             normalizarJid(id)
 
         if (jidValido(normalizado)) {
-
             return normalizado
         }
     }
@@ -335,7 +408,7 @@ function crearMencion(jid) {
 }
 
 // ============================================================
-// PARTICIPANTES DEL GRUPO
+// 👥 PARTICIPANTES DEL GRUPO
 // ============================================================
 
 async function obtenerParticipantes(conn, metadata) {
@@ -392,7 +465,7 @@ async function obtenerParticipantes(conn, metadata) {
             nombre: p.notify || p.name || ''
         }
 
-        // Unificar participantes duplicados por PN/LID.
+        // Unificar participantes duplicados PN/LID.
 
         for (
             let i = resultado.length - 1;
@@ -428,7 +501,7 @@ async function obtenerParticipantes(conn, metadata) {
 }
 
 // ============================================================
-// MEZCLAR PARTICIPANTES
+// 🎲 MEZCLAR PARTICIPANTES
 // ============================================================
 
 function mezclar(array) {
@@ -454,7 +527,7 @@ function mezclar(array) {
 }
 
 // ============================================================
-// OBTENER NOMBRE
+// 👤 OBTENER NOMBRE
 // ============================================================
 
 async function obtenerNombre(conn, participante) {
@@ -473,7 +546,6 @@ async function obtenerNombre(conn, participante) {
                     )
 
                 if (resultado) {
-
                     nombre = String(resultado)
                 }
             }
@@ -502,7 +574,7 @@ async function obtenerNombre(conn, participante) {
 }
 
 // ============================================================
-// OBTENER FOTO DE PERFIL
+// 📸 OBTENER FOTO DE PERFIL
 // ============================================================
 
 async function obtenerFoto(conn, participante) {
@@ -578,12 +650,14 @@ async function obtenerFoto(conn, participante) {
 
     } catch (error) {
 
+        // Utilizar iniciales si no tiene foto.
+
         return null
     }
 }
 
 // ============================================================
-// UTILIDADES CANVAS
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -620,6 +694,10 @@ function rectangulo(ctx, x, y, w, h, r) {
 
     ctx.closePath()
 }
+
+// ============================================================
+// 🔤 TEXTO ADAPTABLE
+// ============================================================
 
 function texto(
     ctx,
@@ -660,7 +738,7 @@ function texto(
 }
 
 // ============================================================
-// CORAZÓN VECTORIAL
+// ❤️ CORAZÓN VECTORIAL
 // ============================================================
 
 function corazon(
@@ -709,7 +787,7 @@ function corazon(
 }
 
 // ============================================================
-// FONDO ROMÁNTICO
+// 🎨 FONDO ROMÁNTICO
 // ============================================================
 
 function dibujarFondo(ctx, W, H) {
@@ -719,9 +797,7 @@ function dibujarFondo(ctx, W, H) {
     )
 
     fondo.addColorStop(0, '#12081D')
-
     fondo.addColorStop(0.5, '#45142F')
-
     fondo.addColorStop(1, '#18091F')
 
     ctx.fillStyle = fondo
@@ -734,7 +810,6 @@ function dibujarFondo(ctx, W, H) {
     )
 
     brillo.addColorStop(0, '#FF408130')
-
     brillo.addColorStop(1, '#FF408100')
 
     ctx.fillStyle = brillo
@@ -805,7 +880,7 @@ function dibujarFondo(ctx, W, H) {
 }
 
 // ============================================================
-// AVATAR CIRCULAR
+// 👤 AVATAR CIRCULAR
 // ============================================================
 
 function dibujarAvatar(
@@ -864,7 +939,6 @@ function dibujarAvatar(
             )
 
         fondo.addColorStop(0, '#7C3AED')
-
         fondo.addColorStop(1, '#DB2777')
 
         ctx.fillStyle = fondo
@@ -919,7 +993,7 @@ function dibujarAvatar(
 }
 
 // ============================================================
-// BARRA DE COMPATIBILIDAD
+// 📊 BARRA DE COMPATIBILIDAD
 // ============================================================
 
 function dibujarBarra(
@@ -953,9 +1027,7 @@ function dibujarBarra(
         )
 
     gradiente.addColorStop(0, '#EC4899')
-
     gradiente.addColorStop(0.5, '#FF4081')
-
     gradiente.addColorStop(1, '#F9A8D4')
 
     rectangulo(
@@ -971,7 +1043,7 @@ function dibujarBarra(
 }
 
 // ============================================================
-// TARJETA INDIVIDUAL
+// 💘 TARJETA DE MATCH INDIVIDUAL
 // ============================================================
 
 function crearImagenMatch(
@@ -984,7 +1056,6 @@ function crearImagenMatch(
 ) {
 
     const W = 1000
-
     const H = 1150
 
     const canvas = createCanvas(W, H)
@@ -1029,7 +1100,7 @@ function crearImagenMatch(
     )
 
     // ========================================================
-    // FOTOS DE PERFIL
+    // 📸 FOTOS DE PERFIL
     // ========================================================
 
     dibujarAvatar(
@@ -1049,7 +1120,7 @@ function crearImagenMatch(
     )
 
     // ========================================================
-    // CORAZÓN CENTRAL
+    // ❤️ CORAZÓN CENTRAL
     // ========================================================
 
     ctx.shadowColor = '#FF4081'
@@ -1066,7 +1137,7 @@ function crearImagenMatch(
     ctx.shadowBlur = 0
 
     // ========================================================
-    // NOMBRES
+    // 👥 NOMBRES
     // ========================================================
 
     texto(
@@ -1086,7 +1157,7 @@ function crearImagenMatch(
     )
 
     // ========================================================
-    // PORCENTAJE
+    // 📊 PORCENTAJE
     // ========================================================
 
     texto(
@@ -1111,7 +1182,7 @@ function crearImagenMatch(
     )
 
     // ========================================================
-    // CLASIFICACIÓN
+    // 🏆 CLASIFICACIÓN
     // ========================================================
 
     rectangulo(
@@ -1140,7 +1211,7 @@ function crearImagenMatch(
     )
 
     // ========================================================
-    // FRASE
+    // 💬 FRASE
     // ========================================================
 
     texto(
@@ -1173,7 +1244,7 @@ function crearImagenMatch(
 }
 
 // ============================================================
-// TARJETA DE MATCH GENERAL
+// 💞 TARJETA DE MATCH GENERAL
 // ============================================================
 
 function crearImagenGeneral(
@@ -1228,7 +1299,7 @@ function crearImagenGeneral(
     )
 
     // ========================================================
-    // DIBUJAR PAREJAS
+    // 💑 DIBUJAR PAREJAS
     // ========================================================
 
     parejas.forEach((pareja, i) => {
@@ -1302,7 +1373,7 @@ function crearImagenGeneral(
     })
 
     // ========================================================
-    // PARTICIPANTE SIN PAREJA
+    // 🥀 PARTICIPANTE SIN PAREJA
     // ========================================================
 
     if (sinPareja) {
@@ -1359,7 +1430,7 @@ function crearImagenGeneral(
 }
 
 // ============================================================
-// ENVIAR MATCH INDIVIDUAL CON DOBLE MENCIÓN
+// 📤 ENVIAR MATCH INDIVIDUAL CON DOBLE MENCIÓN
 // ============================================================
 
 async function enviarMatch(
@@ -1367,8 +1438,20 @@ async function enviarMatch(
     m,
     p1,
     p2,
-    grupo
+    grupo,
+    prefijo = '.'
 ) {
+
+    // Comprobar antes de consultar los datos.
+
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
+    }
 
     const jid1 = obtenerJidMencion(p1)
 
@@ -1381,6 +1464,8 @@ async function enviarMatch(
     if (jid1 === jid2) return
 
     if (coinciden(p1.ids, p2.ids)) return
+
+    // Obtener nombres y fotos simultáneamente.
 
     const [
         nombre1,
@@ -1397,6 +1482,19 @@ async function enviarMatch(
 
         obtenerFoto(conn, p2)
     ])
+
+    // ========================================================
+    // 🎮 COMPROBAR DESPUÉS DE OBTENER LAS FOTOS
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        return await avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
+    }
 
     const porcentaje = randomInt(0, 101)
 
@@ -1428,12 +1526,25 @@ async function enviarMatch(
     }
 
     // ========================================================
-    // MENCIONES REALES
+    // 🔔 MENCIONES REALES
     // ========================================================
 
     const mention1 = crearMencion(jid1)
 
     const mention2 = crearMencion(jid2)
+
+    // ========================================================
+    // 🎮 ÚLTIMA COMPROBACIÓN
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        return await avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
+    }
 
     await conn.sendMessage(
         m.chat,
@@ -1454,15 +1565,25 @@ async function enviarMatch(
 }
 
 // ============================================================
-// MATCH ALL CON MENCIONES REALES
+// 💞 MATCH ALL CON MENCIONES REALES
 // ============================================================
 
 async function enviarMatchGeneral(
     conn,
     m,
     participantes,
-    grupo
+    grupo,
+    prefijo = '.'
 ) {
+
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
+    }
 
     // Todos pueden participar, incluidos los owners.
 
@@ -1482,12 +1603,23 @@ async function enviarMatchGeneral(
         i += 2
     ) {
 
+        // Detener el proceso si desactivan los juegos.
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
         const p1 = lista[i]
 
         const p2 = lista[i + 1]
 
         // ====================================================
-        // PARTICIPANTE SIN PAREJA
+        // 🥀 PARTICIPANTE SIN PAREJA
         // ====================================================
 
         if (!p2) {
@@ -1502,11 +1634,20 @@ async function enviarMatchGeneral(
                 jid: obtenerJidMencion(p1)
             }
 
+            if (!juegosActivos(m.chat)) {
+
+                return await avisarDesactivados(
+                    m,
+                    conn,
+                    prefijo
+                )
+            }
+
             continue
         }
 
         // ====================================================
-        // OBTENER NOMBRES
+        // 👥 OBTENER NOMBRES
         // ====================================================
 
         const [
@@ -1518,6 +1659,17 @@ async function enviarMatchGeneral(
 
             obtenerNombre(conn, p2)
         ])
+
+        // Comprobar después de obtener nombres.
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         const jid1 = obtenerJidMencion(p1)
 
@@ -1550,7 +1702,7 @@ async function enviarMatchGeneral(
     if (!parejas.length) return
 
     // ========================================================
-    // PAGINACIÓN
+    // 📄 PAGINACIÓN
     // ========================================================
 
     const totalPaginas = Math.ceil(
@@ -1563,6 +1715,19 @@ async function enviarMatchGeneral(
         pagina < totalPaginas;
         pagina++
     ) {
+
+        // ====================================================
+        // 🎮 COMPROBAR ANTES DE CADA PÁGINA
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         const inicio =
             pagina * CONFIG.parejasPorImagen
@@ -1590,7 +1755,7 @@ async function enviarMatchGeneral(
         )
 
         // ====================================================
-        // MENCIONAR ÚNICAMENTE A LOS DE ESTA IMAGEN
+        // 🔔 MENCIONAR ÚNICAMENTE A LOS DE ESTA IMAGEN
         // ====================================================
 
         const menciones = new Set()
@@ -1615,7 +1780,7 @@ async function enviarMatchGeneral(
         }
 
         // ====================================================
-        // CAPTION DEL MATCH GENERAL
+        // 📝 CAPTION DEL MATCH GENERAL
         // ====================================================
 
         let caption =
@@ -1640,7 +1805,20 @@ async function enviarMatchGeneral(
         }
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIONES
+        // 🎮 COMPROBAR ANTES DE ENVIAR
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 📤 ENVIAR IMAGEN Y MENCIONES
         // ====================================================
 
         await conn.sendMessage(
@@ -1669,7 +1847,7 @@ async function enviarMatchGeneral(
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -1678,15 +1856,16 @@ const handler = async (
         conn,
         args,
         participants,
-        groupMetadata
-    }
+        groupMetadata,
+        usedPrefix
+    } = {}
 ) => {
 
     // ========================================================
-    // EXCLUSIVAMENTE EN GRUPOS
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
     // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (
         !String(m.chat || '').endsWith('@g.us')
@@ -1695,31 +1874,24 @@ const handler = async (
         return
     }
 
+    const prefijo = usedPrefix || '.'
+
     // ========================================================
-    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
+    // No consultar participantes ni fotografías.
     // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (
-        !db ||
-        !db.data ||
-        !db.data.chats
-    ) {
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat =
-        db.data.chats[m.chat] || {}
-
-    // Solo bloquear cuando los juegos
-    // están desactivados expresamente.
-
-    if (chat.games === false) return
-
     // ========================================================
-    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
     if (procesando.has(m.chat)) return
@@ -1736,7 +1908,7 @@ const handler = async (
     try {
 
         // ====================================================
-        // OBTENER METADATA DEL GRUPO
+        // 👥 OBTENER METADATA DEL GRUPO
         // ====================================================
 
         let metadata = groupMetadata || null
@@ -1764,6 +1936,17 @@ const handler = async (
             }
         }
 
+        // Comprobar después de consultar la metadata.
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
         if (!metadata) return
 
         const grupo = String(
@@ -1775,6 +1958,19 @@ const handler = async (
                 conn,
                 metadata
             )
+
+        // ====================================================
+        // 🎮 COMPROBAR DESPUÉS DE OBTENER PARTICIPANTES
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         // ====================================================
         // TODOS LOS PARTICIPANTES PUEDEN JUGAR
@@ -1790,7 +1986,7 @@ const handler = async (
         if (disponibles.length < 2) return
 
         // ====================================================
-        // MATCH ALL
+        // 💞 MATCH ALL
         // ====================================================
 
         if (
@@ -1803,14 +1999,15 @@ const handler = async (
                 conn,
                 m,
                 disponibles,
-                grupo
+                grupo,
+                prefijo
             )
 
             return
         }
 
         // ====================================================
-        // MATCH MENCIONADO O CITADO
+        // 💘 MATCH MENCIONADO O CITADO
         // ====================================================
 
         const mencionado =
@@ -1825,9 +2022,6 @@ const handler = async (
 
         if (objetivo) {
 
-            // Identificar al autor únicamente
-            // cuando se realiza un match directo.
-
             const key = m.key || {}
 
             const autorIds =
@@ -1836,6 +2030,15 @@ const handler = async (
                     key.participant,
                     key.participantAlt
                 ])
+
+            if (!juegosActivos(m.chat)) {
+
+                return await avisarDesactivados(
+                    m,
+                    conn,
+                    prefijo
+                )
+            }
 
             const autor = miembros.find(
                 p => coinciden(
@@ -1846,7 +2049,9 @@ const handler = async (
 
             if (!autor) return
 
-            const valoresObjetivo = [objetivo]
+            const valoresObjetivo = [
+                objetivo
+            ]
 
             if (!mencionado && m.quoted) {
 
@@ -1868,6 +2073,17 @@ const handler = async (
                     conn,
                     valoresObjetivo
                 )
+
+            // Comprobar después de resolver identidades.
+
+            if (!juegosActivos(m.chat)) {
+
+                return await avisarDesactivados(
+                    m,
+                    conn,
+                    prefijo
+                )
+            }
 
             const participante =
                 miembros.find(
@@ -1898,14 +2114,15 @@ const handler = async (
                 m,
                 autor,
                 participante,
-                grupo
+                grupo,
+                prefijo
             )
 
             return
         }
 
         // ====================================================
-        // MATCH ALEATORIO
+        // 🎲 MATCH ALEATORIO
         // ====================================================
 
         // Todos tienen las mismas probabilidades.
@@ -1918,10 +2135,20 @@ const handler = async (
             m,
             seleccion[0],
             seleccion[1],
-            grupo
+            grupo,
+            prefijo
         )
 
     } catch (error) {
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         // Silencio total ante errores.
         // Sin registros de consola.
@@ -1934,7 +2161,7 @@ const handler = async (
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^(match|macht)$/i

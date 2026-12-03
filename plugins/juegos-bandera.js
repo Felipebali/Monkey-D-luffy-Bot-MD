@@ -1,22 +1,21 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — FLAG WORLD ULTRA V3
- * 📂 plugins/juegos-bandera.js
+ * WHATSAPP-BOT — FLAG WORLD ULTRA V3.1
+ * plugins/juegos-bandera.js
  * ============================================================
- *
- * 🌍 195 países.
- * 🎮 Tres dificultades.
- * 🚩 Cinco continentes.
- * 🏆 Ranking independiente por grupo.
- * 👤 Estadísticas persistentes.
- * 🔥 Rachas y bonificaciones.
- * 💡 Sistema de pistas.
- * 🛡️ Protección antispam.
- * 🔔 Menciones compatibles con PN y LID.
- * 🚫 Exclusivamente grupos.
- * 📦 Sin dependencias externas.
- *
+ * 195 países.
+ * Tres dificultades.
+ * Cinco continentes.
+ * Ranking independiente por grupo.
+ * Estadísticas persistentes.
+ * Rachas y bonificaciones.
+ * Sistema de pistas.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Protección antispam.
+ * Menciones compatibles con PN y LID.
+ * Exclusivamente grupos.
+ * Sin dependencias externas.
  * ============================================================
  */
 
@@ -24,6 +23,7 @@ const CONFIG = {
     cooldownError: 3500,
     cooldownPista: 8000,
     cooldownReaccion: 1000,
+    cooldownAviso: 15000,
     maxRanking: 10,
     maxRecientes: 20,
 
@@ -60,8 +60,7 @@ const CONTINENTES = {
 }
 
 // ============================================================
-// 🌎 BASE DE DATOS
-// Formato: código, país y nombres alternativos.
+// 🌎 BASE DE DATOS DE PAÍSES
 // ============================================================
 
 const PAISES = []
@@ -351,7 +350,6 @@ agregarPaises('oceania', 'dificil', [
 
 // ============================================================
 // 🧠 MEMORIA GLOBAL
-// Sin operadores incompatibles.
 // ============================================================
 
 if (!global.flagWorld) {
@@ -359,11 +357,24 @@ if (!global.flagWorld) {
     global.flagWorld = {
         partidas: new Map(),
         recientes: new Map(),
-        iniciando: new Set()
+        iniciando: new Map(),
+        avisos: new Map()
     }
 }
 
 const memoria = global.flagWorld
+
+// Compatibilidad con versiones anteriores.
+
+if (!(memoria.iniciando instanceof Map)) {
+
+    memoria.iniciando = new Map()
+}
+
+if (!(memoria.avisos instanceof Map)) {
+
+    memoria.avisos = new Map()
+}
 
 // ============================================================
 // 🧹 NORMALIZAR TEXTO
@@ -430,11 +441,16 @@ function esGrupo(m) {
     )
 }
 
+// ============================================================
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
 function juegosActivos(chat) {
 
     const db = global.db
 
     if (!db || !db.data || !db.data.chats) {
+
         return false
     }
 
@@ -474,6 +490,7 @@ async function obtenerJid(m, conn) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
+
         return ''
     }
 
@@ -486,7 +503,7 @@ function mencionar(jid) {
 }
 
 // ============================================================
-// 📤 ENVIAR MENSAJES
+// 📤 MENSAJES Y REACCIONES
 // ============================================================
 
 async function responder(conn, m, text, mentions = []) {
@@ -529,6 +546,7 @@ async function reaccionar(conn, m, emoji) {
 function cerrarPartida(chat, game) {
 
     if (memoria.partidas.get(chat) !== game) {
+
         return false
     }
 
@@ -537,6 +555,67 @@ function cerrarPartida(chat, game) {
     memoria.partidas.delete(chat)
 
     return true
+}
+
+function cancelarJuego(chat) {
+
+    const game = memoria.partidas.get(chat)
+
+    if (game) {
+
+        cerrarPartida(chat, game)
+    }
+
+    memoria.iniciando.delete(chat)
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Igual que Capital World.
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(
+    m,
+    conn,
+    prefijo = '.'
+) {
+
+    // Cancelar partidas activas e inicios pendientes.
+
+    cancelarJuego(m.chat)
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of memoria.avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+
+            memoria.avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (memoria.avisos.has(m.chat)) return
+
+    memoria.avisos.set(m.chat, ahora)
+
+    try {
+
+        await responder(
+            conn,
+            m,
+            `🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+        )
+
+    } catch (error) {}
 }
 
 // ============================================================
@@ -605,19 +684,26 @@ function obtenerUsuario(chat, jid, nombre) {
 
 function obtenerRango(puntos) {
 
-    if (puntos >= 10000) return '🌍 Dios de las Banderas'
+    if (puntos >= 10000)
+        return '🌍 Dios de las Banderas'
 
-    if (puntos >= 5000) return '👑 Leyenda Mundial'
+    if (puntos >= 5000)
+        return '👑 Leyenda Mundial'
 
-    if (puntos >= 2500) return '💎 Maestro Mundial'
+    if (puntos >= 2500)
+        return '💎 Maestro Mundial'
 
-    if (puntos >= 1000) return '🏆 Experto Geográfico'
+    if (puntos >= 1000)
+        return '🏆 Experto Geográfico'
 
-    if (puntos >= 500) return '🥇 Explorador Élite'
+    if (puntos >= 500)
+        return '🥇 Explorador Élite'
 
-    if (puntos >= 250) return '🥈 Viajero Experto'
+    if (puntos >= 250)
+        return '🥈 Viajero Experto'
 
-    if (puntos >= 100) return '🥉 Aventurero'
+    if (puntos >= 100)
+        return '🥉 Aventurero'
 
     return '🌱 Principiante'
 }
@@ -651,7 +737,8 @@ function seleccionarPais(chat, nivel, continente) {
 
     } else if (disponibles.length > 1) {
 
-        const ultimo = recientes[recientes.length - 1]
+        const ultimo =
+            recientes[recientes.length - 1]
 
         disponibles = disponibles.filter(
             pais => pais.codigo !== ultimo
@@ -688,7 +775,7 @@ function generarOpciones(correcto) {
     } else {
 
         // Normal y difícil:
-        // Priorizar países del mismo continente.
+        // Países del mismo continente.
 
         candidatos = PAISES.filter(
             pais =>
@@ -699,7 +786,7 @@ function generarOpciones(correcto) {
 
     let alternativas = mezclar(candidatos)
 
-    // Difícil: priorizar países con dificultad similar.
+    // Difícil: priorizar dificultad similar.
 
     if (correcto.nivel === 'dificil') {
 
@@ -807,6 +894,7 @@ async function mostrarRanking(m, conn) {
             b[1].puntos - a[1].puntos ||
             b[1].victorias - a[1].victorias ||
             a[1].errores - b[1].errores
+
         )
         .slice(0, CONFIG.maxRanking)
 
@@ -861,11 +949,22 @@ ${lista}
 // 👤 PERFIL DEL JUGADOR
 // ============================================================
 
-async function mostrarPerfil(m, conn) {
+async function mostrarPerfil(m, conn, prefijo) {
 
     const jid = await obtenerJid(m, conn)
 
     if (!jid) return
+
+    // Segunda comprobación de juegos.
+
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
+    }
 
     const usuario = obtenerUsuario(
         m.chat,
@@ -1088,9 +1187,12 @@ async function iniciarPartida(
         return reaccionar(conn, m, '⏳')
     }
 
-    // Bloqueo antes de enviar la pregunta.
+    // Identificador único para cada inicio.
+    // Evita recuperar partidas canceladas.
 
-    memoria.iniciando.add(m.chat)
+    const token = {}
+
+    memoria.iniciando.set(m.chat, token)
 
     let game
 
@@ -1172,7 +1274,22 @@ async function iniciarPartida(
             throw new Error('Mensaje sin ID')
         }
 
-        if (!juegosActivos(m.chat)) return
+        // Comprobar que no se canceló el inicio.
+
+        if (
+            memoria.iniciando.get(m.chat) !== token
+        ) return
+
+        // Comprobar nuevamente los juegos.
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         const ahora = Date.now()
 
@@ -1226,10 +1343,15 @@ async function iniciarPartida(
             // Cerrar antes de enviar el resultado.
 
             if (!cerrarPartida(m.chat, game)) {
+
                 return
             }
 
+            // No enviar resultados automáticos
+            // si los juegos están desactivados.
+
             if (!juegosActivos(m.chat)) {
+
                 return
             }
 
@@ -1291,9 +1413,14 @@ async function iniciarPartida(
 
     } finally {
 
-        memoria.iniciando.delete(
-            m.chat
-        )
+        // No eliminar el bloqueo de un inicio posterior.
+
+        if (
+            memoria.iniciando.get(m.chat) === token
+        ) {
+
+            memoria.iniciando.delete(m.chat)
+        }
     }
 }
 
@@ -1321,22 +1448,16 @@ const handler = async (m, contexto = {}) => {
         normalizar(text || '')
 
     // ========================================================
-    // 🎮 JUEGOS DESACTIVADOS: SILENCIO TOTAL
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
     // ========================================================
 
     if (!juegosActivos(m.chat)) {
 
-        const game = memoria.partidas.get(m.chat)
-
-        if (game) {
-
-            cerrarPartida(
-                m.chat,
-                game
-            )
-        }
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
     // ========================================================
@@ -1377,7 +1498,8 @@ const handler = async (m, contexto = {}) => {
 
             return await mostrarPerfil(
                 m,
-                conn
+                conn,
+                prefijo
             )
         }
 
@@ -1409,7 +1531,10 @@ const handler = async (m, contexto = {}) => {
 
         const game = memoria.partidas.get(m.chat)
 
-        if (!game) {
+        if (
+            !game &&
+            !memoria.iniciando.has(m.chat)
+        ) {
 
             return reaccionar(
                 conn,
@@ -1418,10 +1543,7 @@ const handler = async (m, contexto = {}) => {
             )
         }
 
-        cerrarPartida(
-            m.chat,
-            game
-        )
+        cancelarJuego(m.chat)
 
         return responder(
             conn,
@@ -1560,17 +1682,18 @@ handler.before = async (m, contexto = {}) => {
     const game =
         memoria.partidas.get(m.chat)
 
-    if (!game) return
+    // IMPORTANTE:
+    // Los mensajes normales no generan avisos.
+    // Solo cancelar silenciosamente.
 
     if (!juegosActivos(m.chat)) {
 
-        cerrarPartida(
-            m.chat,
-            game
-        )
+        cancelarJuego(m.chat)
 
         return
     }
+
+    if (!game) return
 
     if (Date.now() >= game.fin) return
 
@@ -1765,7 +1888,7 @@ handler.before = async (m, contexto = {}) => {
         (Date.now() - game.inicio) / 1000
     )
 
-    // Rapidez: responder en cinco segundos.
+    // Rapidez: responder en cinco segundos o menos.
 
     const bonusRapidez =
         segundos <= 5 ? 5 : 0
@@ -1905,7 +2028,8 @@ handler.help = [
 
 handler.tags = ['juegos']
 
-handler.command = /^(bandera|banderas|flag|flags|menubandera|mundialbandera)$/i
+handler.command =
+    /^(bandera|banderas|flag|flags|menubandera|mundialbandera)$/i
 
 handler.group = true
 handler.admin = false

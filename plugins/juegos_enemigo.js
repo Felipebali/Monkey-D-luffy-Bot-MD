@@ -1,14 +1,20 @@
+
 /**
- * WHATSAPP-BOT — ENEMIGOS ULTRA V2.3
+ * ============================================================
+ * WHATSAPP-BOT — ENEMIGOS ULTRA V2.4
  * Everyone Battle Edition
- *
- * Owners incluidos
- * Administradores incluidos
- * Menciones reales PN / LID
- * Fotos de perfil
- * Tres diseños aleatorios
- * Sin cooldown
- * Exclusivamente en grupos
+ * ============================================================
+ * Owners incluidos.
+ * Administradores incluidos.
+ * Autor incluido.
+ * Menciones reales PN / LID.
+ * Fotos de perfil.
+ * Tres diseños aleatorios.
+ * 40 frases y 8 niveles de rivalidad.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin cooldown de juego.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import {
@@ -24,15 +30,16 @@ import axios from 'axios'
 const require = createRequire(import.meta.url)
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.3 ULTRA',
+    version: '2.4 ULTRA',
     width: 1000,
     height: 1150,
     maxConcurrent: 3,
+    cooldownAviso: 15000,
     timeoutFoto: 5000,
     timeoutDatos: 5000,
     maxFoto: 3 * 1024 * 1024,
@@ -40,21 +47,95 @@ const CONFIG = {
 }
 
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
 try {
+
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
     if (GlobalFonts.registerFromPath(font, 'BattleRoboto')) {
+
         FUENTE = 'BattleRoboto'
     }
+
 } catch (error) {}
 
 // ============================================================
-// DIAGNÓSTICO
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(
+    m,
+    conn,
+    prefijo = '.'
+) {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
+
+// ============================================================
+// 🔧 DIAGNÓSTICO
 // ============================================================
 
 function debug(mensaje) {
@@ -70,7 +151,7 @@ function debug(mensaje) {
 }
 
 // ============================================================
-// TIEMPO MÁXIMO DE ESPERA
+// ⏱️ TIEMPO MÁXIMO DE ESPERA
 // ============================================================
 
 async function conTimeout(
@@ -105,10 +186,11 @@ async function conTimeout(
 }
 
 // ============================================================
-// TEMAS
+// 🎨 TEMAS PERSONALIZADOS
 // ============================================================
 
 const TEMAS = [
+
     {
         titulo: 'ENEMIGOS ULTRA',
         subtitulo: 'FIRE VS ICE',
@@ -141,14 +223,16 @@ const TEMAS = [
 ]
 
 // ============================================================
-// FRASES Y NIVELES
+// ⚔️ FRASES Y NIVELES
 // ============================================================
 
 const NIVELES = [
+
     {
         min: 95,
         rango: 'RIVALIDAD LEGENDARIA',
         color: '#FFD700',
+
         frases: [
             '¡Dos leyendas, un solo enfrentamiento!',
             'El duelo que todos estaban esperando',
@@ -162,6 +246,7 @@ const NIVELES = [
         min: 80,
         rango: 'DUELO ÉPICO',
         color: '#FF4545',
+
         frases: [
             'La competencia acaba de subir de nivel',
             '¡Que comience el duelo legendario!',
@@ -175,6 +260,7 @@ const NIVELES = [
         min: 65,
         rango: 'RIVALES DE ÉLITE',
         color: '#FF8C00',
+
         frases: [
             'El destino los puso frente a frente',
             'Dos contrincantes, un desafío',
@@ -188,6 +274,7 @@ const NIVELES = [
         min: 50,
         rango: 'DUELO INTENSO',
         color: '#FACC15',
+
         frases: [
             'La competencia recién comienza',
             'Ninguno quiere perder esta ronda',
@@ -201,6 +288,7 @@ const NIVELES = [
         min: 35,
         rango: 'RIVALIDAD MODERADA',
         color: '#A78BFA',
+
         frases: [
             'Una competencia bastante interesante',
             'Los rivales están calentando motores',
@@ -214,6 +302,7 @@ const NIVELES = [
         min: 20,
         rango: 'RIVALES PRINCIPIANTES',
         color: '#38BDF8',
+
         frases: [
             'Modo entrenamiento activado',
             'El duelo necesita una actualización',
@@ -227,6 +316,7 @@ const NIVELES = [
         min: 5,
         rango: 'RIVALIDAD EN PAUSA',
         color: '#60A5FA',
+
         frases: [
             'Se olvidaron de cómo competir',
             'El duelo quedó para mañana',
@@ -240,6 +330,7 @@ const NIVELES = [
         min: 0,
         rango: 'TREGUA ACTIVADA',
         color: '#4ADE80',
+
         frases: [
             'Mejor que se sienten a tomar mate',
             'Error 404: rivalidad no encontrada',
@@ -259,6 +350,7 @@ function obtenerNivel(porcentaje) {
     return {
         rango: nivel.rango,
         color: nivel.color,
+
         frase: nivel.frases[
             randomInt(nivel.frases.length)
         ]
@@ -266,7 +358,7 @@ function obtenerNivel(porcentaje) {
 }
 
 // ============================================================
-// NORMALIZAR IDENTIDADES PN / LID
+// 👤 NORMALIZAR IDENTIDADES PN / LID
 // ============================================================
 
 function normalizarJid(valor) {
@@ -325,7 +417,7 @@ function jidValido(jid) {
 }
 
 // ============================================================
-// OBTENER IDENTIDADES ALTERNATIVAS
+// 🔧 OBTENER IDENTIDADES ALTERNATIVAS
 // ============================================================
 
 async function obtenerIdentidades(conn, valores) {
@@ -438,7 +530,7 @@ function coinciden(a, b) {
 }
 
 // ============================================================
-// IDENTIFICAR ÚNICAMENTE AL BOT
+// 🤖 IDENTIFICAR ÚNICAMENTE AL BOT
 // ============================================================
 
 async function obtenerIdentidadesBot(conn) {
@@ -446,18 +538,17 @@ async function obtenerIdentidadesBot(conn) {
     const bot = conn.user || {}
 
     return await obtenerIdentidades(conn, [
-
         bot.id,
         bot.jid,
         bot.lid,
         bot.phoneNumber,
         bot.pn
-
     ])
 }
 
 // ============================================================
-// OBTENER PARTICIPANTES
+// 👥 OBTENER PARTICIPANTES
+// Owners, administradores y autor incluidos.
 // ============================================================
 
 async function obtenerParticipantes(
@@ -503,14 +594,12 @@ async function obtenerParticipantes(
 
                 const ids =
                     await obtenerIdentidades(conn, [
-
                         jid,
                         p.id,
                         p.jid,
                         p.lid,
                         p.phoneNumber,
                         p.pn
-
                     ])
 
                 return {
@@ -568,13 +657,8 @@ async function obtenerParticipantes(
         }
     }
 
-    // ========================================================
-    // EXCLUIR ÚNICAMENTE AL BOT
-    // ========================================================
-
-    // NO se excluyen owners.
-    // NO se excluyen administradores.
-    // NO se excluye al autor.
+    // Excluir únicamente al bot.
+    // No se excluyen owners, administradores ni autor.
 
     return resultado.filter(
 
@@ -587,7 +671,7 @@ async function obtenerParticipantes(
 }
 
 // ============================================================
-// OBTENER NOMBRE
+// 👤 OBTENER NOMBRE
 // ============================================================
 
 async function obtenerNombre(conn, participante) {
@@ -637,7 +721,7 @@ async function obtenerNombre(conn, participante) {
 }
 
 // ============================================================
-// OBTENER FOTO DE PERFIL
+// 📸 OBTENER FOTO DE PERFIL
 // ============================================================
 
 async function obtenerFoto(conn, participante) {
@@ -727,7 +811,7 @@ async function obtenerFoto(conn, participante) {
 }
 
 // ============================================================
-// RECTÁNGULO REDONDEADO
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -766,7 +850,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -808,7 +892,7 @@ function texto(
 }
 
 // ============================================================
-// RAYOS DECORATIVOS
+// ⚡ RAYOS DECORATIVOS
 // ============================================================
 
 function rayo(
@@ -834,15 +918,10 @@ function rayo(
     ctx.beginPath()
 
     ctx.moveTo(15, -70)
-
     ctx.lineTo(-45, 5)
-
     ctx.lineTo(-5, 5)
-
     ctx.lineTo(-25, 70)
-
     ctx.lineTo(45, -15)
-
     ctx.lineTo(5, -15)
 
     ctx.closePath()
@@ -855,7 +934,7 @@ function rayo(
 }
 
 // ============================================================
-// FONDO BATTLE
+// 🎨 FONDO BATTLE EDITION
 // ============================================================
 
 function dibujarFondo(ctx, W, H, tema) {
@@ -865,11 +944,8 @@ function dibujarFondo(ctx, W, H, tema) {
     )
 
     fondo.addColorStop(0, tema.fondo1)
-
     fondo.addColorStop(0.45, '#110B18')
-
     fondo.addColorStop(0.55, '#080F20')
-
     fondo.addColorStop(1, tema.fondo2)
 
     ctx.fillStyle = fondo
@@ -877,11 +953,13 @@ function dibujarFondo(ctx, W, H, tema) {
     ctx.fillRect(0, 0, W, H)
 
     const luces = [
+
         {
             x: 150,
             y: 450,
             color: tema.izquierda
         },
+
         {
             x: 850,
             y: 450,
@@ -893,9 +971,7 @@ function dibujarFondo(ctx, W, H, tema) {
 
         const brillo =
             ctx.createRadialGradient(
-
                 luz.x, luz.y, 0,
-
                 luz.x, luz.y, 500
             )
 
@@ -915,7 +991,7 @@ function dibujarFondo(ctx, W, H, tema) {
     }
 
     // ========================================================
-    // PARTÍCULAS DE ENERGÍA
+    // ✨ PARTÍCULAS DE ENERGÍA
     // ========================================================
 
     for (let i = 0; i < 200; i++) {
@@ -928,7 +1004,9 @@ function dibujarFondo(ctx, W, H, tema) {
             randomInt(10, 65) / 100
 
         ctx.fillStyle = x < W / 2
+
             ? tema.izquierda
+
             : tema.derecha
 
         ctx.beginPath()
@@ -947,7 +1025,7 @@ function dibujarFondo(ctx, W, H, tema) {
     ctx.globalAlpha = 1
 
     // ========================================================
-    // RAYOS PEQUEÑOS
+    // ⚡ RAYOS PEQUEÑOS
     // ========================================================
 
     for (let i = 0; i < 30; i++) {
@@ -1016,7 +1094,7 @@ function dibujarFondo(ctx, W, H, tema) {
 }
 
 // ============================================================
-// AVATAR CIRCULAR
+// 👤 AVATAR CIRCULAR
 // ============================================================
 
 function dibujarAvatar(
@@ -1088,13 +1166,9 @@ function dibujarAvatar(
 
         const fondo =
             ctx.createLinearGradient(
-
                 x - radio,
-
                 y - radio,
-
                 x + radio,
-
                 y + radio
             )
 
@@ -1118,10 +1192,15 @@ function dibujarAvatar(
         )
 
         const iniciales = nombre
+
             .split(/\s+/)
+
             .slice(0, 2)
+
             .map(p => p.charAt(0))
+
             .join('')
+
             .toUpperCase()
 
         texto(
@@ -1160,7 +1239,7 @@ function dibujarAvatar(
 }
 
 // ============================================================
-// MEDIDOR DE RIVALIDAD
+// 📊 MEDIDOR DE RIVALIDAD
 // ============================================================
 
 function dibujarMedidor(
@@ -1204,7 +1283,9 @@ function dibujarMedidor(
         }
 
         ctx.fillStyle = i < llenos
+
             ? color
+
             : '#FFFFFF18'
 
         if (i < llenos) {
@@ -1221,7 +1302,7 @@ function dibujarMedidor(
 }
 
 // ============================================================
-// GENERAR IMAGEN
+// 🎨 GENERAR IMAGEN PREMIUM
 // ============================================================
 
 function crearImagen(
@@ -1253,7 +1334,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // ENCABEZADO
+    // ⚡ ENCABEZADO
     // ========================================================
 
     rayo(
@@ -1286,7 +1367,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // AVATARES
+    // 👥 AVATARES
     // ========================================================
 
     dibujarAvatar(
@@ -1310,7 +1391,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // SÍMBOLO VS
+    // ⚔️ SÍMBOLO VS
     // ========================================================
 
     ctx.save()
@@ -1346,7 +1427,7 @@ function crearImagen(
     ctx.restore()
 
     // ========================================================
-    // NOMBRE DEL PRIMER RIVAL
+    // 🔴 NOMBRE DEL PRIMER RIVAL
     // ========================================================
 
     rectangulo(
@@ -1379,7 +1460,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // NOMBRE DEL SEGUNDO RIVAL
+    // 🔵 NOMBRE DEL SEGUNDO RIVAL
     // ========================================================
 
     rectangulo(
@@ -1412,7 +1493,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // PORCENTAJE
+    // 📊 PORCENTAJE
     // ========================================================
 
     texto(
@@ -1436,7 +1517,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // CLASIFICACIÓN
+    // 🏆 CLASIFICACIÓN
     // ========================================================
 
     rectangulo(
@@ -1469,7 +1550,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // FRASE
+    // 💬 FRASE PERSONALIZADA
     // ========================================================
 
     rectangulo(
@@ -1515,7 +1596,7 @@ function crearImagen(
 }
 
 // ============================================================
-// SELECCIONAR DOS RIVALES ALEATORIOS
+// 🎲 SELECCIONAR DOS RIVALES ALEATORIOS
 // ============================================================
 
 function seleccionarRivales(lista) {
@@ -1543,7 +1624,7 @@ function seleccionarRivales(lista) {
 }
 
 // ============================================================
-// PREPARAR MENCIÓN REAL
+// 🔔 PREPARAR MENCIÓN REAL
 // ============================================================
 
 function obtenerJidMencion(participante) {
@@ -1571,7 +1652,7 @@ function obtenerJidMencion(participante) {
 }
 
 // ============================================================
-// OBTENER METADATA Y PARTICIPANTES
+// 👥 OBTENER METADATA Y PARTICIPANTES
 // ============================================================
 
 async function obtenerGrupo(
@@ -1646,7 +1727,7 @@ async function obtenerGrupo(
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -1654,15 +1735,16 @@ const handler = async (
     {
         conn,
         participants,
-        groupMetadata
-    }
+        groupMetadata,
+        usedPrefix
+    } = {}
 ) => {
 
     // ========================================================
-    // EXCLUSIVAMENTE EN GRUPOS
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
     // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (
         !String(m.chat || '').endsWith('@g.us')
@@ -1671,27 +1753,24 @@ const handler = async (
         return
     }
 
-    // ========================================================
-    // COMPROBAR JUEGOS
-    // ========================================================
-
-    const db = global.db
-
-    const chats =
-        db &&
-        db.data &&
-        db.data.chats
-            ? db.data.chats
-            : {}
-
-    const chat = chats[m.chat] || {}
-
-    // Solo bloquear si están desactivados.
-
-    if (chat.games === false) return
+    const prefijo = usedPrefix || '.'
 
     // ========================================================
-    // CONTROL DE EJECUCIONES
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
+    // No consultar participantes ni fotografías.
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
+    }
+
+    // ========================================================
+    // 🛡️ CONTROL DE EJECUCIONES
     // ========================================================
 
     if (procesando.has(m.chat)) {
@@ -1713,7 +1792,7 @@ const handler = async (
     try {
 
         // ====================================================
-        // OBTENER GRUPO
+        // 👥 OBTENER GRUPO
         // ====================================================
 
         etapa = 'metadata'
@@ -1724,6 +1803,17 @@ const handler = async (
             groupMetadata,
             participants
         )
+
+        // Comprobar después de obtener la metadata.
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         let metadata =
             datosGrupo.metadata
@@ -1741,7 +1831,7 @@ const handler = async (
         }
 
         // ====================================================
-        // OBTENER PARTICIPANTES ELEGIBLES
+        // 👤 OBTENER PARTICIPANTES ELEGIBLES
         // ====================================================
 
         etapa = 'participantes'
@@ -1750,6 +1840,15 @@ const handler = async (
             conn,
             miembros
         )
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
 
         // Segundo intento con metadata actualizada.
 
@@ -1793,8 +1892,19 @@ const handler = async (
             }
         }
 
+        // Comprobar nuevamente los juegos.
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
         // ====================================================
-        // DIAGNÓSTICO DE PARTICIPANTES
+        // 🔧 DIAGNÓSTICO DE PARTICIPANTES
         // ====================================================
 
         if (lista.length < 2) {
@@ -1813,7 +1923,7 @@ const handler = async (
         ).slice(0, 80)
 
         // ====================================================
-        // DETECTAR MENCIÓN O MENSAJE CITADO
+        // 📌 DETECTAR MENCIÓN O MENSAJE CITADO
         // ====================================================
 
         const mencionado =
@@ -1834,7 +1944,7 @@ const handler = async (
         etapa = 'seleccion'
 
         // ====================================================
-        // DUELO DIRECTO
+        // ⚔️ DUELO DIRECTO
         // ====================================================
 
         if (objetivo) {
@@ -1843,13 +1953,9 @@ const handler = async (
 
             const autorIds =
                 await obtenerIdentidades(conn, [
-
                     m.sender,
-
                     key.participant,
-
                     key.participantAlt
-
                 ])
 
             const valoresObjetivo = [
@@ -1865,9 +1971,7 @@ const handler = async (
                 if (m.quoted.key) {
 
                     valoresObjetivo.push(
-
                         m.quoted.key.participant,
-
                         m.quoted.key.participantAlt
                     )
                 }
@@ -1875,9 +1979,7 @@ const handler = async (
 
             const objetivoIds =
                 await obtenerIdentidades(
-
                     conn,
-
                     valoresObjetivo
                 )
 
@@ -1898,7 +2000,7 @@ const handler = async (
             )
 
             // Todos pueden ser seleccionados.
-            // No existe protección de owners aquí.
+            // Incluidos owners y administradores.
 
             if (!rival1) {
 
@@ -1937,12 +2039,12 @@ const handler = async (
         } else {
 
             // =================================================
-            // DUELO ALEATORIO
+            // 🎲 DUELO ALEATORIO
             // =================================================
 
             // Todos los integrantes pueden salir.
-            // Incluidos owners, admins y autor.
-            // El bot ya fue excluido anteriormente.
+            // Owners, administradores y autor incluidos.
+            // Únicamente se excluye al bot.
 
             const disponibles = [...lista]
 
@@ -1965,7 +2067,20 @@ const handler = async (
         }
 
         // ====================================================
-        // MENCIONES REALES
+        // 🎮 COMPROBAR ANTES DE OBTENER LAS FOTOS
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🔔 MENCIONES REALES
         // ====================================================
 
         etapa = 'menciones'
@@ -1996,7 +2111,7 @@ const handler = async (
             '@' + jid2.split('@')[0]
 
         // ====================================================
-        // OBTENER NOMBRES Y FOTOS
+        // 📸 OBTENER NOMBRES Y FOTOS
         // ====================================================
 
         etapa = 'fotos y nombres'
@@ -2030,7 +2145,21 @@ const handler = async (
         ])
 
         // ====================================================
-        // PORCENTAJE Y TEMA
+        // 🎮 COMPROBAR DESPUÉS DE OBTENER LAS FOTOS
+        // Evitar generar imágenes si se desactivaron los juegos.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🎲 PORCENTAJE Y TEMA ALEATORIO
         // ====================================================
 
         const porcentaje =
@@ -2040,7 +2169,7 @@ const handler = async (
             TEMAS[randomInt(TEMAS.length)]
 
         // ====================================================
-        // GENERAR IMAGEN
+        // 🎨 GENERAR IMAGEN
         // ====================================================
 
         etapa = 'canvas'
@@ -2061,7 +2190,7 @@ const handler = async (
 
         } catch (error) {
 
-            // Reintentar sin fotografías.
+            // Reintentar utilizando iniciales.
 
             debug(
                 'Reintentando imagen con iniciales'
@@ -2089,7 +2218,20 @@ const handler = async (
         }
 
         // ====================================================
-        // ENVIAR IMAGEN CON DOBLE MENCIÓN
+        // 🎮 ÚLTIMA COMPROBACIÓN DE JUEGOS
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 📤 ENVIAR IMAGEN CON DOBLE MENCIÓN
         // ====================================================
 
         etapa = 'envio'
@@ -2117,6 +2259,15 @@ const handler = async (
 
     } catch (error) {
 
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
         debug(
             `${etapa}: ${error.message || error}`
         )
@@ -2128,7 +2279,7 @@ const handler = async (
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command =

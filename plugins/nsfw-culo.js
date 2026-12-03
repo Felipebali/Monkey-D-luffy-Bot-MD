@@ -1,57 +1,102 @@
+
 import fetch from 'node-fetch'
 
-const owners = ['59896026646@s.whatsapp.net', '59898719147@s.whatsapp.net'] // Owners
+let handler = async (m, { conn, usedPrefix }) => {
 
-let handler = async (m, { conn }) => {
-  const chat = global.db.data.chats[m.chat] || {}
+    // 🔞 Validación NSFW solo para grupos.
 
-  // Verificar si NSFW está activado
-  if (m.isGroup && !chat.nsfw) {
-    if (owners.includes(m.sender)) {
-      await m.reply('《✦》El contenido *NSFW* está desactivado en este grupo.\n> Puedes activarlo con » *.nsfw on*')
+    if (!conn || !m.isGroup) return
+
+    const p = usedPrefix || '.'
+
+    const chat = global.db?.data?.chats?.[m.chat]
+
+    if (!chat || chat.nsfw !== true) {
+
+        return conn.sendMessage(
+            m.chat,
+            {
+                text: `🔞 *El contenido NSFW está desactivado.*
+
+💡 Solo los owners pueden activarlo con *${p}nsfw*.`
+            },
+            { quoted: m }
+        )
     }
-    return
-  }
 
-  try {
-    // Obtener username del emisor
-    const usernameSender = `@${m.sender.split("@")[0]}`
+    try {
 
-    // Obtiene una imagen aleatoria
-    const res = await fetch('https://nekobot.xyz/api/image?type=ass')
-    const json = await res.json()
+        // Obtener username del emisor.
 
-    if (!json || !json.message) throw new Error('No se pudo obtener la imagen')
+        const usernameSender = `@${m.sender.split("@")[0]}`
 
-    const img = json.message
-    const text = `🍑 ${usernameSender}, disfruta tu ración de... arte digital 🙈`
+        // Obtener imagen aleatoria.
 
-    // Enviar la imagen con botón
-    await conn.sendMessage(m.chat, {
-      image: { url: img },
-      caption: text,
-      buttons: [
-        {
-          buttonId: '.culo',
-          buttonText: { displayText: '😏 Siguiente' },
-          type: 1
+        const res = await fetch(
+            'https://nekobot.xyz/api/image?type=ass'
+        )
+
+        const json = await res.json()
+
+        if (!json || !json.message) {
+
+            throw new Error('No se pudo obtener la imagen')
         }
-      ],
-      headerType: 4,
-      mentions: [m.sender]
-    }, { quoted: m })
 
-    await m.react('🍑') // Reacción al mensaje
+        const img = json.message
 
-  } catch (e) {
-    console.error(e)
-    await m.reply('❌ Error al obtener la imagen, revisa tu conexión o la API.')
-  }
+        const text = `🍑 ${usernameSender}, disfruta tu ración de... arte digital 🙈`
+
+        // Enviar imagen con botón.
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                image: { url: img },
+
+                caption: text,
+
+                buttons: [
+                    {
+                        buttonId: `${p}culo`,
+
+                        buttonText: {
+                            displayText: '😏 Siguiente'
+                        },
+
+                        type: 1
+                    }
+                ],
+
+                headerType: 4,
+
+                mentions: [m.sender]
+            },
+            { quoted: m }
+        )
+
+        // Reacción al mensaje.
+
+        await m.react('🍑')
+
+    } catch (e) {
+
+        console.error(e)
+
+        await m.reply(
+            '❌ Error al obtener la imagen, revisa tu conexión o la API.'
+        )
+    }
 }
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ============================================================
 
 handler.help = ['culo']
 handler.tags = ['nsfw']
 handler.command = ['culo']
+
 handler.group = true
 
 export default handler

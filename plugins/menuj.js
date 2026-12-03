@@ -53,7 +53,7 @@ let handler = async (m, { conn }) => {
 ┃ 💃 *.dance <@usuario>*
 ┃ └─ Baila con un amigo
 ┃
-┃ 🌍 *.bandera*
+┃ 🌍 *.bandera menu*
 ┃ └─ Adivina la bandera
 ┃
 ┃ 😸 *.adivinanza*

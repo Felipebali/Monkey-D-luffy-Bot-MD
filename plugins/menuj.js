@@ -1,11 +1,18 @@
 
 // 📂 plugins/menuj.js
-// WHATSAPP-BOT — MINI-JUEGOS V3.1
-// Menú simplificado
+// ============================================================
+// WHATSAPP-BOT — MINI-JUEGOS ULTRA V3.2
+// ============================================================
+// Menú simplificado y actualizado.
+// Prefijo automático.
+// Estado real de los juegos.
+// Exclusivamente en grupos.
+// ============================================================
 
 const handler = async (m, { conn, usedPrefix } = {}) => {
 
     if (!conn || !m.isGroup) return
+
     if (!String(m.chat || '').endsWith('@g.us')) return
 
     const p = usedPrefix || '.'
@@ -18,16 +25,19 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
             chat && chat.games && chat.juegos !== false
         )
 
-        // 🎮 Encabezado
+        // 🎮 Encabezado principal.
 
-        let menu = `╭━━〔 🎮 *MINI-JUEGOS* 〕━━╮
+        let menu = `╭━━〔 🎮 *MINI-JUEGOS ULTRA* 〕━━╮
 ┃
 ┃ 📱 *WHATSAPP-BOT*
+┃ ⚡ Versión: 11.0 ULTRA
 ┃ ⚙️ Estado: ${gamesEnabled ? '🟢 Activados' : '🔴 Desactivados'}
 ┃
-╰━━━━━━━━━━━━━━━━━━╯`
+╰━━━━━━━━━━━━━━━━━━━━╯`
 
-        // 🔴 Juegos desactivados
+        // ====================================================
+        // 🔴 JUEGOS DESACTIVADOS
+        // ====================================================
 
         if (!gamesEnabled) {
 
@@ -37,15 +47,20 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 
 💡 Usá *${p}juegos* para activarlos.
 
-> Solo administradores y owners.`
+📊 Consultá su estado con:
+*${p}juegos estado*
+
+> Solo administradores y owners pueden activarlos.`
 
         } else {
 
-            // 🟢 Juegos activados
+            // =================================================
+            // 🟢 JUEGOS ACTIVADOS
+            // =================================================
 
             menu += `
 
-╭━━〔 🏆 *COMPETITIVOS* 〕━━╮
+╭━━〔 🏆 *JUEGOS COMPETITIVOS* 〕━━╮
 ┃
 ┃ 🌍 *${p}menubandera*
 ┃ └ Adiviná las banderas.
@@ -62,49 +77,40 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🔢 *${p}menumayormenor*
 ┃ └ Adiviná el siguiente número.
 ┃
-┃ 📌 Cada menú incluye sus modos,
-┃ reglas, rankings y perfiles.
+┃ ✊ *${p}menuppt*
+┃ └ Piedra, papel o tijera.
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+┃ 📌 Abrí cada menú para conocer
+┃ sus modos, reglas y estadísticas.
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━〔 🎲 *ENTRETENIMIENTO* 〕━━╮
 ┃
-┃ 🔮 *${p}aura*
-┃ └ Descubrí tu aura.
+┃ 🔮 ${p}aura — Descubrí tu aura.
+┃ 💡 ${p}consejo — Consejo aleatorio.
+┃ 📚 ${p}menuconsejo — Categorías.
+┃ 🔮 ${p}pensar — Bola mágica.
+┃ ❓ ${p}pregunta — Pregunta al azar.
+┃ 🥠 ${p}fortuna — Tu fortuna.
+┃ 🔢 ${p}numero — Número del 1 al 100.
+┃ 🍽️ ${p}plato — Adiviná el plato.
 ┃
-┃ 💡 *${p}consejo*
-┃ └ Recibí un consejo.
-┃
-┃ 📚 *${p}menuconsejo*
-┃ └ Menú de categorías.
-┃
-┃ 🔮 *${p}pensar <pregunta>*
-┃ └ Consultá la bola mágica.
-┃
-┃ ❓ *${p}pregunta <pregunta>*
-┃ └ Menciona a alguien al azar.
-┃
-┃ 🥠 *${p}fortuna*
-┃ └ Descubrí tu fortuna.
-┃
-┃ 🔢 *${p}numero*
-┃ └ Número aleatorio del 1 al 100.
-┃
-┃ ✊ *${p}ppt @usuario*
-┃ └ Piedra, papel o tijera.
-┃
-┃ 💃 *${p}dance @usuario*
-┃ └ Bailá con alguien.
-┃
-┃ 🍽️ *${p}plato*
-┃ └ Adiviná la opción correcta.
-┃
-╰━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━〔 👥 *JUEGOS GRUPALES* 〕━━╮
 ┃
 ┃ 🏆 *${p}top10 <categoría>*
 ┃ └ Ranking aleatorio con podio.
+┃
+┃ 💃 *${p}dance*
+┃ └ Bailá con alguien al azar.
+┃
+┃ 🕺 *${p}dance @usuario*
+┃ └ Elegí con quién bailar.
+┃
+┃ 📚 *${p}menudance*
+┃ └ Instrucciones de baile.
 ┃
 ┃ 💘 *${p}match*
 ┃ └ Empareja a dos personas.
@@ -121,32 +127,27 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 💢 *${p}duelo @usuario*
 ┃ └ Enfrentate a alguien.
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 💯 *TESTS* 〕━━╮
+╭━━〔 💯 *TESTS ALEATORIOS* 〕━━╮
 ┃
-┃ 🌈 *${p}gay*
-┃ 💅 *${p}trolo*
-┃ 😻 *${p}lindo*
-┃ 💋 *${p}linda*
-┃ 😹 *${p}feo*
-┃ 🙈 *${p}fea*
-┃ 🧢 *${p}cornudo*
-┃ 🧢 *${p}cornuda*
-┃ 💚 *${p}fiel*
-┃ 💔 *${p}infiel*
-┃ 🦊 *${p}zorro*
-┃ 🦊 *${p}zorra*
-┃ 😈 *${p}puta*
-┃ 😂 *${p}puto*
+┃ 😻 ${p}lindo / ${p}linda
+┃ 😹 ${p}feo / ${p}fea
+┃ 🧢 ${p}cornudo / ${p}cornuda
+┃ 💚 ${p}fiel
+┃ 💔 ${p}infiel
+┃ 🦊 ${p}zorro / ${p}zorra
+┃ 🌈 ${p}gay
+┃ 💅 ${p}trolo
+┃ 😂 ${p}puto / ${p}puta
 ┃
-┃ 📌 Mencioná a alguien o citá
-┃ su mensaje para hacerle un test.
+┃ 📌 Podés mencionar a alguien
+┃ o citar su mensaje.
 ┃
 ┃ 🎲 Resultados aleatorios.
-┃ Solo para divertirse.
+┃ No representan características reales.
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━〔 🎁 *SORTEOS* 〕━━╮
 ┃
@@ -154,41 +155,69 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ └ Sorteá un ganador.
 ┃
 ┃ 🏆 *${p}sortear 3 | <premio>*
-┃ └ Varios ganadores.
+┃ └ Sorteá varios ganadores.
 ┃    Exclusivo para owners.
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 💡 *EJEMPLOS* 〕━━╮
+╭━━〔 💡 *EJEMPLOS PARA JUGAR* 〕━━╮
 ┃
-┃ ${p}bandera europa dificil
-┃ ${p}trivia uruguay
-┃ ${p}capital america
-┃ ${p}adivinanza animales
-┃ ${p}consejo amor
-┃ ${p}top10 más divertidos
-┃ ${p}pensar ¿Tendré suerte?
-┃ ${p}pregunta ¿Quién invita el mate?
+┃ 🌍 ${p}bandera europa dificil
+┃ 🧠 ${p}trivia uruguay
+┃ 🏛️ ${p}capital america
+┃ 🧩 ${p}adivinanza animales
+┃ ✊ ${p}ppt piedra
+┃ 🎲 ${p}ppt azar
+┃ 📊 ${p}ppt perfil
+┃ 💃 ${p}dance @usuario
+┃ 💡 ${p}consejo amor
+┃ 🏆 ${p}top10 más divertidos
+┃ 🔮 ${p}pensar ¿Tendré suerte?
+┃ ❓ ${p}pregunta ¿Quién invita el mate?
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━〔 ⚙️ *CONFIGURACIÓN* 〕━━╮
 ┃
 ┃ 🎮 *${p}juegos*
 ┃ └ Activa o desactiva los juegos.
+┃    Solo admins y owners.
+┃
+┃ 📊 *${p}juegos estado*
+┃ └ Consultá el estado actual.
 ┃
 ┃ 📋 *${p}menuj* / *${p}mj*
 ┃ └ Abre este menú.
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+┃ 📱 *${p}menu*
+┃ └ Volvé al menú principal.
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 💌 *SUGERENCIAS* 〕━━╮
+┃
+┃ ¿Querés un nuevo minijuego?
+┃
+┃ 💡 *${p}sug <sugerencia>*
+┃ └ Enviá tu idea al creador.
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
 
 > 🎮 WHATSAPP-BOT • ¡Elegí y jugá!`
         }
 
+        // ====================================================
+        // 📤 ENVIAR MENÚ
+        // ====================================================
+
         await conn.sendMessage(
             m.chat,
-            { text: menu },
-            { quoted: m }
+            {
+                text: menu
+            },
+            {
+                quoted: m
+            }
         )
 
     } catch {
@@ -200,18 +229,23 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
                 {
                     text: '❌ No se pudo mostrar el menú de mini-juegos.'
                 },
-                { quoted: m }
+                {
+                    quoted: m
+                }
             )
 
         } catch {}
     }
 }
 
-// 📌 Configuración del plugin
+// ============================================================
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ============================================================
 
 handler.command = /^(menuj|mj)$/i
 
 handler.help = ['menuj', 'mj']
+
 handler.tags = ['main', 'juegos']
 
 handler.group = true

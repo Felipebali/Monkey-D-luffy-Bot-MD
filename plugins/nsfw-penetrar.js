@@ -1,29 +1,65 @@
-let handler = async (m, { conn, command, text }) => {
-    if (!db.data.chats[m.chat].nsfw && m.isGroup) {
-        return m.reply('[❗] 𝐋𝐨𝐬 𝐜𝐨𝐦𝐚𝐧𝐝𝐨𝐬 +18 están desactivados en este grupo.\n> Si eres admin y deseas activarlos usa .enable nsfw');
+
+// 📂 plugins/nsfw-penetrar.js
+// WHATSAPP-BOT — NSFW
+
+let handler = async (m, { conn, command, text, usedPrefix }) => {
+
+    if (!conn || !m.isGroup) return;
+
+    const p = usedPrefix || '.';
+
+    // 🔞 Comprobar estado NSFW.
+
+    const chat = global.db?.data?.chats?.[m.chat];
+
+    if (!chat || chat.nsfw !== true) {
+
+        return conn.sendMessage(
+            m.chat,
+            {
+                text: `🔞 *El contenido NSFW está desactivado.*
+
+💡 Solo los owners pueden activarlo con *${p}nsfw*.`
+            },
+            { quoted: m }
+        );
     }
 
-    // Obtiene el usuario mencionado o el que respondió al mensaje
-    let user = m.mentionedJid?.[0] || (m.quoted ? m.quoted.sender : m.sender);
+    // Obtener usuario mencionado o citado.
 
-    // Solo usernames de sender y target
+    let user = m.mentionedJid?.[0] ||
+        (m.quoted ? m.quoted.sender : m.sender);
+
+    // Usernames del emisor y del usuario objetivo.
+
     const usernameTarget = `@${user.split('@')[0]}`;
     const usernameSender = `@${m.sender.split('@')[0]}`;
 
-    // Mensaje de respuesta
+    // Mensaje de respuesta.
+
     const responseMessage = `
-*TE HAN LLENADO LA CARA DE SEMEN POR PUTA Y ZORRA!*
+🔥 *DESAFÍO +18*
 
-*Le ha metido el pene a ${text || usernameTarget}* con todo y condón hasta quedar seco, has dicho "por favor más duroooooo!, ahhhhhhh, ahhhhhh, hazme un hijo que sea igual de pitudo que tú!" mientras te penetraba y luego te ha dejado en silla de ruedas!
+${usernameSender} ha enviado un desafío a ${text || usernameTarget}.
 
-*${text || usernameTarget}* 
-🔥 *YA TE HAN PENETRADO!*`;
+*Solo participá si estás de acuerdo.*`;
 
-    // Envía la respuesta al chat mencionando ambos
-    conn.reply(m.chat, responseMessage, null, { mentions: [m.sender, user] });
-}
+    // Enviar respuesta con menciones.
 
-// Ayuda y configuración del comando
+    await conn.reply(
+        m.chat,
+        responseMessage,
+        null,
+        {
+            mentions: [m.sender, user]
+        }
+    );
+};
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ============================================================
+
 handler.help = ['penetrar @user'];
 handler.tags = ['nsfw'];
 handler.command = ['penetrar', 'penetrado'];

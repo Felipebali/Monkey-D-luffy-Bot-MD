@@ -2,7 +2,7 @@
 /**
  * ============================================================
  * WHATSAPP-BOT — TRIVIA WORLD ULTRA V3.1
- * 📂 plugins/trivia.js
+ * plugins/trivia.js
  * ============================================================
  * 72 preguntas | 8 categorías | 3 dificultades.
  * Ranking, perfiles, rachas, pistas y puntos.
@@ -56,7 +56,7 @@ const CATEGORIAS = {
 }
 
 // ============================================================
-// 📚 BASE DE DATOS DE PREGUNTAS
+// 📚 BASE DE DATOS
 // ============================================================
 
 const PREGUNTAS = []
@@ -81,48 +81,36 @@ function agregar(categoria, nivel, lista) {
 // ============================================================
 
 agregar('ciencia', 'facil', [
-    [
-        '¿Cuál es el planeta más grande del sistema solar?',
-        'Júpiter', 'Marte', 'Saturno', 'Neptuno'
-    ],
-    [
-        '¿Qué órgano bombea la sangre?',
-        'Corazón', 'Pulmón', 'Riñón', 'Hígado'
-    ],
-    [
-        '¿Qué planeta es conocido como el planeta rojo?',
-        'Marte', 'Venus', 'Mercurio', 'Urano'
-    ]
+    ['¿Cuál es el planeta más grande del sistema solar?',
+        'Júpiter', 'Marte', 'Saturno', 'Neptuno'],
+
+    ['¿Qué órgano bombea la sangre?',
+        'Corazón', 'Pulmón', 'Riñón', 'Hígado'],
+
+    ['¿Qué planeta es conocido como el planeta rojo?',
+        'Marte', 'Venus', 'Mercurio', 'Urano']
 ])
 
 agregar('ciencia', 'normal', [
-    [
-        '¿Qué instrumento mide la temperatura?',
-        'Termómetro', 'Barómetro', 'Higrómetro', 'Anemómetro'
-    ],
-    [
-        '¿Cuál es el animal terrestre más grande por masa?',
-        'Elefante africano', 'Jirafa', 'Hipopótamo', 'Rinoceronte'
-    ],
-    [
-        '¿Qué gas es el más abundante en la atmósfera terrestre?',
-        'Nitrógeno', 'Oxígeno', 'Helio', 'Argón'
-    ]
+    ['¿Qué instrumento mide la temperatura?',
+        'Termómetro', 'Barómetro', 'Higrómetro', 'Anemómetro'],
+
+    ['¿Cuál es el animal terrestre más grande por masa?',
+        'Elefante africano', 'Jirafa', 'Hipopótamo', 'Rinoceronte'],
+
+    ['¿Qué gas es el más abundante en la atmósfera terrestre?',
+        'Nitrógeno', 'Oxígeno', 'Helio', 'Argón']
 ])
 
 agregar('ciencia', 'dificil', [
-    [
-        '¿Cuál es el símbolo químico del wolframio?',
-        'W', 'Wo', 'T', 'Wf'
-    ],
-    [
-        '¿Qué orgánulo produce la mayor parte del ATP en una célula animal?',
-        'Mitocondria', 'Ribosoma', 'Lisosoma', 'Núcleo'
-    ],
-    [
-        '¿Cuál es la unidad de resistencia eléctrica?',
-        'Ohmio', 'Vatio', 'Voltio', 'Amperio'
-    ]
+    ['¿Cuál es el símbolo químico del wolframio?',
+        'W', 'Wo', 'T', 'Wf'],
+
+    ['¿Qué orgánulo produce la mayor parte del ATP en una célula animal?',
+        'Mitocondria', 'Ribosoma', 'Lisosoma', 'Núcleo'],
+
+    ['¿Cuál es la unidad de resistencia eléctrica?',
+        'Ohmio', 'Vatio', 'Voltio', 'Amperio']
 ])
 
 // ============================================================
@@ -130,48 +118,36 @@ agregar('ciencia', 'dificil', [
 // ============================================================
 
 agregar('geografia', 'facil', [
-    [
-        '¿Cuál es la capital de Japón?',
-        'Tokio', 'Seúl', 'Kioto', 'Osaka'
-    ],
-    [
-        '¿Cuál es el océano más grande del mundo?',
-        'Pacífico', 'Atlántico', 'Índico', 'Ártico'
-    ],
-    [
-        '¿En qué continente se encuentra la mayor parte de Egipto?',
-        'África', 'Europa', 'Oceanía', 'América'
-    ]
+    ['¿Cuál es la capital de Japón?',
+        'Tokio', 'Seúl', 'Kioto', 'Osaka'],
+
+    ['¿Cuál es el océano más grande del mundo?',
+        'Pacífico', 'Atlántico', 'Índico', 'Ártico'],
+
+    ['¿En qué continente se encuentra la mayor parte de Egipto?',
+        'África', 'Europa', 'Oceanía', 'América']
 ])
 
 agregar('geografia', 'normal', [
-    [
-        '¿Cuántos continentes hay en el modelo que separa América del Norte y del Sur e incluye la Antártida?',
-        '7', '5', '6', '8'
-    ],
-    [
-        '¿Cuál es la capital de Canadá?',
-        'Ottawa', 'Toronto', 'Vancouver', 'Montreal'
-    ],
-    [
-        '¿En qué país está el monte Kilimanjaro?',
-        'Tanzania', 'Kenia', 'Etiopía', 'Uganda'
-    ]
+    ['¿Cuántos continentes hay en el modelo que separa América del Norte y del Sur e incluye la Antártida?',
+        '7', '5', '6', '8'],
+
+    ['¿Cuál es la capital de Canadá?',
+        'Ottawa', 'Toronto', 'Vancouver', 'Montreal'],
+
+    ['¿En qué país está el monte Kilimanjaro?',
+        'Tanzania', 'Kenia', 'Etiopía', 'Uganda']
 ])
 
 agregar('geografia', 'dificil', [
-    [
-        '¿Cuál es la capital de Mongolia?',
-        'Ulán Bator', 'Astaná', 'Biskek', 'Taskent'
-    ],
-    [
-        '¿Qué estrecho separa Asia de América del Norte?',
-        'Bering', 'Gibraltar', 'Ormuz', 'Malaca'
-    ],
-    [
-        '¿Cuál es la capital de Bután?',
-        'Timbu', 'Katmandú', 'Daca', 'Malé'
-    ]
+    ['¿Cuál es la capital de Mongolia?',
+        'Ulán Bator', 'Astaná', 'Biskek', 'Taskent'],
+
+    ['¿Qué estrecho separa Asia de América del Norte?',
+        'Bering', 'Gibraltar', 'Ormuz', 'Malaca'],
+
+    ['¿Cuál es la capital de Bután?',
+        'Timbu', 'Katmandú', 'Daca', 'Malé']
 ])
 
 // ============================================================
@@ -179,48 +155,36 @@ agregar('geografia', 'dificil', [
 // ============================================================
 
 agregar('historia', 'facil', [
-    [
-        '¿En qué año llegó Cristóbal Colón a América en su primer viaje?',
-        '1492', '1500', '1510', '1482'
-    ],
-    [
-        '¿En qué país se encuentran las pirámides de Guiza?',
-        'Egipto', 'Grecia', 'Italia', 'Irak'
-    ],
-    [
-        '¿Quién fue el primer ser humano en pisar la Luna?',
-        'Neil Armstrong', 'Buzz Aldrin', 'Yuri Gagarin', 'Michael Collins'
-    ]
+    ['¿En qué año llegó Cristóbal Colón a América en su primer viaje?',
+        '1492', '1500', '1510', '1482'],
+
+    ['¿En qué país se encuentran las pirámides de Guiza?',
+        'Egipto', 'Grecia', 'Italia', 'Irak'],
+
+    ['¿Quién fue el primer ser humano en pisar la Luna?',
+        'Neil Armstrong', 'Buzz Aldrin', 'Yuri Gagarin', 'Michael Collins']
 ])
 
 agregar('historia', 'normal', [
-    [
-        '¿En qué año comenzó la Revolución francesa?',
-        '1789', '1776', '1810', '1804'
-    ],
-    [
-        '¿En qué año cayó el Muro de Berlín?',
-        '1989', '1985', '1991', '1979'
-    ],
-    [
-        '¿Qué civilización construyó Machu Picchu?',
-        'Inca', 'Maya', 'Azteca', 'Romana'
-    ]
+    ['¿En qué año comenzó la Revolución francesa?',
+        '1789', '1776', '1810', '1804'],
+
+    ['¿En qué año cayó el Muro de Berlín?',
+        '1989', '1985', '1991', '1979'],
+
+    ['¿Qué civilización construyó Machu Picchu?',
+        'Inca', 'Maya', 'Azteca', 'Romana']
 ])
 
 agregar('historia', 'dificil', [
-    [
-        '¿En qué año cayó Constantinopla ante los otomanos?',
-        '1453', '1492', '1415', '1520'
-    ],
-    [
-        '¿Qué tratado de 1919 estableció las condiciones de paz con Alemania tras la Primera Guerra Mundial?',
-        'Versalles', 'Utrecht', 'Tordesillas', 'Westfalia'
-    ],
-    [
-        '¿Quién fue el primer emperador romano?',
-        'Augusto', 'Nerón', 'Trajano', 'Calígula'
-    ]
+    ['¿En qué año cayó Constantinopla ante los otomanos?',
+        '1453', '1492', '1415', '1520'],
+
+    ['¿Qué tratado de 1919 estableció las condiciones de paz con Alemania tras la Primera Guerra Mundial?',
+        'Versalles', 'Utrecht', 'Tordesillas', 'Westfalia'],
+
+    ['¿Quién fue el primer emperador romano?',
+        'Augusto', 'Nerón', 'Trajano', 'Calígula']
 ])
 
 // ============================================================
@@ -228,48 +192,36 @@ agregar('historia', 'dificil', [
 // ============================================================
 
 agregar('deportes', 'facil', [
-    [
-        '¿Qué país ganó el Mundial de fútbol 2022?',
-        'Argentina', 'Francia', 'Brasil', 'España'
-    ],
-    [
-        '¿Cuántos jugadores tiene un equipo de fútbol al comenzar un partido?',
-        '11', '9', '10', '12'
-    ],
-    [
-        '¿En qué deporte se utiliza una raqueta en Wimbledon?',
-        'Tenis', 'Rugby', 'Golf', 'Hockey'
-    ]
+    ['¿Qué país ganó el Mundial de fútbol 2022?',
+        'Argentina', 'Francia', 'Brasil', 'España'],
+
+    ['¿Cuántos jugadores tiene un equipo de fútbol al comenzar un partido?',
+        '11', '9', '10', '12'],
+
+    ['¿En qué deporte se utiliza una raqueta en Wimbledon?',
+        'Tenis', 'Rugby', 'Golf', 'Hockey']
 ])
 
 agregar('deportes', 'normal', [
-    [
-        '¿Qué país ganó el Mundial de fútbol de 1930?',
-        'Uruguay', 'Argentina', 'Brasil', 'Italia'
-    ],
-    [
-        '¿Cuántos anillos tiene el símbolo olímpico?',
-        '5', '4', '6', '7'
-    ],
-    [
-        '¿Cuántos jugadores por equipo hay en cancha en el básquetbol tradicional?',
-        '5', '6', '7', '11'
-    ]
+    ['¿Qué país ganó el Mundial de fútbol de 1930?',
+        'Uruguay', 'Argentina', 'Brasil', 'Italia'],
+
+    ['¿Cuántos anillos tiene el símbolo olímpico?',
+        '5', '4', '6', '7'],
+
+    ['¿Cuántos jugadores por equipo hay en cancha en el básquetbol tradicional?',
+        '5', '6', '7', '11']
 ])
 
 agregar('deportes', 'dificil', [
-    [
-        '¿En qué año se disputó el primer campeonato mundial de Fórmula 1?',
-        '1950', '1948', '1955', '1960'
-    ],
-    [
-        '¿Cuál es la distancia oficial de una maratón?',
-        '42,195 km', '40 km', '45 km', '41 km'
-    ],
-    [
-        '¿Qué selección ganó la Eurocopa 2004?',
-        'Grecia', 'Portugal', 'Francia', 'Italia'
-    ]
+    ['¿En qué año se disputó el primer campeonato mundial de Fórmula 1?',
+        '1950', '1948', '1955', '1960'],
+
+    ['¿Cuál es la distancia oficial de una maratón?',
+        '42,195 km', '40 km', '45 km', '41 km'],
+
+    ['¿Qué selección ganó la Eurocopa 2004?',
+        'Grecia', 'Portugal', 'Francia', 'Italia']
 ])
 
 // ============================================================
@@ -277,51 +229,39 @@ agregar('deportes', 'dificil', [
 // ============================================================
 
 agregar('tecnologia', 'facil', [
-    [
-        '¿Qué dispositivo se utiliza para escribir en una computadora?',
-        'Teclado', 'Monitor', 'Impresora', 'Parlante'
-    ],
-    [
-        '¿Qué extensión suele tener un archivo PDF?',
-        '.pdf', '.mp3', '.jpg', '.exe'
-    ],
-    [
-        '¿Qué componente ejecuta las instrucciones de una computadora?',
-        'Procesador', 'Monitor', 'Teclado', 'Impresora'
-    ]
+    ['¿Qué dispositivo se utiliza para escribir en una computadora?',
+        'Teclado', 'Monitor', 'Impresora', 'Parlante'],
+
+    ['¿Qué extensión suele tener un archivo PDF?',
+        '.pdf', '.mp3', '.jpg', '.exe'],
+
+    ['¿Qué componente ejecuta las instrucciones de una computadora?',
+        'Procesador', 'Monitor', 'Teclado', 'Impresora']
 ])
 
 agregar('tecnologia', 'normal', [
-    [
-        '¿Cuántos bits tiene un byte?',
-        '8', '16', '32', '64'
-    ],
-    [
-        '¿Qué lenguaje define la estructura de una página web?',
-        'HTML', 'CSS', 'SQL', 'Python'
-    ],
-    [
-        '¿Qué significa RAM?',
+    ['¿Cuántos bits tiene un byte?',
+        '8', '16', '32', '64'],
+
+    ['¿Qué lenguaje define la estructura de una página web?',
+        'HTML', 'CSS', 'SQL', 'Python'],
+
+    ['¿Qué significa RAM?',
         'Memoria de acceso aleatorio',
         'Red de acceso mundial',
         'Memoria de solo lectura',
-        'Registro automático de mensajes'
-    ]
+        'Registro automático de mensajes']
 ])
 
 agregar('tecnologia', 'dificil', [
-    [
-        '¿Qué protocolo utiliza normalmente el puerto 443?',
-        'HTTPS', 'FTP', 'SMTP', 'SSH'
-    ],
-    [
-        '¿Qué estructura de datos sigue el principio FIFO?',
-        'Cola', 'Pila', 'Árbol binario', 'Conjunto'
-    ],
-    [
-        '¿Qué código HTTP significa que un recurso no fue encontrado?',
-        '404', '200', '301', '500'
-    ]
+    ['¿Qué protocolo utiliza normalmente el puerto 443?',
+        'HTTPS', 'FTP', 'SMTP', 'SSH'],
+
+    ['¿Qué estructura de datos sigue el principio FIFO?',
+        'Cola', 'Pila', 'Árbol binario', 'Conjunto'],
+
+    ['¿Qué código HTTP significa que un recurso no fue encontrado?',
+        '404', '200', '301', '500']
 ])
 
 // ============================================================
@@ -329,50 +269,38 @@ agregar('tecnologia', 'dificil', [
 // ============================================================
 
 agregar('cultura', 'facil', [
-    [
-        '¿Cuántos días tiene una semana?',
-        '7', '5', '6', '8'
-    ],
-    [
-        '¿Cuántos meses tiene un año?',
-        '12', '10', '11', '13'
-    ],
-    [
-        '¿Qué instrumento tiene teclas blancas y negras?',
-        'Piano', 'Violín', 'Trompeta', 'Flauta'
-    ]
+    ['¿Cuántos días tiene una semana?',
+        '7', '5', '6', '8'],
+
+    ['¿Cuántos meses tiene un año?',
+        '12', '10', '11', '13'],
+
+    ['¿Qué instrumento tiene teclas blancas y negras?',
+        'Piano', 'Violín', 'Trompeta', 'Flauta']
 ])
 
 agregar('cultura', 'normal', [
-    [
-        '¿Quién pintó la Mona Lisa?',
+    ['¿Quién pintó la Mona Lisa?',
         'Leonardo da Vinci', 'Pablo Picasso',
-        'Vincent van Gogh', 'Claude Monet'
-    ],
-    [
-        '¿Quién escribió Don Quijote de la Mancha?',
+        'Vincent van Gogh', 'Claude Monet'],
+
+    ['¿Quién escribió Don Quijote de la Mancha?',
         'Miguel de Cervantes', 'Federico García Lorca',
-        'Pablo Neruda', 'Jorge Luis Borges'
-    ],
-    [
-        '¿De qué país es originaria la banda Rammstein?',
-        'Alemania', 'Austria', 'Suecia', 'Suiza'
-    ]
+        'Pablo Neruda', 'Jorge Luis Borges'],
+
+    ['¿De qué país es originaria la banda Rammstein?',
+        'Alemania', 'Austria', 'Suecia', 'Suiza']
 ])
 
 agregar('cultura', 'dificil', [
-    [
-        '¿A quién se atribuye tradicionalmente la Odisea?',
-        'Homero', 'Virgilio', 'Sófocles', 'Platón'
-    ],
-    [
-        '¿Quién compuso Las cuatro estaciones?',
-        'Antonio Vivaldi', 'Mozart', 'Beethoven', 'Chopin'
-    ],
-    [
-        '¿Quién pintó La persistencia de la memoria?',
-        'Salvador Dalí', 'Pablo Picasso', 'René Magritte', 'Joan Miró'
-    ]
+    ['¿A quién se atribuye tradicionalmente la Odisea?',
+        'Homero', 'Virgilio', 'Sófocles', 'Platón'],
+
+    ['¿Quién compuso Las cuatro estaciones?',
+        'Antonio Vivaldi', 'Mozart', 'Beethoven', 'Chopin'],
+
+    ['¿Quién pintó La persistencia de la memoria?',
+        'Salvador Dalí', 'Pablo Picasso', 'René Magritte', 'Joan Miró']
 ])
 
 // ============================================================
@@ -380,48 +308,36 @@ agregar('cultura', 'dificil', [
 // ============================================================
 
 agregar('matematica', 'facil', [
-    [
-        '¿Cuánto es 8 × 7?',
-        '56', '54', '48', '64'
-    ],
-    [
-        '¿Cuánto es la mitad de 150?',
-        '75', '65', '80', '70'
-    ],
-    [
-        '¿Cuántos lados tiene un hexágono?',
-        '6', '5', '7', '8'
-    ]
+    ['¿Cuánto es 8 × 7?',
+        '56', '54', '48', '64'],
+
+    ['¿Cuánto es la mitad de 150?',
+        '75', '65', '80', '70'],
+
+    ['¿Cuántos lados tiene un hexágono?',
+        '6', '5', '7', '8']
 ])
 
 agregar('matematica', 'normal', [
-    [
-        '¿Cuánto es el 15% de 200?',
-        '30', '15', '25', '40'
-    ],
-    [
-        '¿Cuál es la raíz cuadrada de 144?',
-        '12', '11', '14', '16'
-    ],
-    [
-        '¿Cuánto es 3² + 4²?',
-        '25', '49', '12', '7'
-    ]
+    ['¿Cuánto es el 15% de 200?',
+        '30', '15', '25', '40'],
+
+    ['¿Cuál es la raíz cuadrada de 144?',
+        '12', '11', '14', '16'],
+
+    ['¿Cuánto es 3² + 4²?',
+        '25', '49', '12', '7']
 ])
 
 agregar('matematica', 'dificil', [
-    [
-        'Si 3x + 7 = 28, ¿cuánto vale x?',
-        '7', '6', '9', '11'
-    ],
-    [
-        '¿Cuánto vale 2 elevado a 10?',
-        '1024', '512', '1000', '2048'
-    ],
-    [
-        '¿Cuánto suman los ángulos interiores de un octágono?',
-        '1080°', '720°', '900°', '1260°'
-    ]
+    ['Si 3x + 7 = 28, ¿cuánto vale x?',
+        '7', '6', '9', '11'],
+
+    ['¿Cuánto vale 2 elevado a 10?',
+        '1024', '512', '1000', '2048'],
+
+    ['¿Cuánto suman los ángulos interiores de un octágono?',
+        '1080°', '720°', '900°', '1260°']
 ])
 
 // ============================================================
@@ -429,48 +345,36 @@ agregar('matematica', 'dificil', [
 // ============================================================
 
 agregar('uruguay', 'facil', [
-    [
-        '¿Cuál es la capital de Uruguay?',
-        'Montevideo', 'Salto', 'Mercedes', 'Maldonado'
-    ],
-    [
-        '¿Cuántos departamentos tiene Uruguay?',
-        '19', '18', '20', '17'
-    ],
-    [
-        '¿En qué departamento se encuentra Mercedes?',
-        'Soriano', 'Colonia', 'Río Negro', 'Flores'
-    ]
+    ['¿Cuál es la capital de Uruguay?',
+        'Montevideo', 'Salto', 'Mercedes', 'Maldonado'],
+
+    ['¿Cuántos departamentos tiene Uruguay?',
+        '19', '18', '20', '17'],
+
+    ['¿En qué departamento se encuentra Mercedes?',
+        'Soriano', 'Colonia', 'Río Negro', 'Flores']
 ])
 
 agregar('uruguay', 'normal', [
-    [
-        '¿En qué fecha se conmemora la Declaratoria de la Independencia de Uruguay?',
-        '25 de agosto', '18 de julio', '19 de abril', '19 de junio'
-    ],
-    [
-        '¿En qué año ocurrió el Maracanazo?',
-        '1950', '1930', '1954', '1966'
-    ],
-    [
-        '¿Qué río separa la ciudad de Salto de Concordia?',
-        'Río Uruguay', 'Río Negro', 'Río de la Plata', 'Río Santa Lucía'
-    ]
+    ['¿En qué fecha se conmemora la Declaratoria de la Independencia de Uruguay?',
+        '25 de agosto', '18 de julio', '19 de abril', '19 de junio'],
+
+    ['¿En qué año ocurrió el Maracanazo?',
+        '1950', '1930', '1954', '1966'],
+
+    ['¿Qué río separa la ciudad de Salto de Concordia?',
+        'Río Uruguay', 'Río Negro', 'Río de la Plata', 'Río Santa Lucía']
 ])
 
 agregar('uruguay', 'dificil', [
-    [
-        '¿En qué año se juró la primera Constitución uruguaya?',
-        '1830', '1825', '1828', '1840'
-    ],
-    [
-        '¿En qué año ocurrió la batalla de Las Piedras?',
-        '1811', '1810', '1815', '1825'
-    ],
-    [
-        '¿En qué año se inauguró el Estadio Centenario?',
-        '1930', '1928', '1924', '1950'
-    ]
+    ['¿En qué año se juró la primera Constitución uruguaya?',
+        '1830', '1825', '1828', '1840'],
+
+    ['¿En qué año ocurrió la batalla de Las Piedras?',
+        '1811', '1810', '1815', '1825'],
+
+    ['¿En qué año se inauguró el Estadio Centenario?',
+        '1930', '1928', '1924', '1950']
 ])
 
 // ============================================================
@@ -602,8 +506,7 @@ async function obtenerJid(m, conn) {
 
         if (typeof conn.decodeJid === 'function') {
 
-            jid =
-                await conn.decodeJid(jid) || jid
+            jid = await conn.decodeJid(jid) || jid
         }
 
     } catch (error) {}
@@ -1052,7 +955,6 @@ async function perfil(m, conn, prefijo) {
         : 0
 
     const pos = clasificacion(m.chat)
-
         .findIndex(([id]) => id === jid) + 1
 
     return enviar(

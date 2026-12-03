@@ -1,95 +1,140 @@
+
 /**
- * WHATSAPP-BOT — TOP 10 ULTRA V2
+ * ============================================================
+ * WHATSAPP-BOT — TOP 10 ULTRA V2.1
  * Golden Ranking Edition
- *
- * Imagen personalizada
- * Menciones reales
- * Categorías libres
- * Protección PN / LID
- * Protección de owners
- * Sin cooldown
- * Sin reacciones
- * Sin registros de consola
- * Exclusivamente en grupos
+ * ============================================================
+ * Imagen personalizada.
+ * Menciones reales.
+ * Categorías libres.
+ * Protección PN / LID.
+ * Protección de owners.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin cooldown de juego.
+ * Sin reacciones.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
-import {
-    createCanvas,
-    GlobalFonts
-} from '@napi-rs/canvas'
-
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
 
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
 try {
-
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
     if (GlobalFonts.registerFromPath(font, 'TopRoboto')) {
-
         FUENTE = 'TopRoboto'
     }
-
 } catch {}
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
-
     nombre: 'WHATSAPP-BOT',
-
-    version: '2.0 ULTRA',
-
+    version: '2.1 ULTRA',
     maxParticipantes: 10,
-
     maxConcurrent: 3,
-
     maxCategoria: 120,
-
+    cooldownAviso: 15000,
     excluirOwners: true,
-
     excluirAutor: false
 }
 
 // ============================================================
-// COLORES Y POSICIONES
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo = '.') {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (ahora - tiempo >= CONFIG.cooldownAviso) {
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch {}
+}
+
+// ============================================================
+// 🏆 COLORES Y POSICIONES
 // ============================================================
 
 const POSICIONES = [
-
     { emoji: '🥇', color: '#FFD700' },
-
     { emoji: '🥈', color: '#CBD5E1' },
-
     { emoji: '🥉', color: '#CD7F32' },
-
     { emoji: '🏅', color: '#FBBF24' },
-
     { emoji: '🎖️', color: '#F59E0B' },
-
     { emoji: '⭐', color: '#FDE68A' },
-
     { emoji: '✨', color: '#FDE68A' },
-
     { emoji: '💫', color: '#FDE68A' },
-
     { emoji: '🔥', color: '#FDE68A' },
-
     { emoji: '💎', color: '#FDE68A' }
 ]
 
 // ============================================================
-// NORMALIZAR IDENTIDADES
+// 👤 NORMALIZAR IDENTIDADES PN Y LID
 // ============================================================
 
 function normalizarJid(valor) {
@@ -129,7 +174,7 @@ function jidValido(jid) {
 }
 
 // ============================================================
-// OBTENER IDENTIDADES PN Y LID
+// 🔧 OBTENER IDENTIDADES PN Y LID
 // ============================================================
 
 async function obtenerIdentidades(conn, valores) {
@@ -153,7 +198,6 @@ async function obtenerIdentidades(conn, valores) {
                 )
 
                 if (jidValido(decoded)) {
-
                     ids.add(decoded)
                 }
             }
@@ -161,11 +205,8 @@ async function obtenerIdentidades(conn, valores) {
         } catch {}
     }
 
-    const repository =
-        conn.signalRepository || {}
-
-    const mapping =
-        repository.lidMapping
+    const repository = conn.signalRepository || {}
+    const mapping = repository.lidMapping
 
     if (!mapping) return ids
 
@@ -183,7 +224,6 @@ async function obtenerIdentidades(conn, valores) {
                 )
 
                 if (jidValido(pn)) {
-
                     ids.add(pn)
                 }
             }
@@ -198,7 +238,6 @@ async function obtenerIdentidades(conn, valores) {
                 )
 
                 if (jidValido(lid)) {
-
                     ids.add(lid)
                 }
             }
@@ -220,7 +259,7 @@ function coinciden(a, b) {
 }
 
 // ============================================================
-// PROTEGER BOT Y OWNERS
+// 🛡️ PROTEGER BOT Y OWNERS
 // ============================================================
 
 async function obtenerProtegidos(conn, m) {
@@ -228,15 +267,13 @@ async function obtenerProtegidos(conn, m) {
     const usuarioBot = conn.user || {}
 
     const valores = [
-
         usuarioBot.id,
-
         usuarioBot.lid,
-
         usuarioBot.jid,
-
         usuarioBot.phoneNumber
     ]
+
+    // Excluir owners.
 
     if (CONFIG.excluirOwners) {
 
@@ -251,41 +288,32 @@ async function obtenerProtegidos(conn, m) {
                 : owner
 
             if (valor) {
-
                 valores.push(valor)
             }
         }
     }
+
+    // Excluir autor si está configurado.
 
     if (CONFIG.excluirAutor) {
 
         const key = m.key || {}
 
         valores.push(
-
             m.sender,
-
             key.participant,
-
             key.participantAlt
         )
     }
 
-    return obtenerIdentidades(
-        conn,
-        valores
-    )
+    return obtenerIdentidades(conn, valores)
 }
 
 // ============================================================
-// OBTENER PARTICIPANTES SIN DUPLICADOS
+// 👥 OBTENER PARTICIPANTES SIN DUPLICADOS
 // ============================================================
 
-async function obtenerParticipantes(
-    conn,
-    m,
-    metadata
-) {
+async function obtenerParticipantes(conn, m, metadata) {
 
     const protegidos =
         await obtenerProtegidos(conn, m)
@@ -297,13 +325,9 @@ async function obtenerParticipantes(
         if (!p) continue
 
         const valores = [
-
             p.id,
-
             p.jid,
-
             p.lid,
-
             p.phoneNumber
         ]
 
@@ -313,18 +337,15 @@ async function obtenerParticipantes(
 
         if (!jid) continue
 
-        const ids =
-            await obtenerIdentidades(
-                conn,
-                valores
-            )
+        const ids = await obtenerIdentidades(
+            conn,
+            valores
+        )
 
         if (!ids.size) continue
 
         const participante = {
-
             jid,
-
             ids,
 
             nombre:
@@ -336,21 +357,15 @@ async function obtenerParticipantes(
 
         // Unificar identidades PN y LID.
 
-        for (
-            let i = resultado.length - 1;
-            i >= 0;
-            i--
-        ) {
+        for (let i = resultado.length - 1; i >= 0; i--) {
 
             const anterior = resultado[i]
 
             if (!coinciden(anterior.ids, ids)) {
-
                 continue
             }
 
             for (const id of anterior.ids) {
-
                 ids.add(id)
             }
 
@@ -366,8 +381,7 @@ async function obtenerParticipantes(
         resultado.push(participante)
     }
 
-    // Excluir identidades protegidas después
-    // de unificar todos los registros.
+    // Excluir protegidos después de unificar identidades.
 
     return resultado.filter(
         p => !coinciden(p.ids, protegidos)
@@ -375,25 +389,20 @@ async function obtenerParticipantes(
 }
 
 // ============================================================
-// MEZCLAR PARTICIPANTES
+// 🎲 MEZCLAR PARTICIPANTES
 // ============================================================
 
 function mezclar(array) {
 
     const resultado = [...array]
 
-    for (
-        let i = resultado.length - 1;
-        i > 0;
-        i--
-    ) {
+    for (let i = resultado.length - 1; i > 0; i--) {
 
         const j = randomInt(i + 1)
 
         const temporal = resultado[i]
 
         resultado[i] = resultado[j]
-
         resultado[j] = temporal
     }
 
@@ -401,7 +410,7 @@ function mezclar(array) {
 }
 
 // ============================================================
-// LIMPIAR TEXTO
+// 🧹 LIMPIAR TEXTO
 // ============================================================
 
 function limpiarTexto(texto, maximo = 120) {
@@ -415,7 +424,7 @@ function limpiarTexto(texto, maximo = 120) {
 }
 
 // ============================================================
-// FILTRO BÁSICO DE CATEGORÍAS
+// 🛡️ FILTRO BÁSICO DE CATEGORÍAS
 // ============================================================
 
 function categoriaPermitida(categoria) {
@@ -432,7 +441,7 @@ function categoriaPermitida(categoria) {
 }
 
 // ============================================================
-// OBTENER NOMBRE
+// 👤 OBTENER NOMBRE
 // ============================================================
 
 async function obtenerNombre(conn, participante) {
@@ -446,12 +455,9 @@ async function obtenerNombre(conn, participante) {
             if (typeof conn.getName === 'function') {
 
                 const respuesta =
-                    await conn.getName(
-                        participante.jid
-                    )
+                    await conn.getName(participante.jid)
 
                 if (respuesta) {
-
                     nombre = String(respuesta)
                 }
             }
@@ -475,7 +481,7 @@ async function obtenerNombre(conn, participante) {
 }
 
 // ============================================================
-// RECTÁNGULO REDONDEADO
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -483,38 +489,18 @@ function rectangulo(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
-
     ctx.moveTo(x + r, y)
 
-    ctx.arcTo(
-        x + w, y,
-        x + w, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x + w, y + h,
-        x, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x, y + h,
-        x, y,
-        r
-    )
-
-    ctx.arcTo(
-        x, y,
-        x + w, y,
-        r
-    )
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(x, y, x + w, y, r)
 
     ctx.closePath()
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -531,9 +517,7 @@ function texto(
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
-
     ctx.textAlign = align
-
     ctx.textBaseline = 'middle'
 
     while (
@@ -548,29 +532,18 @@ function texto(
 
     ctx.fillStyle = color
 
-    ctx.fillText(
-        contenido,
-        x,
-        y,
-        ancho
-    )
+    ctx.fillText(contenido, x, y, ancho)
 }
 
 // ============================================================
-// DIVIDIR CATEGORÍA EN LÍNEAS
+// 📝 DIVIDIR CATEGORÍA EN LÍNEAS
 // ============================================================
 
-function dividirTexto(
-    ctx,
-    contenido,
-    maxWidth,
-    size
-) {
+function dividirTexto(ctx, contenido, maxWidth, size) {
 
     ctx.font = `bold ${size}px ${FUENTE}`
 
-    const palabras =
-        contenido.split(/\s+/)
+    const palabras = contenido.split(/\s+/)
 
     const lineas = []
 
@@ -588,7 +561,6 @@ function dividirTexto(
         ) {
 
             lineas.push(linea)
-
             linea = palabra
 
         } else {
@@ -598,18 +570,14 @@ function dividirTexto(
     }
 
     if (linea) {
-
         lineas.push(linea)
     }
 
     if (lineas.length > 3) {
 
         return [
-
             lineas[0],
-
             lineas[1],
-
             lineas.slice(2).join(' ')
         ]
     }
@@ -618,21 +586,13 @@ function dividirTexto(
 }
 
 // ============================================================
-// ESTRELLA VECTORIAL
+// ⭐ ESTRELLA VECTORIAL
 // ============================================================
 
-function estrella(
-    ctx,
-    x,
-    y,
-    radio,
-    color
-) {
+function estrella(ctx, x, y, radio, color) {
 
     ctx.save()
-
     ctx.translate(x, y)
-
     ctx.beginPath()
 
     for (let i = 0; i < 10; i++) {
@@ -640,70 +600,52 @@ function estrella(
         const angulo =
             i * Math.PI / 5 - Math.PI / 2
 
-        const r =
-            i % 2 === 0
-                ? radio
-                : radio * 0.40
+        const r = i % 2 === 0
+            ? radio
+            : radio * 0.40
 
         const px = Math.cos(angulo) * r
-
         const py = Math.sin(angulo) * r
 
         if (i === 0) {
-
             ctx.moveTo(px, py)
-
         } else {
-
             ctx.lineTo(px, py)
         }
     }
 
     ctx.closePath()
-
     ctx.fillStyle = color
-
     ctx.fill()
-
     ctx.restore()
 }
 
 // ============================================================
-// TROFEO VECTORIAL
+// 🏆 TROFEO VECTORIAL
 // ============================================================
 
 function dibujarTrofeo(ctx, x, y, size) {
 
     ctx.save()
-
     ctx.translate(x, y)
 
-    ctx.scale(
-        size / 100,
-        size / 100
-    )
+    ctx.scale(size / 100, size / 100)
 
     const oro = ctx.createLinearGradient(
-        -60, -60,
-        60, 60
+        -60, -60, 60, 60
     )
 
     oro.addColorStop(0, '#FFF3B0')
-
     oro.addColorStop(0.35, '#FFD700')
-
     oro.addColorStop(0.70, '#D97706')
-
     oro.addColorStop(1, '#FDE68A')
 
     // Asas.
 
     ctx.strokeStyle = '#FBBF24'
-
     ctx.lineWidth = 10
 
     ctx.beginPath()
-
     ctx.moveTo(-42, -35)
 
     ctx.bezierCurveTo(
@@ -715,7 +657,6 @@ function dibujarTrofeo(ctx, x, y, size) {
     ctx.stroke()
 
     ctx.beginPath()
-
     ctx.moveTo(42, -35)
 
     ctx.bezierCurveTo(
@@ -729,9 +670,7 @@ function dibujarTrofeo(ctx, x, y, size) {
     // Copa.
 
     ctx.beginPath()
-
     ctx.moveTo(-48, -55)
-
     ctx.lineTo(48, -55)
 
     ctx.bezierCurveTo(
@@ -749,9 +688,7 @@ function dibujarTrofeo(ctx, x, y, size) {
     ctx.closePath()
 
     ctx.fillStyle = oro
-
     ctx.shadowColor = '#FFD700'
-
     ctx.shadowBlur = 20
 
     ctx.fill()
@@ -777,7 +714,6 @@ function dibujarTrofeo(ctx, x, y, size) {
     )
 
     ctx.fillStyle = oro
-
     ctx.fill()
 
     estrella(
@@ -791,24 +727,20 @@ function dibujarTrofeo(ctx, x, y, size) {
 }
 
 // ============================================================
-// FONDO PREMIUM
+// 🎨 FONDO PREMIUM
 // ============================================================
 
 function dibujarFondo(ctx, W, H) {
 
     const fondo = ctx.createLinearGradient(
-        0, 0,
-        W, H
+        0, 0, W, H
     )
 
     fondo.addColorStop(0, '#090909')
-
     fondo.addColorStop(0.5, '#241A08')
-
     fondo.addColorStop(1, '#0C0C0C')
 
     ctx.fillStyle = fondo
-
     ctx.fillRect(0, 0, W, H)
 
     // Resplandor dorado.
@@ -819,23 +751,16 @@ function dibujarFondo(ctx, W, H) {
     )
 
     brillo.addColorStop(0, '#FFD70025')
-
     brillo.addColorStop(1, '#FFD70000')
 
     ctx.fillStyle = brillo
-
     ctx.fillRect(0, 0, W, H)
 
     const colores = [
-
         '#FFD700',
-
         '#FBBF24',
-
         '#FDE68A',
-
         '#FFFFFF',
-
         '#D97706'
     ]
 
@@ -888,11 +813,8 @@ function dibujarFondo(ctx, W, H) {
     )
 
     ctx.strokeStyle = '#FFD700'
-
     ctx.lineWidth = 4
-
     ctx.shadowColor = '#FFD700'
-
     ctx.shadowBlur = 12
 
     ctx.stroke()
@@ -910,24 +832,15 @@ function dibujarFondo(ctx, W, H) {
     )
 
     ctx.strokeStyle = '#FFD70030'
-
     ctx.lineWidth = 2
-
     ctx.stroke()
 }
 
 // ============================================================
-// AVATAR DE INICIALES
+// 👤 AVATAR DE INICIALES
 // ============================================================
 
-function dibujarIniciales(
-    ctx,
-    nombre,
-    x,
-    y,
-    radio,
-    color
-) {
+function dibujarIniciales(ctx, nombre, x, y, radio, color) {
 
     ctx.beginPath()
 
@@ -939,13 +852,10 @@ function dibujarIniciales(
     )
 
     ctx.fillStyle = color + '25'
-
     ctx.fill()
 
     ctx.strokeStyle = color
-
     ctx.lineWidth = 3
-
     ctx.stroke()
 
     const iniciales = nombre
@@ -967,27 +877,24 @@ function dibujarIniciales(
 }
 
 // ============================================================
-// PODIO DE LOS TRES PRIMEROS
+// 🥇 PODIO DE LOS TRES PRIMEROS
 // ============================================================
 
 function dibujarPodio(ctx, ranking) {
 
     const posiciones = [
-
         {
             indice: 1,
             x: 205,
             y: 480,
             alto: 105
         },
-
         {
             indice: 0,
             x: 500,
             y: 430,
             alto: 155
         },
-
         {
             indice: 2,
             x: 795,
@@ -1007,7 +914,6 @@ function dibujarPodio(ctx, ranking) {
             POSICIONES[puesto.indice].color
 
         const x = puesto.x
-
         const y = puesto.y
 
         // Avatar.
@@ -1037,23 +943,15 @@ function dibujarPodio(ctx, ranking) {
 
         const baseY = 745 - puesto.alto
 
-        const gradiente =
-            ctx.createLinearGradient(
-                x - 115,
-                baseY,
-                x + 115,
-                745
-            )
-
-        gradiente.addColorStop(
-            0,
-            color + '65'
+        const gradiente = ctx.createLinearGradient(
+            x - 115,
+            baseY,
+            x + 115,
+            745
         )
 
-        gradiente.addColorStop(
-            1,
-            color + '15'
-        )
+        gradiente.addColorStop(0, color + '65')
+        gradiente.addColorStop(1, color + '15')
 
         rectangulo(
             ctx,
@@ -1065,13 +963,10 @@ function dibujarPodio(ctx, ranking) {
         )
 
         ctx.fillStyle = gradiente
-
         ctx.fill()
 
         ctx.strokeStyle = color
-
         ctx.lineWidth = 3
-
         ctx.stroke()
 
         texto(
@@ -1083,6 +978,8 @@ function dibujarPodio(ctx, ranking) {
             color,
             200
         )
+
+        // Estrellas para el primer puesto.
 
         if (puesto.indice === 0) {
 
@@ -1106,14 +1003,10 @@ function dibujarPodio(ctx, ranking) {
 }
 
 // ============================================================
-// CREAR IMAGEN DEL RANKING
+// 🎨 CREAR IMAGEN DEL RANKING
 // ============================================================
 
-function crearImagen(
-    ranking,
-    categoria,
-    grupo
-) {
+function crearImagen(ranking, categoria, grupo) {
 
     const W = 1000
 
@@ -1124,13 +1017,12 @@ function crearImagen(
         900 + restantes * 88
 
     const canvas = createCanvas(W, H)
-
     const ctx = canvas.getContext('2d')
 
     dibujarFondo(ctx, W, H)
 
     // ========================================================
-    // TROFEO PRINCIPAL
+    // 🏆 TROFEO PRINCIPAL
     // ========================================================
 
     dibujarTrofeo(
@@ -1166,7 +1058,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // CATEGORÍA
+    // 🎯 CATEGORÍA
     // ========================================================
 
     rectangulo(
@@ -1177,13 +1069,10 @@ function crearImagen(
     )
 
     ctx.fillStyle = '#FFD70012'
-
     ctx.fill()
 
     ctx.strokeStyle = '#FFD70045'
-
     ctx.lineWidth = 2
-
     ctx.stroke()
 
     const lineas = dividirTexto(
@@ -1210,11 +1099,8 @@ function crearImagen(
     })
 
     // ========================================================
-    // PODIO PRINCIPAL
+    // 🥇 PODIO PRINCIPAL
     // ========================================================
-
-    // Desplazar el podio para evitar superponer
-    // los avatares con la categoría.
 
     ctx.save()
 
@@ -1225,15 +1111,14 @@ function crearImagen(
     ctx.restore()
 
     // ========================================================
-    // RESTO DEL RANKING
+    // 📊 RESTO DEL RANKING
     // ========================================================
 
     for (let i = 3; i < ranking.length; i++) {
 
         const participante = ranking[i]
 
-        const color =
-            POSICIONES[i].color
+        const color = POSICIONES[i].color
 
         const y =
             825 + (i - 3) * 88
@@ -1246,13 +1131,10 @@ function crearImagen(
         )
 
         ctx.fillStyle = '#FFFFFF09'
-
         ctx.fill()
 
         ctx.strokeStyle = '#FFD70025'
-
         ctx.lineWidth = 2
-
         ctx.stroke()
 
         // Posición.
@@ -1314,7 +1196,7 @@ function crearImagen(
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -1326,52 +1208,41 @@ const handler = async (
         groupMetadata,
         usedPrefix,
         command
-    }
+    } = {}
 ) => {
 
-    // Exclusivamente grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
-    if (
-        !String(m.chat || '').endsWith('@g.us')
-    ) {
-
+    if (!String(m.chat || '').endsWith('@g.us')) {
         return
     }
 
+    const prefijo = usedPrefix || '.'
+
     // ========================================================
-    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
     // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (
-        !db ||
-        !db.data ||
-        !db.data.chats
-    ) {
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat =
-        db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chat.games) return
-
     // ========================================================
-    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
     if (procesando.has(m.chat)) return
 
-    if (
-        procesando.size >= CONFIG.maxConcurrent
-    ) {
-
+    if (procesando.size >= CONFIG.maxConcurrent) {
         return
     }
 
@@ -1380,16 +1251,16 @@ const handler = async (
     try {
 
         // ====================================================
-        // OBTENER CATEGORÍA PERSONALIZADA
+        // 🎯 OBTENER CATEGORÍA PERSONALIZADA
         // ====================================================
 
         let categoria = limpiarTexto(
-
             text ||
-            (Array.isArray(args)
-                ? args.join(' ')
-                : ''),
-
+            (
+                Array.isArray(args)
+                    ? args.join(' ')
+                    : ''
+            ),
             CONFIG.maxCategoria
         )
 
@@ -1398,7 +1269,6 @@ const handler = async (
         if (!categoria && m.text) {
 
             categoria = limpiarTexto(
-
                 String(m.text)
                     .trim()
                     .split(/\s+/)
@@ -1410,12 +1280,10 @@ const handler = async (
         }
 
         // ====================================================
-        // MOSTRAR EJEMPLOS
+        // 📋 MOSTRAR EJEMPLOS
         // ====================================================
 
         if (!categoria) {
-
-            const prefijo = usedPrefix || '.'
 
             const cmd = command || 'top10'
 
@@ -1423,16 +1291,16 @@ const handler = async (
                 m.chat,
                 {
                     text:
-                        '╭━━〔 🏆 *TOP 10 ULTRA* 〕━━╮\n' +
-                        '┃\n' +
-                        '┃ Escribí una categoría.\n' +
-                        '┃\n' +
-                        `┃ ${prefijo}${cmd} más divertidos\n` +
-                        `┃ ${prefijo}${cmd} más activos\n` +
-                        `┃ ${prefijo}${cmd} más dormilones\n` +
-                        `┃ ${prefijo}${cmd} mejores amigos\n` +
-                        '┃\n' +
-                        '╰━━━━━━━━━━━━━━━━━━╯'
+`╭━━〔 🏆 *TOP 10 ULTRA* 〕━━╮
+┃
+┃ Escribí una categoría.
+┃
+┃ ${prefijo}${cmd} más divertidos
+┃ ${prefijo}${cmd} más activos
+┃ ${prefijo}${cmd} más dormilones
+┃ ${prefijo}${cmd} mejores amigos
+┃
+╰━━━━━━━━━━━━━━━━━━╯`
                 },
                 {
                     quoted: m
@@ -1443,7 +1311,7 @@ const handler = async (
         }
 
         // ====================================================
-        // EVITAR CATEGORÍAS ACUSATORIAS
+        // 🛡️ EVITAR CATEGORÍAS ACUSATORIAS
         // ====================================================
 
         if (!categoriaPermitida(categoria)) {
@@ -1467,7 +1335,7 @@ const handler = async (
             categoria.slice(1)
 
         // ====================================================
-        // OBTENER METADATA
+        // 👥 OBTENER METADATA DEL GRUPO
         // ====================================================
 
         let metadata = groupMetadata
@@ -1489,7 +1357,7 @@ const handler = async (
         )
 
         // ====================================================
-        // OBTENER PARTICIPANTES
+        // 👤 OBTENER PARTICIPANTES
         // ====================================================
 
         const participantes =
@@ -1499,13 +1367,25 @@ const handler = async (
                 metadata
             )
 
-        if (!participantes.length) {
+        // ====================================================
+        // 🎮 SEGUNDA COMPROBACIÓN DE JUEGOS
+        // ====================================================
 
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        if (!participantes.length) {
             return
         }
 
         // ====================================================
-        // SORTEAR HASTA 10 PARTICIPANTES
+        // 🎲 SORTEAR HASTA 10 PARTICIPANTES
         // ====================================================
 
         const seleccion = mezclar(
@@ -1516,7 +1396,7 @@ const handler = async (
         )
 
         // ====================================================
-        // OBTENER NOMBRES
+        // 👤 OBTENER NOMBRES
         // ====================================================
 
         const ranking = await Promise.all(
@@ -1525,7 +1405,6 @@ const handler = async (
                 async (participante, i) => {
 
                     return {
-
                         posicion: i + 1,
 
                         jid: participante.jid,
@@ -1540,7 +1419,22 @@ const handler = async (
         )
 
         // ====================================================
-        // GENERAR IMAGEN
+        // 🎮 ÚLTIMA COMPROBACIÓN DE JUEGOS
+        // Evita generar imágenes si fueron desactivados
+        // mientras se obtenían los nombres.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🎨 GENERAR IMAGEN
         // ====================================================
 
         const imagen = crearImagen(
@@ -1550,7 +1444,7 @@ const handler = async (
         )
 
         // ====================================================
-        // PREPARAR MENCIONES REALES
+        // 🔔 PREPARAR MENCIONES REALES
         // ====================================================
 
         const mentions = ranking.map(
@@ -1572,7 +1466,7 @@ const handler = async (
         ).join('\n')
 
         // ====================================================
-        // CAPTION
+        // 📝 CAPTION
         // ====================================================
 
         const caption =
@@ -1586,7 +1480,7 @@ const handler = async (
             '\n\n🎲 Ranking generado al azar.'
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIONES JUNTAS
+        // 📤 ENVIAR IMAGEN Y MENCIONES JUNTAS
         // ====================================================
 
         await conn.sendMessage(
@@ -1616,35 +1510,23 @@ const handler = async (
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.help = [
-
     'top10 <categoría>',
-
     'top <categoría>',
-
     'ranking <categoría>'
 ]
 
-handler.tags = [
-
-    'fun',
-
-    'juego'
-]
+handler.tags = ['fun', 'juego']
 
 handler.command = /^(top10|top|ranking)$/i
 
 handler.group = true
-
 handler.register = false
-
 handler.limit = false
-
 handler.admin = false
-
 handler.botAdmin = false
 
 export default handler

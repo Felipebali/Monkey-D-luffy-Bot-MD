@@ -1,32 +1,54 @@
-// plugins/nsfw-spank.js
-let handler = async (m, { conn }) => {
-    const chat = global.db.data.chats[m.chat] || {};
 
-    // Verificar si NSFW está activado
-    if (!chat.nsfw && m.isGroup) {
+// 📂 plugins/nsfw-spank.js
+// WHATSAPP-BOT — NSFW
+
+let handler = async (m, { conn, usedPrefix }) => {
+
+    if (!conn || !m.isGroup) return;
+
+    const p = usedPrefix || '.';
+
+    // 🔞 Comprobar estado NSFW.
+
+    const chat = global.db?.data?.chats?.[m.chat];
+
+    if (!chat || chat.nsfw !== true) {
+
         return conn.sendMessage(
             m.chat,
-            { text: `⚠️ El contenido *NSFW* está desactivado en este grupo.\n> Un dueño puede activarlo con *#nsfw*` },
+            {
+                text: `🔞 *El contenido NSFW está desactivado.*
+
+💡 Solo los owners pueden activarlo con *${p}nsfw*.`
+            },
             { quoted: m }
         );
     }
 
-    // Detectar usuario objetivo
+    // Detectar usuario objetivo.
+
     let who = m.mentionedJid?.[0] || m.quoted?.sender || m.sender;
 
-    // Solo usernames
+    // Solo usernames.
+
     const usernameTarget = `@${who.split("@")[0]}`;
     const usernameSender = `@${m.sender.split("@")[0]}`;
 
-    // Construir mensaje
+    // Construir mensaje.
+
     let str;
+
     if (m.mentionedJid?.length || m.quoted) {
+
         str = `${usernameSender} *le dio una nalgada a* ${usernameTarget}.`;
+
     } else {
+
         str = `${usernameSender} *está repartiendo nalgadas! >.<*`;
     }
 
-    // Lista de videos NSFW
+    // Lista de videos originales.
+
     const videos = [
         'https://files.catbox.moe/yjulgu.mp4',
         'https://telegra.ph/file/07fe0023525be2b2579f9.mp4',
@@ -37,16 +59,29 @@ let handler = async (m, { conn }) => {
         'https://files.catbox.moe/rzijb5.mp4'
     ];
 
-    const video = videos[Math.floor(Math.random() * videos.length)];
+    const video = videos[
+        Math.floor(Math.random() * videos.length)
+    ];
 
-    // Enviar video con mención de ambos
+    // Menciones originales.
+
     const mentions = [m.sender, who];
+
     await conn.sendMessage(
         m.chat,
-        { video: { url: video }, gifPlayback: true, caption: str, mentions },
+        {
+            video: { url: video },
+            gifPlayback: true,
+            caption: str,
+            mentions
+        },
         { quoted: m }
     );
 };
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ============================================================
 
 handler.help = ['spank/nalgada @tag'];
 handler.tags = ['nsfw'];

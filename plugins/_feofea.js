@@ -1,13 +1,16 @@
+
 /**
- * WHATSAPP-BOT — FEALDAD ULTRA V2.1
+ * ============================================================
+ * WHATSAPP-BOT — FEALDAD ULTRA V2.2
  * Meme Edition
- *
- * Imagen con mención real
- * Compatible con PN y LID
- * Sin cooldown
- * Sin registros de consola
- * Exclusivamente en grupos
- * Sin mensajes adicionales
+ * ============================================================
+ * Imagen con mención real.
+ * Compatible con PN y LID.
+ * Sin cooldown de juego.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -15,7 +18,9 @@ import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
+
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
@@ -31,17 +36,18 @@ try {
 } catch (error) {}
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
     width: 1000,
     height: 1100,
-    maxConcurrent: 3
+    maxConcurrent: 3,
+    cooldownAviso: 15000
 }
 
 // ============================================================
-// TEMAS PERSONALIZADOS
+// 🎨 TEMAS PERSONALIZADOS
 // ============================================================
 
 const TEMAS = {
@@ -82,7 +88,7 @@ const TEMAS = {
 }
 
 // ============================================================
-// FRASES Y CLASIFICACIONES
+// 😂 FRASES Y CLASIFICACIONES
 // ============================================================
 
 const NIVELES = [
@@ -177,7 +183,74 @@ const NIVELES = [
 ]
 
 // ============================================================
-// OBTENER NIVEL
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Igual que Capital World.
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo) {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
+
+// ============================================================
+// 🏅 OBTENER NIVEL
 // ============================================================
 
 function obtenerNivel(porcentaje) {
@@ -187,7 +260,6 @@ function obtenerNivel(porcentaje) {
     )
 
     return {
-
         rango: nivel.rango,
 
         frase: nivel.frases[
@@ -197,7 +269,7 @@ function obtenerNivel(porcentaje) {
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -238,7 +310,7 @@ function texto(
 }
 
 // ============================================================
-// RECTÁNGULO REDONDEADO
+// 🔲 RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -277,7 +349,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// CARITA MEME VECTORIAL
+// 😹 CARITA MEME VECTORIAL
 // ============================================================
 
 function dibujarCara(ctx, x, y, tema) {
@@ -315,7 +387,6 @@ function dibujarCara(ctx, x, y, tema) {
     ctx.fillStyle = color
 
     ctx.shadowColor = tema.principal
-
     ctx.shadowBlur = 30
 
     ctx.fill()
@@ -358,7 +429,6 @@ function dibujarCara(ctx, x, y, tema) {
     ctx.fill()
 
     ctx.strokeStyle = '#171717'
-
     ctx.lineWidth = 4
 
     ctx.stroke()
@@ -368,13 +438,11 @@ function dibujarCara(ctx, x, y, tema) {
     ctx.beginPath()
 
     ctx.moveTo(-40, 24)
-
     ctx.lineTo(40, 24)
 
     for (let i = -20; i <= 20; i += 20) {
 
         ctx.moveTo(i, 9)
-
         ctx.lineTo(i, 40)
     }
 
@@ -386,7 +454,7 @@ function dibujarCara(ctx, x, y, tema) {
 }
 
 // ============================================================
-// GENERAR IMAGEN PREMIUM
+// 🎨 GENERAR IMAGEN PREMIUM
 // ============================================================
 
 function crearImagen(nombre, porcentaje, command) {
@@ -471,7 +539,6 @@ function crearImagen(nombre, porcentaje, command) {
     )
 
     ctx.strokeStyle = tema.principal
-
     ctx.lineWidth = 4
 
     ctx.stroke()
@@ -485,7 +552,6 @@ function crearImagen(nombre, porcentaje, command) {
     )
 
     ctx.strokeStyle = '#FFFFFF15'
-
     ctx.lineWidth = 2
 
     ctx.stroke()
@@ -516,7 +582,9 @@ function crearImagen(nombre, porcentaje, command) {
         tema.secundario
     )
 
-    // Nombre del participante.
+    // ========================================================
+    // NOMBRE DEL PARTICIPANTE
+    // ========================================================
 
     texto(
         ctx,
@@ -532,9 +600,7 @@ function crearImagen(nombre, porcentaje, command) {
     // ========================================================
 
     const cx = 500
-
     const cy = 565
-
     const radio = 155
 
     // Anillos decorativos.
@@ -552,7 +618,6 @@ function crearImagen(nombre, porcentaje, command) {
         )
 
         ctx.strokeStyle = '#FFFFFF12'
-
         ctx.lineWidth = 2
 
         ctx.stroke()
@@ -575,12 +640,13 @@ function crearImagen(nombre, porcentaje, command) {
     ctx.fill()
 
     ctx.strokeStyle = '#FFFFFF18'
-
     ctx.lineWidth = 24
 
     ctx.stroke()
 
-    // Progreso luminoso.
+    // ========================================================
+    // PROGRESO LUMINOSO
+    // ========================================================
 
     if (porcentaje > 0) {
 
@@ -607,23 +673,19 @@ function crearImagen(nombre, porcentaje, command) {
             radio,
             -Math.PI / 2,
             -Math.PI / 2 +
-            Math.PI * 2 * porcentaje / 100
+                Math.PI * 2 * porcentaje / 100
         )
 
         ctx.strokeStyle = progreso
-
         ctx.lineWidth = 24
-
         ctx.lineCap = 'round'
 
         ctx.shadowColor = tema.principal
-
         ctx.shadowBlur = 30
 
         ctx.stroke()
 
         ctx.shadowBlur = 0
-
         ctx.lineCap = 'butt'
     }
 
@@ -706,7 +768,6 @@ function crearImagen(nombre, porcentaje, command) {
     ctx.fill()
 
     ctx.strokeStyle = '#FFFFFF20'
-
     ctx.lineWidth = 2
 
     ctx.stroke()
@@ -744,37 +805,41 @@ function crearImagen(nombre, porcentaje, command) {
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, { conn, command }) => {
+const handler = async (
+    m,
+    { conn, command, usedPrefix }
+) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
         return
     }
 
+    const prefijo = usedPrefix || '.'
+
     // ========================================================
-    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
     // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (!db || !db.data || !db.data.chats) {
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chat = db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chat.games) return
-
     // ========================================================
-    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
     if (procesando.has(m.sender)) return
@@ -788,7 +853,7 @@ const handler = async (m, { conn, command }) => {
     try {
 
         // ====================================================
-        // OBTENER PARTICIPANTE
+        // 👤 OBTENER PARTICIPANTE
         // Prioridad: citado > mencionado > autor.
         // ====================================================
 
@@ -808,16 +873,12 @@ const handler = async (m, { conn, command }) => {
         }
 
         // ====================================================
-        // NORMALIZAR JID
-        // Compatible con números normales y LID.
+        // 🔧 NORMALIZAR JID — PN Y LID
         // ====================================================
 
         who = String(who)
-
             .trim()
-
             .replace(/:\d+@/, '@')
-
             .replace(/@c\.us$/, '@s.whatsapp.net')
 
         if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(who)) {
@@ -825,7 +886,7 @@ const handler = async (m, { conn, command }) => {
         }
 
         // ====================================================
-        // OBTENER NOMBRE
+        // 👤 OBTENER NOMBRE
         // ====================================================
 
         let nombre = 'Participante'
@@ -846,14 +907,11 @@ const handler = async (m, { conn, command }) => {
         } catch (error) {}
 
         nombre = nombre
-
             .replace(/[\r\n\t]/g, ' ')
-
             .trim()
-
             .slice(0, 40)
 
-        // Evitar mostrar números o identificadores LID
+        // Evitar números o identificadores LID
         // dentro de la imagen.
 
         if (
@@ -867,7 +925,22 @@ const handler = async (m, { conn, command }) => {
         }
 
         // ====================================================
-        // PORCENTAJE ALEATORIO
+        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
+        // Evitar generar imágenes si fueron desactivados
+        // mientras se obtenía el nombre.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🎲 PORCENTAJE ALEATORIO
         // ====================================================
 
         const porcentaje = randomInt(0, 101)
@@ -875,7 +948,7 @@ const handler = async (m, { conn, command }) => {
         const tipo = String(command).toLowerCase()
 
         // ====================================================
-        // GENERAR IMAGEN PERSONALIZADA
+        // 🎨 GENERAR IMAGEN PERSONALIZADA
         // ====================================================
 
         const imagen = crearImagen(
@@ -885,10 +958,11 @@ const handler = async (m, { conn, command }) => {
         )
 
         // ====================================================
-        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // 🔔 MENCIÓN REAL
         // ====================================================
 
-        const mention = '@' + who.split('@')[0]
+        const mention =
+            '@' + who.split('@')[0]
 
         const emoji =
             tipo === 'fea'
@@ -896,13 +970,11 @@ const handler = async (m, { conn, command }) => {
                 : '😹'
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // 📤 ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
         // ====================================================
 
         await conn.sendMessage(
-
             m.chat,
-
             {
                 image: imagen,
 
@@ -910,7 +982,6 @@ const handler = async (m, { conn, command }) => {
 
                 mentions: [who]
             },
-
             {
                 quoted: m
             }
@@ -918,8 +989,8 @@ const handler = async (m, { conn, command }) => {
 
     } catch (error) {
 
-        // Silencio total ante errores.
-        // Sin registros ni mensajes adicionales.
+        // Sin registros de consola.
+        // Sin mensajes adicionales.
 
     } finally {
 
@@ -928,7 +999,7 @@ const handler = async (m, { conn, command }) => {
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^(feo|fea)$/i

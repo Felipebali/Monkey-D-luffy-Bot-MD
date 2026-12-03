@@ -1,19 +1,17 @@
+
 /**
- * WHATSAPP-BOT — TEST DE BELLEZA ULTRA V2.1
+ * ============================================================
+ * WHATSAPP-BOT — TEST DE BELLEZA ULTRA V2.2
  * Love Mention Edition
- *
- * .lindo
- * .linda
- * .lindo @usuario
- * .linda @usuario
- *
- * Imagen con mención real
- * Compatible con PN y LID
- * Sin cooldown
- * Sin reacciones
- * Sin registros de consola
- * Exclusivamente en grupos
- * Sin mensajes adicionales
+ * ============================================================
+ * Imagen con mención real.
+ * Compatible con PN y LID.
+ * Sin cooldown de juego.
+ * Aviso de juegos desactivados cada 15 segundos.
+ * Sin reacciones.
+ * Sin registros de consola.
+ * Exclusivamente en grupos.
+ * ============================================================
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
@@ -21,7 +19,9 @@ import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
+
 const procesando = new Set()
+const avisos = new Map()
 
 let FUENTE = 'sans-serif'
 
@@ -33,22 +33,89 @@ try {
     if (GlobalFonts.registerFromPath(font, 'BellezaRoboto')) {
         FUENTE = 'BellezaRoboto'
     }
+
 } catch (error) {}
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.1 ULTRA',
+    version: '2.2 ULTRA',
     width: 1000,
     height: 1100,
-    maxConcurrent: 3
+    maxConcurrent: 3,
+    cooldownAviso: 15000
 }
 
 // ============================================================
-// DISEÑOS PERSONALIZADOS
+// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
+// ============================================================
+
+function juegosActivos(chatId) {
+
+    const db = global.db
+
+    const chat =
+        db &&
+        db.data &&
+        db.data.chats &&
+        db.data.chats[chatId]
+
+    return Boolean(
+        chat &&
+        chat.games &&
+        chat.juegos !== false
+    )
+}
+
+// ============================================================
+// ⚠️ AVISO DE JUEGOS DESACTIVADOS
+// Máximo un aviso cada 15 segundos por grupo.
+// ============================================================
+
+async function avisarDesactivados(m, conn, prefijo = '.') {
+
+    const ahora = Date.now()
+
+    // Limpiar avisos antiguos.
+
+    for (const [chat, tiempo] of avisos) {
+
+        if (
+            ahora - tiempo >= CONFIG.cooldownAviso
+        ) {
+            avisos.delete(chat)
+        }
+    }
+
+    // Protección antispam.
+
+    if (avisos.has(m.chat)) return
+
+    avisos.set(m.chat, ahora)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text:
+`🎮 *Los minijuegos están desactivados.*
+
+💡 Usá *${prefijo}juegos* para activarlos.`
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {}
+}
+
+// ============================================================
+// 🎨 DISEÑOS PERSONALIZADOS
 // ============================================================
 
 const TEMAS = {
@@ -97,7 +164,7 @@ const TEMAS = {
 }
 
 // ============================================================
-// FRASES PERSONALIZADAS
+// 💗 FRASES PERSONALIZADAS
 // ============================================================
 
 const FRASES = {
@@ -254,7 +321,7 @@ const FRASES = {
 }
 
 // ============================================================
-// OBTENER FRASE SEGÚN PORCENTAJE
+// 💬 OBTENER FRASE
 // ============================================================
 
 function obtenerFrase(tipo, porcentaje) {
@@ -269,7 +336,7 @@ function obtenerFrase(tipo, porcentaje) {
 }
 
 // ============================================================
-// OBTENER CLASIFICACIÓN
+// 🏆 OBTENER CLASIFICACIÓN
 // ============================================================
 
 function obtenerRango(porcentaje) {
@@ -290,7 +357,7 @@ function obtenerRango(porcentaje) {
 }
 
 // ============================================================
-// UTILIDADES CANVAS
+// 🔲 RECTÁNGULOS REDONDEADOS
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
@@ -329,7 +396,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -345,9 +412,7 @@ function texto(
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
-
     ctx.textAlign = 'center'
-
     ctx.textBaseline = 'middle'
 
     while (
@@ -371,7 +436,7 @@ function texto(
 }
 
 // ============================================================
-// DIBUJAR CORAZÓN VECTORIAL
+// ❤️ DIBUJAR CORAZÓN VECTORIAL
 // ============================================================
 
 function corazon(
@@ -420,7 +485,7 @@ function corazon(
 }
 
 // ============================================================
-// DIBUJAR ESTRELLAS
+// ✨ DIBUJAR ESTRELLAS
 // ============================================================
 
 function estrella(
@@ -471,7 +536,7 @@ function estrella(
 }
 
 // ============================================================
-// DIBUJAR CORONA
+// 👑 DIBUJAR CORONA
 // ============================================================
 
 function corona(
@@ -489,7 +554,6 @@ function corona(
     ctx.scale(escala, escala)
 
     ctx.shadowColor = tema.secundario
-
     ctx.shadowBlur = 30
 
     const gradiente =
@@ -516,17 +580,11 @@ function corona(
     ctx.beginPath()
 
     ctx.moveTo(-95, -45)
-
     ctx.lineTo(-45, -5)
-
     ctx.lineTo(0, -90)
-
     ctx.lineTo(45, -5)
-
     ctx.lineTo(95, -45)
-
     ctx.lineTo(70, 60)
-
     ctx.lineTo(-70, 60)
 
     ctx.closePath()
@@ -536,6 +594,8 @@ function corona(
     ctx.fill()
 
     ctx.shadowBlur = 0
+
+    // Joyas de la corona.
 
     for (const px of [-45, 0, 45]) {
 
@@ -555,7 +615,7 @@ function corona(
 }
 
 // ============================================================
-// FONDO PERSONALIZADO
+// 🎨 FONDO PERSONALIZADO
 // ============================================================
 
 function dibujarFondo(ctx, W, H, tema) {
@@ -566,9 +626,7 @@ function dibujarFondo(ctx, W, H, tema) {
         )
 
     fondo.addColorStop(0, tema.fondo1)
-
     fondo.addColorStop(0.5, tema.fondo2)
-
     fondo.addColorStop(1, tema.fondo3)
 
     ctx.fillStyle = fondo
@@ -653,7 +711,7 @@ function dibujarFondo(ctx, W, H, tema) {
 }
 
 // ============================================================
-// GENERAR IMAGEN PREMIUM
+// 🎨 GENERAR IMAGEN PREMIUM
 // ============================================================
 
 function crearImagen(
@@ -665,7 +723,6 @@ function crearImagen(
     const tema = TEMAS[tipo]
 
     const W = CONFIG.width
-
     const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
@@ -709,13 +766,11 @@ function crearImagen(
     )
 
     ctx.strokeStyle = gradiente
-
     ctx.lineWidth = 5
-
     ctx.stroke()
 
     // ========================================================
-    // CORONA PRINCIPAL
+    // 👑 CORONA PRINCIPAL
     // ========================================================
 
     corona(
@@ -788,9 +843,7 @@ function crearImagen(
     // ========================================================
 
     const cx = 500
-
     const cy = 585
-
     const radio = 150
 
     // Círculo decorativo exterior.
@@ -842,23 +895,19 @@ function crearImagen(
             radio,
             -Math.PI / 2,
             -Math.PI / 2 +
-            Math.PI * 2 * porcentaje / 100
+                Math.PI * 2 * porcentaje / 100
         )
 
         ctx.strokeStyle = gradiente
-
         ctx.lineWidth = 25
-
         ctx.lineCap = 'round'
 
         ctx.shadowColor = tema.principal
-
         ctx.shadowBlur = 35
 
         ctx.stroke()
 
         ctx.shadowBlur = 0
-
         ctx.lineCap = 'butt'
     }
 
@@ -881,7 +930,7 @@ function crearImagen(
     )
 
     // ========================================================
-    // BARRA DE CORAZONES
+    // ❤️ BARRA DE CORAZONES
     // ========================================================
 
     const total = 15
@@ -914,7 +963,7 @@ function crearImagen(
     }
 
     // ========================================================
-    // CLASIFICACIÓN
+    // 🏆 CLASIFICACIÓN
     // ========================================================
 
     rectangulo(
@@ -996,7 +1045,7 @@ function crearImagen(
 }
 
 // ============================================================
-// NORMALIZAR JID — PN Y LID
+// 👤 NORMALIZAR JID — PN Y LID
 // ============================================================
 
 function normalizarJid(valor) {
@@ -1020,39 +1069,42 @@ function normalizarJid(valor) {
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, { conn, command }) => {
+const handler = async (
+    m,
+    { conn, command, usedPrefix }
+) => {
 
-    // Exclusivamente en grupos.
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
-    if (!m.isGroup) return
+    if (!conn || !m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
 
         return
     }
 
+    const prefijo = usedPrefix || '.'
+
     // ========================================================
-    // COMPROBAR CONFIGURACIÓN DE JUEGOS
+    // 🎮 JUEGOS DESACTIVADOS — AVISO
     // ========================================================
 
-    const db = global.db
+    if (!juegosActivos(m.chat)) {
 
-    if (!db || !db.data || !db.data.chats) {
-
-        return
+        return avisarDesactivados(
+            m,
+            conn,
+            prefijo
+        )
     }
 
-    const chatData = db.data.chats[m.chat] || {}
-
-    // Juegos desactivados: silencio total.
-
-    if (!chatData.games) return
-
     // ========================================================
-    // EVITAR EJECUCIONES SIMULTÁNEAS
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
     if (procesando.has(m.sender)) return
@@ -1067,7 +1119,7 @@ const handler = async (m, { conn, command }) => {
     try {
 
         // ====================================================
-        // OBTENER PARTICIPANTE
+        // 👤 OBTENER PARTICIPANTE
         // Prioridad: citado > mencionado > autor.
         // ====================================================
 
@@ -1078,7 +1130,9 @@ const handler = async (m, { conn, command }) => {
 
         if (!who) return
 
-        // Decodificar identidad.
+        // ====================================================
+        // DECODIFICAR IDENTIDAD
+        // ====================================================
 
         if (typeof conn.decodeJid === 'function') {
 
@@ -1095,14 +1149,16 @@ const handler = async (m, { conn, command }) => {
             } catch (error) {}
         }
 
-        // Normalizar número normal o LID.
+        // ====================================================
+        // 🔧 NORMALIZAR JID — PN Y LID
+        // ====================================================
 
         who = normalizarJid(who)
 
         if (!who) return
 
         // ====================================================
-        // OBTENER NOMBRE
+        // 👤 OBTENER NOMBRE
         // ====================================================
 
         let nombre = 'Participante'
@@ -1123,11 +1179,8 @@ const handler = async (m, { conn, command }) => {
         } catch (error) {}
 
         nombre = nombre
-
             .replace(/[\r\n\t]/g, ' ')
-
             .trim()
-
             .slice(0, 40)
 
         // Evitar mostrar números o identificadores LID
@@ -1144,7 +1197,22 @@ const handler = async (m, { conn, command }) => {
         }
 
         // ====================================================
-        // SELECCIONAR DISEÑO
+        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
+        // Evitar generar imágenes si fueron desactivados
+        // mientras se obtenía el nombre.
+        // ====================================================
+
+        if (!juegosActivos(m.chat)) {
+
+            return await avisarDesactivados(
+                m,
+                conn,
+                prefijo
+            )
+        }
+
+        // ====================================================
+        // 🎨 SELECCIONAR DISEÑO
         // ====================================================
 
         const tipo = /^linda$/i.test(command)
@@ -1154,13 +1222,13 @@ const handler = async (m, { conn, command }) => {
             : 'lindo'
 
         // ====================================================
-        // PORCENTAJE ALEATORIO
+        // 🎲 PORCENTAJE ALEATORIO ENTRE 0 Y 100
         // ====================================================
 
         const porcentaje = randomInt(0, 101)
 
         // ====================================================
-        // GENERAR IMAGEN PERSONALIZADA
+        // 🎨 GENERAR IMAGEN PERSONALIZADA
         // ====================================================
 
         const imagen = crearImagen(
@@ -1170,10 +1238,11 @@ const handler = async (m, { conn, command }) => {
         )
 
         // ====================================================
-        // MENCIÓN REAL — IGUAL QUE SORTEAR
+        // 🔔 MENCIÓN REAL — IGUAL QUE .FIEL
         // ====================================================
 
-        const mention = '@' + who.split('@')[0]
+        const mention =
+            '@' + who.split('@')[0]
 
         const emoji =
             tipo === 'linda'
@@ -1181,13 +1250,11 @@ const handler = async (m, { conn, command }) => {
                 : '😎'
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
+        // 📤 ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
         // ====================================================
 
         await conn.sendMessage(
-
             m.chat,
-
             {
                 image: imagen,
 
@@ -1195,7 +1262,6 @@ const handler = async (m, { conn, command }) => {
 
                 mentions: [who]
             },
-
             {
                 quoted: m
             }
@@ -1213,7 +1279,7 @@ const handler = async (m, { conn, command }) => {
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = /^(lindo|linda)$/i

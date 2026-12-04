@@ -1,14 +1,14 @@
 
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V2 — PREMIUM IDENTITY EDITION
+// 👑 PERFIL ULTRA V2.2 — PRIVACY EDITION
 
 import fs from 'fs'
 import path from 'path'
 import { createHash, randomUUID } from 'node:crypto'
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN GENERAL
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
@@ -30,61 +30,14 @@ const HERMANOS_FILE = path.join(DIR, 'hermanos.json')
 // ============================================================
 
 const THEMES = {
-    gold: [
-        'Royal Gold',
-        '#17130E',
-        '#302514',
-        '#F4CE72'
-    ],
-
-    neon: [
-        'Cyber Neon',
-        '#111229',
-        '#26154C',
-        '#C4A5FF'
-    ],
-
-    ocean: [
-        'Ocean',
-        '#071B30',
-        '#133D58',
-        '#70D5FA'
-    ],
-
-    love: [
-        'Rose',
-        '#261122',
-        '#4C2139',
-        '#FFA5C9'
-    ],
-
-    bosque: [
-        'Emerald',
-        '#0A211B',
-        '#164035',
-        '#75E5B3'
-    ],
-
-    galaxy: [
-        'Galaxy',
-        '#120E26',
-        '#322344',
-        '#B8A2F8'
-    ],
-
-    hielo: [
-        'Ice',
-        '#132330',
-        '#284353',
-        '#D2EAF9'
-    ],
-
-    fuego: [
-        'Fire',
-        '#271712',
-        '#4B271B',
-        '#FFAD72'
-    ]
+    gold: ['Royal Gold', '#17130E', '#302514', '#F4CE72'],
+    neon: ['Cyber Neon', '#111229', '#26154C', '#C4A5FF'],
+    ocean: ['Ocean', '#071B30', '#133D58', '#70D5FA'],
+    love: ['Rose', '#261122', '#4C2139', '#FFA5C9'],
+    bosque: ['Emerald', '#0A211B', '#164035', '#75E5B3'],
+    galaxy: ['Galaxy', '#120E26', '#322344', '#B8A2F8'],
+    hielo: ['Ice', '#132330', '#284353', '#D2EAF9'],
+    fuego: ['Fire', '#271712', '#4B271B', '#FFAD72']
 }
 
 const AVATARS = [
@@ -132,26 +85,18 @@ const own = (obj, key) =>
     Object.prototype.hasOwnProperty.call(obj, key)
 
 // ============================================================
-// 📁 CREAR ARCHIVOS
+// 📁 ARCHIVOS
 // ============================================================
 
-fs.mkdirSync(DIR, {
-    recursive: true
-})
+fs.mkdirSync(DIR, { recursive: true })
 
 for (const file of [
     PERFIL_FILE,
     PAREJAS_FILE,
     HERMANOS_FILE
 ]) {
-
     if (!fs.existsSync(file)) {
-
-        fs.writeFileSync(
-            file,
-            '{}',
-            'utf8'
-        )
+        fs.writeFileSync(file, '{}', 'utf8')
     }
 }
 
@@ -170,9 +115,7 @@ function loadJSON(file) {
         typeof data !== 'object' ||
         Array.isArray(data)
     ) {
-        throw new Error(
-            'JSON inválido: ' + file
-        )
+        throw new Error('JSON inválido: ' + file)
     }
 
     return data
@@ -180,23 +123,18 @@ function loadJSON(file) {
 
 function saveJSON(file, data) {
 
-    // Verificar el archivo original antes de escribir.
+    // No sobrescribir un archivo dañado.
 
     loadJSON(file)
 
-    const temp =
-        file + '.' + randomUUID() + '.tmp'
-
+    const temp = file + '.' + randomUUID() + '.tmp'
     const backup = temp + '.bak'
 
     try {
 
         fs.copyFileSync(file, backup)
 
-        fs.renameSync(
-            backup,
-            file + '.bak'
-        )
+        fs.renameSync(backup, file + '.bak')
 
         fs.writeFileSync(
             temp,
@@ -209,7 +147,6 @@ function saveJSON(file, data) {
     } finally {
 
         for (const f of [temp, backup]) {
-
             try {
                 fs.unlinkSync(f)
             } catch {}
@@ -219,12 +156,9 @@ function saveJSON(file, data) {
 
 function stamp(profile) {
 
-    if (
-        !profile.registered &&
-        !profile.joinGroup
-    ) {
-        profile.registered =
-            new Date().toISOString()
+    if (!profile.registered && !profile.joinGroup) {
+
+        profile.registered = new Date().toISOString()
     }
 
     return profile
@@ -257,7 +191,6 @@ function timed(fn, ms = 3000) {
         })
 
     ]).finally(() => {
-
         clearTimeout(timer)
     })
 }
@@ -297,10 +230,7 @@ function normalizeJid(value, conn) {
             conn &&
             typeof conn.decodeJid === 'function'
         ) {
-
-            result =
-                conn.decodeJid(result) ||
-                result
+            result = conn.decodeJid(result) || result
         }
 
     } catch {}
@@ -308,20 +238,15 @@ function normalizeJid(value, conn) {
     if (result.includes('@')) {
 
         const parts = result.split('@')
-
         const user = parts[0].split(':')[0]
 
-        const domain =
-            parts[1] === 'c.us'
-                ? 's.whatsapp.net'
-                : parts[1]
+        const domain = parts[1] === 'c.us'
+            ? 's.whatsapp.net'
+            : parts[1]
 
         if (
             !/^\d+$/.test(user) ||
-            ![
-                'lid',
-                's.whatsapp.net'
-            ].includes(domain)
+            !['lid', 's.whatsapp.net'].includes(domain)
         ) {
             return null
         }
@@ -335,9 +260,9 @@ function normalizeJid(value, conn) {
 
     const number = result.replace(/\D/g, '')
 
-    if (!number) return null
-
-    return number + '@s.whatsapp.net'
+    return number
+        ? number + '@s.whatsapp.net'
+        : null
 }
 
 function sameUser(a, b, conn) {
@@ -346,13 +271,10 @@ function sameUser(a, b, conn) {
     const B = normalizeJid(b, conn)
 
     return Boolean(
-
         A &&
         B &&
-
         (
             A === B ||
-
             (
                 conn &&
                 conn.profileAliases &&
@@ -365,27 +287,20 @@ function sameUser(a, b, conn) {
 
 function findJid(data, user, conn) {
 
-    const normalized =
-        normalizeJid(user, conn)
+    const normalized = normalizeJid(user, conn)
 
     if (!normalized) return null
 
-    const keys = Object.keys(data)
-
-    const linked = keys.filter(key =>
+    const linked = Object.keys(data).filter(key =>
         sameUser(key, normalized, conn)
     )
 
     const pn = linked.find(key =>
-        normalizeJid(key, conn)
-            .endsWith('@s.whatsapp.net')
+        normalizeJid(key, conn).endsWith('@s.whatsapp.net')
     )
 
     if (pn) return pn
-
-    if (linked.length) {
-        return linked[0]
-    }
+    if (linked.length) return linked[0]
 
     return normalized
 }
@@ -412,11 +327,9 @@ function getTarget(m, conn) {
         mentions = m.mentions
 
     } else if (
-
         m.message &&
         m.message.extendedTextMessage &&
         m.message.extendedTextMessage.contextInfo
-
     ) {
 
         mentions =
@@ -424,14 +337,16 @@ function getTarget(m, conn) {
                 .contextInfo.mentionedJid || []
     }
 
-    const selected =
+    return normalizeJid(
         mentions[0] ||
-        (m.quoted && m.quoted.sender)
-
-    return normalizeJid(selected, conn)
+        (m.quoted && m.quoted.sender),
+        conn
+    )
 }
 
 function participantIds(p, conn) {
+
+    if (!p) return []
 
     return [
         p.id,
@@ -439,9 +354,7 @@ function participantIds(p, conn) {
         p.lid,
         p.phoneNumber
     ]
-
         .map(v => normalizeJid(v, conn))
-
         .filter(Boolean)
 }
 
@@ -462,13 +375,9 @@ async function identityContext(raw, m, extra) {
 
         if (typeof raw[method] === 'function') {
 
-            Object.defineProperty(
-                conn,
-                method,
-                {
-                    value: raw[method].bind(raw)
-                }
-            )
+            Object.defineProperty(conn, method, {
+                value: raw[method].bind(raw)
+            })
         }
     }
 
@@ -479,11 +388,8 @@ async function identityContext(raw, m, extra) {
     function link(values) {
 
         const ids = new Set(
-
             values
-
                 .map(v => normalizeJid(v, conn))
-
                 .filter(Boolean)
         )
 
@@ -496,7 +402,6 @@ async function identityContext(raw, m, extra) {
         }
 
         for (const id of ids) {
-
             groups.set(id, ids)
         }
     }
@@ -513,13 +418,9 @@ async function identityContext(raw, m, extra) {
     const metadataPromise = m.isGroup
 
         ? extra.groupMetadata &&
-          Array.isArray(
-              extra.groupMetadata.participants
-          )
+          Array.isArray(extra.groupMetadata.participants)
 
-            ? Promise.resolve(
-                extra.groupMetadata
-            )
+            ? Promise.resolve(extra.groupMetadata)
 
             : typeof raw.groupMetadata === 'function'
 
@@ -538,12 +439,9 @@ async function identityContext(raw, m, extra) {
 
         Promise.all(ids.map(async id => {
 
-            const method =
-                id.endsWith('@lid')
-
-                    ? 'getPNForLID'
-
-                    : 'getLIDForPN'
+            const method = id.endsWith('@lid')
+                ? 'getPNForLID'
+                : 'getLIDForPN'
 
             const alt =
                 mapping &&
@@ -561,47 +459,38 @@ async function identityContext(raw, m, extra) {
     ])
 
     for (
-        const p of
+        const member of
         metadata && metadata.participants || []
     ) {
 
-        if (p) {
-
-            link(
-                participantIds(p, conn)
-            )
+        if (member) {
+            link(participantIds(member, conn))
         }
     }
 
     conn.profileMetadata = metadata
 
-    Object.defineProperty(
-        conn,
-        'groupMetadata',
-        {
-            value: async () =>
-                metadata || {
-                    participants: []
-                }
+    Object.defineProperty(conn, 'groupMetadata', {
+        value: async () => metadata || {
+            participants: []
         }
-    )
+    })
 
     return conn
 }
 
 function aliases(id, conn) {
 
-    const normalized =
-        normalizeJid(id, conn)
+    const normalized = normalizeJid(id, conn)
 
-    return [
+    if (!normalized) return []
 
-        ...(
-            conn.profileAliases.get(normalized) ||
-            [normalized]
-        )
+    const linked =
+        conn.profileAliases &&
+        conn.profileAliases.get(normalized)
 
-    ].filter(Boolean)
+    return [...(linked || [normalized])]
+        .filter(Boolean)
 }
 
 function mentionId(id, conn) {
@@ -612,17 +501,17 @@ function mentionId(id, conn) {
         conn.profileMetadata &&
         conn.profileMetadata.participants || []
 
-    const p = members.find(p =>
+    const member = members.find(p =>
 
         participantIds(p, conn).some(v =>
             sameUser(v, id, conn)
         )
     )
 
-    return p
+    return member
 
         ? normalizeJid(
-            p.id || p.jid || p.lid,
+            member.id || member.jid || member.lid,
             conn
         ) || id
 
@@ -646,19 +535,16 @@ function profileName(id, m, conn) {
         )
     )
 
-    const contactNames = aliases(id, conn)
-        .map(v => {
+    const contactNames = aliases(id, conn).map(v => {
 
-            const c =
-                conn.contacts &&
-                conn.contacts[v]
+        const c = conn.contacts && conn.contacts[v]
 
-            return c && (
-                c.notify ||
-                c.name ||
-                c.verifiedName
-            )
-        })
+        return c && (
+            c.notify ||
+            c.name ||
+            c.verifiedName
+        )
+    })
 
     const names = [
 
@@ -685,26 +571,21 @@ function profileName(id, m, conn) {
 
         const found =
             names.find(valid) ||
-
             (
                 typeof conn.getName === 'function'
-
                     ? await conn.getName(id)
-
                     : ''
             )
 
         return valid(found)
-
             ? found.trim()
-
             : 'Usuario'
 
     }, 1500).then(v => v || 'Usuario')
 }
 
 // ============================================================
-// 👑 SISTEMA DE OWNERS
+// 👑 OWNERS Y PERMISOS
 // ============================================================
 
 function ownerAllowed(m, conn, extra) {
@@ -717,78 +598,41 @@ function ownerAllowed(m, conn, extra) {
         return true
     }
 
-    const owners =
-        Array.isArray(global.owner)
-
-            ? global.owner
-
-            : []
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : []
 
     return owners.some(owner => {
 
-        const value =
-            Array.isArray(owner)
+        const value = Array.isArray(owner)
+            ? owner[0]
+            : owner
 
-                ? owner[0]
-
-                : owner
-
-        return sameUser(
-            value,
-            m.sender,
-            conn
-        )
+        return sameUser(value, m.sender, conn)
     })
 }
 
-// ============================================================
-// 👮 ROLES
-// ============================================================
+async function roleOf(m, conn, target, extra) {
 
-async function roleOf(
-    m,
-    conn,
-    target,
-    extra
-) {
-
-    const owners =
-        Array.isArray(global.owner)
-
-            ? global.owner
-
-            : []
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : []
 
     const owner = owners.some(value => {
 
-        const user =
-            Array.isArray(value)
+        const user = Array.isArray(value)
+            ? value[0]
+            : value
 
-                ? value[0]
-
-                : value
-
-        return sameUser(
-            user,
-            target,
-            conn
-        )
+        return sameUser(user, target, conn)
     })
 
     if (
-
         owner ||
-
         (
-            sameUser(
-                target,
-                m.sender,
-                conn
-            ) &&
-
+            sameUser(target, m.sender, conn) &&
             ownerAllowed(m, conn, extra)
         )
-
     ) {
         return '👑 Dueño'
     }
@@ -799,50 +643,34 @@ async function roleOf(
 
     try {
 
-        const metadata =
-            await conn.groupMetadata(m.chat)
+        const metadata = await conn.groupMetadata(m.chat)
 
-        const participant =
-            metadata.participants.find(p =>
+        const participant = metadata.participants.find(p =>
 
-                participantIds(p, conn).some(user =>
-                    sameUser(
-                        user,
-                        target,
-                        conn
-                    )
-                )
+            participantIds(p, conn).some(user =>
+                sameUser(user, target, conn)
             )
+        )
 
         if (
-
             participant &&
             participant.admin === 'superadmin'
-
         ) {
             return '👑 Creador'
         }
 
-        if (
-            participant &&
-            participant.admin
-        ) {
+        if (participant && participant.admin) {
+
             return '🛡️ Administrador'
         }
 
-    } catch (error) {
-
-        console.log(
-            '[PERFIL] No se pudo consultar rol:',
-            error.message
-        )
-    }
+    } catch {}
 
     return '👤 Usuario'
 }
 
 // ============================================================
-// 📅 FECHAS Y HORARIO URUGUAY
+// 📅 FECHAS — HORARIO URUGUAY
 // ============================================================
 
 function getDateParts(value) {
@@ -859,16 +687,12 @@ function getDateParts(value) {
     const m = Number(match[2])
     const d = Number(match[3])
 
-    const date = new Date(
-        Date.UTC(y, m - 1, d)
-    )
+    const date = new Date(Date.UTC(y, m - 1, d))
 
     if (
-
         date.getUTCFullYear() !== y ||
         date.getUTCMonth() !== m - 1 ||
         date.getUTCDate() !== d
-
     ) {
         return null
     }
@@ -896,11 +720,8 @@ function todayUY() {
     }
 
     return {
-
         y: Number(result.year),
-
         m: Number(result.month),
-
         d: Number(result.day)
     }
 }
@@ -909,9 +730,7 @@ function parseBirth(value) {
 
     const match = String(value || '')
         .trim()
-        .match(
-            /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/
-        )
+        .match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
 
     if (!match) return null
 
@@ -919,37 +738,24 @@ function parseBirth(value) {
     const m = Number(match[2])
     const y = Number(match[3])
 
-    if (
+    const now = todayUY()
 
-        y < 1900 ||
-        y > todayUY().y
-
-    ) {
+    if (y < 1900 || y > now.y) {
         return null
     }
 
     const iso =
-
         String(y).padStart(4, '0') + '-' +
-
         String(m).padStart(2, '0') + '-' +
-
         String(d).padStart(2, '0')
 
-    const now = todayUY()
-
     const today =
-
         `${now.y}-` +
-
         `${String(now.m).padStart(2, '0')}-` +
-
         `${String(now.d).padStart(2, '0')}`
 
     return getDateParts(iso) && iso <= today
-
         ? iso
-
         : null
 }
 
@@ -960,15 +766,8 @@ function formatDate(value) {
     if (parts) {
 
         return (
-
-            String(parts.d).padStart(2, '0') +
-
-            '/' +
-
-            String(parts.m).padStart(2, '0') +
-
-            '/' +
-
+            String(parts.d).padStart(2, '0') + '/' +
+            String(parts.m).padStart(2, '0') + '/' +
             parts.y
         )
     }
@@ -978,16 +777,12 @@ function formatDate(value) {
     const date = new Date(value)
 
     if (isNaN(date.getTime())) {
-
         return 'No registrada'
     }
 
-    return date.toLocaleDateString(
-        'es-UY',
-        {
-            timeZone: 'America/Montevideo'
-        }
-    )
+    return date.toLocaleDateString('es-UY', {
+        timeZone: 'America/Montevideo'
+    })
 }
 
 function ageOf(value) {
@@ -1001,14 +796,11 @@ function ageOf(value) {
     let age = now.y - birth.y
 
     if (
-
         now.m < birth.m ||
-
         (
             now.m === birth.m &&
             now.d < birth.d
         )
-
     ) {
         age--
     }
@@ -1030,15 +822,7 @@ function birthdayIn(value) {
         now.d
     )
 
-    for (
-
-        let year = now.y;
-
-        year <= now.y + 8;
-
-        year++
-
-    ) {
+    for (let year = now.y; year <= now.y + 8; year++) {
 
         const next = Date.UTC(
             year,
@@ -1049,17 +833,12 @@ function birthdayIn(value) {
         const date = new Date(next)
 
         if (
-
             date.getUTCMonth() === birth.m - 1 &&
-
             date.getUTCDate() === birth.d &&
-
             next >= today
-
         ) {
 
             return Math.round(
-
                 (next - today) / 86400000
             )
         }
@@ -1077,14 +856,9 @@ function daysSince(value) {
     if (isNaN(date.getTime())) return 0
 
     return Math.max(
-
         0,
-
         Math.floor(
-
-            (Date.now() - date.getTime()) /
-
-            86400000
+            (Date.now() - date.getTime()) / 86400000
         )
     )
 }
@@ -1098,12 +872,10 @@ function zodiac(value) {
     const birth = getDateParts(value)
 
     if (!birth) {
-
         return '❔ Desconocido'
     }
 
     const signs = [
-
         '♑ Capricornio',
         '♒ Acuario',
         '♓ Piscis',
@@ -1119,36 +891,125 @@ function zodiac(value) {
     ]
 
     const limits = [
-
         19, 18, 20, 19, 20, 20,
-
         22, 22, 22, 22, 21, 21
     ]
 
     return birth.d <= limits[birth.m - 1]
-
         ? signs[birth.m - 1]
-
         : signs[birth.m % 12]
 }
 
 // ============================================================
-// 🔐 PRIVACIDAD
+// 🔐 PRIVACIDAD ULTRA V2.2
 // ============================================================
 
-function privateField(
-    profile,
-    field,
-    self
-) {
+// IMPORTANTE:
+// No existe excepción para el titular,
+// administradores ni owners.
 
-    return (
+function privateField(profile, field) {
 
-        !self &&
-
+    return Boolean(
+        profile &&
         profile.privacidad &&
-
         profile.privacidad[field] === true
+    )
+}
+
+// Reconocer registros PN y LID vinculados.
+
+function privacyKeys(data, id, conn) {
+
+    const known = new Set(aliases(id, conn))
+    const keys = new Set()
+
+    let changed = true
+
+    while (changed) {
+
+        changed = false
+
+        for (const [key, record] of Object.entries(data)) {
+
+            if (
+                !record ||
+                typeof record !== 'object' ||
+                Array.isArray(record)
+            ) {
+                continue
+            }
+
+            const saved = Array.isArray(record.privacyAliases)
+                ? record.privacyAliases
+                : []
+
+            const ids = [key, ...saved]
+                .map(v => normalizeJid(v, conn))
+                .filter(Boolean)
+
+            if (!ids.some(v => known.has(v))) {
+
+                continue
+            }
+
+            keys.add(key)
+
+            for (const v of ids) {
+
+                for (const alias of aliases(v, conn)) {
+
+                    if (!known.has(alias)) {
+
+                        known.add(alias)
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    return {
+        keys: [...keys],
+        ids: [...known]
+    }
+}
+
+function effectivePrivacy(data, id, conn) {
+
+    const result = {}
+
+    const linked = privacyKeys(data, id, conn)
+
+    for (const field of PRIVATE_FIELDS) {
+
+        result[field] = linked.keys.some(key =>
+            privateField(data[key], field)
+        )
+    }
+
+    return result
+}
+
+function privacyProfile(data, id, conn) {
+
+    return {
+        privacidad: effectivePrivacy(data, id, conn)
+    }
+}
+
+// Verificar nuevamente antes de enviar una tarjeta.
+
+function privacyStillCurrent(id, conn, snapshot) {
+
+    const latest = effectivePrivacy(
+        loadJSON(PERFIL_FILE),
+        id,
+        conn
+    )
+
+    return PRIVATE_FIELDS.every(field =>
+        latest[field] === snapshot[field]
     )
 }
 
@@ -1159,19 +1020,14 @@ function privateField(
 function badgesOf(profile) {
 
     if (
-
         !profile ||
-
         !Array.isArray(profile.insignias)
-
     ) {
         return []
     }
 
     return profile.insignias
-
         .map(x => String(x || '').trim())
-
         .filter(Boolean)
 }
 
@@ -1183,14 +1039,12 @@ function formatBadges(list) {
     }
 
     return list.map((value, index) =>
-
         (index + 1) + '. ' + value
-
     ).join('\n')
 }
 
 // ============================================================
-// ❤️ SISTEMA DE PAREJAS
+// ❤️ PAREJAS
 // ============================================================
 
 function partnerJid(value, conn) {
@@ -1200,18 +1054,11 @@ function partnerJid(value, conn) {
         return normalizeJid(value, conn)
     }
 
-    if (
-
-        !value ||
-
-        typeof value !== 'object'
-
-    ) {
+    if (!value || typeof value !== 'object') {
         return null
     }
 
     return normalizeJid(
-
         value.jid ||
         value.id ||
         value.user ||
@@ -1221,119 +1068,59 @@ function partnerJid(value, conn) {
         value.pareja ||
         value.partner ||
         value.partnerJid,
-
         conn
     )
 }
 
 function getPartner(db, target, conn) {
 
-    const key = findJid(
-        db,
-        target,
-        conn
-    )
-
+    const key = findJid(db, target, conn)
     const direct = db[key]
 
-    if (
-
-        direct &&
-
-        typeof direct === 'object'
-
-    ) {
+    if (direct && typeof direct === 'object') {
 
         const partner = partnerJid(
-
             direct.pareja ||
             direct.partner ||
             direct.partnerJid ||
             direct.parejaJid,
-
             conn
         )
 
         if (
-
             partner &&
-
-            !sameUser(
-                partner,
-                target,
-                conn
-            )
-
+            !sameUser(partner, target, conn)
         ) {
 
-            return Object.assign(
-
-                {},
-
-                direct,
-
-                {
-                    parejaJid: partner
-                }
-            )
+            return Object.assign({}, direct, {
+                parejaJid: partner
+            })
         }
     }
 
-    for (const entry of Object.entries(db)) {
+    for (const [user, data] of Object.entries(db)) {
 
-        const user = entry[0]
-
-        const data = entry[1]
-
-        if (
-
-            !data ||
-
-            typeof data !== 'object'
-
-        ) {
+        if (!data || typeof data !== 'object') {
             continue
         }
 
         const partner = partnerJid(
-
             data.pareja ||
             data.partner ||
             data.partnerJid ||
             data.parejaJid,
-
             conn
         )
 
         if (
-
             partner &&
-
-            sameUser(
-                partner,
-                target,
-                conn
-            ) &&
-
-            !sameUser(
-                user,
-                target,
-                conn
-            )
-
+            sameUser(partner, target, conn) &&
+            !sameUser(user, target, conn)
         ) {
 
-            return Object.assign(
-
-                {},
-
-                data,
-
-                {
-                    parejaJid:
-                        normalizeJid(user, conn)
-                }
-            )
+            return Object.assign({}, data, {
+                parejaJid: normalizeJid(user, conn)
+            })
         }
     }
 
@@ -1343,93 +1130,69 @@ function getPartner(db, target, conn) {
 function relationshipStatus(value) {
 
     const states = {
-
         novios: '❤️ En pareja',
-
         casados: '💍 Casados',
-
         prometidos: '💎 Comprometidos',
-
         comprometidos: '💎 Comprometidos',
-
         enamorados: '💖 Enamorados',
-
         pareja: '❤️ En pareja'
     }
 
     const state = String(value || '')
-
         .toLowerCase()
-
         .trim()
 
-    return states[state] || '❤️ En pareja'
+    return own(states, state)
+        ? states[state]
+        : '❤️ En pareja'
 }
 
 // ============================================================
-// 🤝 SISTEMA DE HERMANDAD
+// 🤝 HERMANDAD
 // ============================================================
 
 function getBrothers(db, target, conn) {
 
-    const key = findJid(
-        db,
-        target,
-        conn
-    )
-
+    const key = findJid(db, target, conn)
     const record = db[key]
 
     if (
-
         !record ||
-
         !Array.isArray(record.hermanos)
-
     ) {
         return []
     }
 
-    return record.hermanos
+    return record.hermanos.map(brother => {
 
-        .map(brother => {
+        let user = null
 
-            let user = null
+        if (typeof brother === 'string') {
 
-            if (typeof brother === 'string') {
+            user = brother
 
-                user = brother
+        } else if (brother) {
 
-            } else if (brother) {
+            user = brother.jid || brother.id
+        }
 
-                user =
-                    brother.jid ||
-                    brother.id
-            }
+        return {
+            jid: normalizeJid(user, conn),
 
-            return {
+            nivel: Number(
+                brother && brother.nivel || 0
+            ),
 
-                jid: normalizeJid(user, conn),
+            interacciones: Number(
+                brother && brother.interacciones || 0
+            ),
 
-                nivel: Number(
-                    brother && brother.nivel || 0
-                ),
+            fecha:
+                brother && brother.fecha || null
+        }
 
-                interacciones: Number(
-                    brother &&
-                    brother.interacciones || 0
-                ),
-
-                fecha:
-                    brother &&
-                    brother.fecha || null
-            }
-        })
-
-        .filter(brother =>
-            Boolean(brother.jid)
-        )
-
+    })
+        .filter(brother => Boolean(brother.jid))
         .slice(0, 3)
 }
 
@@ -1437,30 +1200,11 @@ function brotherRank(level) {
 
     level = Number(level || 0)
 
-    if (level >= 500) {
-
-        return '👑 Hermanos Supremos'
-    }
-
-    if (level >= 200) {
-
-        return '🔥 Hermanos Legendarios'
-    }
-
-    if (level >= 120) {
-
-        return '💪 Hermanos Fuertes'
-    }
-
-    if (level >= 60) {
-
-        return '🤝 Hermanos Reales'
-    }
-
-    if (level >= 30) {
-
-        return '🙂 Hermanos Cercanos'
-    }
+    if (level >= 500) return '👑 Hermanos Supremos'
+    if (level >= 200) return '🔥 Hermanos Legendarios'
+    if (level >= 120) return '💪 Hermanos Fuertes'
+    if (level >= 60) return '🤝 Hermanos Reales'
+    if (level >= 30) return '🙂 Hermanos Cercanos'
 
     return '👶 Hermanos Nuevos'
 }
@@ -1476,26 +1220,17 @@ function gameStats(chat, id, conn) {
         global.db.data || {}
 
     const games = [
-
         ['flagWorld', 'Banderas'],
-
         ['capitalWorld', 'Capitales'],
-
         ['triviaWorld', 'Trivia'],
-
         ['riddleWorld', 'Adivinanzas'],
-
         ['mayorMenorWorld', 'Mayor o menor']
     ]
 
     const result = {
-
         points: 0,
-
         wins: 0,
-
         streak: 0,
-
         rows: []
     }
 
@@ -1510,64 +1245,39 @@ function gameStats(chat, id, conn) {
     for (const [key, label] of games) {
 
         const users =
-
             data[key] &&
-
             data[key][chat] &&
-
             data[key][chat].usuarios
 
-        if (
-
-            !users ||
-
-            typeof users !== 'object'
-
-        ) {
+        if (!users || typeof users !== 'object') {
             continue
         }
 
         const matches = Object.entries(users)
-
             .filter(([jid]) =>
                 sameUser(jid, id, conn)
             )
-
             .map(([, value]) => value)
-
             .filter(value =>
-                value &&
-                typeof value === 'object'
+                value && typeof value === 'object'
             )
 
         if (!matches.length) continue
-
-        // Evitar sumar posibles registros duplicados
-        // entre identificadores PN y LID.
 
         const row = {
 
             label,
 
             points: Math.max(
-
-                ...matches.map(v =>
-                    num(v.puntos)
-                )
+                ...matches.map(v => num(v.puntos))
             ),
 
             wins: Math.max(
-
-                ...matches.map(v =>
-                    num(v.victorias)
-                )
+                ...matches.map(v => num(v.victorias))
             ),
 
             streak: Math.max(
-
-                ...matches.map(v =>
-                    num(v.mejorRacha)
-                )
+                ...matches.map(v => num(v.mejorRacha))
             )
         }
 
@@ -1578,9 +1288,7 @@ function gameStats(chat, id, conn) {
         result.wins += row.wins
 
         result.streak = Math.max(
-
             result.streak,
-
             row.streak
         )
     }
@@ -1589,7 +1297,7 @@ function gameStats(chat, id, conn) {
 }
 
 // ============================================================
-// 🎨 CANVAS
+// 🎨 CARGAR CANVAS
 // ============================================================
 
 let canvasPromise
@@ -1599,7 +1307,6 @@ function canvasLib() {
     if (!canvasPromise) {
 
         canvasPromise = import('@napi-rs/canvas')
-
             .catch(() => null)
     }
 
@@ -1621,64 +1328,45 @@ function allowedPhoto(value) {
             u.protocol === 'https:' &&
 
             !u.username &&
-
             !u.password &&
-
             !u.port &&
 
             [
-
                 'whatsapp.net',
-
                 'whatsapp.com',
-
                 'fbcdn.net'
-
             ].some(domain =>
 
                 u.hostname === domain ||
-
                 u.hostname.endsWith('.' + domain)
             )
         )
 
     } catch {
-
         return false
     }
 }
 
 async function downloadPhoto(url, ms) {
 
-    if (
+    if (!allowedPhoto(url) || ms <= 0) {
 
-        !allowedPhoto(url) ||
-
-        ms <= 0
-
-    ) {
         return null
     }
 
-    const response = await fetch(
-        url,
-        {
-            redirect: 'error',
+    const response = await fetch(url, {
 
-            signal: AbortSignal.timeout(ms)
-        }
-    )
+        redirect: 'error',
+
+        signal: AbortSignal.timeout(ms)
+    })
 
     if (
-
         !response.ok ||
-
         !response.body ||
-
         Number(
             response.headers.get('content-length')
         ) > CONFIG.maxPhoto
-
     ) {
 
         if (response.body) {
@@ -1700,10 +1388,7 @@ async function downloadPhoto(url, ms) {
 
         while (true) {
 
-            const {
-                done,
-                value
-            } = await reader.read()
+            const { done, value } = await reader.read()
 
             if (done) break
 
@@ -1714,15 +1399,11 @@ async function downloadPhoto(url, ms) {
                 return null
             }
 
-            chunks.push(
-                Buffer.from(value)
-            )
+            chunks.push(Buffer.from(value))
         }
 
         return total
-
             ? Buffer.concat(chunks, total)
-
             : null
 
     } finally {
@@ -1736,11 +1417,7 @@ async function downloadPhoto(url, ms) {
 
 async function photoOf(conn, id, lib) {
 
-    if (
-
-        typeof conn.profilePictureUrl !== 'function'
-
-    ) {
+    if (typeof conn.profilePictureUrl !== 'function') {
         return null
     }
 
@@ -1751,12 +1428,11 @@ async function photoOf(conn, id, lib) {
 
         try {
 
+            if (Date.now() >= deadline) break
+
             const url = await timed(
 
-                () => conn.profilePictureUrl(
-                    jid,
-                    'image'
-                ),
+                () => conn.profilePictureUrl(jid, 'image'),
 
                 Math.min(
                     3500,
@@ -1779,41 +1455,22 @@ async function photoOf(conn, id, lib) {
             const sharp =
                 (await import('sharp')).default
 
-            const png = await sharp(
+            const png = await sharp(buf, {
 
-                buf,
+                limitInputPixels: 16000000
 
-                {
-                    limitInputPixels: 16000000
-                }
-
-            )
-
+            })
                 .rotate()
-
-                .resize(
-                    384,
-                    384,
-                    {
-                        fit: 'cover'
-                    }
-                )
-
+                .resize(384, 384, {
+                    fit: 'cover'
+                })
                 .png()
-
                 .toBuffer()
 
             const image = await lib.loadImage(png)
 
-            if (
+            if (image && image.width && image.height) {
 
-                image &&
-
-                image.width &&
-
-                image.height
-
-            ) {
                 return image
             }
 
@@ -1824,7 +1481,7 @@ async function photoOf(conn, id, lib) {
 }
 
 // ============================================================
-// 🖌️ HERRAMIENTAS DE DIBUJO
+// 🖌️ HERRAMIENTAS CANVAS
 // ============================================================
 
 function round(ctx, x, y, w, h, r) {
@@ -1835,37 +1492,13 @@ function round(ctx, x, y, w, h, r) {
 
     ctx.moveTo(x + r, y)
 
-    ctx.arcTo(
-        x + w,
-        y,
-        x + w,
-        y + h,
-        r
-    )
+    ctx.arcTo(x + w, y, x + w, y + h, r)
 
-    ctx.arcTo(
-        x + w,
-        y + h,
-        x,
-        y + h,
-        r
-    )
+    ctx.arcTo(x + w, y + h, x, y + h, r)
 
-    ctx.arcTo(
-        x,
-        y + h,
-        x,
-        y,
-        r
-    )
+    ctx.arcTo(x, y + h, x, y, r)
 
-    ctx.arcTo(
-        x,
-        y,
-        x + w,
-        y,
-        r
-    )
+    ctx.arcTo(x, y, x + w, y, r)
 
     ctx.closePath()
 }
@@ -1874,13 +1507,7 @@ function circle(ctx, x, y, r, color) {
 
     ctx.beginPath()
 
-    ctx.arc(
-        x,
-        y,
-        r,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(x, y, r, 0, Math.PI * 2)
 
     ctx.fillStyle = color
 
@@ -1914,18 +1541,13 @@ function poly(ctx, pts, color) {
 // 🔤 TEXTOS ADAPTATIVOS
 // ============================================================
 
-const segmenter = new Intl.Segmenter(
-    'es',
-    {
-        granularity: 'grapheme'
-    }
-)
+const segmenter = new Intl.Segmenter('es', {
+    granularity: 'grapheme'
+})
 
 const chars = s => Array.from(
 
-    segmenter.segment(
-        String(s || '')
-    ),
+    segmenter.segment(String(s || '')),
 
     v => v.segment
 )
@@ -1946,9 +1568,7 @@ function clean(value, max = 500) {
             .trim()
 
     )
-
         .slice(0, max)
-
         .join('')
 }
 
@@ -1978,11 +1598,8 @@ function txt(
     let s = parts.join('')
 
     while (
-
         parts.length &&
-
         ctx.measureText(s).width > max
-
     ) {
 
         parts.pop()
@@ -1993,13 +1610,7 @@ function txt(
     ctx.fillText(s, x, y)
 }
 
-function wrap(
-    ctx,
-    value,
-    width,
-    maxLines,
-    size
-) {
+function wrap(ctx, value, width, maxLines, size) {
 
     ctx.font = `${size}px sans-serif`
 
@@ -2010,11 +1621,8 @@ function wrap(
     for (const c of chars(clean(value))) {
 
         if (
-
             line &&
-
             ctx.measureText(line + c).width > width
-
         ) {
 
             lines.push(line.trim())
@@ -2027,10 +1635,7 @@ function wrap(
         }
     }
 
-    if (line) {
-
-        lines.push(line.trim())
-    }
+    if (line) lines.push(line.trim())
 
     if (lines.length > maxLines) {
 
@@ -2087,12 +1692,10 @@ function drawAvatar(
 ) {
 
     const seed = createHash('sha256')
-
         .update(
             id + '|' +
             String(profile.avatarSeed || '')
         )
-
         .digest()
 
     const palette = Object.values(THEMES)[
@@ -2100,46 +1703,28 @@ function drawAvatar(
         seed[0] % Object.keys(THEMES).length
     ]
 
-    const [
-        label,
-        dark,
-        mid,
-        accent
-    ] = palette
+    const [label, dark, mid, accent] = palette
 
     const style =
 
         AVATARS.includes(profile.avatar) &&
-
         profile.avatar !== 'auto'
 
             ? profile.avatar
 
             : AVATARS[
-
-                1 + seed[1] %
-
-                (AVATARS.length - 1)
+                1 + seed[1] % (AVATARS.length - 1)
             ]
 
     ctx.save()
 
     ctx.translate(x, y)
 
-    ctx.scale(
-        size / 100,
-        size / 100
-    )
+    ctx.scale(size / 100, size / 100)
 
     ctx.beginPath()
 
-    ctx.arc(
-        50,
-        50,
-        50,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(50, 50, 50, 0, Math.PI * 2)
 
     ctx.clip()
 
@@ -2148,7 +1733,6 @@ function drawAvatar(
     )
 
     bg.addColorStop(0, dark)
-
     bg.addColorStop(1, mid)
 
     ctx.fillStyle = bg
@@ -2169,23 +1753,14 @@ function drawAvatar(
             )
 
             ctx.drawImage(
-
                 photo,
-
                 (photo.width - side) / 2,
-
                 (photo.height - side) / 2,
-
                 side,
-
                 side,
-
                 0,
-
                 0,
-
                 100,
-
                 100
             )
 
@@ -2194,7 +1769,7 @@ function drawAvatar(
         } catch {}
     }
 
-    // Generar avatar cuando la foto no está disponible.
+    // Generar avatar alternativo.
 
     if (!drawn) {
 
@@ -2202,48 +1777,32 @@ function drawAvatar(
 
         if (style === 'robot') {
 
-            poly(
-                ctx,
-                [
-                    [47, 17],
-                    [53, 17],
-                    [53, 34],
-                    [47, 34]
-                ],
-                accent
-            )
+            poly(ctx, [
+                [47, 17],
+                [53, 17],
+                [53, 34],
+                [47, 34]
+            ], accent)
 
-            circle(
-                ctx, 50, 17, 5, accent
-            )
+            circle(ctx, 50, 17, 5, accent)
 
-            round(
-                ctx, 21, 31, 58, 49, 13
-            )
+            round(ctx, 21, 31, 58, 49, 13)
 
             ctx.fillStyle = accent
 
             ctx.fill()
 
-            round(
-                ctx, 28, 40, 44, 23, 8
-            )
+            round(ctx, 28, 40, 44, 23, 8)
 
             ctx.fillStyle = dark
 
             ctx.fill()
 
-            circle(
-                ctx, 39, 51, 5, '#FFFFFF'
-            )
+            circle(ctx, 39, 51, 5, '#FFFFFF')
 
-            circle(
-                ctx, 61, 51, 5, '#FFFFFF'
-            )
+            circle(ctx, 61, 51, 5, '#FFFFFF')
 
-            round(
-                ctx, 39, 69, 22, 4, 2
-            )
+            round(ctx, 39, 69, 22, 4, 2)
 
             ctx.fillStyle = dark
 
@@ -2253,143 +1812,89 @@ function drawAvatar(
 
         } else if (style === 'gato') {
 
-            poly(
-                ctx,
-                [
-                    [22, 48],
-                    [20, 19],
-                    [43, 34],
-                    [57, 34],
-                    [80, 19],
-                    [78, 48]
-                ],
-                accent
-            )
+            poly(ctx, [
+                [22, 48],
+                [20, 19],
+                [43, 34],
+                [57, 34],
+                [80, 19],
+                [78, 48]
+            ], accent)
 
-            circle(
-                ctx, 50, 55, 30, accent
-            )
+            circle(ctx, 50, 55, 30, accent)
 
-            circle(
-                ctx, 39, 51, 4, dark
-            )
+            circle(ctx, 39, 51, 4, dark)
 
-            circle(
-                ctx, 61, 51, 4, dark
-            )
+            circle(ctx, 61, 51, 4, dark)
 
-            poly(
-                ctx,
-                [
-                    [44, 62],
-                    [56, 62],
-                    [50, 69]
-                ],
-                dark
-            )
+            poly(ctx, [
+                [44, 62],
+                [56, 62],
+                [50, 69]
+            ], dark)
 
         // 🐼 PANDA
 
         } else if (style === 'panda') {
 
-            circle(
-                ctx, 25, 28, 14, '#161A22'
-            )
+            circle(ctx, 25, 28, 14, '#161A22')
 
-            circle(
-                ctx, 75, 28, 14, '#161A22'
-            )
+            circle(ctx, 75, 28, 14, '#161A22')
 
-            circle(
-                ctx, 50, 54, 33, '#FFFFFF'
-            )
+            circle(ctx, 50, 54, 33, '#FFFFFF')
 
-            circle(
-                ctx, 36, 51, 11, '#161A22'
-            )
+            circle(ctx, 36, 51, 11, '#161A22')
 
-            circle(
-                ctx, 64, 51, 11, '#161A22'
-            )
+            circle(ctx, 64, 51, 11, '#161A22')
 
-            circle(
-                ctx, 38, 48, 3, '#FFFFFF'
-            )
+            circle(ctx, 38, 48, 3, '#FFFFFF')
 
-            circle(
-                ctx, 62, 48, 3, '#FFFFFF'
-            )
+            circle(ctx, 62, 48, 3, '#FFFFFF')
 
-            circle(
-                ctx, 50, 67, 5, '#161A22'
-            )
+            circle(ctx, 50, 67, 5, '#161A22')
 
-        // 👑 AVATAR REAL
+        // 👑 REAL
 
         } else if (style === 'real') {
 
-            circle(
-                ctx, 50, 52, 19, accent
-            )
+            circle(ctx, 50, 52, 19, accent)
 
-            round(
-                ctx, 23, 73, 54, 40, 20
-            )
+            round(ctx, 23, 73, 54, 40, 20)
 
             ctx.fillStyle = accent
 
             ctx.fill()
 
-            poly(
-                ctx,
-                [
-                    [27, 21],
-                    [37, 29],
-                    [50, 16],
-                    [63, 29],
-                    [73, 21],
-                    [66, 39],
-                    [34, 39]
-                ],
-                '#FFE49B'
-            )
+            poly(ctx, [
+                [27, 21],
+                [37, 29],
+                [50, 16],
+                [63, 29],
+                [73, 21],
+                [66, 39],
+                [34, 39]
+            ], '#FFE49B')
 
         // 🔤 INICIALES
 
         } else {
 
             const initials = clean(name, 50)
-
                 .split(' ')
-
                 .slice(0, 2)
-
-                .map(v =>
-                    chars(v)[0] || ''
-                )
-
+                .map(v => chars(v)[0] || '')
                 .join('')
-
                 .toUpperCase() || 'U'
 
             txt(
-
                 ctx,
-
                 initials,
-
                 50,
-
                 52,
-
                 38,
-
                 accent,
-
                 true,
-
                 80,
-
                 'center'
             )
         }
@@ -2399,13 +1904,12 @@ function drawAvatar(
 }
 
 // ============================================================
-// 🖼️ TARJETA PREMIUM — 1000 × 1480
+// 🎨 TARJETA PREMIUM — 1000 × 1480
 // ============================================================
 
 async function renderCard(lib, v, photo) {
 
     const W = 1000
-
     const H = 1480
 
     const canvas = lib.createCanvas(W, H)
@@ -2419,23 +1923,21 @@ async function renderCard(lib, v, photo) {
         accent
     ] = themeFor(v.profile, v.role)
 
-    // Fondo degradado.
+    // Fondo.
 
     const bg = ctx.createLinearGradient(
         0, 0, W, H
     )
 
     bg.addColorStop(0, dark)
-
     bg.addColorStop(0.55, mid)
-
     bg.addColorStop(1, '#090D15')
 
     ctx.fillStyle = bg
 
     ctx.fillRect(0, 0, W, H)
 
-    // Partículas decorativas.
+    // Partículas.
 
     for (let i = 0; i < 110; i++) {
 
@@ -2443,15 +1945,10 @@ async function renderCard(lib, v, photo) {
             0.14 + (i % 4) * 0.035
 
         circle(
-
             ctx,
-
             25 + (i * 137) % 950,
-
             25 + (i * 211) % 1430,
-
             i % 4 === 0 ? 2.5 : 1.1,
-
             accent
         )
     }
@@ -2460,14 +1957,7 @@ async function renderCard(lib, v, photo) {
 
     // Marco exterior.
 
-    round(
-        ctx,
-        22,
-        22,
-        956,
-        1436,
-        38
-    )
+    round(ctx, 22, 22, 956, 1436, 38)
 
     ctx.strokeStyle = accent
 
@@ -2497,44 +1987,22 @@ async function renderCard(lib, v, photo) {
     txt(
         ctx,
         'W H A T S A P P - B O T',
-        500,
-        60,
-        25,
-        accent,
-        true,
-        880,
-        'center'
+        500, 60, 25,
+        accent, true, 880, 'center'
     )
 
     txt(
         ctx,
-        'PREMIUM IDENTITY / V2',
-        500,
-        99,
-        19,
-        '#D4DCE8',
-        false,
-        880,
-        'center'
+        'PREMIUM IDENTITY / V2.2',
+        500, 99, 19,
+        '#D4DCE8', false, 880, 'center'
     )
 
     // Foto o avatar.
 
-    circle(
-        ctx,
-        500,
-        230,
-        105,
-        accent
-    )
+    circle(ctx, 500, 230, 105, accent)
 
-    circle(
-        ctx,
-        500,
-        230,
-        99,
-        dark
-    )
+    circle(ctx, 500, 230, 99, dark)
 
     drawAvatar(
         ctx,
@@ -2552,102 +2020,55 @@ async function renderCard(lib, v, photo) {
     txt(
         ctx,
         v.name,
-        500,
-        361,
-        51,
-        '#FFFFFF',
-        true,
-        880,
-        'center'
+        500, 361, 51,
+        '#FFFFFF', true, 880, 'center'
     )
 
-    // Rango.
+    // Rol.
 
-    round(
-        ctx,
-        295,
-        397,
-        410,
-        52,
-        26
-    )
+    round(ctx, 295, 397, 410, 52, 26)
 
     ctx.fillStyle = accent
 
     ctx.fill()
 
     txt(
-
         ctx,
-
         v.role.replace(/^[^\p{L}]+/u, ''),
-
-        500,
-
-        423,
-
-        24,
-
-        dark,
-
-        true,
-
-        390,
-
-        'center'
+        500, 423, 24,
+        dark, true, 390, 'center'
     )
 
     // Biografía.
 
-    panel(
-        52,
-        475,
-        896,
-        175
-    )
+    panel(52, 475, 896, 175)
 
     txt(
         ctx,
         'BIOGRAFÍA',
-        78,
-        510,
-        22,
-        accent,
-        true
+        78, 510, 22,
+        accent, true
     )
 
-    const bio = wrap(
-        ctx,
-        v.bio,
-        840,
-        3,
-        30
-    )
+    const bio = wrap(ctx, v.bio, 840, 3, 30)
 
     bio.forEach((line, i) => {
 
         txt(
             ctx,
             line,
-            78,
-            552 + i * 31,
-            30,
-            '#FFFFFF',
-            false,
-            840
+            78, 552 + i * 31, 30,
+            '#FFFFFF', false, 840
         )
     })
 
-    // Información personal.
+    // Datos personales.
+    // Estos valores ya respetan la privacidad.
 
     const fields = [
-
         ['EDAD', v.age],
-
         ['SIGNO', v.sign],
-
         ['CUMPLEAÑOS', v.birthday],
-
         ['GÉNERO', v.gender]
     ]
 
@@ -2658,175 +2079,107 @@ async function renderCard(lib, v, photo) {
         const y =
             675 + Math.floor(i / 2) * 112
 
-        panel(
-            x,
-            y,
-            441,
-            100
-        )
+        panel(x, y, 441, 100)
 
         txt(
             ctx,
             label,
-            x + 22,
-            y + 26,
-            18,
-            accent,
-            true
+            x + 22, y + 26, 18,
+            accent, true
         )
 
         txt(
             ctx,
             value,
-            x + 22,
-            y + 66,
-            28,
-            '#FFFFFF',
-            true,
-            395
+            x + 22, y + 66, 28,
+            '#FFFFFF', true, 395
         )
     })
 
     // Relación.
 
-    panel(
-        52,
-        910,
-        441,
-        178
-    )
+    panel(52, 910, 441, 178)
 
     txt(
         ctx,
         'RELACIÓN',
-        76,
-        940,
-        21,
-        '#FFA5C9',
-        true
+        76, 940, 21,
+        '#FFA5C9', true
     )
 
     txt(
         ctx,
         v.relationTitle,
-        76,
-        979,
-        28,
-        '#FFFFFF',
-        true,
-        390
+        76, 979, 28,
+        '#FFFFFF', true, 390
     )
 
     txt(
         ctx,
         v.relationDetail,
-        76,
-        1020,
-        24,
-        '#E0DDE6',
-        false,
-        390
+        76, 1020, 24,
+        '#E0DDE6', false, 390
     )
 
     // Hermandad.
 
-    panel(
-        507,
-        910,
-        441,
-        178
-    )
+    panel(507, 910, 441, 178)
 
     txt(
         ctx,
         'HERMANDAD',
-        531,
-        940,
-        21,
-        '#9DC9FF',
-        true
+        531, 940, 21,
+        '#9DC9FF', true
     )
 
     txt(
         ctx,
         v.brotherTitle,
-        531,
-        979,
-        28,
-        '#FFFFFF',
-        true,
-        390
+        531, 979, 28,
+        '#FFFFFF', true, 390
     )
 
     txt(
         ctx,
         v.brotherDetail,
-        531,
-        1020,
-        24,
-        '#E0DDE6',
-        false,
-        390
+        531, 1020, 24,
+        '#E0DDE6', false, 390
     )
 
     // Insignias.
 
-    panel(
-        52,
-        1111,
-        896,
-        120
-    )
+    panel(52, 1111, 896, 120)
 
     txt(
         ctx,
         'INSIGNIAS',
-        78,
-        1140,
-        21,
-        accent,
-        true
+        78, 1140, 21,
+        accent, true
     )
 
     txt(
         ctx,
         v.badgeText,
-        78,
-        1186,
-        28,
-        '#FFFFFF',
-        true,
-        840
+        78, 1186, 28,
+        '#FFFFFF', true, 840
     )
 
     // Estadísticas.
 
-    panel(
-        52,
-        1253,
-        896,
-        120
-    )
+    panel(52, 1253, 896, 120)
 
     txt(
         ctx,
         'ESTADÍSTICAS DEL GRUPO',
-        78,
-        1283,
-        21,
-        accent,
-        true
+        78, 1283, 21,
+        accent, true
     )
 
     txt(
         ctx,
         v.gameText,
-        78,
-        1329,
-        27,
-        '#FFFFFF',
-        true,
-        840
+        78, 1329, 27,
+        '#FFFFFF', true, 840
     )
 
     // Registro.
@@ -2834,44 +2187,22 @@ async function renderCard(lib, v, photo) {
     txt(
         ctx,
         v.registered,
-        500,
-        1400,
-        20,
-        '#D1D5E0',
-        false,
-        880,
-        'center'
+        500, 1400, 20,
+        '#D1D5E0', false, 880, 'center'
     )
 
     // Pie de tarjeta.
 
     txt(
-
         ctx,
-
         theme + ' • ' +
-
         (
             photo
-
                 ? 'Foto de perfil'
-
                 : 'Avatar generado'
         ),
-
-        500,
-
-        1430,
-
-        18,
-
-        accent,
-
-        false,
-
-        880,
-
-        'center'
+        500, 1430, 18,
+        accent, false, 880, 'center'
     )
 
     return canvas.toBuffer('image/png')
@@ -2893,27 +2224,18 @@ async function replyMention(
         m.chat,
 
         {
-
             text,
 
             mentions: Array.from(
-
                 new Set(
-
                     mentions
-
-                        .map(id =>
-                            mentionId(id, conn)
-                        )
-
+                        .map(id => mentionId(id, conn))
                         .filter(Boolean)
                 )
             )
         },
 
-        {
-            quoted: m
-        }
+        { quoted: m }
     )
 }
 
@@ -2923,10 +2245,10 @@ async function replyMention(
 
 function menuPerfil(p) {
 
-    return `╭━━〔 👤 *PERFIL ULTRA V2* 〕━━╮
+    return `╭━━〔 👤 *PERFIL ULTRA V2.2* 〕━━╮
 ┃
 ┃ 🐾 WHATSAPP-BOT
-┃ 👑 Premium Identity Edition
+┃ 👑 Privacy Edition
 ┃
 ┣━━━━━━━━━━━━━━━━━━╮
 ┃ ${p}perfil [@tag]
@@ -2959,8 +2281,22 @@ ${Object.entries(THEMES).map(
 
 ${p}privacidad ocultar edad
 ${p}privacidad ocultar foto
+${p}privacidad ocultar bio
+${p}privacidad ocultar genero
+${p}privacidad ocultar cumple
+${p}privacidad ocultar relaciones
+${p}privacidad ocultar insignias
+${p}privacidad ocultar juegos
+${p}privacidad ocultar registro
 ${p}privacidad ocultar todo
+
+📌 Para volver a mostrar un dato:
+
+${p}privacidad mostrar edad
 ${p}privacidad mostrar todo
+
+Los datos ocultos tampoco aparecen
+cuando consultás tu propio perfil.
 
 👑 *COMANDOS OWNERS*
 
@@ -2968,8 +2304,8 @@ ${p}otorgar 🏆 Insignia @tag
 ${p}quitar 1 @tag
 ${p}clearinsignias confirmar
 
-> WHATSAPP-BOT
-> 👑 Premium Identity Edition`
+> 🐾 WHATSAPP-BOT
+> 👑 Privacy Edition`
 }
 
 // ============================================================
@@ -2980,27 +2316,14 @@ const handler = async (m, extra = {}) => {
 
     const raw = extra.conn
 
-    if (!raw || !raw.sendMessage) {
-
-        console.error(
-            '[PERFIL] Conexión no disponible'
-        )
-
-        return
-    }
+    if (!raw || !raw.sendMessage) return
 
     const cmd = String(extra.command || '')
-
         .replace(/^[.!#/]/, '')
-
         .trim()
-
         .toLowerCase()
 
-    if (!COMMANDS.includes(cmd)) {
-
-        return
-    }
+    if (!COMMANDS.includes(cmd)) return
 
     let text = ''
 
@@ -3016,27 +2339,18 @@ const handler = async (m, extra = {}) => {
     const p = extra.usedPrefix || '.'
 
     const lock =
-
-        String(m.chat) + '|' +
-
-        String(m.sender)
+        String(m.chat) + '|' + String(m.sender)
 
     const heavy =
-
         cmd === 'perfil' ||
-
         cmd === 'logros'
 
     if (
-
         heavy &&
-
         (
             processing.has(lock) ||
-
             processing.size >= CONFIG.maxConcurrent
         )
-
     ) {
         return
     }
@@ -3050,63 +2364,48 @@ const handler = async (m, extra = {}) => {
 
     try {
 
-        conn = await identityContext(
-            raw,
-            m,
-            extra
-        )
+        conn = await identityContext(raw, m, extra)
 
         // ====================================================
         // 📋 MENÚ
         // ====================================================
 
         if (
-
             cmd === 'menuperfil' ||
-
             (
                 cmd === 'perfil' &&
-
                 /^(menu|ayuda)$/i.test(text)
             )
-
         ) {
 
             return await replyMention(
-
                 conn,
-
                 m,
-
                 menuPerfil(p)
             )
         }
 
         // ====================================================
-        // 🧪 PRUEBA DEL PLUGIN
+        // 🧪 PRUEBA
         // ====================================================
 
         if (cmd === 'probarbio') {
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
+                `🧪 *PERFIL ULTRA V2.2 ACTIVO*
 
-                `🧪 *PERFIL ULTRA V2 ACTIVO*
-
-✅ Plugin funcionando.
+✅ Plugin cargado.
 ✅ Sistema de respuestas disponible.
 
 Probá:
 
 ${p}perfil
-${p}bio Mi biografía
-${p}setbr 31/12/1998
-${p}genero Masculino
+${p}menuperfil
 ${p}temaperfil neon
 ${p}avatar panda
+${p}privacidad ocultar edad
 
 > WHATSAPP-BOT`
             )
@@ -3114,42 +2413,30 @@ ${p}avatar panda
 
         const perfiles = loadJSON(PERFIL_FILE)
 
-        const sender =
-            normalizeJid(m.sender, conn)
+        const sender = normalizeJid(m.sender, conn)
 
         if (!sender) {
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 '❌ No pude identificar tu usuario.'
             )
         }
 
-        const selected =
-            getTarget(m, conn)
+        const selected = getTarget(m, conn)
 
-        const target =
-            selected || sender
+        const target = selected || sender
 
         const senderKey = findJid(
-
             perfiles,
-
             sender,
-
             conn
         )
 
         const targetKey = findJid(
-
             perfiles,
-
             target,
-
             conn
         )
 
@@ -3158,146 +2445,180 @@ ${p}avatar panda
         // ====================================================
 
         if ([
-
             'temaperfil',
-
             'setcolor',
-
             'avatar',
-
             'privacidad'
-
         ].includes(cmd)) {
 
             const profile =
                 perfiles[senderKey] || {}
 
-            const option =
-                text.toLowerCase().trim()
+            const option = text
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim()
 
             // ================================================
-            // 🔐 PRIVACIDAD
+            // 🔐 PRIVACIDAD CORREGIDA
             // ================================================
 
             if (cmd === 'privacidad') {
 
-                const current =
+                const current = effectivePrivacy(
+                    perfiles,
+                    sender,
+                    conn
+                )
 
-                    profile.privacidad &&
-
-                    typeof profile.privacidad === 'object'
-
-                        ? profile.privacidad
-
-                        : {}
-
-                const [
-                    action,
-                    field
-                ] = option.split(/\s+/)
+                const [action, field] = option.split(/\s+/)
 
                 if (
-
-                    ![
-                        'ocultar',
-                        'mostrar'
-                    ].includes(action) ||
-
+                    !['ocultar', 'mostrar'].includes(action) ||
                     !(
                         PRIVATE_FIELDS.includes(field) ||
-
                         field === 'todo'
                     )
-
                 ) {
 
-                    const list =
-                        PRIVATE_FIELDS.map(k =>
+                    const list = PRIVATE_FIELDS.map(k =>
 
-                            `• ${k}: ` +
+                        `• ${k}: ` +
 
-                            (
-                                current[k] === true
+                        (
+                            current[k] === true
 
-                                    ? 'Oculto'
+                                ? '🔒 Oculto'
 
-                                    : 'Visible'
-                            )
+                                : '👁️ Visible'
+                        )
 
-                        ).join('\n')
+                    ).join('\n')
 
-                    return replyMention(
-
+                    return await replyMention(
                         conn,
-
                         m,
-
-                        `🔐 *PRIVACIDAD DEL PERFIL*
+                        `╭━━〔 🔐 *PRIVACIDAD* 〕━━╮
 
 ${list}
 
+╰━━━━━━━━━━━━━━━━━━╯
+
+📌 *Ejemplos:*
+
 ${p}privacidad ocultar edad
-${p}privacidad mostrar edad
+${p}privacidad ocultar foto
 ${p}privacidad ocultar todo
 
-Los cambios se aplican al perfil consultado por otros usuarios, no a mensajes anteriores ni a otros plugins.`
+${p}privacidad mostrar edad
+${p}privacidad mostrar todo
+
+⚠️ Los datos ocultos no aparecen ni siquiera cuando consultás tu propio perfil.
+
+> WHATSAPP-BOT`
                     )
                 }
 
-                for (
+                const fields = field === 'todo'
 
-                    const k of field === 'todo'
+                    ? PRIVATE_FIELDS
 
-                        ? PRIVATE_FIELDS
+                    : [field]
 
-                        : [field]
+                for (const k of fields) {
 
-                ) {
-
-                    current[k] =
-                        action === 'ocultar'
+                    current[k] = action === 'ocultar'
                 }
 
-                profile.privacidad = current
+                // Sincronizar PN y LID.
+
+                const linked = privacyKeys(
+                    perfiles,
+                    sender,
+                    conn
+                )
+
+                for (const key of linked.keys) {
+
+                    perfiles[key].privacidad =
+                        Object.assign(
+                            {},
+                            perfiles[key].privacidad,
+                            current
+                        )
+
+                    perfiles[key].privacyAliases = linked.ids
+                }
+
+                profile.privacidad = Object.assign(
+                    {},
+                    profile.privacidad,
+                    current
+                )
+
+                profile.privacyAliases = linked.ids
+
+                perfiles[senderKey] = stamp(profile)
+
+                saveJSON(PERFIL_FILE, perfiles)
+
+                const status = action === 'ocultar'
+
+                    ? '🔒 Oculto'
+
+                    : '👁️ Visible'
+
+                const fieldName = field === 'todo'
+
+                    ? 'Todos los campos'
+
+                    : field
+
+                return await replyMention(
+                    conn,
+                    m,
+                    `🔐 *PRIVACIDAD ACTUALIZADA*
+
+📋 Campo: ${fieldName}
+📊 Estado: ${status}
+
+✅ Configuración guardada.
+
+Consultá tu perfil con *${p}perfil*.
+
+> WHATSAPP-BOT`
+                )
+            }
 
             // ================================================
             // 🤖 AVATARES
             // ================================================
 
-            } else if (cmd === 'avatar') {
+            if (cmd === 'avatar') {
 
                 if (
-
                     !AVATARS.includes(option) &&
-
                     option !== 'azar'
-
                 ) {
 
-                    return replyMention(
-
+                    return await replyMention(
                         conn,
-
                         m,
-
                         `🤖 *AVATARES PREMIUM*
 
 Actual: ${profile.avatar || 'auto'}
 
-Opciones:
-
-${AVATARS.map(v =>
-    '• ' + v
-).join('\n')}
+${AVATARS.map(v => '• ' + v).join('\n')}
 • azar
 
-Ejemplos:
+📌 Ejemplos:
 
 ${p}avatar gato
 ${p}avatar panda
 ${p}avatar azar
 
-El avatar se utiliza cuando tu foto real no está disponible o está oculta.`
+El avatar se utiliza cuando la foto real está oculta o no está disponible.`
                     )
                 }
 
@@ -3319,29 +2640,19 @@ El avatar se utiliza cuando tu foto real no está disponible o está oculta.`
             } else {
 
                 if (
-
                     option !== 'auto' &&
-
                     !own(THEMES, option)
-
                 ) {
 
-                    const list =
-                        Object.entries(THEMES)
+                    const list = Object.entries(THEMES)
+                        .map(([k, v]) =>
+                            '• ' + k + ' — ' + v[0]
+                        )
+                        .join('\n')
 
-                            .map(([k, v]) =>
-
-                                '• ' + k + ' — ' + v[0]
-                            )
-
-                            .join('\n')
-
-                    return replyMention(
-
+                    return await replyMention(
                         conn,
-
                         m,
-
                         `🎨 *TEMAS PREMIUM*
 
 Actual: ${profile.tema || 'auto'}
@@ -3349,7 +2660,7 @@ Actual: ${profile.tema || 'auto'}
 • auto — según rol
 ${list}
 
-Ejemplo:
+📌 Ejemplo:
 
 ${p}temaperfil neon`
                     )
@@ -3358,23 +2669,16 @@ ${p}temaperfil neon`
                 profile.tema = option
             }
 
-            perfiles[senderKey] =
-                stamp(profile)
+            perfiles[senderKey] = stamp(profile)
 
-            saveJSON(
-                PERFIL_FILE,
-                perfiles
-            )
+            saveJSON(PERFIL_FILE, perfiles)
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `✅ *Perfil actualizado.*
 
-Consultalo con ${p}perfil`
+Consultalo con *${p}perfil*.`
             )
         }
 
@@ -3384,69 +2688,46 @@ Consultalo con ${p}perfil`
 
         if (cmd === 'logros') {
 
-            const profile =
-                perfiles[targetKey] || {}
-
             if (
-
                 privateField(
-
-                    profile,
-
-                    'juegos',
-
-                    sameUser(sender, target, conn)
+                    privacyProfile(perfiles, target, conn),
+                    'juegos'
                 )
-
             ) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '🔐 Las estadísticas de este usuario son privadas.'
                 )
             }
 
             if (!m.isGroup) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '🎮 Las estadísticas se consultan desde el grupo correspondiente.'
                 )
             }
 
             const stats = gameStats(
-
                 m.chat,
-
                 target,
-
                 conn
             )
 
             const rows = stats.rows.length
 
                 ? stats.rows.map(v =>
-
                     `• ${v.label}: ${v.points} pts | ${v.wins} aciertos`
-
                 ).join('\n')
 
                 : 'Sin estadísticas registradas.'
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `╭━━〔 🏆 *LOGROS* 〕━━╮
 
 👤 ${tag(mentionId(target, conn))}
@@ -3462,7 +2743,6 @@ ${rows}
 ╰━━━━━━━━━━━━━━━━━━╯
 
 > WHATSAPP-BOT`,
-
                 [target]
             )
         }
@@ -3477,12 +2757,9 @@ ${rows}
 
             if (!birth) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     `❌ Fecha inválida.
 
 Uso: *${p}setbr 31/12/1998*`
@@ -3490,32 +2767,49 @@ Uso: *${p}setbr 31/12/1998*`
             }
 
             perfiles[senderKey] = stamp(
-
                 perfiles[senderKey] || {}
             )
 
             perfiles[senderKey].birth = birth
 
-            saveJSON(
-                PERFIL_FILE,
-                perfiles
+            saveJSON(PERFIL_FILE, perfiles)
+
+            const privacy = effectivePrivacy(
+                perfiles,
+                sender,
+                conn
             )
 
-            return replyMention(
+            const birthText =
+                privacy.edad || privacy.cumple
 
+                    ? '🔒 Privado'
+
+                    : formatDate(birth)
+
+            const ageText = privacy.edad
+
+                ? '🔒 Privada'
+
+                : ageOf(birth) + ' años'
+
+            const signText = privacy.cumple
+
+                ? '🔒 Privado'
+
+                : zodiac(birth)
+
+            return await replyMention(
                 conn,
-
                 m,
-
                 `🎂 *CUMPLEAÑOS REGISTRADO*
 
 👤 ${tag(mentionId(sender, conn))}
-📅 Nacimiento: ${formatDate(birth)}
-🎉 Edad: ${ageOf(birth)} años
-✨ Signo: ${zodiac(birth)}
+📅 Nacimiento: ${birthText}
+🎉 Edad: ${ageText}
+✨ Signo: ${signText}
 
 > WHATSAPP-BOT`,
-
                 [sender]
             )
         }
@@ -3526,20 +2820,11 @@ Uso: *${p}setbr 31/12/1998*`
 
         if (cmd === 'bio') {
 
-            if (
+            if (!text || text.length > 300) {
 
-                !text ||
-
-                text.length > 300
-
-            ) {
-
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     `❌ Uso: *${p}bio Mi biografía*
 
 Máximo 300 caracteres.`
@@ -3547,30 +2832,27 @@ Máximo 300 caracteres.`
             }
 
             perfiles[senderKey] = stamp(
-
                 perfiles[senderKey] || {}
             )
 
             perfiles[senderKey].bio = text
 
-            saveJSON(
-                PERFIL_FILE,
-                perfiles
+            saveJSON(PERFIL_FILE, perfiles)
+
+            const hidden = privateField(
+                privacyProfile(perfiles, sender, conn),
+                'bio'
             )
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `📝 *BIOGRAFÍA ACTUALIZADA*
 
 👤 ${tag(mentionId(sender, conn))}
-📖 ${text}
+📖 ${hidden ? '🔒 Privada' : text}
 
 > WHATSAPP-BOT`,
-
                 [sender]
             )
         }
@@ -3581,20 +2863,11 @@ Máximo 300 caracteres.`
 
         if (cmd === 'genero') {
 
-            if (
+            if (!text || text.length > 40) {
 
-                !text ||
-
-                text.length > 40
-
-            ) {
-
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     `❌ Uso: *${p}genero Masculino*
 
 Máximo 40 caracteres.`
@@ -3602,70 +2875,54 @@ Máximo 40 caracteres.`
             }
 
             perfiles[senderKey] = stamp(
-
                 perfiles[senderKey] || {}
             )
 
             perfiles[senderKey].genero = text
 
-            saveJSON(
-                PERFIL_FILE,
-                perfiles
+            saveJSON(PERFIL_FILE, perfiles)
+
+            const hidden = privateField(
+                privacyProfile(perfiles, sender, conn),
+                'genero'
             )
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `⚧️ *GÉNERO ACTUALIZADO*
 
 👤 ${tag(mentionId(sender, conn))}
-⚧️ Género: ${text}
+⚧️ Género: ${hidden ? '🔒 Privado' : text}
 
 > WHATSAPP-BOT`,
-
                 [sender]
             )
         }
 
         // ====================================================
-        // 🧹 LIMPIAR TODAS LAS INSIGNIAS
+        // 🧹 LIMPIAR INSIGNIAS
         // ====================================================
 
         if (
-
             cmd === 'clearinsignias' ||
-
             cmd === 'clearins'
-
         ) {
 
             if (!ownerAllowed(m, conn, extra)) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '🚫 Solo los dueños pueden limpiar insignias.'
                 )
             }
 
-            if (
+            if (text.toLowerCase() !== 'confirmar') {
 
-                text.toLowerCase() !== 'confirmar'
-
-            ) {
-
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     `⚠️ Esto elimina todas las insignias.
 
 Confirmá con:
@@ -3676,18 +2933,12 @@ Confirmá con:
 
             let total = 0
 
-            for (
-
-                const profile of Object.values(perfiles)
-
-            ) {
+            for (const profile of Object.values(perfiles)) {
 
                 if (
-
                     !profile ||
-
-                    typeof profile !== 'object'
-
+                    typeof profile !== 'object' ||
+                    Array.isArray(profile)
                 ) {
                     continue
                 }
@@ -3697,17 +2948,11 @@ Confirmá con:
                 profile.insignias = []
             }
 
-            saveJSON(
-                PERFIL_FILE,
-                perfiles
-            )
+            saveJSON(PERFIL_FILE, perfiles)
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `🧹 *INSIGNIAS LIMPIADAS*
 
 ✅ Se eliminaron ${total} insignias.
@@ -3720,36 +2965,23 @@ Confirmá con:
         // 👑 OTORGAR Y QUITAR INSIGNIAS
         // ====================================================
 
-        if (
-
-            cmd === 'otorgar' ||
-
-            cmd === 'quitar'
-
-        ) {
+        if (cmd === 'otorgar' || cmd === 'quitar') {
 
             if (!ownerAllowed(m, conn, extra)) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '🚫 Solo los dueños pueden administrar insignias.'
                 )
             }
 
             if (!selected) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '❌ Mencioná o respondé al usuario.\n\n' +
-
                     (
                         cmd === 'otorgar'
 
@@ -3761,32 +2993,29 @@ Confirmá con:
             }
 
             const id = findJid(
-
                 perfiles,
-
                 selected,
-
                 conn
             )
 
             perfiles[id] = stamp(
-
                 perfiles[id] || {}
             )
 
-            const list =
-                badgesOf(perfiles[id])
+            const list = badgesOf(perfiles[id])
 
             const content = text
-
                 .replace(
                     /@\d{5,20}(?::\d+)?/g,
                     ''
                 )
-
                 .replace(/\s+/g, ' ')
-
                 .trim()
+
+            const hidden = privateField(
+                privacyProfile(perfiles, id, conn),
+                'insignias'
+            )
 
             // ================================================
             // 🏅 OTORGAR
@@ -3794,20 +3023,11 @@ Confirmá con:
 
             if (cmd === 'otorgar') {
 
-                if (
+                if (!content || content.length > 100) {
 
-                    !content ||
-
-                    content.length > 100
-
-                ) {
-
-                    return replyMention(
-
+                    return await replyMention(
                         conn,
-
                         m,
-
                         '❌ Indicá una insignia de hasta 100 caracteres.'
                     )
                 }
@@ -3815,31 +3035,24 @@ Confirmá con:
                 const exists = list.some(value =>
 
                     value.toLowerCase() ===
-
                     content.toLowerCase()
                 )
 
                 if (exists) {
 
-                    return replyMention(
-
+                    return await replyMention(
                         conn,
-
                         m,
-
                         '⚠️ Esa insignia ya existe.'
                     )
                 }
 
                 if (list.length >= 30) {
 
-                    return replyMention(
-
+                    return await replyMention(
                         conn,
-
                         m,
-
-                        '⚠️ Máximo 30 insignias nuevas por usuario.'
+                        '⚠️ Máximo 30 insignias por usuario.'
                     )
                 }
 
@@ -3847,42 +3060,21 @@ Confirmá con:
 
                 perfiles[id].insignias = list
 
-                saveJSON(
-                    PERFIL_FILE,
-                    perfiles
-                )
+                saveJSON(PERFIL_FILE, perfiles)
 
-                const visibleList = privateField(
-
-                    perfiles[id],
-
-                    'insignias',
-
-                    false
-
-                )
-
-                    ? 'Lista privada'
-
-                    : formatBadges(list)
-
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     `🏅 *INSIGNIA OTORGADA*
 
 👤 Usuario: ${tag(mentionId(id, conn))}
-🏆 Insignia: ${content}
+🏆 Insignia: ${hidden ? '🔒 Privada' : content}
 
 ━━━━━━━━━━━━━━━━━━
 
-${visibleList}
+${hidden ? '🔒 Lista privada' : formatBadges(list)}
 
 > WHATSAPP-BOT`,
-
                     [id]
                 )
             }
@@ -3894,31 +3086,19 @@ ${visibleList}
             const number = Number(content)
 
             if (
-
                 !Number.isInteger(number) ||
-
                 number < 1 ||
-
                 number > list.length
-
             ) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '❌ Indicá un número válido.\n\n' +
-
                     (
-                        privateField(
-                            perfiles[id],
-                            'insignias',
-                            false
-                        )
+                        hidden
 
-                            ? 'Total: ' + list.length
+                            ? '🔒 Lista privada'
 
                             : formatBadges(list)
                     )
@@ -3926,93 +3106,61 @@ ${visibleList}
             }
 
             const removed = list.splice(
-
                 number - 1,
-
                 1
-
             )[0]
 
             perfiles[id].insignias = list
 
-            saveJSON(
-                PERFIL_FILE,
-                perfiles
-            )
+            saveJSON(PERFIL_FILE, perfiles)
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `🗑️ *INSIGNIA ELIMINADA*
 
 👤 Usuario: ${tag(mentionId(id, conn))}
-❌ Insignia: ${removed}
+❌ Insignia: ${hidden ? '🔒 Privada' : removed}
 
 ━━━━━━━━━━━━━━━━━━
 
-${privateField(
-    perfiles[id],
-    'insignias',
-    false
-)
-    ? 'Lista privada'
-    : formatBadges(list)}
+${hidden ? '🔒 Lista privada' : formatBadges(list)}
 
 > WHATSAPP-BOT`,
-
                 [id]
             )
         }
 
         // ====================================================
-        // 🏆 VER INSIGNIAS
+        // 🏅 VER INSIGNIAS
         // ====================================================
 
         if (
-
             cmd === 'insignias' ||
-
             cmd === 'verinsignias'
-
         ) {
 
             if (
-
                 privateField(
-
-                    perfiles[targetKey] || {},
-
-                    'insignias',
-
-                    sameUser(sender, target, conn)
+                    privacyProfile(perfiles, target, conn),
+                    'insignias'
                 )
-
             ) {
 
-                return replyMention(
-
+                return await replyMention(
                     conn,
-
                     m,
-
                     '🔐 Las insignias de este usuario son privadas.'
                 )
             }
 
             const list = badgesOf(
-
                 perfiles[targetKey]
             )
 
-            return replyMention(
-
+            return await replyMention(
                 conn,
-
                 m,
-
                 `╭━━━〔 🏅 *INSIGNIAS* 〕━━━╮
 
 👤 Usuario: ${tag(mentionId(targetKey, conn))}
@@ -4028,7 +3176,6 @@ ${formatBadges(list)}
 ╰━━━━━━━━━━━━━━━━━━╯
 
 > WHATSAPP-BOT`,
-
                 [targetKey]
             )
         }
@@ -4042,43 +3189,59 @@ ${formatBadges(list)}
             const perfil =
                 perfiles[targetKey] || {}
 
-            const self =
-                sameUser(sender, target, conn)
+            // Obtener toda la privacidad efectiva.
+            // No importa quién ejecuta el comando.
+
+            const privacySnapshot = effectivePrivacy(
+                perfiles,
+                target,
+                conn
+            )
 
             const hidden = field =>
+                privacySnapshot[field] === true
 
-                privateField(perfil, field, self)
+            const privacyChanged = () =>
+                !privacyStillCurrent(
+                    target,
+                    conn,
+                    privacySnapshot
+                )
 
-            const age =
-                ageOf(perfil.birth)
+            const retryPrivacy = () =>
+                replyMention(
+                    conn,
+                    m,
+                    `🔐 La privacidad cambió durante la consulta.
 
-            const birthday =
-                birthdayIn(perfil.birth)
+Volvé a usar *${p}perfil*.`
+                )
+
+            const age = ageOf(perfil.birth)
+
+            const birthday = birthdayIn(perfil.birth)
 
             const role = await roleOf(
-
                 m,
-
                 conn,
-
                 target,
-
                 extra
             )
 
             const name = await profileName(
-
                 target,
-
                 m,
-
                 conn
             )
 
-            const targetMention =
-                mentionId(target, conn)
+            const targetMention = mentionId(
+                target,
+                conn
+            )
 
-            // Insignias visibles.
+            // ================================================
+            // 🏅 INSIGNIAS
+            // ================================================
 
             const list = hidden('insignias')
 
@@ -4086,73 +3249,59 @@ ${formatBadges(list)}
 
                 : badgesOf(perfil)
 
-            // Información de pareja.
+            // ================================================
+            // ❤️ PAREJA
+            // ================================================
 
             const parejaInfo = hidden('relaciones')
 
                 ? null
 
                 : getPartner(
-
                     loadJSON(PAREJAS_FILE),
-
                     target,
-
                     conn
                 )
 
             const pareja =
-
                 parejaInfo &&
-
                 parejaInfo.parejaJid
 
-            // Información de hermanos.
+            // ================================================
+            // 🤝 HERMANOS
+            // ================================================
 
             const brothers = hidden('relaciones')
 
                 ? []
 
                 : getBrothers(
-
                     loadJSON(HERMANOS_FILE),
-
                     target,
-
                     conn
                 )
 
-            // Menciones.
-
             const mentions = [
-
                 targetMention,
-
                 pareja,
-
                 ...brothers.map(b => b.jid)
-
             ]
-
-                .map(id =>
-                    mentionId(id, conn)
-                )
-
+                .map(id => mentionId(id, conn))
                 .filter(Boolean)
 
             // ================================================
-            // 📝 DATOS PERSONALES
+            // 🔐 INFORMACIÓN PERSONAL
             // ================================================
 
             const bio = hidden('bio')
 
-                ? 'Privada'
+                ? '🔒 Privada'
 
                 : perfil.bio || 'Sin biografía'
 
             const ageText = hidden('edad')
 
-                ? 'Privada'
+                ? '🔒 Privada'
 
                 : age === null
 
@@ -4162,13 +3311,13 @@ ${formatBadges(list)}
 
             const sign = hidden('cumple')
 
-                ? 'Privado'
+                ? '🔒 Privado'
 
                 : zodiac(perfil.birth)
 
             const birthdayText = hidden('cumple')
 
-                ? 'Privado'
+                ? '🔒 Privado'
 
                 : birthday === null
 
@@ -4182,23 +3331,21 @@ ${formatBadges(list)}
 
             const gender = hidden('genero')
 
-                ? 'Privado'
+                ? '🔒 Privado'
 
                 : perfil.genero || 'No especificado'
 
             // ================================================
-            // ❤️ RELACIÓN
+            // ❤️ INFORMACIÓN DE RELACIÓN
             // ================================================
 
             const relationTitle = hidden('relaciones')
 
-                ? 'Privada'
+                ? '🔒 Privada'
 
                 : pareja
 
-                    ? relationshipStatus(
-                        parejaInfo.estado
-                    )
+                    ? relationshipStatus(parejaInfo.estado)
 
                     : 'Soltero/a'
 
@@ -4226,23 +3373,17 @@ ${formatBadges(list)}
 
                     '\n📅 Desde: ' +
 
-                    formatDate(
-                        parejaInfo.relacionFecha
-                    ) +
+                    formatDate(parejaInfo.relacionFecha) +
 
                     '\n🕒 Tiempo: ' +
 
-                    daysSince(
-                        parejaInfo.relacionFecha
-                    ) +
+                    daysSince(parejaInfo.relacionFecha) +
 
                     ' días' +
 
                     '\n💖 Amor: ' +
 
-                    (
-                        Number(parejaInfo.amor) || 0
-                    ) +
+                    (Number(parejaInfo.amor) || 0) +
 
                     ' puntos'
 
@@ -4259,18 +3400,18 @@ ${formatBadges(list)}
             }
 
             // ================================================
-            // 🤝 HERMANOS
+            // 🤝 INFORMACIÓN DE HERMANOS
             // ================================================
 
             const brothersText = hidden('relaciones')
 
-                ? 'Privados'
+                ? '🔒 Privados'
 
                 : brothers.length
 
                     ? brothers.map((b, i) =>
 
-                        `${i + 1}. ${tag(mentionId(b.jid, conn))}
+                        `${i + 1}. 🤝 ${tag(mentionId(b.jid, conn))}
    💪 Nivel: ${b.nivel}
    🏅 ${brotherRank(b.nivel)}
    🎮 Interacciones: ${b.interacciones}
@@ -4282,26 +3423,23 @@ ${formatBadges(list)}
                     : 'No tiene hermanos registrados.'
 
             // ================================================
-            // 🏅 INSIGNIAS
+            // 🏅 INFORMACIÓN DE INSIGNIAS
             // ================================================
 
             const badgeText = hidden('insignias')
 
-                ? 'Privadas'
+                ? '🔒 Privadas'
 
                 : list.length
 
-                    ? list.length +
-
-                      ' • ' +
-
+                    ? list.length + ' • ' +
                       list.slice(0, 2).join(' / ')
 
                     : 'Sin insignias'
 
             const allBadges = hidden('insignias')
 
-                ? 'Privadas'
+                ? '🔒 Privadas'
 
                 : formatBadges(list)
 
@@ -4322,10 +3460,7 @@ ${formatBadges(list)}
             // ================================================
 
             const stats =
-
-                hidden('juegos') ||
-
-                !m.isGroup
+                hidden('juegos') || !m.isGroup
 
                     ? null
 
@@ -4337,7 +3472,7 @@ ${formatBadges(list)}
 
             const gameText = hidden('juegos')
 
-                ? 'Privadas'
+                ? '🔒 Privadas'
 
                 : stats
 
@@ -4347,22 +3482,19 @@ ${formatBadges(list)}
 
             const registered = hidden('registro')
 
-                ? 'Registro privado'
+                ? '🔒 Registro privado'
 
                 : 'Registro: ' +
-
                   formatDate(
-
                       perfil.registered ||
-
                       perfil.joinGroup
                   )
 
             // ================================================
-            // 📋 INFORMACIÓN COMPLETA
+            // 📋 TEXTO COMPLETO
             // ================================================
 
-            const body = `╭━━〔 👤 *PERFIL ULTRA V2* 〕━━╮
+            const body = `╭━━〔 👤 *PERFIL ULTRA V2.2* 〕━━╮
 ┃
 ┃ ${tag(targetMention)}
 ┃ ${clean(name, 60)}
@@ -4408,9 +3540,9 @@ ${gameText}
 
 ━━━━━━━━━━━━━━━━━━
 
-> ${p}menuperfil
+> 📚 ${p}menuperfil
 > 🐾 WHATSAPP-BOT
-> 👑 Premium Identity Edition`
+> 👑 Privacy Edition`
 
             // ================================================
             // 🎨 DATOS DE CANVAS
@@ -4421,9 +3553,7 @@ ${gameText}
                 profile: perfil,
 
                 id: aliases(target, conn).find(v =>
-
                     v.endsWith('@s.whatsapp.net')
-
                 ) || targetKey,
 
                 name,
@@ -4446,7 +3576,7 @@ ${gameText}
 
                 brotherTitle: hidden('relaciones')
 
-                    ? 'Privados'
+                    ? '🔒 Privados'
 
                     : brothers.length + '/3 hermanos',
 
@@ -4457,12 +3587,8 @@ ${gameText}
                     : brothers.length
 
                         ? 'Nivel máximo: ' +
-
                           Math.max(
-
-                              ...brothers.map(b =>
-                                  b.nivel
-                              )
+                              ...brothers.map(b => b.nivel)
                           )
 
                         : 'Sin hermanos registrados',
@@ -4486,25 +3612,22 @@ ${gameText}
 
                     try {
 
+                        // Si la foto está oculta,
+                        // ni siquiera se solicita.
+
                         const photo = hidden('foto')
 
                             ? null
 
                             : await photoOf(
-
                                 conn,
-
                                 target,
-
                                 lib
                             )
 
                         const image = await renderCard(
-
                             lib,
-
                             view,
-
                             photo
                         )
 
@@ -4512,40 +3635,42 @@ ${gameText}
 
                             ? body
 
-                            : `👤 *PERFIL ULTRA V2*
+                            : `👤 *PERFIL ULTRA V2.2*
 
 ${tag(targetMention)}
 ${role}
 
 ${p}perfil texto para ver todos los detalles.`
 
+                        // Volver a verificar privacidad.
+                        // Evita enviar una tarjeta desactualizada.
+
+                        if (privacyChanged()) {
+
+                            return await retryPrivacy()
+                        }
+
                         return await conn.sendMessage(
 
                             m.chat,
 
                             {
-
                                 image,
 
                                 caption,
 
                                 mentions: [
-
                                     ...new Set(mentions)
                                 ]
                             },
 
-                            {
-                                quoted: m
-                            }
+                            { quoted: m }
                         )
 
                     } catch (error) {
 
                         console.error(
-
-                            '[PERFIL] Canvas no disponible:',
-
+                            '[PERFIL] Canvas:',
                             error.message
                         )
                     }
@@ -4553,17 +3678,18 @@ ${p}perfil texto para ver todos los detalles.`
             }
 
             // ================================================
-            // 📋 FALLBACK EN TEXTO
+            // 📄 FALLBACK EN TEXTO
             // ================================================
 
+            if (privacyChanged()) {
+
+                return await retryPrivacy()
+            }
+
             return await replyMention(
-
                 conn,
-
                 m,
-
                 body,
-
                 mentions
             )
         }
@@ -4575,37 +3701,25 @@ ${p}perfil texto para ver todos los detalles.`
     } catch (error) {
 
         console.error(
-
             '[PERFIL] ERROR:',
-
             cmd,
-
             error
         )
 
         try {
 
             return await replyMention(
-
                 conn,
-
                 m,
+                `❌ Error al ejecutar *${p}${cmd}*.
 
-                '❌ Error al ejecutar *' +
-
-                p +
-
-                cmd +
-
-                '*.\nRevisá la consola del bot.'
+Revisá la consola del bot.`
             )
 
         } catch (sendError) {
 
             console.error(
-
                 '[PERFIL] Error enviando respuesta:',
-
                 sendError
             )
         }
@@ -4620,7 +3734,7 @@ ${p}perfil texto para ver todos los detalles.`
 }
 
 // ============================================================
-// ⚙️ REGISTRO DE COMANDOS
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.help = COMMANDS
@@ -4634,7 +3748,7 @@ handler.command =
     /^(perfil|setbr|bio|genero|otorgar|quitar|insignias|verinsignias|clearinsignias|clearins|probarbio|menuperfil|temaperfil|setcolor|avatar|privacidad|logros)$/i
 
 console.log(
-    '✅ [PERFIL] PERFIL ULTRA V2 cargado correctamente'
+    '✅ [PERFIL] PERFIL ULTRA V2.2 — PRIVACY EDITION cargado correctamente'
 )
 
 export default handler

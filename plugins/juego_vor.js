@@ -1,13 +1,11 @@
 
 // 📂 plugins/juegos-verdadoreto.js
-// WHATSAPP-BOT — VERDAD O RETO ULTRA V5.5
-// 🎭 Ultimate Party Edition — ESM
+// ============================================================
+// 🌶️ WHATSAPP-BOT — VERDAD O RETO ULTRA V5.5
+// 🔥 PICANTE EDITION — 100% PICANTE
+// ============================================================
 
 import { randomInt } from 'node:crypto'
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
 
 const CONFIG = {
     aviso: 15000,
@@ -23,166 +21,202 @@ const CONFIG = {
 }
 
 // ============================================================
-// 🎲 BANCO DE PREGUNTAS Y RETOS
+// 🌶️ BANCO DE VERDADES Y RETOS PICANTES
 // ============================================================
 
 const BANCO = {
+
     verdad: {
-        diversion: [
-            '¿Cuál fue tu momento más gracioso?',
-            '¿Qué canción te sabés de memoria?',
-            '¿Cuál es tu combinación de comida más rara?',
-            '¿Qué personaje de ficción serías por un día?',
-            '¿Qué talento inútil tenés?',
-            '¿Cuál fue tu peor chiste?',
-            '¿Qué película podrías mirar cien veces?',
-            '¿Qué palabra pronunciabas mal de chico?',
-            '¿Qué emoji te representa mejor?',
-            '¿Qué moda antigua volverías a usar?'
+
+        coqueteo: [
+            '¿Qué tipo de mirada te hace sonreír sin querer?',
+            '¿Qué piropo te gustaría recibir de alguien que te gusta?',
+            '¿Te animás a dar el primer paso o preferís que te conquisten?',
+            '¿Qué gesto coqueto te pone nervioso de una linda manera?',
+            '¿Cuál sería tu frase favorita para romper el hielo con un crush?',
+            '¿Qué detalle hace que alguien te parezca irresistible?',
+            '¿Preferís un coqueteo directo o lleno de misterio?',
+            '¿Qué emoji usás cuando querés tirar una indirecta?',
+            '¿Qué es lo más atrevido que dirías para invitar a alguien a salir?',
+            '¿Qué te conquista más: una sonrisa, el humor o una buena conversación?'
         ],
-        amistad: [
-            '¿Qué valorás más en una amistad?',
-            '¿Qué gesto sencillo te alegra el día?',
-            '¿Cuál sería tu salida ideal con amigos?',
-            '¿Qué cualidad admirás en las personas?',
-            '¿Qué consejo le darías a un amigo?',
-            '¿Qué recuerdo divertido querés compartir?',
-            '¿Qué actividad grupal te gustaría organizar?',
-            '¿Qué te hace reír incluso en un mal día?',
-            '¿Qué regalo sencillo te haría ilusión?',
-            '¿Cómo sería un día perfecto con tus amigos?'
+
+        confesiones: [
+            '¿Alguna vez ensayaste un mensaje para alguien que te gustaba?',
+            '¿Alguna vez te hiciste el interesante para impresionar a tu crush?',
+            '¿Qué confesión romántica te daría más vergüenza hacer?',
+            '¿Alguna vez confundiste una indirecta con una simple amistad?',
+            '¿Te ha pasado esperar una notificación de alguien especial?',
+            '¿Alguna vez te gustó alguien y tardaste mucho en admitirlo?',
+            '¿Qué canción te delataría cuando estás enamorado?',
+            '¿Cuál es tu mayor debilidad cuando alguien intenta conquistarte?',
+            '¿Alguna vez borraste un mensaje coqueto antes de enviarlo?',
+            '¿Qué cumplido te dejaría sin saber qué responder?'
         ],
-        creatividad: [
-            '¿Qué superpoder elegirías y por qué?',
-            '¿Qué invento te gustaría crear?',
-            '¿Cómo se llamaría una película sobre tu vida?',
-            '¿Qué planeta imaginario visitarías?',
-            '¿Qué nombre le pondrías a una banda musical?',
-            '¿Qué animal fantástico tendrías de mascota?',
-            '¿Qué habilidad aprenderías en un segundo?',
-            '¿Cómo sería tu casa soñada?',
-            '¿Qué harías si pudieras viajar al futuro?',
-            '¿Qué tres objetos llevarías a una isla imaginaria?'
+
+        amor: [
+            '¿Creés en el amor a primera vista o en la química que aparece después?',
+            '¿Qué gesto romántico te derrite por completo?',
+            '¿Qué te hace sentir mariposas en el estómago?',
+            '¿Preferís un amor de película o uno lleno de bromas y complicidad?',
+            '¿Qué característica te enamora aunque no la esperes?',
+            '¿Qué detalle te haría pensar que alguien realmente te conoce?',
+            '¿Qué frase romántica te gustaría escuchar alguna vez?',
+            '¿Sos de enamorarte despacio o de sentir química enseguida?',
+            '¿Qué canción dedicarías a un amor imaginario?',
+            '¿Qué sería más especial para vos: un abrazo inesperado o una carta romántica?'
         ],
-        gustos: [
-            '¿Cuál es tu comida favorita?',
-            '¿Qué canción te pone de buen humor?',
-            '¿Qué serie recomendarías sin dudar?',
-            '¿Preferís la playa o el campo?',
-            '¿Qué gusto de helado nunca elegirías?',
-            '¿Qué deporte te gustaría aprender?',
-            '¿Cuál es tu época del año favorita?',
-            '¿Qué dibujo animado te gustaba de chico?',
-            '¿Qué animal te parece más simpático?',
-            '¿Qué lugar te gustaría conocer?'
+
+        citas: [
+            '¿Cómo sería tu cita ideal si tuvieras que sorprender a alguien?',
+            '¿Preferís una cita bajo las estrellas o una salida espontánea?',
+            '¿Qué haría inolvidable una primera cita?',
+            '¿Qué plan romántico te animarías a proponer primero?',
+            '¿Qué ropa elegirías para una cita en la que querés impresionar?',
+            '¿Qué pregunta divertida harías para romper la tensión de una cita?',
+            '¿Te gustaría más una cena romántica o bailar bajo las estrellas?',
+            '¿Qué harías si en una cita ambos se quedan sin tema de conversación?',
+            '¿Qué detalle te gustaría que alguien preparara para sorprenderte?',
+            '¿Cuál sería la despedida perfecta de una cita que salió increíble?'
         ],
-        personalidad: [
-            '¿Qué cosa pequeña te hace feliz?',
-            '¿Sos más de improvisar o planificar?',
-            '¿Qué habilidad te gustaría mejorar?',
-            '¿Qué te motiva a aprender algo nuevo?',
-            '¿Cuál es una costumbre divertida que tenés?',
-            '¿Qué palabra positiva te describe?',
-            '¿Qué actividad te ayuda a relajarte?',
-            '¿Qué logro cotidiano te da orgullo?',
-            '¿Preferís escuchar o contar historias?',
-            '¿Qué consejo útil recordás siempre?'
+
+        indirectas: [
+            '¿Qué indirecta romántica te gustaría que alguien entendiera?',
+            '¿Qué frase usarías para decir me gustás sin decirlo directamente?',
+            '¿Sos bueno captando indirectas o necesitás que te lo digan de frente?',
+            '¿Qué canción pondrías en un estado para insinuar que te gusta alguien?',
+            '¿Qué mensaje te haría sospechar que le gustás a alguien?',
+            '¿Qué frase te haría sonrojar si llegara de forma inesperada?',
+            '¿Preferís un mensaje misterioso o una declaración sin vueltas?',
+            '¿Qué palabra o emoji te delata cuando estás coqueteando?',
+            '¿Qué indirecta sería demasiado obvia incluso para vos?',
+            '¿Cómo reaccionarías si alguien te dijera que le alegrás el día?'
         ],
-        locuras: [
-            '¿Qué harías si tu mascota pudiera hablar?',
-            '¿Qué objeto sería un pésimo superhéroe?',
-            '¿Qué nombre le pondrías a un dragón?',
-            '¿Qué comida llevarías a una misión espacial?',
-            '¿Qué sonido elegirías como timbre de tu casa?',
-            '¿Qué harías si llovieran caramelos?',
-            '¿Qué emoji prohibirías en un mundo ficticio?',
-            '¿Qué inventarías con una caja y una cuchara?',
-            '¿Cómo sería un planeta hecho de chocolate?',
-            '¿Qué animal sería el mejor presentador de televisión?'
+
+        atrevimiento: [
+            '¿Te animarías a confesar que te gusta alguien sin conocer su respuesta?',
+            '¿Qué harías si tu crush te invitara a una cita de repente?',
+            '¿Cuál sería tu mayor reto al intentar conquistar a alguien?',
+            '¿Preferís una declaración romántica inesperada o una invitación divertida?',
+            '¿Qué frase atrevida te haría perder la compostura de la risa?',
+            '¿Te animarías a dedicar una canción romántica en público?',
+            '¿Qué situación de comedia romántica te daría más vergüenza vivir?',
+            '¿Qué harías si alguien te respondiera con un piropo mejor que el tuyo?',
+            '¿Cuál es tu mejor estrategia para ocultar que estás sonrojado?',
+            '¿Qué promesa divertida harías en una cita ficticia para causar buena impresión?'
         ]
     },
 
     reto: {
-        diversion: [
-            'Contá un chiste en el grupo.',
-            'Describí tu día usando solo cinco emojis.',
-            'Inventá un trabalenguas de una línea.',
-            'Escribí una frase como un villano de película.',
-            'Inventá un apodo gracioso para vos mismo.',
-            'Escribí el nombre de tres animales que empiecen con P.',
-            'Escribí una oración sin usar la letra A.',
-            'Inventá un titular de noticia absurda y ficticia.',
-            'Describí una pizza usando palabras elegantes.',
-            'Escribí una frase que rime con mate.'
+
+        coqueteo: [
+            'Inventá un piropo irresistible sin usar las palabras lindo ni hermosa.',
+            'Escribí una frase coqueta que empiece con: No sé qué tenés, pero…',
+            'Creá un mensaje para conquistar a un crush ficticio usando solo cinco palabras.',
+            'Inventá un piropo tan malo que termine siendo encantador.',
+            'Escribí una frase de conquista con las palabras mate, sonrisa y corazón.',
+            'Interpretá por texto a un galán o una galana de telenovela.',
+            'Inventá un saludo coqueto para alguien imaginario que recién conocés.',
+            'Creá una frase de coqueteo con un juego de palabras.',
+            'Escribí un cumplido elegante que haga sonreír a quien lo lea.',
+            'Inventá una frase coqueta usando únicamente emojis.'
         ],
-        amistad: [
-            'Escribí un mensaje positivo para todo el grupo.',
-            'Inventá un saludo divertido para la comunidad.',
-            'Compartí una recomendación musical sin enviar enlaces.',
-            'Escribí tres cualidades de una buena amistad.',
-            'Inventá un nombre para un equipo del grupo.',
-            'Escribí una frase motivadora original.',
-            'Proponé una actividad divertida para el grupo.',
-            'Inventá un premio simpático para todo el grupo.',
-            'Recomendá una película y explicá por qué.',
-            'Escribí un agradecimiento general a tus amigos.'
+
+        confesiones: [
+            'Escribí una confesión romántica ficticia que empiece con: Tengo que admitir algo…',
+            'Inventá un mensaje que te daría vergüenza enviarle a un crush imaginario.',
+            'Contá una anécdota romántica graciosa, real o inventada, sin identificar a nadie.',
+            'Escribí una declaración de amor exagerada dedicada a un personaje ficticio.',
+            'Inventá el mensaje que escribiría alguien demasiado tímido para coquetear.',
+            'Representá con emojis el momento en que alguien te gusta.',
+            'Completá la frase: Mi corazón me traiciona cuando…',
+            'Inventá una confesión romántica como si fuera un titular de prensa.',
+            'Escribí dos frases: una para parecer misterioso y otra para admitir que estás nervioso.',
+            'Inventá una carta de amor de exactamente diez palabras.'
         ],
-        creatividad: [
-            'Inventá una historia de exactamente diez palabras.',
-            'Creá un eslogan para un kiosco imaginario.',
-            'Inventá un superhéroe y su poder.',
-            'Describí un país ficticio en tres líneas.',
-            'Escribí un poema de dos versos.',
-            'Inventá una nueva palabra y su significado.',
-            'Creá una adivinanza sencilla.',
-            'Inventá el título de una canción que no existe.',
-            'Diseñá una mascota imaginaria usando solo texto.',
-            'Inventá un final alternativo para un cuento conocido.'
+
+        amor: [
+            'Escribí una dedicatoria romántica de dos versos.',
+            'Inventá una canción de amor en cuatro líneas.',
+            'Escribí una frase romántica que no suene a película cursi.',
+            'Creá una declaración de amor usando tres emojis y una oración.',
+            'Inventá una escena romántica de comedia en tres líneas.',
+            'Describí cómo sería conquistar a alguien con un gesto sencillo.',
+            'Escribí una frase que empiece con: Si pudiera regalarte un momento…',
+            'Inventá un nombre de película para una historia de amor imaginaria.',
+            'Creá un poema coqueto que rime con corazón.',
+            'Escribí el mensaje de buenos días más encantador que se te ocurra.'
         ],
-        gustos: [
-            'Describí tu comida favorita sin decir su nombre.',
-            'Recomendá una canción con tres palabras.',
-            'Inventá un sabor de helado disparatado.',
-            'Escribí una reseña graciosa de una película imaginaria.',
-            'Nombrá cinco frutas sin repetir letras iniciales.',
-            'Inventá el nombre de un restaurante de otro planeta.',
-            'Representá una serie usando cuatro emojis.',
-            'Escribí un menú de tres platos imaginarios.',
-            'Inventá un nombre para una nueva bebida sin alcohol.',
-            'Describí tu estación favorita como si fuera una persona.'
+
+        citas: [
+            'Inventá una invitación a una cita ficticia que sea imposible de olvidar.',
+            'Diseñá una cita romántica con presupuesto imaginario de cero pesos.',
+            'Escribí cómo invitarías a un crush ficticio a bailar.',
+            'Inventá tres preguntas divertidas para una primera cita.',
+            'Creá el menú de una cena romántica con nombres graciosos.',
+            'Inventá una escena en la que dos personas descubren que tienen química.',
+            'Escribí un anuncio para ofrecer la cita más original del mundo.',
+            'Describí una despedida romántica ficticia usando solo emojis.',
+            'Inventá un plan sorpresa para una cita en un día de lluvia.',
+            'Escribí un diálogo coqueto de dos líneas entre personajes inventados.'
         ],
-        personalidad: [
-            'Describite con tres emojis positivos.',
-            'Inventá un lema para tu día.',
-            'Escribí una frase que te motive.',
-            'Compartí un consejo sencillo para aprender algo nuevo.',
-            'Escribí tres cosas que te gusten de vos.',
-            'Inventá el título de tu autobiografía ficticia.',
-            'Describí un día ideal en cuatro palabras.',
-            'Escribí un mensaje de ánimo para tu yo del futuro.',
-            'Inventá un premio para una habilidad cotidiana.',
-            'Contá una pequeña meta que quieras cumplir, si te apetece.'
+
+        indirectas: [
+            'Escribí una indirecta romántica sin mencionar a ninguna persona.',
+            'Inventá un estado coqueto que deje a todos con curiosidad.',
+            'Completá la frase: Hay sonrisas que deberían venir con advertencia porque…',
+            'Escribí un mensaje misterioso que termine con un corazón.',
+            'Inventá una indirecta tan graciosa que sea imposible no entenderla.',
+            'Creá una frase de conquista sin utilizar la palabra amor.',
+            'Escribí una indirecta con las palabras destino, casualidad y sonrisa.',
+            'Inventá una frase para decir me encantás sin usar esas palabras.',
+            'Creá un mensaje coqueto con un doble sentido inocente.',
+            'Escribí una frase que podría ser la letra de una canción dedicada a un crush ficticio.'
         ],
-        locuras: [
-            'Inventá un diálogo entre un mate y una galletita.',
-            'Escribí un mensaje como un robot que perdió el WiFi.',
-            'Creá un anuncio para vender aire imaginario.',
-            'Inventá un discurso de un gato presidente.',
-            'Describí una batalla épica entre dos almohadas.',
-            'Inventá un hechizo para encontrar medias perdidas.',
-            'Escribí el pronóstico del clima de un planeta ficticio.',
-            'Inventá una excusa absurda de un dinosaurio que llegó tarde.',
-            'Escribí una frase con las palabras luna, mate y pingüino.',
-            'Inventá una conversación entre dos emojis.'
+
+        atrevimiento: [
+            'Escribí tu mejor frase de conquista como si estuvieras en una película.',
+            'Inventá un discurso de diez segundos para conquistar a alguien imaginario.',
+            'Creá un piropo con tanta confianza que parezca un anuncio de lujo.',
+            'Escribí una respuesta divertida a un cumplido romántico imaginario.',
+            'Inventá un reto de coqueteo que se pueda completar solo con texto.',
+            'Describí una escena de tensión romántica sin usar nombres reales.',
+            'Inventá el mensaje de un personaje que intenta hacerse el difícil y termina sonrojado.',
+            'Escribí una frase atrevida y graciosa para pedir una cita ficticia.',
+            'Creá un título de rey o reina del coqueteo y explicá tu poder imaginario.',
+            'Inventá una declaración romántica tan dramática que merezca un premio de actuación.'
         ]
     }
 }
 
 // ============================================================
-// 💾 ESTADO Y UTILIDADES
+// 📚 CATEGORÍAS Y COMPATIBILIDAD
 // ============================================================
 
 const CATEGORIAS = Object.keys(BANCO.verdad)
+
+const ALIAS_CATEGORIAS = {
+    diversion: 'coqueteo',
+    amistad: 'confesiones',
+    creatividad: 'indirectas',
+    gustos: 'citas',
+    personalidad: 'amor',
+    locuras: 'atrevimiento'
+}
+
+function categoriaPicante(valor) {
+
+    const c = normalizar(valor)
+
+    if (!c || c === 'picante' || c === 'hot') {
+        return ''
+    }
+
+    return Object.prototype.hasOwnProperty.call(
+        ALIAS_CATEGORIAS,
+        c
+    ) ? ALIAS_CATEGORIAS[c] : c
+}
 
 const TOTAL = Object.values(BANCO).reduce(
     (n, b) => n + Object.values(b).reduce(
@@ -190,11 +224,12 @@ const TOTAL = Object.values(BANCO).reduce(
     ), 0
 )
 
+// ============================================================
+// 💾 ESTADO Y UTILIDADES
+// ============================================================
+
 const grupos = new Map()
 const avisos = new Map()
-
-const own = (o, k) =>
-    Object.prototype.hasOwnProperty.call(o, k)
 
 const elegir = a => a[randomInt(a.length)]
 
@@ -247,7 +282,7 @@ const COMANDOS = [
 ]
 
 // ============================================================
-// 👤 IDENTIDADES PN / LID
+// 👤 IDENTIFICADORES PN / LID
 // ============================================================
 
 function jid(v) {
@@ -258,6 +293,7 @@ function jid(v) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(s)) {
+
         s = s.replace(/^\+/, '') + '@s.whatsapp.net'
     }
 
@@ -303,7 +339,10 @@ function ampliar(ids, e) {
 
             if (b.some(v => a.has(v))) {
 
-                for (const v of b) a.add(v)
+                for (const v of b) {
+
+                    a.add(v)
+                }
             }
         }
 
@@ -325,7 +364,9 @@ function idsDe(m, e) {
     ].map(jid), e)
 }
 
-// Resolver identificadores vinculados en Baileys.
+// ============================================================
+// 🔄 RESOLVER IDENTIDADES BAILEYS
+// ============================================================
 
 async function resolver(ids, e, conn) {
 
@@ -355,11 +396,16 @@ async function resolver(ids, e, conn) {
     try {
 
         const alt = await Promise.race([
+
             Promise.resolve()
                 .then(() => map[metodo](ids[0])),
 
             new Promise(r => {
-                timer = setTimeout(() => r(null), 1000)
+
+                timer = setTimeout(
+                    () => r(null),
+                    1000
+                )
             })
         ])
 
@@ -422,6 +468,7 @@ async function aviso(m, conn, p) {
     for (const [c, t] of avisos) {
 
         if (ahora - t >= CONFIG.aviso) {
+
             avisos.delete(c)
         }
     }
@@ -448,6 +495,7 @@ async function aviso(m, conn, p) {
 function responder(conn, m, text, mentions = []) {
 
     if (!juegosActivos(m.chat)) {
+
         return Promise.resolve(null)
     }
 
@@ -463,7 +511,6 @@ function responder(conn, m, text, mentions = []) {
 
 // ============================================================
 // 💾 ESTADÍSTICAS PERSISTENTES
-// Compatible con versiones anteriores.
 // ============================================================
 
 function registro(chat) {
@@ -471,6 +518,7 @@ function registro(chat) {
     const db = global.db.data
 
     if (!objeto(db.truthDareWorld)) {
+
         db.truthDareWorld = {}
     }
 
@@ -486,6 +534,7 @@ function registro(chat) {
     const r = db.truthDareWorld[chat]
 
     if (!objeto(r.usuarios)) {
+
         r.usuarios = {}
     }
 
@@ -498,13 +547,17 @@ function stats(r, ids, crear = false) {
         .filter(k => ids.includes(jid(k)))
 
     const k =
+
         keys.find(v =>
             jid(v).endsWith('@s.whatsapp.net')
         ) ||
+
         keys[0] ||
+
         ids.find(v =>
             v.endsWith('@s.whatsapp.net')
         ) ||
+
         ids[0]
 
     const base = {
@@ -533,7 +586,7 @@ function stats(r, ids, crear = false) {
 }
 
 // ============================================================
-// 🏅 RANGOS PREMIUM
+// 🏅 RANGOS
 // ============================================================
 
 function rango(p) {
@@ -562,8 +615,6 @@ function registrarFin(chat, t, campo, ids = t.ids) {
     u[campo] = num(u[campo]) + 1
 
     r[campo] = num(r[campo]) + 1
-
-    // Reiniciar racha sin quitar puntos.
 
     if (t.fase === 'desafio') {
 
@@ -618,7 +669,7 @@ function grupo(chat) {
 }
 
 // ============================================================
-// 🧹 CERRAR TURNO Y TEMPORIZADORES
+// 🧹 CERRAR TURNO
 // ============================================================
 
 function cerrar(s, t) {
@@ -640,7 +691,7 @@ function cerrar(s, t) {
 }
 
 // ============================================================
-// ⌛ TIEMPO AGOTADO — MENCIÓN PERSONALIZADA
+// ⌛ TIEMPO AGOTADO CON MENCIÓN REAL
 // ============================================================
 
 function expirar(s, t) {
@@ -710,7 +761,7 @@ function expirar(s, t) {
 }
 
 // ============================================================
-// 🛡️ VERIFICAR TURNO VIGENTE
+// 🛡️ COMPROBAR TURNO VIGENTE
 // ============================================================
 
 function vigente(s, t) {
@@ -735,7 +786,7 @@ function vigente(s, t) {
 }
 
 // ============================================================
-// ⏰ RELOJ INTELIGENTE V5.5
+// ⏰ TEMPORIZADOR INTELIGENTE
 // ============================================================
 
 function reloj(s, t, ms) {
@@ -747,8 +798,6 @@ function reloj(s, t, ms) {
     t.expira = Date.now() + ms
 
     const fase = t.fase
-
-    // Temporizador de finalización.
 
     const timer = setTimeout(() => {
 
@@ -797,9 +846,7 @@ function reloj(s, t, ms) {
         try {
 
             const msg = await t.conn.sendMessage(
-
                 t.chat,
-
                 {
                     text: `⏳ *¡ÚLTIMOS SEGUNDOS!*
 
@@ -808,13 +855,11 @@ ${tag(t.id)}, te quedan *${segundos(t)} segundos* ${accion}.
 💬 Citá ${fase === 'elegir' ? 'el turno' : 'el desafío'} o este aviso.
 
 ⏭️ ${t.prefijo}vor pasar para saltarlo.`,
-
                     mentions: [t.id]
                 }
             )
 
-            // También aceptar respuestas citando
-            // el recordatorio de tiempo.
+            // Permitir citar también el recordatorio.
 
             if (
                 s.turno === t &&
@@ -824,7 +869,10 @@ ${tag(t.id)}, te quedan *${segundos(t)} segundos* ${accion}.
 
                 const id = idMensaje(msg)
 
-                if (id) t.citas.add(id)
+                if (id) {
+
+                    t.citas.add(id)
+                }
             }
 
         } catch {}
@@ -837,7 +885,7 @@ ${tag(t.id)}, te quedan *${segundos(t)} segundos* ${accion}.
 }
 
 // ============================================================
-// 🎲 CREAR NUEVO TURNO
+// 🎲 CREAR TURNO
 // ============================================================
 
 function nuevoTurno(s, chat, ids, id, conn, p) {
@@ -856,8 +904,7 @@ function nuevoTurno(s, chat, ids, id, conn, p) {
 
     s.turno = t
 
-    // Cancelación silenciosa si se desactivan
-    // los minijuegos durante una partida.
+    // Cancelación silenciosa si se desactivan los juegos.
 
     t.vigilancia = setInterval(() => {
 
@@ -874,7 +921,7 @@ function nuevoTurno(s, chat, ids, id, conn, p) {
 }
 
 // ============================================================
-// 🧠 PREGUNTAS SIN REPETICIONES
+// 🧠 PREGUNTAS Y RETOS SIN REPETICIONES
 // ============================================================
 
 function pregunta(s, tipo, categoria) {
@@ -894,9 +941,7 @@ function pregunta(s, tipo, categoria) {
     )
 
     const h = s.historial.get(tipo) || {
-
         usadas: new Set(),
-
         ultima: ''
     }
 
@@ -943,7 +988,7 @@ function idMensaje(msg) {
 }
 
 // ============================================================
-// 📤 ENVIAR TURNO Y GUARDAR SU ID
+// 📤 ENVIAR TURNO Y GUARDAR ID DEL MENSAJE
 // ============================================================
 
 async function enviarTurno(
@@ -1012,7 +1057,7 @@ async function enviarTurno(
 }
 
 // ============================================================
-// 🎭 GENERAR VERDAD O RETO
+// 🌶️ GENERAR VERDAD O RETO PICANTE
 // ============================================================
 
 function lanzar(s, t, m, tipo, categoria) {
@@ -1034,17 +1079,13 @@ function lanzar(s, t, m, tipo, categoria) {
     t.q = q
 
     return enviarTurno(
-
         s,
-
         t,
-
         m,
-
-        `╭━━〔 ${verdad ? '💬 *VERDAD*' : '🔥 *RETO*'} 〕━━╮
+        `╭━━〔 ${verdad ? '🌶️ *VERDAD PICANTE*' : '🔥 *RETO PICANTE*'} 〕━━╮
 ┃
 ┃ 👤 ${tag(t.id)}
-┃ 📚 ${q.categoria}
+┃ 🌶️ ${q.categoria}
 ┃ ⭐ +${verdad ? 10 : 15} puntos
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
@@ -1055,21 +1096,19 @@ ${q.texto}
 
 💬 *Citá ESTE mensaje con cualquier respuesta.*
 
-✅ Se acepta texto, emojis o multimedia.
+✅ Se acepta cualquier respuesta: texto, emojis o multimedia.
+🤝 No tenés que revelar datos íntimos ni involucrar a otras personas.
 
 ⏭️ ${t.prefijo}vor pasar
 
 > 🐾 WHATSAPP-BOT • V5.5`,
-
         'desafio',
-
         CONFIG.desafio
     )
 }
 
 // ============================================================
-// 🏆 COMPLETAR VERDAD O RETO
-// Automático y manual.
+// 🏆 COMPLETAR VERDAD O RETO AUTOMÁTICAMENTE
 // ============================================================
 
 async function completar(
@@ -1088,8 +1127,8 @@ async function completar(
         !vigente(s, t)
     ) return
 
-    // Cerrar antes de sumar los puntos.
-    // Impide recompensas duplicadas.
+    // Cerrar el turno antes de otorgar puntos.
+    // Protección contra recompensas duplicadas.
 
     if (
         !cerrar(s, t) ||
@@ -1109,16 +1148,18 @@ async function completar(
     const puntos = verdad ? 10 : 15
 
     const campo = verdad
+
         ? 'verdades'
+
         : 'retos'
 
     const modo = automatico
+
         ? 'automaticas'
+
         : 'manuales'
 
     const anterior = rango(num(u.puntos))
-
-    // Guardar estadísticas.
 
     u.puntos = num(u.puntos) + puntos
 
@@ -1157,11 +1198,8 @@ async function completar(
         : '✅ Confirmación manual aceptada.'
 
     return responder(
-
         t.conn,
-
         m,
-
         `╭━━〔 ${titulo} 〕━━╮
 ┃
 ┃ 👤 ${tag(id)}
@@ -1179,7 +1217,6 @@ ${confirmacion}${anterior !== actual ? '\n🎉 ¡Subiste de rango!' : ''}
 🎲 El turno quedó libre.
 
 > 🐾 WHATSAPP-BOT • V5.5`,
-
         [id]
     )
 }
@@ -1203,15 +1240,11 @@ function pasar(s, t, m, ids, id) {
     )
 
     return responder(
-
         t.conn,
-
         m,
-
         `⏭️ ${tag(id)} pasó el turno.
 
 ⭐ Sin pérdida de puntos.`,
-
         [id]
     )
 }
@@ -1230,30 +1263,26 @@ function ocupado(conn, m, t) {
     t.ultimoAviso = Date.now()
 
     return responder(
-
         conn,
-
         m,
-
         `⚠️ Hay un turno en curso.
 
 👤 ${tag(t.id)}
 
 ⏳ ${segundos(t)}s`,
-
         []
     )
 }
 
 // ============================================================
-// 📋 MENÚ INDEPENDIENTE V5.5
+// 📋 MENÚ PICANTE V5.5
 // ============================================================
 
 function menu(p) {
 
     return `╭━━〔 🎭 *VERDAD O RETO ULTRA V5.5* 〕━━╮
 ┃
-┃ 🎲 ${TOTAL} desafíos
+┃ 🌶️ ${TOTAL} desafíos picantes
 ┃ 📚 ${CATEGORIAS.length} categorías
 ┃
 ┃ 💬 ${p}verdad [categoría]
@@ -1282,14 +1311,15 @@ function menu(p) {
 
 📚 *CATEGORÍAS*
 
-🎉 diversion
-🤝 amistad
-🎨 creatividad
-🍕 gustos
-🌟 personalidad
-🤪 locuras
+💘 coqueteo
+🙈 confesiones
+❤️ amor
+🌹 citas
+😉 indirectas
+🔥 atrevimiento
 
-💡 Ejemplo: ${p}reto locuras
+💡 ${p}verdad picante — Al azar
+💡 ${p}reto atrevimiento — Por categoría
 
 ⭐ *RECOMPENSAS*
 
@@ -1306,10 +1336,10 @@ Citá el turno con verdad, reto o sorpresa.
 
 Citá el desafío o su aviso con cualquier respuesta.
 
-🤝 Participación voluntaria. Pasar o vencer no resta puntos; reinicia la racha si ya había desafío.
+🤝 Participación voluntaria. No hace falta identificar a nadie ni compartir información íntima. Pasar o vencer no resta puntos; reinicia la racha si ya había desafío.
 
 > 🐾 WHATSAPP-BOT
-> 👑 Ultimate Party Edition`
+> 👑 Picante Edition`
 }
 
 // ============================================================
@@ -1325,9 +1355,6 @@ function actualizarJugadores(s, e) {
     for (const j of s.jugadores) {
 
         const ids = ampliar(j.ids, e)
-
-        // Eliminar jugadores que salieron del grupo
-        // cuando tenemos los miembros disponibles.
 
         if (
             ps.length &&
@@ -1420,7 +1447,9 @@ const handler = async (m, e = {}) => {
 
     let s = grupos.get(chat)
 
-    // Comprobar juegos antes de resolver identidades.
+    // ========================================================
+    // 🎮 COMPROBAR JUEGOS ACTIVADOS
+    // ========================================================
 
     if (
         !juegosActivos(chat) &&
@@ -1450,7 +1479,7 @@ const handler = async (m, e = {}) => {
     s = grupos.get(chat)
 
     // ========================================================
-    // 👋 PERMITIR ABANDONAR EL SORTEO
+    // 👋 PERMITIR ABANDONAR EL JUEGO
     // ========================================================
 
     if (
@@ -1478,10 +1507,6 @@ const handler = async (m, e = {}) => {
             cerrar(s, s.turno)
         }
     }
-
-    // ========================================================
-    // 🎮 COMPROBAR ESTADO NUEVAMENTE
-    // ========================================================
 
     if (!juegosActivos(chat)) {
 
@@ -1513,7 +1538,7 @@ const handler = async (m, e = {}) => {
         }
 
         // ====================================================
-        // 📋 MENÚ
+        // 📋 MENÚ PRINCIPAL
         // ====================================================
 
         if (
@@ -1534,11 +1559,8 @@ const handler = async (m, e = {}) => {
         if (accion === 'categorias') {
 
             return await responder(
-
                 conn,
-
                 m,
-
                 '📚 *CATEGORÍAS*\n\n' +
 
                 CATEGORIAS.map(c =>
@@ -1550,7 +1572,7 @@ const handler = async (m, e = {}) => {
         }
 
         // ====================================================
-        // 👥 ANOTARSE
+        // 👥 ANOTARSE PARA PARTICIPAR
         // ====================================================
 
         if (accion === 'entrar') {
@@ -1593,15 +1615,11 @@ const handler = async (m, e = {}) => {
             })
 
             return await responder(
-
                 conn,
-
                 m,
-
                 `✅ ${tag(id)} se anotó.
 
 🎲 ${p}vor jugar`,
-
                 [id]
             )
         }
@@ -1645,11 +1663,8 @@ const handler = async (m, e = {}) => {
             }).join('\n')
 
             return await responder(
-
                 conn,
-
                 m,
-
                 `👥 *RONDA ${s.numeroRonda}*
 
 ${lista || 'Todavía no hay jugadores.'}
@@ -1657,7 +1672,6 @@ ${lista || 'Todavía no hay jugadores.'}
 Pendientes: ${pendientes(s, e).length}/${s.jugadores.length}
 
 ${p}vor entrar`,
-
                 s.jugadores.map(j => j.id)
             )
         }
@@ -1729,11 +1743,8 @@ ${p}vor entrar`,
             }).join('\n')
 
             return await responder(
-
                 conn,
-
                 m,
-
                 '🏆 *RANKING VERDAD O RETO*\n\n' +
 
                 (
@@ -1746,7 +1757,7 @@ ${p}vor entrar`,
         }
 
         // ====================================================
-        // 👤 PERFIL COMPLETO
+        // 👤 PERFIL DEL JUGADOR
         // ====================================================
 
         if (
@@ -1759,11 +1770,8 @@ ${p}vor entrar`,
             )
 
             return await responder(
-
                 conn,
-
                 m,
-
                 `╭━━〔 👤 *PERFIL VOR* 〕━━╮
 ┃
 ┃ ${tag(id)}
@@ -1784,23 +1792,19 @@ ${p}vor entrar`,
 ┃ ⌛ Vencidos: ${num(u.expiradas)}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯`,
-
                 [id]
             )
         }
 
         // ====================================================
-        // 📊 ESTADO ACTUAL
+        // 📊 ESTADO DEL TURNO
         // ====================================================
 
         if (accion === 'estado') {
 
             return await responder(
-
                 conn,
-
                 m,
-
                 t
 
                     ? `🎭 *TURNO ACTIVO*
@@ -1818,10 +1822,12 @@ ${p}vor entrar`,
         }
 
         // ====================================================
-        // 🛑 CANCELAR TURNO
+        // 🛑 CANCELACIÓN — ADMINISTRADORES Y OWNERS
         // ====================================================
 
         if (accion === 'cancelar') {
+
+            if (t && t !== turnoInicial) return
 
             if (!privilegiado(m, e)) {
 
@@ -1833,11 +1839,8 @@ ${p}vor entrar`,
             }
 
             return await responder(
-
                 conn,
-
                 m,
-
                 cerrar(s, t)
 
                     ? '🛑 Turno cancelado.'
@@ -1853,9 +1856,6 @@ ${p}vor entrar`,
         if (
             ['hecho', 'pasar'].includes(accion)
         ) {
-
-            // No aplicar una orden antigua
-            // a un turno nuevo.
 
             if (t && t !== turnoInicial) return
 
@@ -1955,7 +1955,7 @@ ${p}vor entrar`,
                 )
             }
 
-            // Administradores y owners sin cooldown.
+            // Admins y owners sin cooldown.
 
             if (
                 !privilegiado(m, e) &&
@@ -1965,8 +1965,6 @@ ${p}vor entrar`,
 
             let pool = pendientes(s, e)
 
-            // Nueva ronda cuando todos tuvieron turno.
-
             if (!pool.length) {
 
                 s.ronda = []
@@ -1975,8 +1973,6 @@ ${p}vor entrar`,
 
                 pool = s.jugadores
             }
-
-            // Evitar repetir jugador inmediatamente.
 
             const distintos = pool.filter(j =>
 
@@ -2007,13 +2003,9 @@ ${p}vor entrar`,
             )
 
             const ok = await enviarTurno(
-
                 s,
-
                 t,
-
                 m,
-
                 `╭━━〔 🎲 *¡TU TURNO!* 〕━━╮
 ┃
 ┃ 👑 ${tag(j.id)}
@@ -2033,10 +2025,8 @@ ${p}vor entrar`,
 
 💡 Citá este mensaje y escribí verdad, reto o sorpresa.
 
-> 🐾 Ultimate Party Edition`,
-
+> 🐾 Picante Edition`,
                 'elegir',
-
                 CONFIG.espera
             )
 
@@ -2051,14 +2041,15 @@ ${p}vor entrar`,
         }
 
         // ====================================================
-        // 💬 VERDAD, RETO O SORPRESA
+        // 🌶️ VERDAD, RETO O SORPRESA
         // ====================================================
 
         if (
             ['verdad', 'reto', 'sorpresa'].includes(accion)
         ) {
 
-            const categoria = tokens[0]
+            const categoria =
+                categoriaPicante(tokens[0])
 
             if (
                 tokens.length > 1 ||
@@ -2101,8 +2092,7 @@ ${p}vor entrar`,
 
             } else {
 
-                // Modo individual.
-                // No requiere inscripción.
+                // Modo individual sin inscripción.
 
                 if (
                     !privilegiado(m, e) &&
@@ -2162,14 +2152,12 @@ ${p}vor entrar`,
 
 // ============================================================
 // 💬 EXTRAER MENSAJE CITADO
-// Compatible con serializador y Baileys.
+// Compatible con texto y multimedia.
 // ============================================================
 
 function contextoMensaje(m) {
 
     let msg = m.message || {}
-
-    // Desenvolver mensajes especiales.
 
     for (let i = 0; i < 8; i++) {
 
@@ -2258,12 +2246,11 @@ function contextoMensaje(m) {
 
 // ============================================================
 // ✅ ACEPTAR CUALQUIER RESPUESTA
-// No hay respuestas incorrectas.
 // ============================================================
 
 function respuestaValida(m, d, t, e) {
 
-    // No interpretar mensajes propios del bot.
+    // Ignorar mensajes propios del bot.
 
     if (
         m.fromMe ||
@@ -2283,28 +2270,15 @@ function respuestaValida(m, d, t, e) {
         return false
     }
 
-    // Multimedia válida incluso sin descripción.
-
-    if (
-        /^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/
-            .test(d.tipo)
-    ) {
-
-        return true
-    }
-
-    // Aceptar cualquier texto, número o emoji.
-
-    if (!d.texto) return false
-
-    // Reservar exclusivamente los comandos de control
-    // para que sigan funcionando normalmente.
+    // Reservar los comandos propios del juego.
 
     const prefijos = unicos([
         t.prefijo,
         e.usedPrefix
     ]).filter(v =>
-        typeof v === 'string'
+
+        typeof v === 'string' &&
+        v.length
     )
 
     const reservados = [
@@ -2314,21 +2288,32 @@ function respuestaValida(m, d, t, e) {
         'mj'
     ]
 
-    return !prefijos.some(p =>
+    if (
+        d.texto &&
+        prefijos.some(p =>
 
-        d.texto.startsWith(p) &&
+            d.texto.startsWith(p) &&
 
-        reservados.includes(
+            reservados.includes(
 
-            normalizar(
-                d.texto.slice(p.length)
-            ).split(/\s+/)[0]
+                normalizar(
+                    d.texto.slice(p.length)
+                ).split(/\s+/)[0]
+            )
         )
-    )
+    ) return false
+
+    // Cualquier texto, número o emoji.
+    // También multimedia sin descripción.
+
+    return Boolean(d.texto) ||
+
+        /^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/
+            .test(d.tipo)
 }
 
 // ============================================================
-// 🤖 DETECTOR AUTOMÁTICO DE RESPUESTAS V5.5
+// 🤖 DETECTOR AUTOMÁTICO DE RESPUESTAS CITADAS
 // ============================================================
 
 handler.before = async (m, e = {}) => {
@@ -2354,7 +2339,7 @@ handler.before = async (m, e = {}) => {
 
     const d = contextoMensaje(m)
 
-    // Puede citar el desafío original o el recordatorio.
+    // Aceptar el desafío original o su recordatorio.
 
     if (
         !t.citas.has(d.citado) ||
@@ -2369,7 +2354,7 @@ handler.before = async (m, e = {}) => {
     try {
 
         // ====================================================
-        // 👤 IDENTIFICAR PARTICIPANTE
+        // 👤 COMPROBAR IDENTIDAD DEL PARTICIPANTE
         // ====================================================
 
         const ids = await resolver(
@@ -2377,9 +2362,6 @@ handler.before = async (m, e = {}) => {
             e,
             e.conn || t.conn
         )
-
-        // Volver a comprobar el turno después
-        // de resolver PN/LID.
 
         if (
             !vigente(s, t) ||
@@ -2404,16 +2386,19 @@ handler.before = async (m, e = {}) => {
         if (!id) return
 
         // ====================================================
-        // 🎭 ELEGIR CITANDO SIN COMANDOS
+        // 🎭 ELEGIR VERDAD O RETO SIN COMANDOS
         // ====================================================
 
         if (fase === 'elegir') {
 
             const [
                 tipo,
-                categoria,
+                categoriaOriginal,
                 ...resto
             ] = normalizar(d.texto).split(/\s+/)
+
+            const categoria =
+                categoriaPicante(categoriaOriginal)
 
             if (
                 !['verdad', 'reto', 'sorpresa'].includes(tipo) ||
@@ -2450,28 +2435,18 @@ handler.before = async (m, e = {}) => {
         // ====================================================
         // 🏆 COMPLETAR AUTOMÁTICAMENTE
         // ====================================================
-        //
-        // No importa qué diga la respuesta.
-        // No importa si cumple realmente el reto.
+        // No se evalúa el contenido de la respuesta.
         // Solo debe citar el mensaje correspondiente
         // y pertenecer al jugador del turno.
-        //
         // ====================================================
 
         await completar(
-
             s,
-
             t,
-
             m,
-
             ids,
-
             id,
-
             true,
-
             e
         )
 
@@ -2483,12 +2458,12 @@ handler.before = async (m, e = {}) => {
         )
     }
 
-    // No enviar avisos por mensajes normales.
-    // No requiere escribir .vor hecho.
+    // Sin avisos por mensajes normales.
+    // Sin necesidad de escribir .vor hecho.
 }
 
 // ============================================================
-// ⚙️ REGISTRO DEL PLUGIN
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command =

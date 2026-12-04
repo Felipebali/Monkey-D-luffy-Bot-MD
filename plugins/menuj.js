@@ -1,9 +1,9 @@
 
 // 📂 plugins/menuj.js
 // ============================================================
-// WHATSAPP-BOT — MINI-JUEGOS ULTRA V3.3
+// WHATSAPP-BOT — MINI-JUEGOS ULTRA V3.5
 // ============================================================
-// Menú actualizado.
+// Menú simplificado y organizado.
 // Prefijo automático.
 // Estado real de los juegos.
 // Exclusivamente en grupos.
@@ -33,7 +33,7 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃
 ┃ 📱 *WHATSAPP-BOT*
 ┃ ⚡ Versión: 11.0 ULTRA
-┃ 🎮 Menú: V3.3
+┃ 🎮 Menú: V3.5
 ┃ ⚙️ Estado: ${gamesEnabled ? '🟢 Activados' : '🔴 Desactivados'}
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯`
@@ -82,41 +82,12 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃
 ┃ 🎲 *${p}menuopciones*
 ┃ └ Adiviná utilizando emojis.
-┃ └ 72 desafíos y 6 categorías.
 ┃
 ┃ ✊ *${p}menuppt*
 ┃ └ Piedra, papel o tijera.
 ┃
 ┃ 📌 Abrí cada menú para conocer
 ┃ sus modos, reglas y estadísticas.
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-╭━━〔 🎲 *OPCIONES WORLD* 〕━━╮
-┃
-┃ 🎮 ${p}opcion — Partida al azar.
-┃ 🔄 ${p}varios — Alias.
-┃ 🍽️ ${p}plato — Alias.
-┃
-┃ 🍔 ${p}opcion comidas
-┃ 🐾 ${p}opcion animales
-┃ 🎸 ${p}opcion objetos
-┃ 🎭 ${p}opcion personajes
-┃ 🎬 ${p}opcion peliculas
-┃ 💬 ${p}opcion frases
-┃
-┃ 🟢 ${p}opcion facil
-┃ 🟡 ${p}opcion normal
-┃ 🔴 ${p}opcion dificil
-┃
-┃ 💡 ${p}opcion pista
-┃ 📊 ${p}opcion estado
-┃ 🏆 ${p}opcion ranking
-┃ 👤 ${p}opcion perfil
-┃ 🛑 ${p}opcion cancelar
-┃
-┃ 📌 Menú completo:
-┃ *${p}menuopciones*
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
@@ -133,6 +104,10 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━〔 👥 *JUEGOS GRUPALES* 〕━━╮
+┃
+┃ 🎭 *${p}menuvor*
+┃ └ Verdad o reto ULTRA.
+┃ └ 60 desafíos individuales y grupales.
 ┃
 ┃ 🏆 *${p}top10 <categoría>*
 ┃ └ Ranking aleatorio con podio.
@@ -191,6 +166,7 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🧩 ${p}adivinanza ranking
 ┃ 🔢 ${p}mayormenor ranking
 ┃ 🎲 ${p}opcion ranking
+┃ 🎭 ${p}vor ranking
 ┃
 ┃ 📌 Competí con los integrantes
 ┃ del grupo y alcanzá el primer puesto.
@@ -205,6 +181,7 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🧩 ${p}adivinanza perfil
 ┃ 🔢 ${p}mayormenor perfil
 ┃ 🎲 ${p}opcion perfil
+┃ 🎭 ${p}vor perfil
 ┃ ✊ ${p}ppt perfil
 ┃
 ┃ 🏆 *${p}logros*
@@ -238,6 +215,11 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🎲 ${p}opcion peliculas dificil
 ┃ 🍔 ${p}opcion comidas facil
 ┃ 🐾 ${p}opcion animales normal
+┃ 💬 ${p}verdad amistad
+┃ 🔥 ${p}reto diversion
+┃ 🎨 ${p}reto creatividad
+┃ 🎭 ${p}vor entrar
+┃ 🎲 ${p}vor jugar
 ┃ ✊ ${p}ppt piedra
 ┃ 🎲 ${p}ppt azar
 ┃ 💃 ${p}dance @usuario
@@ -253,15 +235,20 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🎮 Los juegos competitivos pueden
 ┃ tener diferentes dificultades.
 ┃
-┃ ⭐ Ganá puntos acertando respuestas.
+┃ ⭐ Ganá puntos acertando respuestas
+┃ o completando desafíos.
 ┃
-┃ 🔥 Conseguí rachas de victorias.
+┃ 🔥 Conseguí rachas de victorias
+┃ en los juegos compatibles.
 ┃
 ┃ 💡 Algunos juegos permiten pistas,
 ┃ pero reducen los puntos obtenidos.
 ┃
 ┃ 💬 Citá la pregunta para responder
 ┃ cuando el juego lo indique.
+┃
+┃ 🎭 En verdad o reto podés pasar
+┃ cualquier desafío sin penalización.
 ┃
 ┃ ⚠️ Evitá el spam de respuestas.
 ┃
@@ -297,7 +284,7 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
 > 🎮 WHATSAPP-BOT
-> ⚡ MINI-JUEGOS ULTRA V3.3
+> ⚡ MINI-JUEGOS ULTRA V3.5
 > 👑 Creado por Anónimo🐼
 > ¡Elegí, competí y divertite!`
         }

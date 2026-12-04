@@ -48,6 +48,9 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🎮 *${p}menuj*
 ┃ └ Todos los minijuegos.
 ┃
+┃ 👤 *${p}menuperfil*
+┃ └ Personalizá tu perfil ULTRA.
+┃
 ┃ 🎭 *${p}menupj*
 ┃ └ Menú de personajes.
 ┃
@@ -72,12 +75,45 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 👤 *TU PERFIL* 〕━━╮
+╭━━〔 👤 *PERFIL ULTRA V2* 〕━━╮
 ┃
-┃ 🪪 ${p}perfil — Ver perfil
+┃ 🎨 Personalizá tu propia tarjeta
+┃ con temas, avatares e insignias.
+┃
+┃ 📚 *${p}menuperfil*
+┃ └ Abrir menú completo de perfil.
+┃
+┃ 🪪 ${p}perfil
+┃ └ Ver tu tarjeta personalizada.
+┃
+┃ 📄 ${p}perfil texto
+┃ └ Mostrar perfil sin imagen.
+┃
 ┃ 🎂 ${p}setbr — Cumpleaños
 ┃ 📝 ${p}bio — Biografía
 ┃ 🚻 ${p}genero — Género
+┃ 🎨 ${p}temaperfil — Diseños
+┃ 🌈 ${p}setcolor — Cambiar tema
+┃ 🤖 ${p}avatar — Avatares
+┃ 🔐 ${p}privacidad — Privacidad
+┃ 🏆 ${p}logros — Estadísticas
+┃ 🏅 ${p}insignias — Insignias
+┃
+┃ 📌 *Ejemplos:*
+┃ ${p}setbr 31/12/1998
+┃ ${p}bio Disfrutando la vida
+┃ ${p}genero Masculino
+┃ ${p}temaperfil neon
+┃ ${p}avatar panda
+┃ ${p}privacidad ocultar edad
+┃
+┃ ✨ 8 temas premium.
+┃ 🤖 40 combinaciones de avatares.
+┃ ❤️ Parejas y hermanos.
+┃ 🎮 Estadísticas de minijuegos.
+┃
+┃ 📚 Más información:
+┃ *${p}menuperfil*
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -219,6 +255,9 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃
 ┃ 🎮 Los juegos deben estar
 ┃ activados en el grupo.
+┃
+┃ 👤 El sistema de perfiles funciona
+┃ independientemente de los juegos.
 ┃
 ┃ 👥 En algunos comandos podés
 ┃ mencionar o citar a un usuario.

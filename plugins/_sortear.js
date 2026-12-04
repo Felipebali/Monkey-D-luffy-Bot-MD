@@ -1,103 +1,158 @@
+
 /**
- * WHATSAPP-BOT — SORTEOS ULTRA V2
- * Golden Winner Edition
+ * 📂 plugins/sorteos.js
+ * 🏆 WHATSAPP-BOT — SORTEOS ULTRA V5.0
+ * 👑 Golden Royal Diamond Edition
+ * Fusión V4.5 + V5.0
  *
- * Imagen personalizada
- * Foto de perfil del ganador
- * Premio personalizado
- * Hasta 10 ganadores diferentes
- * Menciones clickeables
- * Exclusivo para owners
- * Compatible con PN y LID
- * Sin privados
- * Sin cooldown
- * Sin spam
+ * .sortear <texto>
+ * .sortear <cantidad> | <texto>
+ * .ultimosorteo
+ *
+ * ✅ Menciones reales PN / LID
+ * ✅ Hasta 10 ganadores diferentes
+ * ✅ Tarjetas doradas personalizadas
+ * ✅ Fotografías de perfil
+ * ✅ Avatares alternativos
+ * ✅ Identificador único
+ * ✅ Probabilidad individual
+ * ✅ Fecha y hora de Uruguay
+ * ✅ Exclusivo para owners
+ * ✅ Protección contra duplicados
+ * 🚫 Sin privados
+ * 🚫 Sin cooldown
+ * 🚫 Sin spam
  */
 
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-
-import {
-    createCanvas,
-    loadImage,
-    GlobalFonts
-} from '@napi-rs/canvas'
-
-import axios from 'axios'
-import sharp from 'sharp'
 
 const require = createRequire(import.meta.url)
 
+let createCanvas
+let loadImage
+let axios
+let sharp
+let FUENTE = 'sans-serif'
+let recursos
+
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 const CONFIG = {
-
     maxGanadores: 10,
-
+    maxHistorial: 500,
+    maxComandos: 3000,
+    memoriaComando: 600000,
+    metadataTimeout: 8000,
+    identityTimeout: 1200,
+    identityBudget: 15000,
+    identityWorkers: 12,
+    renderTimeout: 25000,
     maxConcurrent: 3,
-
     maxPremio: 150,
-
     excluirOwners: false,
-
     excluirAutor: false,
-
     photoTimeout: 5000,
-
     maxPhotoSize: 3 * 1024 * 1024
-
 }
 
 const processing = new Set()
-
-// ============================================================
-// COLORES
-// ============================================================
+const ultimos = new Map()
+const comandos = new Map()
 
 const COLORES = {
-
     oro: '#FFD700',
-
     oroClaro: '#FFF0A8',
-
     oroOscuro: '#B8860B',
-
     blanco: '#FFFFFF',
-
     fondo: '#100C05',
-
     secundario: '#E8C76A'
-
 }
 
 // ============================================================
-// FUENTE
+// 📦 CARGAR RECURSOS GRÁFICOS
 // ============================================================
 
-let FUENTE = 'sans-serif'
+async function cargarRecursos() {
 
-try {
+    if (!recursos) {
 
-    const font = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
-    )
+        recursos = (async () => {
 
-    if (
-        GlobalFonts.registerFromPath(
-            font,
-            'SorteoRoboto'
-        )
-    ) {
+            const [canvas, http, img] = await Promise.all([
+                import('@napi-rs/canvas'),
+                import('axios'),
+                import('sharp')
+            ])
 
-        FUENTE = 'SorteoRoboto'
+            createCanvas = canvas.createCanvas
+            loadImage = canvas.loadImage
+            axios = http.default
+            sharp = img.default
+
+            try {
+
+                const font = require.resolve(
+                    '@fontsource/roboto/files/roboto-latin-700-normal.woff'
+                )
+
+                if (
+                    canvas.GlobalFonts.registerFromPath(
+                        font,
+                        'SorteoRoboto'
+                    )
+                ) {
+                    FUENTE = 'SorteoRoboto'
+                }
+
+            } catch {}
+
+            return true
+
+        })().catch(() => {
+
+            recursos = null
+            return false
+
+        })
     }
 
-} catch (error) {}
+    return recursos
+}
 
 // ============================================================
-// NORMALIZAR JID
+// 💾 MEMORIA CONTROLADA
+// ============================================================
+
+function guardar(mapa, clave, valor, max) {
+
+    mapa.delete(clave)
+    mapa.set(clave, valor)
+
+    while (mapa.size > max) {
+
+        mapa.delete(
+            mapa.keys().next().value
+        )
+    }
+}
+
+function limpiarComandos() {
+
+    const ahora = Date.now()
+
+    for (const [k, vence] of comandos) {
+
+        if (vence <= ahora) {
+            comandos.delete(k)
+        }
+    }
+}
+
+// ============================================================
+// 👤 NORMALIZAR IDENTIDADES PN / LID
 // ============================================================
 
 function normalizarJid(valor) {
@@ -114,9 +169,8 @@ function normalizarJid(valor) {
             ''
     }
 
-    let jid = String(valor).trim()
-
-    jid = jid
+    let jid = String(valor)
+        .trim()
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
@@ -127,354 +181,29 @@ function normalizarJid(valor) {
             '@s.whatsapp.net'
     }
 
-    if (
-        !/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)
-    ) {
-
-        return ''
-    }
-
-    return jid
+    return /^\d+@(s\.whatsapp\.net|lid)$/.test(jid)
+        ? jid
+        : ''
 }
 
-// ============================================================
-// IDENTIDADES PN Y LID
-// ============================================================
+const unicos = a =>
+    [...new Set(a.filter(Boolean))]
 
-async function obtenerIdentidades(conn, valor) {
+const coincide = (a, b) =>
+    [...a].some(id => b.has(id))
 
-    const ids = new Set()
-
-    const jid = normalizarJid(valor)
-
-    if (!jid) return ids
-
-    ids.add(jid)
-
-    try {
-
-        if (typeof conn.decodeJid === 'function') {
-
-            const decoded = normalizarJid(
-                await conn.decodeJid(jid)
-            )
-
-            if (decoded) ids.add(decoded)
-        }
-
-        const repository = conn.signalRepository
-
-        const mapping = repository
-            ? repository.lidMapping
-            : null
-
-        if (mapping) {
-
-            if (
-                jid.endsWith('@lid') &&
-                typeof mapping.getPNForLID === 'function'
-            ) {
-
-                const pn = normalizarJid(
-                    await mapping.getPNForLID(jid)
-                )
-
-                if (pn) ids.add(pn)
-            }
-
-            if (
-                jid.endsWith('@s.whatsapp.net') &&
-                typeof mapping.getLIDForPN === 'function'
-            ) {
-
-                const lid = normalizarJid(
-                    await mapping.getLIDForPN(jid)
-                )
-
-                if (lid) ids.add(lid)
-            }
-        }
-
-    } catch (error) {}
-
-    return ids
-}
+const idsMiembro = p => unicos([
+    p.id,
+    p.jid,
+    p.lid,
+    p.phoneNumber,
+    p.pn,
+    p.participant,
+    p.participantAlt
+].map(normalizarJid))
 
 // ============================================================
-// IDENTIDADES EXCLUIDAS
-// ============================================================
-
-async function obtenerExcluidos(conn, m) {
-
-    const excluidos = new Set()
-
-    const valores = []
-
-    // Excluir siempre al propio bot.
-
-    if (conn.user) {
-
-        valores.push(
-            conn.user.id,
-            conn.user.lid,
-            conn.user.jid,
-            conn.user.phoneNumber
-        )
-    }
-
-    // Excluir al autor si está configurado.
-
-    if (CONFIG.excluirAutor) {
-
-        valores.push(m.sender)
-    }
-
-    // Excluir owners opcionalmente.
-
-    if (
-        CONFIG.excluirOwners &&
-        Array.isArray(global.owner)
-    ) {
-
-        for (const owner of global.owner) {
-
-            valores.push(
-                Array.isArray(owner)
-                    ? owner[0]
-                    : owner
-            )
-        }
-    }
-
-    for (const valor of valores) {
-
-        const ids = await obtenerIdentidades(
-            conn,
-            valor
-        )
-
-        for (const id of ids) {
-
-            excluidos.add(id)
-        }
-    }
-
-    return excluidos
-}
-
-// ============================================================
-// OBTENER PARTICIPANTES
-// ============================================================
-
-async function obtenerParticipantes(conn, m) {
-
-    const metadata = await conn.groupMetadata(
-        m.chat
-    )
-
-    const lista = Array.isArray(metadata.participants)
-        ? metadata.participants
-        : []
-
-    const excluidos = await obtenerExcluidos(
-        conn,
-        m
-    )
-
-    const registros = []
-
-    for (const p of lista) {
-
-        if (!p) continue
-
-        const jid = normalizarJid(
-            p.id || p.jid
-        )
-
-        if (!jid) continue
-
-        const ids = await obtenerIdentidades(
-            conn,
-            jid
-        )
-
-        const adicionales = [
-
-            p.id,
-
-            p.jid,
-
-            p.lid,
-
-            p.phoneNumber
-
-        ]
-
-        for (const valor of adicionales) {
-
-            const id = normalizarJid(valor)
-
-            if (id) ids.add(id)
-        }
-
-        registros.push({
-
-            jid,
-
-            ids,
-
-            nombre:
-                p.notify ||
-                p.name ||
-                p.verifiedName ||
-                ''
-
-        })
-    }
-
-    // Unificar registros que comparten identidad.
-
-    const unificados = []
-
-    for (const registro of registros) {
-
-        const coincidencias = unificados.filter(
-            item => [...registro.ids].some(
-                id => item.ids.has(id)
-            )
-        )
-
-        if (!coincidencias.length) {
-
-            unificados.push(registro)
-
-            continue
-        }
-
-        const principal = coincidencias[0]
-
-        for (const id of registro.ids) {
-
-            principal.ids.add(id)
-        }
-
-        if (!principal.nombre) {
-
-            principal.nombre = registro.nombre
-        }
-
-        for (const duplicado of coincidencias.slice(1)) {
-
-            for (const id of duplicado.ids) {
-
-                principal.ids.add(id)
-            }
-
-            const index = unificados.indexOf(
-                duplicado
-            )
-
-            if (index >= 0) {
-
-                unificados.splice(index, 1)
-            }
-        }
-    }
-
-    return unificados.filter(
-
-        participante =>
-
-            ![...participante.ids].some(
-                id => excluidos.has(id)
-            )
-
-    )
-}
-
-// ============================================================
-// SORTEAR GANADORES DIFERENTES
-// Fisher-Yates parcial.
-// ============================================================
-
-function sortearGanadores(participantes, cantidad) {
-
-    const lista = [...participantes]
-
-    for (let i = 0; i < cantidad; i++) {
-
-        const j = randomInt(
-            i,
-            lista.length
-        )
-
-        const temporal = lista[i]
-
-        lista[i] = lista[j]
-
-        lista[j] = temporal
-    }
-
-    return lista.slice(0, cantidad)
-}
-
-// ============================================================
-// LIMPIAR TEXTO
-// ============================================================
-
-function limpiarTexto(valor, max = 150) {
-
-    return String(valor || '')
-
-        .replace(/[\x00-\x1F\x7F]/g, ' ')
-
-        .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
-
-        .replace(/\s+/g, ' ')
-
-        .trim()
-
-        .slice(0, max)
-}
-
-// ============================================================
-// OBTENER NOMBRE
-// ============================================================
-
-async function obtenerNombre(conn, participante) {
-
-    let nombre = participante.nombre
-
-    try {
-
-        if (
-            !nombre &&
-            typeof conn.getName === 'function'
-        ) {
-
-            nombre = await conn.getName(
-                participante.jid
-            )
-        }
-
-    } catch (error) {}
-
-    nombre = limpiarTexto(nombre, 40)
-
-    if (
-        !nombre ||
-        /^[+\d\s-]+$/.test(nombre) ||
-        /@(lid|s\.whatsapp\.net)/i.test(nombre)
-    ) {
-
-        nombre = 'Participante'
-    }
-
-    return nombre
-}
-
-// ============================================================
-// TIMEOUT AUXILIAR
+// ⏰ TIMEOUT AUXILIAR
 // ============================================================
 
 async function conTimeout(promesa, tiempo) {
@@ -496,9 +225,7 @@ async function conTimeout(promesa, tiempo) {
                     )
 
                 }, tiempo)
-
             })
-
         ])
 
     } finally {
@@ -508,10 +235,519 @@ async function conTimeout(promesa, tiempo) {
 }
 
 // ============================================================
-// OBTENER FOTO DE PERFIL
+// 🔄 RESOLVER IDENTIDADES PN / LID
+// ============================================================
+
+async function obtenerIdentidades(
+    conn,
+    valores,
+    cache
+) {
+
+    const ids = new Set(
+        valores.map(normalizarJid).filter(Boolean)
+    )
+
+    if (
+        !ids.size ||
+        (
+            [...ids].some(id => id.endsWith('@lid')) &&
+            [...ids].some(id => id.endsWith('@s.whatsapp.net'))
+        )
+    ) return ids
+
+    const jid = [...ids][0]
+
+    const map =
+        conn.signalRepository &&
+        conn.signalRepository.lidMapping
+
+    const fn = jid.endsWith('@lid')
+        ? 'getPNForLID'
+        : 'getLIDForPN'
+
+    if (
+        !map ||
+        typeof map[fn] !== 'function'
+    ) return ids
+
+    if (!cache.has(jid)) {
+
+        cache.set(
+
+            jid,
+
+            conTimeout(
+
+                Promise.resolve()
+                    .then(() => map[fn](jid)),
+
+                CONFIG.identityTimeout
+
+            ).then(normalizarJid)
+                .catch(() => '')
+        )
+    }
+
+    const alt = await cache.get(jid)
+
+    if (alt) ids.add(alt)
+
+    return ids
+}
+
+// ============================================================
+// 📢 MENCIONES REALES
+// ============================================================
+
+function elegirJid(ids, modo, preferido) {
+
+    const a = [...ids]
+
+    const sufijo = modo === 'lid'
+
+        ? '@lid'
+
+        : '@s.whatsapp.net'
+
+    return a.includes(preferido) &&
+        preferido.endsWith(sufijo)
+
+        ? preferido
+
+        : a.find(id => id.endsWith(sufijo)) ||
+
+        (a.includes(preferido)
+            ? preferido
+            : a[0]) ||
+
+        ''
+}
+
+// ============================================================
+// 👥 OBTENER PARTICIPANTES REALES
+// ============================================================
+
+async function obtenerParticipantes(conn, m) {
+
+    const metadata = await conTimeout(
+
+        Promise.resolve()
+            .then(() => conn.groupMetadata(m.chat)),
+
+        CONFIG.metadataTimeout
+    )
+
+    if (
+        !metadata ||
+        !Array.isArray(metadata.participants)
+    ) {
+
+        throw Error(
+            'No pude obtener la lista del grupo.'
+        )
+    }
+
+    const cache = new Map()
+
+    const key = m.key || {}
+
+    const modo =
+
+        String(
+            metadata.addressingMode ||
+            key.addressingMode ||
+            ''
+        ).toLowerCase() === 'lid' ||
+
+        (
+            !metadata.addressingMode &&
+            !key.addressingMode &&
+            normalizarJid(
+                key.participant || m.sender
+            ).endsWith('@lid')
+        )
+
+            ? 'lid'
+
+            : 'pn'
+
+    // ========================================================
+    // 🤖 EXCLUIR AL PROPIO BOT
+    // ========================================================
+
+    const bot = conn.user || {}
+
+    const idsBot = await obtenerIdentidades(
+        conn,
+        [
+            bot.id,
+            bot.jid,
+            bot.lid,
+            bot.phoneNumber,
+            bot.pn
+        ],
+        cache
+    )
+
+    if (!idsBot.size) {
+
+        throw Error(
+            'No pude identificar al bot.'
+        )
+    }
+
+    const excluidos = new Set(idsBot)
+
+    // ========================================================
+    // 👤 EXCLUIR AUTOR OPCIONALMENTE
+    // ========================================================
+
+    if (CONFIG.excluirAutor) {
+
+        const ids = await obtenerIdentidades(
+            conn,
+            [
+                m.sender,
+                key.participant,
+                key.participantAlt,
+                m.senderPn,
+                m.senderLid
+            ],
+            cache
+        )
+
+        for (const id of ids) {
+
+            excluidos.add(id)
+        }
+    }
+
+    // ========================================================
+    // 👑 EXCLUIR OWNERS OPCIONALMENTE
+    // ========================================================
+
+    if (
+        CONFIG.excluirOwners &&
+        Array.isArray(global.owner)
+    ) {
+
+        await conTimeout(
+
+            Promise.all(
+
+                global.owner.map(async owner => {
+
+                    const ids = await obtenerIdentidades(
+
+                        conn,
+
+                        [
+                            Array.isArray(owner)
+
+                                ? owner[0]
+
+                                : owner
+                        ],
+
+                        cache
+                    )
+
+                    for (const id of ids) {
+
+                        excluidos.add(id)
+                    }
+                })
+            ),
+
+            CONFIG.identityBudget
+        )
+    }
+
+    // ========================================================
+    // 👥 REGISTRAR PARTICIPANTES
+    // ========================================================
+
+    const registros = metadata.participants
+
+        .filter(Boolean)
+
+        .map(p => ({
+
+            ids: new Set(idsMiembro(p)),
+
+            jid: normalizarJid(
+                p.id ||
+                p.jid ||
+                p.lid ||
+                p.phoneNumber
+            ),
+
+            nombre:
+                p.notify ||
+                p.name ||
+                p.verifiedName ||
+                ''
+
+        })).filter(p => p.ids.size)
+
+    // Detectar grupos con identificadores mezclados.
+
+    const sufijos = new Set([
+
+        ...registros.map(p => p.jid),
+
+        ...excluidos
+
+    ].filter(Boolean).map(id => id.split('@')[1]))
+
+    // ========================================================
+    // ⚡ RESOLUCIÓN PARALELA DE IDENTIDADES
+    // ========================================================
+
+    if (sufijos.size > 1) {
+
+        let indice = 0
+        let detenido = false
+
+        try {
+
+            await conTimeout(
+
+                Promise.all(
+
+                    Array.from({
+
+                        length: Math.min(
+                            CONFIG.identityWorkers,
+                            registros.length
+                        )
+
+                    }, async () => {
+
+                        while (
+                            !detenido &&
+                            indice < registros.length
+                        ) {
+
+                            const p = registros[indice++]
+
+                            p.ids = await obtenerIdentidades(
+                                conn,
+                                [...p.ids],
+                                cache
+                            )
+                        }
+                    })
+                ),
+
+                CONFIG.identityBudget
+            )
+
+        } finally {
+
+            detenido = true
+        }
+    }
+
+    // ========================================================
+    // 🚫 ELIMINAR PARTICIPANTES DUPLICADOS
+    // ========================================================
+
+    const unificados = []
+
+    for (const p of registros) {
+
+        const repetidos = unificados.filter(x =>
+
+            coincide(x.ids, p.ids)
+        )
+
+        for (const x of repetidos) {
+
+            for (const id of x.ids) {
+
+                p.ids.add(id)
+            }
+
+            if (!p.nombre) {
+
+                p.nombre = x.nombre
+            }
+
+            unificados.splice(
+                unificados.indexOf(x),
+                1
+            )
+        }
+
+        p.jid = elegirJid(
+            p.ids,
+            modo,
+            p.jid
+        )
+
+        unificados.push(p)
+    }
+
+    // Comprobar que el bot fue identificado.
+
+    if (
+        !unificados.some(p =>
+            coincide(p.ids, idsBot)
+        )
+    ) {
+
+        throw Error(
+            'No pude verificar la identidad del bot en el grupo.'
+        )
+    }
+
+    // Evitar sorteos con PN/LID sin vincular.
+
+    const incompletos = new Set(
+
+        unificados.filter(p =>
+
+            p.ids.size &&
+
+            new Set(
+
+                [...p.ids].map(id =>
+                    id.split('@')[1]
+                )
+
+            ).size === 1
+
+        ).map(p =>
+
+            [...p.ids][0].split('@')[1]
+        )
+    )
+
+    if (incompletos.size > 1) {
+
+        throw Error(
+            'Hay identidades PN/LID sin vincular.'
+        )
+    }
+
+    return unificados.filter(p =>
+
+        !coincide(p.ids, excluidos)
+    )
+}
+
+// ============================================================
+// 🎲 SORTEO ALEATORIO SEGURO
+// Fisher-Yates parcial + crypto
+// ============================================================
+
+function sortearGanadores(
+    participantes,
+    cantidad
+) {
+
+    const lista = [...participantes]
+
+    for (let i = 0; i < cantidad; i++) {
+
+        const j = randomInt(
+            i,
+            lista.length
+        )
+
+        const temporal = lista[i]
+
+        lista[i] = lista[j]
+
+        lista[j] = temporal
+    }
+
+    return lista.slice(
+        0,
+        cantidad
+    )
+}
+
+// ============================================================
+// 📝 LIMPIAR TEXTO
+// ============================================================
+
+function limpiarTexto(
+    valor,
+    max = 150
+) {
+
+    return Array.from(
+
+        String(valor || '')
+
+            .replace(/[\x00-\x1F\x7F]/g, ' ')
+
+            .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
+
+            .replace(/\s+/g, ' ')
+
+            .trim()
+
+    ).slice(0, max).join('')
+}
+
+// ============================================================
+// 👤 OBTENER NOMBRE DEL GANADOR
+// ============================================================
+
+async function obtenerNombre(
+    conn,
+    participante
+) {
+
+    let nombre = participante.nombre
+
+    try {
+
+        if (
+            !nombre &&
+            typeof conn.getName === 'function'
+        ) {
+
+            nombre = await conn.getName(
+                participante.jid
+            )
+        }
+
+    } catch {}
+
+    nombre = limpiarTexto(
+        nombre,
+        40
+    )
+
+    if (
+        !nombre ||
+        /^[+\d\s-]+$/.test(nombre) ||
+        /@(lid|s\.whatsapp\.net)/i.test(nombre)
+    ) {
+
+        nombre = 'Participante'
+    }
+
+    return nombre
+}
+
+// ============================================================
+// 🖼️ OBTENER FOTO DE PERFIL
 // ============================================================
 
 async function obtenerFoto(conn, jid) {
+
+    const controller = new AbortController()
+
+    const timer = setTimeout(
+        () => controller.abort(),
+        CONFIG.photoTimeout * 2
+    )
 
     try {
 
@@ -523,7 +759,6 @@ async function obtenerFoto(conn, jid) {
             ),
 
             CONFIG.photoTimeout
-
         )
 
         if (!url) return null
@@ -566,7 +801,9 @@ async function obtenerFoto(conn, jid) {
 
             maxContentLength: CONFIG.maxPhotoSize,
 
-            maxRedirects: 0
+            maxRedirects: 0,
+
+            signal: controller.signal
 
         })
 
@@ -590,33 +827,38 @@ async function obtenerFoto(conn, jid) {
                 limitInputPixels: 10000000
             }
 
-        )
+        ).resize(400, 400, {
 
-            .resize(400, 400, {
+            fit: 'cover',
 
-                fit: 'cover',
+            position: 'centre'
 
-                position: 'centre'
-
-            })
-
-            .png()
-
-            .toBuffer()
+        }).png().toBuffer()
 
         return await loadImage(imagen)
 
-    } catch (error) {
+    } catch {
 
         return null
+
+    } finally {
+
+        clearTimeout(timer)
     }
 }
 
 // ============================================================
-// RECTÁNGULOS REDONDEADOS
+// 🎨 RECTÁNGULOS REDONDEADOS
 // ============================================================
 
-function rectangulo(ctx, x, y, w, h, r) {
+function rectangulo(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    r
+) {
 
     r = Math.min(r, w / 2, h / 2)
 
@@ -636,7 +878,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// TEXTO CENTRADO
+// 🔤 TEXTO PREMIUM
 // ============================================================
 
 function texto(
@@ -667,12 +909,17 @@ function texto(
 }
 
 // ============================================================
-// DIVIDIR TEXTO
+// 📝 DIVIDIR TEXTO
 // ============================================================
 
-function dividirTexto(ctx, contenido, ancho) {
+function dividirTexto(
+    ctx,
+    contenido,
+    ancho
+) {
 
-    const palabras = String(contenido).split(/\s+/)
+    const palabras = String(contenido)
+        .split(/\s+/)
 
     const lineas = []
 
@@ -681,7 +928,9 @@ function dividirTexto(ctx, contenido, ancho) {
     for (const palabra of palabras) {
 
         const prueba = linea
+
             ? `${linea} ${palabra}`
+
             : palabra
 
         if (
@@ -705,7 +954,7 @@ function dividirTexto(ctx, contenido, ancho) {
 }
 
 // ============================================================
-// TEXTO MULTILÍNEA
+// 🔤 TEXTO MULTILÍNEA
 // ============================================================
 
 function textoMultiple(
@@ -745,7 +994,10 @@ function textoMultiple(
 
     if (lineas.length > maxLineas) {
 
-        lineas = lineas.slice(0, maxLineas)
+        lineas = lineas.slice(
+            0,
+            maxLineas
+        )
 
         lineas[maxLineas - 1] += '...'
     }
@@ -758,27 +1010,19 @@ function textoMultiple(
     lineas.forEach((linea, i) => {
 
         texto(
-
             ctx,
-
             linea,
-
             x,
-
             inicio + i * salto,
-
             size,
-
             color,
-
             ancho
-
         )
     })
 }
 
 // ============================================================
-// FONDO PREMIUM
+// 👑 FONDO GOLDEN ROYAL DIAMOND
 // ============================================================
 
 function dibujarFondo(ctx, W, H) {
@@ -788,7 +1032,6 @@ function dibujarFondo(ctx, W, H) {
         W / 2, 350, 20,
 
         W / 2, H / 2, H * 0.8
-
     )
 
     fondo.addColorStop(0, '#60450D')
@@ -801,7 +1044,7 @@ function dibujarFondo(ctx, W, H) {
 
     ctx.fillRect(0, 0, W, H)
 
-    // Confeti dorado.
+    // ✨ Confeti dorado.
 
     const colores = [
 
@@ -814,14 +1057,19 @@ function dibujarFondo(ctx, W, H) {
         '#FFFFFF',
 
         '#FFB347'
-
     ]
 
     for (let i = 0; i < 180; i++) {
 
-        const x = randomInt(25, W - 25)
+        const x = randomInt(
+            25,
+            W - 25
+        )
 
-        const y = randomInt(25, H - 25)
+        const y = randomInt(
+            25,
+            H - 25
+        )
 
         ctx.save()
 
@@ -847,7 +1095,6 @@ function dibujarFondo(ctx, W, H) {
             randomInt(2, 7),
 
             randomInt(4, 13)
-
         )
 
         ctx.restore()
@@ -887,10 +1134,15 @@ function dibujarFondo(ctx, W, H) {
 }
 
 // ============================================================
-// DIBUJAR TROFEO
+// 🏆 DIBUJAR TROFEO DORADO
 // ============================================================
 
-function dibujarTrofeo(ctx, x, y, escala = 1) {
+function dibujarTrofeo(
+    ctx,
+    x,
+    y,
+    escala = 1
+) {
 
     ctx.save()
 
@@ -903,7 +1155,6 @@ function dibujarTrofeo(ctx, x, y, escala = 1) {
         -100, -100,
 
         100, 100
-
     )
 
     oro.addColorStop(0, '#FFF4B5')
@@ -912,7 +1163,7 @@ function dibujarTrofeo(ctx, x, y, escala = 1) {
 
     oro.addColorStop(1, '#A66C00')
 
-    // Asas.
+    // Asas del trofeo.
 
     ctx.strokeStyle = '#D4AF37'
 
@@ -946,7 +1197,7 @@ function dibujarTrofeo(ctx, x, y, escala = 1) {
 
     ctx.stroke()
 
-    // Copa.
+    // Copa principal.
 
     ctx.beginPath()
 
@@ -976,7 +1227,7 @@ function dibujarTrofeo(ctx, x, y, escala = 1) {
 
     ctx.shadowBlur = 0
 
-    // Base.
+    // Base del trofeo.
 
     rectangulo(
         ctx,
@@ -1007,8 +1258,6 @@ function dibujarTrofeo(ctx, x, y, escala = 1) {
 
     ctx.fill()
 
-    // Número decorativo.
-
     texto(
         ctx,
         '1',
@@ -1022,7 +1271,7 @@ function dibujarTrofeo(ctx, x, y, escala = 1) {
 }
 
 // ============================================================
-// DIBUJAR AVATAR
+// 👤 AVATAR DEL GANADOR
 // ============================================================
 
 function dibujarAvatar(
@@ -1034,7 +1283,7 @@ function dibujarAvatar(
     radio
 ) {
 
-    // Resplandor.
+    // Resplandor exterior.
 
     ctx.beginPath()
 
@@ -1049,8 +1298,6 @@ function dibujarAvatar(
     ctx.fillStyle = '#FFD70022'
 
     ctx.fill()
-
-    // Contenido circular.
 
     ctx.save()
 
@@ -1069,20 +1316,16 @@ function dibujarAvatar(
     if (foto) {
 
         ctx.drawImage(
-
             foto,
-
             x - radio,
-
             y - radio,
-
             radio * 2,
-
             radio * 2
-
         )
 
     } else {
+
+        // Avatar alternativo dorado.
 
         const fondo = ctx.createLinearGradient(
 
@@ -1093,7 +1336,6 @@ function dibujarAvatar(
             x + radio,
 
             y + radio
-
         )
 
         fondo.addColorStop(0, '#654B12')
@@ -1103,15 +1345,10 @@ function dibujarAvatar(
         ctx.fillStyle = fondo
 
         ctx.fillRect(
-
             x - radio,
-
             y - radio,
-
             radio * 2,
-
             radio * 2
-
         )
 
         const iniciales = String(nombre)
@@ -1127,21 +1364,13 @@ function dibujarAvatar(
             .toUpperCase()
 
         texto(
-
             ctx,
-
             iniciales || '?',
-
             x,
-
             y,
-
             radio * 0.85,
-
             COLORES.oroClaro,
-
             radio * 1.7
-
         )
     }
 
@@ -1152,17 +1381,11 @@ function dibujarAvatar(
     ctx.beginPath()
 
     ctx.arc(
-
         x,
-
         y,
-
         radio + 3,
-
         0,
-
         Math.PI * 2
-
     )
 
     ctx.strokeStyle = COLORES.oro
@@ -1173,21 +1396,20 @@ function dibujarAvatar(
 }
 
 // ============================================================
-// PANEL DEL PREMIO
+// 🎁 PANEL DEL PREMIO
 // ============================================================
 
-function dibujarPremio(ctx, premio, y) {
+function dibujarPremio(
+    ctx,
+    premio,
+    y
+) {
 
     rectangulo(
-
         ctx,
-
         65, y,
-
         870, 185,
-
         25
-
     )
 
     ctx.fillStyle = '#FFD7000D'
@@ -1201,72 +1423,45 @@ function dibujarPremio(ctx, premio, y) {
     ctx.stroke()
 
     texto(
-
         ctx,
-
         'PREMIO DEL SORTEO',
-
         500, y + 32,
-
         25,
-
         COLORES.secundario
-
     )
 
     textoMultiple(
-
         ctx,
-
         premio,
-
         500,
-
         y + 110,
-
         45,
-
         '#FFFFFF',
-
         780,
-
         3
-
     )
 }
 
 // ============================================================
-// ENCABEZADO
+// 👑 ENCABEZADO GOLDEN ROYAL DIAMOND
 // ============================================================
 
 function dibujarEncabezado(ctx) {
 
     texto(
-
         ctx,
-
-        'GOLDEN WINNER EDITION',
-
+        'GOLDEN ROYAL • DIAMOND V5.0',
         500, 76,
-
         25,
-
         COLORES.secundario
-
     )
 
     texto(
-
         ctx,
-
         'SORTEOS ULTRA',
-
         500, 137,
-
         65,
-
         '#FFFFFF'
-
     )
 
     ctx.fillStyle = '#FFD70055'
@@ -1275,21 +1470,51 @@ function dibujarEncabezado(ctx) {
         220, 184,
         560, 2
     )
+
+    // 💎 Diamantes decorativos.
+
+    for (const x of [105, 895]) {
+
+        ctx.beginPath()
+
+        ctx.moveTo(x, 121)
+
+        ctx.lineTo(x + 15, 137)
+
+        ctx.lineTo(x, 153)
+
+        ctx.lineTo(x - 15, 137)
+
+        ctx.closePath()
+
+        ctx.fillStyle = '#FFF0A8'
+
+        ctx.fill()
+
+        ctx.strokeStyle = '#D4AF37'
+
+        ctx.lineWidth = 2
+
+        ctx.stroke()
+    }
 }
 
 // ============================================================
-// TARJETA INDIVIDUAL
+// 🏆 TARJETA DE GANADOR INDIVIDUAL
 // ============================================================
 
 function crearTarjetaIndividual(
     ganador,
     premio,
-    participantes
+    participantes,
+    referencia,
+    fecha,
+    prob
 ) {
 
     const W = 1000
 
-    const H = 1150
+    const H = 1260
 
     const canvas = createCanvas(W, H)
 
@@ -1299,63 +1524,38 @@ function crearTarjetaIndividual(
 
     dibujarEncabezado(ctx)
 
-    // Trofeo.
-
     dibujarTrofeo(
         ctx,
         500, 280,
         0.85
     )
 
-    // Foto de perfil.
+    // Foto del ganador.
 
     dibujarAvatar(
-
         ctx,
-
         ganador.foto,
-
         ganador.nombre,
-
         500, 500,
-
         120
-
     )
 
-    // Ganador.
-
     texto(
-
         ctx,
-
         'GANADOR OFICIAL',
-
         500, 660,
-
         28,
-
         COLORES.oro
-
     )
 
     texto(
-
         ctx,
-
         ganador.nombre,
-
         500, 720,
-
         60,
-
         '#FFFFFF',
-
         850
-
     )
-
-    // Premio.
 
     dibujarPremio(
         ctx,
@@ -1363,63 +1563,74 @@ function crearTarjetaIndividual(
         775
     )
 
-    // Participantes.
-
     texto(
-
         ctx,
-
         `${participantes} PARTICIPANTES • 1 GANADOR`,
-
         500, 1000,
-
         26,
-
         COLORES.secundario
-
     )
 
     texto(
-
         ctx,
-
         '¡FELICIDADES!',
-
         500, 1050,
-
         34,
-
         COLORES.oroClaro
-
     )
 
     texto(
-
         ctx,
-
         'WHATSAPP-BOT • SORTEOS',
-
         500, 1100,
-
         21,
-
         '#FFFFFF88'
-
     )
 
-    return canvas.toBuffer(
-        'image/png'
+    texto(
+        ctx,
+        `PROBABILIDAD INDIVIDUAL: ${prob}%`,
+        500,
+        H - 112,
+        22,
+        COLORES.oroClaro,
+        840
     )
+
+    texto(
+        ctx,
+        fecha,
+        500,
+        H - 77,
+        20,
+        COLORES.secundario,
+        840
+    )
+
+    texto(
+        ctx,
+        referencia,
+        500,
+        H - 42,
+        18,
+        COLORES.secundario,
+        840
+    )
+
+    return canvas.toBuffer('image/png')
 }
 
 // ============================================================
-// TARJETA DE MÚLTIPLES GANADORES
+// 🏆 TARJETA DE MÚLTIPLES GANADORES
 // ============================================================
 
 function crearTarjetaMultiple(
     ganadores,
     premio,
-    participantes
+    participantes,
+    referencia,
+    fecha,
+    prob
 ) {
 
     const W = 1000
@@ -1428,7 +1639,7 @@ function crearTarjetaMultiple(
         ganadores.length / 2
     )
 
-    const H = 620 + filas * 225
+    const H = 755 + filas * 225
 
     const canvas = createCanvas(W, H)
 
@@ -1445,20 +1656,14 @@ function crearTarjetaMultiple(
     )
 
     texto(
-
         ctx,
-
         `${ganadores.length} GANADORES OFICIALES`,
-
         500, 350,
-
         35,
-
         COLORES.oro
-
     )
 
-    // Paneles de ganadores.
+    // Paneles individuales de ganadores.
 
     ganadores.forEach((ganador, i) => {
 
@@ -1473,21 +1678,18 @@ function crearTarjetaMultiple(
             i === ganadores.length - 1
 
         const x = ultimoImpar
+
             ? 280
+
             : 55 + columna * 450
 
         const y = 390 + fila * 225
 
         rectangulo(
-
             ctx,
-
             x, y,
-
             440, 205,
-
             20
-
         )
 
         ctx.fillStyle = '#FFD7000B'
@@ -1500,77 +1702,42 @@ function crearTarjetaMultiple(
 
         ctx.stroke()
 
-        // Posición.
-
         texto(
-
             ctx,
-
             `GANADOR ${i + 1}`,
-
             x + 220,
-
             y + 25,
-
             20,
-
             COLORES.oro
-
         )
-
-        // Avatar.
 
         dibujarAvatar(
-
             ctx,
-
             ganador.foto,
-
             ganador.nombre,
-
             x + 220,
-
             y + 100,
-
             49
-
         )
-
-        // Nombre.
 
         texto(
-
             ctx,
-
             ganador.nombre,
-
             x + 220,
-
             y + 175,
-
             29,
-
             '#FFFFFF',
-
             400
-
         )
     })
-
-    // Premio compartido como descripción.
 
     const premioY = 400 + filas * 225
 
     rectangulo(
-
         ctx,
-
         65, premioY,
-
         870, 140,
-
         25
-
     )
 
     ctx.fillStyle = '#FFD7000D'
@@ -1584,79 +1751,95 @@ function crearTarjetaMultiple(
     ctx.stroke()
 
     texto(
-
         ctx,
-
         'PREMIO DEL SORTEO',
-
-        500, premioY + 25,
-
+        500,
+        premioY + 25,
         23,
-
         COLORES.secundario
-
     )
 
     textoMultiple(
-
         ctx,
-
         premio,
-
-        500, premioY + 88,
-
+        500,
+        premioY + 88,
         32,
-
         '#FFFFFF',
-
         780,
-
         3
-
     )
 
     texto(
-
         ctx,
-
         `${participantes} PARTICIPANTES • ${ganadores.length} GANADORES`,
-
-        500, H - 55,
-
+        500,
+        H - 150,
         24,
-
         COLORES.oroClaro
-
     )
 
-    return canvas.toBuffer(
-        'image/png'
+    texto(
+        ctx,
+        `PROBABILIDAD INDIVIDUAL: ${prob}%`,
+        500,
+        H - 112,
+        22,
+        COLORES.oroClaro,
+        840
     )
+
+    texto(
+        ctx,
+        fecha,
+        500,
+        H - 77,
+        20,
+        COLORES.secundario,
+        840
+    )
+
+    texto(
+        ctx,
+        referencia,
+        500,
+        H - 42,
+        18,
+        COLORES.secundario,
+        840
+    )
+
+    return canvas.toBuffer('image/png')
 }
 
 // ============================================================
-// INTERPRETAR COMANDO
+// 📝 INTERPRETAR COMANDO
 // ============================================================
 
 function interpretarComando(input) {
 
-    let premio = limpiarTexto(
-        input,
-        CONFIG.maxPremio + 30
-    )
+    let premio = String(input || '')
+
+        .replace(/\s+/g, ' ')
+
+        .trim()
 
     let cantidad = 1
 
-    // Ejemplo:
-    // .sortear 3 | Premio sorpresa
+    // .sortear <texto>
+    // .sortear 3 | <texto>
 
     const multiple = premio.match(
-        /^(\d+)\s*\|\s*(.*)$/
+        /^([+-]?\d+(?:[.,]\d+)?)\s*\|\s*(.*)$/
     )
 
     if (multiple) {
 
-        cantidad = Number(multiple[1])
+        cantidad = /^[0-9]+$/.test(multiple[1])
+
+            ? Number(multiple[1])
+
+            : NaN
 
         premio = limpiarTexto(
             multiple[2],
@@ -1672,83 +1855,62 @@ function interpretarComando(input) {
     }
 
     return {
-
         cantidad,
-
         premio
-
     }
 }
 
 // ============================================================
-// MENÚ DE AYUDA
+// 📋 MENÚ DE SORTEOS
 // ============================================================
 
 function crearMenu(prefix) {
 
     return [
-
-        '╭━━〔 🎁 *SORTEOS ULTRA* 〕━━╮',
-
+        '╭━━〔 🎁 *SORTEOS ULTRA V5.0* 〕━━╮',
         '┃',
-
         '┃ 👑 Exclusivo para owners',
-
         '┃',
-
-        `┃ 🎁 *${prefix}sortear <premio>*`,
-
+        `┃ 🎁 *${prefix}sortear <texto>*`,
         '┃ └─ Sortea un ganador.',
-
         '┃',
-
-        `┃ 🎉 *${prefix}sortear 3 | <premio>*`,
-
+        `┃ 🎉 *${prefix}sortear 3 | <texto>*`,
         '┃ └─ Sortea tres ganadores.',
-
         '┃',
-
         `┃ 🏆 Máximo: ${CONFIG.maxGanadores} ganadores.`,
-
         '┃',
-
+        `┃ 📋 *${prefix}ultimosorteo*`,
+        '┃ └─ Consulta el último resultado.',
+        '┃',
         '╰━━━━━━━━━━━━━━━━━━╯'
-
     ].join('\n')
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// 🚀 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, {
+const handler = async (m, e = {}) => {
 
-    conn,
+    const {
+        conn,
+        isOwner,
+        isROwner
+    } = e
 
-    text = '',
-
-    args = [],
-
-    usedPrefix = '.',
-
-    isOwner,
-
-    isROwner
-
-}) => {
-
-    // Exclusivamente en grupos.
-
-    if (!m.isGroup) return
+    // ========================================================
+    // 🏢 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
     if (
+        !conn ||
+        !m.isGroup ||
         !String(m.chat || '').endsWith('@g.us')
-    ) {
+    ) return
 
-        return
-    }
-
-    // Exclusivo para owners.
+    // ========================================================
+    // 👑 EXCLUSIVO PARA OWNERS
+    // ========================================================
 
     if (
         !(
@@ -1757,76 +1919,156 @@ const handler = async (m, {
             m.fromMe ||
             (m.key && m.key.fromMe)
         )
-    ) {
+    ) return
 
-        return
-    }
+    const reply = text => conn.sendMessage(
 
-    // Evitar sorteos simultáneos.
+        m.chat,
 
-    if (processing.has(m.chat)) return
+        { text },
 
-    if (
-        processing.size >= CONFIG.maxConcurrent
-    ) {
+        { quoted: m }
+    )
 
-        return
-    }
+    const p = e.usedPrefix || '.'
 
     const input = String(
 
-        text || args.join(' ') || ''
+        e.text ||
+
+        (
+            Array.isArray(e.args)
+
+                ? e.args.join(' ')
+
+                : ''
+        )
 
     ).trim()
 
-    // Mostrar ayuda.
+    const consultar =
 
-    if (!input) {
+        String(e.command || '')
+            .toLowerCase() === 'ultimosorteo'
 
-        return m.reply(
-            crearMenu(usedPrefix)
+    // ========================================================
+    // 📋 RECUPERAR ÚLTIMO SORTEO
+    // ========================================================
+
+    if (consultar) {
+
+        if (processing.has(m.chat)) return
+
+        const ultimo = ultimos.get(m.chat)
+
+        if (!ultimo) {
+
+            return reply(
+                '📋 No hay sorteos registrados desde el último inicio del bot.'
+            )
+        }
+
+        return conn.sendMessage(
+
+            m.chat,
+
+            {
+
+                text:
+
+                    '📋 *ÚLTIMO SORTEO — RESULTADO ORIGINAL*\n\n' +
+
+                    ultimo.caption +
+
+                    (
+                        ultimo.entregado
+
+                            ? ''
+
+                            : '\n\n⚠️ El envío inicial no fue confirmado.'
+                    ),
+
+                mentions: [...ultimo.mentions]
+
+            },
+
+            { quoted: m }
         )
     }
 
-    const datos = interpretarComando(
-        input
-    )
+    // ========================================================
+    // 📋 MOSTRAR MENÚ
+    // ========================================================
 
-    const premio = datos.premio
+    if (!input) {
 
-    const cantidad = datos.cantidad
+        return reply(crearMenu(p))
+    }
+
+    limpiarComandos()
+
+    // ========================================================
+    // 🚫 EVITAR COMANDOS DUPLICADOS
+    // ========================================================
+
+    const clave =
+
+        m.key && m.key.id
+
+            ? `${m.chat}:${m.key.id}`
+
+            : ''
+
+    if (
+        clave &&
+        comandos.has(clave)
+    ) return
+
+    // ========================================================
+    // 🛡️ EVITAR SORTEOS SIMULTÁNEOS
+    // ========================================================
+
+    if (
+        processing.has(m.chat) ||
+        processing.size >= CONFIG.maxConcurrent
+    ) return
+
+    const {
+        premio,
+        cantidad
+    } = interpretarComando(input)
 
     if (!premio) {
 
-        return m.reply(
+        return reply(
             '🎁 Escribí el premio del sorteo.'
         )
     }
 
     if (
-
-        !Number.isInteger(cantidad) ||
-
+        !Number.isSafeInteger(cantidad) ||
         cantidad < 1 ||
-
         cantidad > CONFIG.maxGanadores
-
     ) {
 
-        return m.reply(
+        return reply(
 
             `❌ Elegí entre 1 y ${CONFIG.maxGanadores} ganadores.`
-
         )
     }
 
     processing.add(m.chat)
 
+    let envioIniciado = false
+
     try {
 
-        // Obtener participantes disponibles.
+        // ====================================================
+        // 👥 OBTENER PARTICIPANTES
+        // ====================================================
 
         const participantes =
+
             await obtenerParticipantes(
                 conn,
                 m
@@ -1834,165 +2076,324 @@ const handler = async (m, {
 
         if (!participantes.length) {
 
-            return m.reply(
+            return await reply(
                 '❌ No hay participantes disponibles.'
             )
         }
 
         if (cantidad > participantes.length) {
 
-            return m.reply(
+            return await reply(
 
                 `❌ Solo hay ${participantes.length} participantes disponibles.`
-
             )
         }
 
-        // Elegir ganadores.
+        // ====================================================
+        // 🎲 ELEGIR GANADORES
+        // ====================================================
 
         const elegidos = sortearGanadores(
 
             participantes,
 
             cantidad
-
         )
 
-        // Obtener nombres y fotos.
+        // ====================================================
+        // 🆔 REFERENCIA ÚNICA
+        // ====================================================
 
-        const ganadores = []
+        const id =
 
-        for (let i = 0; i < elegidos.length; i += 3) {
+            'SRT-' +
 
-            const lote = elegidos.slice(
-                i,
-                i + 3
+            randomUUID()
+
+                .replace(/-/g, '')
+
+                .slice(0, 12)
+
+                .toUpperCase()
+
+        // ====================================================
+        // 🇺🇾 FECHA Y HORA DE URUGUAY
+        // ====================================================
+
+        const fecha = new Date().toLocaleString(
+
+            'es-UY',
+
+            {
+
+                timeZone: 'America/Montevideo',
+
+                dateStyle: 'short',
+
+                timeStyle: 'short'
+
+            }
+        )
+
+        // ====================================================
+        // 📢 MENCIONES REALES
+        // ====================================================
+
+        const mentions = elegidos.map(g => g.jid)
+
+        const nombres = mentions.map(j =>
+
+            '@' + j.split('@')[0]
+        )
+
+        // ====================================================
+        // 📊 PROBABILIDAD INDIVIDUAL
+        // ====================================================
+
+        const prob =
+
+            (
+                cantidad /
+                participantes.length *
+                100
+            ).toLocaleString(
+
+                'es-UY',
+
+                {
+                    maximumFractionDigits: 4
+                }
             )
 
-            const resultados = await Promise.all(
+        // ====================================================
+        // 🏆 MENSAJE GOLDEN ROYAL DIAMOND
+        // ====================================================
 
-                lote.map(async participante => {
+        const caption = `╭━━〔 🏆 *SORTEOS ULTRA V5.0* 〕━━╮
+┃ 🎁 Premio: ${premio}
+┃ 🆔 ${id}
+┃ 🕒 ${fecha}
+┃ 👥 Participantes: ${participantes.length}
+┃ 🏆 Ganadores: ${cantidad}
+┃ 🎲 Probabilidad individual: ${prob}%
+╰━━━━━━━━━━━━━━━━━━╯
 
-                    const [nombre, foto] =
-                        await Promise.all([
+${nombres.map((n, i) => `🏅 ${i + 1}. ${n}`).join('\n')}
 
-                            conTimeout(
+🎉 ¡Felicitaciones!
+> WHATSAPP-BOT • Golden Royal Diamond Edition`
 
-                                obtenerNombre(
-                                    conn,
-                                    participante
-                                ),
+        // ====================================================
+        // 💾 GUARDAR RESULTADO ANTES DE GENERAR IMAGEN
+        // ====================================================
 
-                                5000
+        const resultado = {
 
-                            ).catch(() => 'Participante'),
+            caption,
 
-                            obtenerFoto(
+            mentions: [...mentions],
 
-                                conn,
+            entregado: false
 
-                                participante.jid
+        }
 
-                            )
+        guardar(
+            ultimos,
+            m.chat,
+            resultado,
+            CONFIG.maxHistorial
+        )
 
-                        ])
+        if (clave) {
 
-                    return {
+            guardar(
 
-                        jid: participante.jid,
+                comandos,
 
-                        nombre,
+                clave,
 
-                        foto
+                Date.now() + CONFIG.memoriaComando,
 
+                CONFIG.maxComandos
+            )
+        }
+
+        // ====================================================
+        // 🎨 GENERAR TARJETA PREMIUM
+        // ====================================================
+
+        let imagen = null
+
+        let renderCancelado = false
+
+        try {
+
+            imagen = await conTimeout(
+
+                (async () => {
+
+                    if (
+                        !await cargarRecursos() ||
+                        renderCancelado
+                    ) {
+
+                        return null
                     }
-                })
 
+                    const ganadores = []
+
+                    // Procesar fotos en lotes de cinco.
+
+                    for (
+                        let i = 0;
+                        i < elegidos.length;
+                        i += 5
+                    ) {
+
+                        const lote = await Promise.all(
+
+                            elegidos.slice(i, i + 5)
+
+                                .map(async g => {
+
+                                    const [nombre, foto] =
+
+                                        await Promise.all([
+
+                                            conTimeout(
+
+                                                obtenerNombre(
+                                                    conn,
+                                                    g
+                                                ),
+
+                                                5000
+
+                                            ).catch(() => 'Participante'),
+
+                                            obtenerFoto(
+                                                conn,
+                                                g.jid
+                                            )
+
+                                        ])
+
+                                    return {
+
+                                        jid: g.jid,
+
+                                        nombre,
+
+                                        foto
+
+                                    }
+                                })
+                        )
+
+                        if (renderCancelado) {
+
+                            return null
+                        }
+
+                        ganadores.push(...lote)
+                    }
+
+                    // =================================================
+                    // 🖼️ TARJETA INDIVIDUAL O MÚLTIPLE
+                    // =================================================
+
+                    const png = cantidad === 1
+
+                        ? crearTarjetaIndividual(
+
+                            ganadores[0],
+
+                            premio,
+
+                            participantes.length,
+
+                            id,
+
+                            fecha,
+
+                            prob
+
+                        )
+
+                        : crearTarjetaMultiple(
+
+                            ganadores,
+
+                            premio,
+
+                            participantes.length,
+
+                            id,
+
+                            fecha,
+
+                            prob
+                        )
+
+                    // Optimizar calidad y tamaño.
+
+                    return sharp(png)
+
+                        .jpeg({
+
+                            quality: 90,
+
+                            mozjpeg: true
+
+                        })
+
+                        .toBuffer()
+
+                })(),
+
+                CONFIG.renderTimeout
             )
 
-            ganadores.push(...resultados)
+        } catch {
+
+            renderCancelado = true
         }
 
-        // Crear imagen.
+        // ====================================================
+        // 📤 ENVIAR RESULTADO
+        // ====================================================
 
-        let imagen
+        envioIniciado = true
 
-        if (ganadores.length === 1) {
-
-            imagen = crearTarjetaIndividual(
-
-                ganadores[0],
-
-                premio,
-
-                participantes.length
-
-            )
-
-        } else {
-
-            imagen = crearTarjetaMultiple(
-
-                ganadores,
-
-                premio,
-
-                participantes.length
-
-            )
-        }
-
-        // Optimizar imagen.
-
-        imagen = await sharp(imagen)
-
-            .jpeg({
-
-                quality: 90,
-
-                mozjpeg: true
-
-            })
-
-            .toBuffer()
-
-        // Preparar menciones.
-
-        const mentions = ganadores.map(
-            ganador => ganador.jid
-        )
-
-        const nombres = ganadores.map(
-
-            ganador =>
-
-                '@' + ganador.jid.split('@')[0]
-
-        )
-
-        // Caption corto.
-
-        const caption = ganadores.length === 1
-
-            ? `🏆 ¡Felicidades, ${nombres[0]}! 🎉`
-
-            : `🏆 ¡Felicidades a los ganadores!\n\n${nombres.join('\n')}`
-
-        // Enviar únicamente el resultado.
+        // Si falla Canvas, conservar el mismo sorteo
+        // y enviar el resultado únicamente en texto.
+        //
+        // Nunca volver a elegir los ganadores.
+        // Nunca repetir automáticamente un envío incierto.
 
         await conn.sendMessage(
 
             m.chat,
 
-            {
+            imagen
 
-                image: imagen,
+                ? {
 
-                caption,
+                    image: imagen,
 
-                mentions
+                    caption,
 
-            },
+                    mentions
+
+                }
+
+                : {
+
+                    text: caption,
+
+                    mentions
+
+                },
 
             {
 
@@ -2001,11 +2402,37 @@ const handler = async (m, {
             }
         )
 
+        resultado.entregado = true
+
     } catch (error) {
 
-        // Sin registros de consola.
+        // ====================================================
+        // ⚠️ CONTROL DE ERRORES
+        // ====================================================
+
+        if (!envioIniciado) {
+
+            try {
+
+                await reply(
+
+                    '❌ No se pudo realizar el sorteo. ' +
+
+                    (
+                        error.message === 'Timeout'
+
+                            ? 'La consulta superó el tiempo límite.'
+
+                            : 'Verificá los participantes e intentá nuevamente.'
+                    )
+                )
+
+            } catch {}
+        }
+
+        // Sin registros innecesarios en consola.
         // Sin reintentos automáticos.
-        // Evita duplicar sorteos.
+        // Sin duplicar ganadores.
 
     } finally {
 
@@ -2014,14 +2441,16 @@ const handler = async (m, {
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL HANDLER
+// ⚙️ CONFIGURACIÓN DEL HANDLER
 // ============================================================
 
 handler.help = [
 
-    'sortear <premio>',
+    'sortear <texto>',
 
-    'sortear <cantidad> | <premio>'
+    'sortear <cantidad> | <texto>',
+
+    'ultimosorteo'
 
 ]
 
@@ -2034,18 +2463,18 @@ handler.tags = [
 ]
 
 handler.command =
-    /^(sortear|sorteo|rifar)$/i
+
+    /^(sortear|sorteo|rifar|ultimosorteo)$/i
 
 handler.group = true
 
-handler.rowner = true
+// Permisos manuales para owners y root owners.
 
+handler.rowner = false
+handler.owner = false
 handler.register = false
-
 handler.limit = false
-
 handler.admin = false
-
 handler.botAdmin = false
 
 export default handler

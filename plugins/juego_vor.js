@@ -1,8 +1,7 @@
 
 // 📂 plugins/juegos-verdadoreto.js
-// 🤖 WHATSAPP-BOT
-// 🎭 VERDAD O RETO ULTRA V1.2
-// ✨ Auto Response Edition
+// WHATSAPP-BOT — VERDAD O RETO ULTRA V5.5
+// 🎭 Ultimate Party Edition — ESM
 
 import { randomInt } from 'node:crypto'
 
@@ -16,9 +15,11 @@ const CONFIG = {
     desafio: 120000,
     envio: 15000,
     cooldown: 5000,
+    avisoOcupado: 3500,
     maxGrupos: 1000,
     maxJugadores: 100,
-    avisoOcupado: 3500
+    avisoElegir: 15000,
+    avisoDesafio: 30000
 }
 
 // ============================================================
@@ -26,9 +27,7 @@ const CONFIG = {
 // ============================================================
 
 const BANCO = {
-
     verdad: {
-
         diversion: [
             '¿Cuál fue tu momento más gracioso?',
             '¿Qué canción te sabés de memoria?',
@@ -41,7 +40,6 @@ const BANCO = {
             '¿Qué emoji te representa mejor?',
             '¿Qué moda antigua volverías a usar?'
         ],
-
         amistad: [
             '¿Qué valorás más en una amistad?',
             '¿Qué gesto sencillo te alegra el día?',
@@ -54,7 +52,6 @@ const BANCO = {
             '¿Qué regalo sencillo te haría ilusión?',
             '¿Cómo sería un día perfecto con tus amigos?'
         ],
-
         creatividad: [
             '¿Qué superpoder elegirías y por qué?',
             '¿Qué invento te gustaría crear?',
@@ -66,11 +63,46 @@ const BANCO = {
             '¿Cómo sería tu casa soñada?',
             '¿Qué harías si pudieras viajar al futuro?',
             '¿Qué tres objetos llevarías a una isla imaginaria?'
+        ],
+        gustos: [
+            '¿Cuál es tu comida favorita?',
+            '¿Qué canción te pone de buen humor?',
+            '¿Qué serie recomendarías sin dudar?',
+            '¿Preferís la playa o el campo?',
+            '¿Qué gusto de helado nunca elegirías?',
+            '¿Qué deporte te gustaría aprender?',
+            '¿Cuál es tu época del año favorita?',
+            '¿Qué dibujo animado te gustaba de chico?',
+            '¿Qué animal te parece más simpático?',
+            '¿Qué lugar te gustaría conocer?'
+        ],
+        personalidad: [
+            '¿Qué cosa pequeña te hace feliz?',
+            '¿Sos más de improvisar o planificar?',
+            '¿Qué habilidad te gustaría mejorar?',
+            '¿Qué te motiva a aprender algo nuevo?',
+            '¿Cuál es una costumbre divertida que tenés?',
+            '¿Qué palabra positiva te describe?',
+            '¿Qué actividad te ayuda a relajarte?',
+            '¿Qué logro cotidiano te da orgullo?',
+            '¿Preferís escuchar o contar historias?',
+            '¿Qué consejo útil recordás siempre?'
+        ],
+        locuras: [
+            '¿Qué harías si tu mascota pudiera hablar?',
+            '¿Qué objeto sería un pésimo superhéroe?',
+            '¿Qué nombre le pondrías a un dragón?',
+            '¿Qué comida llevarías a una misión espacial?',
+            '¿Qué sonido elegirías como timbre de tu casa?',
+            '¿Qué harías si llovieran caramelos?',
+            '¿Qué emoji prohibirías en un mundo ficticio?',
+            '¿Qué inventarías con una caja y una cuchara?',
+            '¿Cómo sería un planeta hecho de chocolate?',
+            '¿Qué animal sería el mejor presentador de televisión?'
         ]
     },
 
     reto: {
-
         diversion: [
             'Contá un chiste en el grupo.',
             'Describí tu día usando solo cinco emojis.',
@@ -83,7 +115,6 @@ const BANCO = {
             'Describí una pizza usando palabras elegantes.',
             'Escribí una frase que rime con mate.'
         ],
-
         amistad: [
             'Escribí un mensaje positivo para todo el grupo.',
             'Inventá un saludo divertido para la comunidad.',
@@ -96,7 +127,6 @@ const BANCO = {
             'Recomendá una película y explicá por qué.',
             'Escribí un agradecimiento general a tus amigos.'
         ],
-
         creatividad: [
             'Inventá una historia de exactamente diez palabras.',
             'Creá un eslogan para un kiosco imaginario.',
@@ -108,13 +138,57 @@ const BANCO = {
             'Inventá el título de una canción que no existe.',
             'Diseñá una mascota imaginaria usando solo texto.',
             'Inventá un final alternativo para un cuento conocido.'
+        ],
+        gustos: [
+            'Describí tu comida favorita sin decir su nombre.',
+            'Recomendá una canción con tres palabras.',
+            'Inventá un sabor de helado disparatado.',
+            'Escribí una reseña graciosa de una película imaginaria.',
+            'Nombrá cinco frutas sin repetir letras iniciales.',
+            'Inventá el nombre de un restaurante de otro planeta.',
+            'Representá una serie usando cuatro emojis.',
+            'Escribí un menú de tres platos imaginarios.',
+            'Inventá un nombre para una nueva bebida sin alcohol.',
+            'Describí tu estación favorita como si fuera una persona.'
+        ],
+        personalidad: [
+            'Describite con tres emojis positivos.',
+            'Inventá un lema para tu día.',
+            'Escribí una frase que te motive.',
+            'Compartí un consejo sencillo para aprender algo nuevo.',
+            'Escribí tres cosas que te gusten de vos.',
+            'Inventá el título de tu autobiografía ficticia.',
+            'Describí un día ideal en cuatro palabras.',
+            'Escribí un mensaje de ánimo para tu yo del futuro.',
+            'Inventá un premio para una habilidad cotidiana.',
+            'Contá una pequeña meta que quieras cumplir, si te apetece.'
+        ],
+        locuras: [
+            'Inventá un diálogo entre un mate y una galletita.',
+            'Escribí un mensaje como un robot que perdió el WiFi.',
+            'Creá un anuncio para vender aire imaginario.',
+            'Inventá un discurso de un gato presidente.',
+            'Describí una batalla épica entre dos almohadas.',
+            'Inventá un hechizo para encontrar medias perdidas.',
+            'Escribí el pronóstico del clima de un planeta ficticio.',
+            'Inventá una excusa absurda de un dinosaurio que llegó tarde.',
+            'Escribí una frase con las palabras luna, mate y pingüino.',
+            'Inventá una conversación entre dos emojis.'
         ]
     }
 }
 
 // ============================================================
-// 💾 ESTADO EN MEMORIA
+// 💾 ESTADO Y UTILIDADES
 // ============================================================
+
+const CATEGORIAS = Object.keys(BANCO.verdad)
+
+const TOTAL = Object.values(BANCO).reduce(
+    (n, b) => n + Object.values(b).reduce(
+        (a, v) => a + v.length, 0
+    ), 0
+)
 
 const grupos = new Map()
 const avisos = new Map()
@@ -128,6 +202,9 @@ const num = v =>
     Number.isFinite(Number(v))
         ? Math.max(0, Number(v))
         : 0
+
+const objeto = v =>
+    v && typeof v === 'object' && !Array.isArray(v)
 
 const normalizar = v => String(v || '')
     .normalize('NFD')
@@ -144,11 +221,33 @@ const esGrupo = m => Boolean(
 const coincide = (a, b) =>
     a.some(v => b.includes(v))
 
+const unicos = a =>
+    [...new Set(a.filter(Boolean))]
+
 const tag = id =>
     '@' + id.split('@')[0]
 
+const segundos = t =>
+    Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)
+
+const privilegiado = (m, e) => Boolean(
+    e.isAdmin ||
+    e.isOwner ||
+    e.isROwner ||
+    m.fromMe
+)
+
+const COMANDOS = [
+    'vor',
+    'verdadoreto',
+    'verdad',
+    'reto',
+    'menuvor',
+    'menuverdadoreto'
+]
+
 // ============================================================
-// 👤 IDENTIFICADORES PN / LID
+// 👤 IDENTIDADES PN / LID
 // ============================================================
 
 function jid(v) {
@@ -167,11 +266,11 @@ function jid(v) {
         : ''
 }
 
-function miembros(extra) {
+function miembros(e) {
 
     const p =
-        extra.groupMetadata &&
-        extra.groupMetadata.participants
+        e.groupMetadata &&
+        e.groupMetadata.participants
 
     return Array.isArray(p)
         ? p.filter(Boolean)
@@ -180,42 +279,40 @@ function miembros(extra) {
 
 function idsMiembro(p) {
 
-    return [
+    return unicos([
         p.id,
         p.jid,
         p.lid,
         p.phoneNumber
-    ].map(jid).filter(Boolean)
+    ].map(jid))
 }
 
-function ampliar(ids, extra) {
+function ampliar(ids, e) {
 
-    const set = new Set(ids.filter(Boolean))
+    const a = new Set(ids.filter(Boolean))
 
-    let anterior
+    let n
 
     do {
 
-        anterior = set.size
+        n = a.size
 
-        for (const p of miembros(extra)) {
+        for (const p of miembros(e)) {
 
-            const a = idsMiembro(p)
+            const b = idsMiembro(p)
 
-            if (a.some(v => set.has(v))) {
+            if (b.some(v => a.has(v))) {
 
-                for (const v of a) {
-                    set.add(v)
-                }
+                for (const v of b) a.add(v)
             }
         }
 
-    } while (set.size !== anterior)
+    } while (n !== a.size)
 
-    return [...set]
+    return [...a]
 }
 
-function idsDe(m, extra) {
+function idsDe(m, e) {
 
     const k = m.key || {}
 
@@ -225,12 +322,65 @@ function idsDe(m, extra) {
         k.participantAlt,
         m.senderPn,
         m.senderLid
-    ].map(jid), extra)
+    ].map(jid), e)
 }
 
-function mencion(ids, extra, fallback) {
+// Resolver identificadores vinculados en Baileys.
 
-    const p = miembros(extra).find(v =>
+async function resolver(ids, e, conn) {
+
+    if (
+        !ids.length ||
+        (
+            ids.some(v => v.endsWith('@lid')) &&
+            ids.some(v => v.endsWith('@s.whatsapp.net'))
+        )
+    ) return ids
+
+    const map =
+        conn.signalRepository &&
+        conn.signalRepository.lidMapping
+
+    const metodo = ids[0].endsWith('@lid')
+        ? 'getPNForLID'
+        : 'getLIDForPN'
+
+    if (
+        !map ||
+        typeof map[metodo] !== 'function'
+    ) return ids
+
+    let timer
+
+    try {
+
+        const alt = await Promise.race([
+            Promise.resolve()
+                .then(() => map[metodo](ids[0])),
+
+            new Promise(r => {
+                timer = setTimeout(() => r(null), 1000)
+            })
+        ])
+
+        return ampliar(
+            unicos([...ids, jid(alt)]),
+            e
+        )
+
+    } catch {
+
+        return ids
+
+    } finally {
+
+        clearTimeout(timer)
+    }
+}
+
+function mencion(ids, e, fallback) {
+
+    const p = miembros(e).find(v =>
         coincide(idsMiembro(v), ids)
     )
 
@@ -238,16 +388,6 @@ function mencion(ids, extra, fallback) {
         p &&
         jid(p.id || p.jid || p.lid)
     ) || fallback || ids[0]
-}
-
-function privilegiado(m, extra) {
-
-    return Boolean(
-        extra.isAdmin ||
-        extra.isOwner ||
-        extra.isROwner ||
-        m.fromMe
-    )
 }
 
 // ============================================================
@@ -275,7 +415,7 @@ function juegosActivos(chat) {
 // ⚠️ AVISO UNIFICADO — 15 SEGUNDOS
 // ============================================================
 
-async function aviso(m, conn, p = '.') {
+async function aviso(m, conn, p) {
 
     const ahora = Date.now()
 
@@ -305,10 +445,6 @@ async function aviso(m, conn, p = '.') {
     } catch {}
 }
 
-// ============================================================
-// 📤 RESPUESTAS
-// ============================================================
-
 function responder(conn, m, text, mentions = []) {
 
     if (!juegosActivos(m.chat)) {
@@ -319,236 +455,16 @@ function responder(conn, m, text, mentions = []) {
         m.chat,
         {
             text,
-            mentions
+            mentions: unicos(mentions)
         },
         { quoted: m }
     )
 }
 
 // ============================================================
-// 👥 ESTADO DEL GRUPO
-// ============================================================
-
-function grupo(chat) {
-
-    let s = grupos.get(chat)
-
-    if (!s) {
-
-        if (grupos.size >= CONFIG.maxGrupos) {
-
-            for (const [id, g] of grupos) {
-
-                if (!g.turno) {
-
-                    grupos.delete(id)
-
-                    break
-                }
-            }
-
-            if (grupos.size >= CONFIG.maxGrupos) {
-                return null
-            }
-        }
-
-        s = {
-            jugadores: [],
-            turno: null,
-            historial: new Map(),
-            ultimo: 0,
-            anterior: []
-        }
-    }
-
-    grupos.delete(chat)
-
-    grupos.set(chat, s)
-
-    return s
-}
-
-// ============================================================
-// 🧹 CERRAR TURNO
-// ============================================================
-
-function cerrar(s, t) {
-
-    if (!s || !t || s.turno !== t) {
-        return false
-    }
-
-    clearTimeout(t.timer)
-
-    clearInterval(t.vigilancia)
-
-    s.turno = null
-
-    return true
-}
-
-// ============================================================
-// ⏰ TEMPORIZADORES SEGUROS
-// ============================================================
-
-function reloj(
-    s,
-    t,
-    ms,
-    conn,
-    chat,
-    p,
-    silencioso = false
-) {
-
-    clearTimeout(t.timer)
-
-    t.expira = Date.now() + ms
-
-    const timer = setTimeout(async () => {
-
-        if (
-            t.timer !== timer ||
-            !cerrar(s, t) ||
-            silencioso ||
-            !juegosActivos(chat)
-        ) return
-
-        try {
-
-            await conn.sendMessage(chat, {
-
-                text: `⌛ *TURNO TERMINADO*
-
-No se recibió una respuesta a tiempo.
-
-🤝 Sin penalización.
-
-🎭 Usá *${p}vor jugar* o *${p}verdad* para jugar.`
-
-            })
-
-        } catch {}
-
-    }, ms)
-
-    t.timer = timer
-
-    timer.unref()
-}
-
-// ============================================================
-// 🎲 CREAR TURNO
-// ============================================================
-
-function nuevoTurno(s, chat, ids, id) {
-
-    const t = {
-        ids: [...ids],
-        id,
-        fase: 'enviando',
-        timer: null,
-        vigilancia: null,
-        messageId: null,
-        expira: Date.now() + CONFIG.envio,
-        ultimoAviso: 0
-    }
-
-    s.turno = t
-
-    t.vigilancia = setInterval(() => {
-
-        if (!juegosActivos(chat)) {
-            cerrar(s, t)
-        }
-
-    }, 500)
-
-    t.vigilancia.unref()
-
-    return t
-}
-
-function vigente(s, t, chat) {
-
-    if (s.turno !== t) return false
-
-    if (
-        !juegosActivos(chat) ||
-        Date.now() >= t.expira
-    ) {
-
-        cerrar(s, t)
-
-        return false
-    }
-
-    return true
-}
-
-// ============================================================
-// 🧠 DESAFÍOS SIN REPETICIONES
-// ============================================================
-
-function pregunta(s, tipo, categoria) {
-
-    const cats = categoria
-        ? [categoria]
-        : Object.keys(BANCO[tipo])
-
-    const pool = cats.flatMap(c =>
-
-        BANCO[tipo][c].map(texto => ({
-            texto,
-            categoria: c
-        }))
-    )
-
-    const h = s.historial.get(tipo) || {
-        usadas: new Set(),
-        ultima: ''
-    }
-
-    let libres = pool.filter(q =>
-        !h.usadas.has(q.texto)
-    )
-
-    if (!libres.length) {
-
-        for (const q of pool) {
-            h.usadas.delete(q.texto)
-        }
-
-        libres = pool.filter(q =>
-            q.texto !== h.ultima
-        )
-
-        if (!libres.length) {
-            libres = pool
-        }
-    }
-
-    const q = elegir(libres)
-
-    h.usadas.add(q.texto)
-
-    h.ultima = q.texto
-
-    s.historial.set(tipo, h)
-
-    return q
-}
-
-// ============================================================
 // 💾 ESTADÍSTICAS PERSISTENTES
+// Compatible con versiones anteriores.
 // ============================================================
-
-function objeto(v) {
-
-    return v &&
-        typeof v === 'object' &&
-        !Array.isArray(v)
-}
 
 function registro(chat) {
 
@@ -582,24 +498,26 @@ function stats(r, ids, crear = false) {
         .filter(k => ids.includes(jid(k)))
 
     const k =
-
         keys.find(v =>
             jid(v).endsWith('@s.whatsapp.net')
         ) ||
-
         keys[0] ||
-
         ids.find(v =>
             v.endsWith('@s.whatsapp.net')
         ) ||
-
         ids[0]
 
     const base = {
         puntos: 0,
         victorias: 0,
         verdades: 0,
-        retos: 0
+        retos: 0,
+        racha: 0,
+        mejorRacha: 0,
+        automaticas: 0,
+        manuales: 0,
+        pasadas: 0,
+        expiradas: 0
     }
 
     if (!k) return base
@@ -615,7 +533,7 @@ function stats(r, ids, crear = false) {
 }
 
 // ============================================================
-// 🏅 RANGOS DE JUGADORES
+// 🏅 RANGOS PREMIUM
 // ============================================================
 
 function rango(p) {
@@ -631,142 +549,459 @@ function rango(p) {
     return '🌱 Principiante'
 }
 
-// ============================================================
-// 📋 MENÚ PRINCIPAL
-// ============================================================
+function registrarFin(chat, t, campo, ids = t.ids) {
 
-function menu(p) {
+    const r = registro(chat)
 
-    return `╭━━〔 🎭 *VERDAD O RETO ULTRA* 〕━━╮
-┃
-┃ ⚡ Versión: V1.2
-┃ 🎲 60 desafíos • 3 categorías
-┃
-┃ 💬 ${p}verdad — Verdad para vos
-┃ 🔥 ${p}reto — Reto para vos
-┃
-┣━━〔 📚 *CATEGORÍAS* 〕━━
-┃
-┃ 🎉 diversion
-┃ 🤝 amistad
-┃ 🎨 creatividad
-┃
-┃ 📌 Ejemplos:
-┃ ${p}verdad amistad
-┃ ${p}reto creatividad
-┃
-┣━━〔 👥 *MODO GRUPAL* 〕━━
-┃
-┃ ${p}vor entrar — Participar
-┃ ${p}vor salir — Abandonar
-┃ ${p}vor jugadores — Lista
-┃ ${p}vor jugar — Sortear turno
-┃ ${p}vor verdad / reto — Elegir
-┃
-┣━━〔 ⚙️ *CONTROLES* 〕━━
-┃
-┃ ${p}vor hecho — Confirmación manual
-┃ ${p}vor pasar — Saltar desafío
-┃ ${p}vor estado — Turno actual
-┃ ${p}vor ranking — Clasificación
-┃ ${p}vor perfil — Estadísticas
-┃ ${p}vor cancelar — Admin/owner
-┃
-╰━━━━━━━━━━━━━━━━━━╯
+    const u = stats(
+        r,
+        unicos([...t.ids, ...ids]),
+        true
+    )
 
-🤖 *RESPUESTAS AUTOMÁTICAS*
+    u[campo] = num(u[campo]) + 1
 
-💬 Citá la pregunta o el reto con cualquier respuesta.
+    r[campo] = num(r[campo]) + 1
 
-📸 Podés responder con texto, emojis, imágenes, audios, videos o stickers.
+    // Reiniciar racha sin quitar puntos.
 
-✅ El bot dará el desafío por completado automáticamente.
+    if (t.fase === 'desafio') {
 
-⭐ Verdad: +10 puntos.
-🔥 Reto: +15 puntos.
-
-⏳ Tenés 60 segundos para elegir y 120 segundos para completar.
-
-🤝 Participación voluntaria.
-⏭️ Podés pasar sin penalización.
-
-> 🐾 WHATSAPP-BOT
-> ✨ Auto Response Edition`
+        u.racha = 0
+    }
 }
 
 // ============================================================
-// 📤 ENVIAR TURNO
+// 👥 ESTADO DEL GRUPO
+// ============================================================
+
+function grupo(chat) {
+
+    let s = grupos.get(chat)
+
+    if (!s) {
+
+        if (grupos.size >= CONFIG.maxGrupos) {
+
+            for (const [k, g] of grupos) {
+
+                if (!g.turno) {
+
+                    grupos.delete(k)
+
+                    break
+                }
+            }
+
+            if (grupos.size >= CONFIG.maxGrupos) {
+
+                return null
+            }
+        }
+
+        s = {
+            jugadores: [],
+            turno: null,
+            historial: new Map(),
+            ultimo: 0,
+            anterior: [],
+            ronda: [],
+            numeroRonda: 1
+        }
+    }
+
+    grupos.delete(chat)
+
+    grupos.set(chat, s)
+
+    return s
+}
+
+// ============================================================
+// 🧹 CERRAR TURNO Y TEMPORIZADORES
+// ============================================================
+
+function cerrar(s, t) {
+
+    if (!s || !t || s.turno !== t) {
+
+        return false
+    }
+
+    clearTimeout(t.timer)
+
+    clearTimeout(t.avisoTimer)
+
+    clearInterval(t.vigilancia)
+
+    s.turno = null
+
+    return true
+}
+
+// ============================================================
+// ⌛ TIEMPO AGOTADO — MENCIÓN PERSONALIZADA
+// ============================================================
+
+function expirar(s, t) {
+
+    if (
+        !cerrar(s, t) ||
+        !juegosActivos(t.chat) ||
+        t.fase === 'enviando'
+    ) return
+
+    try {
+
+        registrarFin(
+            t.chat,
+            t,
+            'expiradas'
+        )
+
+    } catch (e) {
+
+        console.error(
+            '[VOR] Estadísticas:',
+            e.message
+        )
+    }
+
+    const motivo =
+
+        t.fase === 'elegir'
+
+            ? 'No elegiste verdad o reto a tiempo.'
+
+            : t.tipo === 'verdad'
+
+                ? 'No respondiste tu verdad a tiempo.'
+
+                : 'No respondiste tu reto a tiempo.'
+
+    const texto = `╭━━〔 ⌛ *¡TIEMPO AGOTADO!* 〕━━╮
+┃
+┃ 👤 ${tag(t.id)}
+┃
+┃ ${motivo}
+┃
+┃ ⭐ No perdiste puntos.
+┃ 🎲 El turno quedó libre.
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+💡 Volvé a jugar con *${t.prefijo}verdad*, *${t.prefijo}reto* o *${t.prefijo}vor jugar*.
+
+> 🐾 VERDAD O RETO ULTRA V5.5`
+
+    try {
+
+        return Promise.resolve(
+            t.conn.sendMessage(
+                t.chat,
+                {
+                    text: texto,
+                    mentions: [t.id]
+                }
+            )
+        ).catch(() => {})
+
+    } catch {}
+}
+
+// ============================================================
+// 🛡️ VERIFICAR TURNO VIGENTE
+// ============================================================
+
+function vigente(s, t) {
+
+    if (s.turno !== t) return false
+
+    if (!juegosActivos(t.chat)) {
+
+        cerrar(s, t)
+
+        return false
+    }
+
+    if (Date.now() >= t.expira) {
+
+        expirar(s, t)
+
+        return false
+    }
+
+    return true
+}
+
+// ============================================================
+// ⏰ RELOJ INTELIGENTE V5.5
+// ============================================================
+
+function reloj(s, t, ms) {
+
+    clearTimeout(t.timer)
+
+    clearTimeout(t.avisoTimer)
+
+    t.expira = Date.now() + ms
+
+    const fase = t.fase
+
+    // Temporizador de finalización.
+
+    const timer = setTimeout(() => {
+
+        if (
+            s.turno === t &&
+            t.timer === timer
+        ) {
+
+            expirar(s, t)
+        }
+
+    }, ms)
+
+    t.timer = timer
+
+    timer.unref()
+
+    // Recordatorio antes del vencimiento.
+
+    const restante = fase === 'elegir'
+
+        ? CONFIG.avisoElegir
+
+        : CONFIG.avisoDesafio
+
+    if (
+        fase === 'enviando' ||
+        ms <= restante ||
+        restante <= 0
+    ) return
+
+    const avisoTimer = setTimeout(async () => {
+
+        if (
+            s.turno !== t ||
+            t.timer !== timer ||
+            !vigente(s, t)
+        ) return
+
+        const accion = fase === 'elegir'
+
+            ? 'para elegir verdad o reto'
+
+            : 'para responder tu ' + t.tipo
+
+        try {
+
+            const msg = await t.conn.sendMessage(
+
+                t.chat,
+
+                {
+                    text: `⏳ *¡ÚLTIMOS SEGUNDOS!*
+
+${tag(t.id)}, te quedan *${segundos(t)} segundos* ${accion}.
+
+💬 Citá ${fase === 'elegir' ? 'el turno' : 'el desafío'} o este aviso.
+
+⏭️ ${t.prefijo}vor pasar para saltarlo.`,
+
+                    mentions: [t.id]
+                }
+            )
+
+            // También aceptar respuestas citando
+            // el recordatorio de tiempo.
+
+            if (
+                s.turno === t &&
+                t.timer === timer &&
+                vigente(s, t)
+            ) {
+
+                const id = idMensaje(msg)
+
+                if (id) t.citas.add(id)
+            }
+
+        } catch {}
+
+    }, ms - restante)
+
+    t.avisoTimer = avisoTimer
+
+    avisoTimer.unref()
+}
+
+// ============================================================
+// 🎲 CREAR NUEVO TURNO
+// ============================================================
+
+function nuevoTurno(s, chat, ids, id, conn, p) {
+
+    const t = {
+        chat,
+        ids: [...ids],
+        id,
+        conn,
+        prefijo: p,
+        fase: 'enviando',
+        citas: new Set(),
+        ultimoAviso: 0,
+        expira: Date.now() + CONFIG.envio
+    }
+
+    s.turno = t
+
+    // Cancelación silenciosa si se desactivan
+    // los minijuegos durante una partida.
+
+    t.vigilancia = setInterval(() => {
+
+        if (!juegosActivos(chat)) {
+
+            cerrar(s, t)
+        }
+
+    }, 500)
+
+    t.vigilancia.unref()
+
+    return t
+}
+
+// ============================================================
+// 🧠 PREGUNTAS SIN REPETICIONES
+// ============================================================
+
+function pregunta(s, tipo, categoria) {
+
+    const cats = categoria
+
+        ? [categoria]
+
+        : CATEGORIAS
+
+    const pool = cats.flatMap(c =>
+
+        BANCO[tipo][c].map(texto => ({
+            texto,
+            categoria: c
+        }))
+    )
+
+    const h = s.historial.get(tipo) || {
+
+        usadas: new Set(),
+
+        ultima: ''
+    }
+
+    let libres = pool.filter(q =>
+
+        !h.usadas.has(q.texto)
+    )
+
+    if (!libres.length) {
+
+        for (const q of pool) {
+
+            h.usadas.delete(q.texto)
+        }
+
+        libres = pool.filter(q =>
+
+            q.texto !== h.ultima
+        )
+
+        if (!libres.length) {
+
+            libres = pool
+        }
+    }
+
+    const q = elegir(libres)
+
+    h.usadas.add(q.texto)
+
+    h.ultima = q.texto
+
+    s.historial.set(tipo, h)
+
+    return q
+}
+
+function idMensaje(msg) {
+
+    return msg && (
+        (msg.key && msg.key.id) ||
+        msg.id
+    ) || ''
+}
+
+// ============================================================
+// 📤 ENVIAR TURNO Y GUARDAR SU ID
 // ============================================================
 
 async function enviarTurno(
-    conn,
-    m,
     s,
     t,
+    m,
     texto,
     fase,
-    ms,
-    p
+    ms
 ) {
 
     t.fase = 'enviando'
 
-    reloj(
-        s,
-        t,
-        CONFIG.envio,
-        conn,
-        m.chat,
-        p,
-        true
-    )
+    t.citas.clear()
+
+    reloj(s, t, CONFIG.envio)
 
     try {
 
         const msg = await responder(
-            conn,
+            t.conn,
             m,
             texto,
             [t.id]
         )
 
-        if (
-            !vigente(s, t, m.chat) ||
-            !msg
-        ) {
+        if (!vigente(s, t) || !msg) {
 
             cerrar(s, t)
 
-            return
+            return false
         }
+
+        const id = idMensaje(msg)
+
+        if (!id) {
+
+            cerrar(s, t)
+
+            throw new Error('Mensaje sin ID')
+        }
+
+        t.citas.add(id)
+
+        t.fase = fase
+
+        t.inicio = Date.now()
 
         if (fase === 'desafio') {
 
-            // Guardar el ID exacto del mensaje
-            // que el jugador tiene que citar.
-
-            t.messageId =
-                (msg.key && msg.key.id) ||
-                msg.id ||
-                null
-
-            t.prefijo = p
-
-            const r = registro(m.chat)
+            const r = registro(t.chat)
 
             r.partidas = num(r.partidas) + 1
         }
 
-        t.fase = fase
+        reloj(s, t, ms)
 
-        reloj(
-            s,
-            t,
-            ms,
-            conn,
-            m.chat,
-            p
-        )
+        return true
 
     } catch (e) {
 
@@ -780,117 +1015,92 @@ async function enviarTurno(
 // 🎭 GENERAR VERDAD O RETO
 // ============================================================
 
-function lanzar(
-    conn,
-    m,
-    s,
-    t,
-    tipo,
-    categoria,
-    p
-) {
+function lanzar(s, t, m, tipo, categoria) {
 
-    t.tipo = tipo
+    t.tipo = tipo === 'sorpresa'
+
+        ? elegir(['verdad', 'reto'])
+
+        : tipo
 
     const q = pregunta(
         s,
-        tipo,
+        t.tipo,
         categoria
     )
 
+    const verdad = t.tipo === 'verdad'
+
     t.q = q
 
-    const verdad = tipo === 'verdad'
-
-    const titulo = verdad
-        ? '💬 *VERDAD*'
-        : '🔥 *RETO*'
-
-    const puntos = verdad ? 10 : 15
-
     return enviarTurno(
-        conn,
-        m,
+
         s,
+
         t,
-        `╭━━〔 ${titulo} 〕━━╮
+
+        m,
+
+        `╭━━〔 ${verdad ? '💬 *VERDAD*' : '🔥 *RETO*'} 〕━━╮
 ┃
 ┃ 👤 ${tag(t.id)}
-┃ 📚 Categoría: ${q.categoria}
-┃ ⭐ Recompensa: ${puntos} puntos
+┃ 📚 ${q.categoria}
+┃ ⭐ +${verdad ? 10 : 15} puntos
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
 ${q.texto}
 
-⏳ Tenés 120 segundos.
+⏳ Tenés ${CONFIG.desafio / 1000} segundos.
 
-💬 *Citá ESTE mensaje con tu respuesta.*
+💬 *Citá ESTE mensaje con cualquier respuesta.*
 
-✅ Se dará por completado automáticamente.
+✅ Se acepta texto, emojis o multimedia.
 
-⏭️ ${p}vor pasar — Sin penalización.
+⏭️ ${t.prefijo}vor pasar
 
-> 🐾 VERDAD O RETO ULTRA
-> ✨ Auto Response Edition`,
+> 🐾 WHATSAPP-BOT • V5.5`,
+
         'desafio',
-        CONFIG.desafio,
-        p
+
+        CONFIG.desafio
     )
 }
 
 // ============================================================
-// ✅ COMPLETAR DESAFÍO
-// Automáticamente o mediante .vor hecho
+// 🏆 COMPLETAR VERDAD O RETO
+// Automático y manual.
 // ============================================================
 
 async function completar(
-    conn,
-    m,
     s,
     t,
+    m,
     ids,
     id,
     automatico,
-    extra
+    e
 ) {
-
-    const chat = m.chat
-
-    if (!id || !ids.length) return
-
-    // Solo el participante correspondiente.
-
-    if (!coincide(ampliar(t.ids, extra), ids)) {
-        return
-    }
 
     if (
         t.fase !== 'desafio' ||
-        !['verdad', 'reto'].includes(t.tipo)
-    ) {
-        return
-    }
+        !coincide(ampliar(t.ids, e), ids) ||
+        !vigente(s, t)
+    ) return
 
-    // Comprobar que el turno siga activo.
-
-    if (!vigente(s, t, chat)) return
-
-    // Cerrar antes de otorgar puntos.
-    // Evita entregar dos recompensas.
+    // Cerrar antes de sumar los puntos.
+    // Impide recompensas duplicadas.
 
     if (
         !cerrar(s, t) ||
-        !juegosActivos(chat)
-    ) {
-        return
-    }
+        !juegosActivos(t.chat)
+    ) return
 
-    const r = registro(chat)
+    const r = registro(t.chat)
 
     const u = stats(
         r,
-        [...new Set([...t.ids, ...ids])],
+        unicos([...t.ids, ...ids]),
         true
     )
 
@@ -902,13 +1112,37 @@ async function completar(
         ? 'verdades'
         : 'retos'
 
+    const modo = automatico
+        ? 'automaticas'
+        : 'manuales'
+
+    const anterior = rango(num(u.puntos))
+
+    // Guardar estadísticas.
+
     u.puntos = num(u.puntos) + puntos
 
     u.victorias = num(u.victorias) + 1
 
     u[campo] = num(u[campo]) + 1
 
+    u[modo] = num(u[modo]) + 1
+
+    u.racha = num(u.racha) + 1
+
+    u.mejorRacha = Math.max(
+        num(u.mejorRacha),
+        u.racha
+    )
+
     r.acertadas = num(r.acertadas) + 1
+
+    const actual = rango(u.puntos)
+
+    const tiempo = Math.max(
+        0,
+        Date.now() - t.inicio
+    ) / 1000
 
     const titulo = verdad
 
@@ -920,26 +1154,64 @@ async function completar(
 
         ? '✅ Respuesta aceptada automáticamente.'
 
-        : '✅ Confirmado por el jugador.'
+        : '✅ Confirmación manual aceptada.'
 
-    return await responder(
-        conn,
+    return responder(
+
+        t.conn,
+
         m,
+
         `╭━━〔 ${titulo} 〕━━╮
 ┃
 ┃ 👤 ${tag(id)}
 ┃
 ┃ ⭐ +${puntos} puntos
 ┃ 💎 Total: ${u.puntos} pts
-┃ 🏅 ${rango(u.puntos)}
+┃ ⚡ Tiempo: ${tiempo.toFixed(1)}s
+┃ 🔥 Racha: ${u.racha}
+┃ 🏅 ${actual}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-${confirmacion}
+${confirmacion}${anterior !== actual ? '\n🎉 ¡Subiste de rango!' : ''}
 
-🎉 ¡Muy bien jugado!
+🎲 El turno quedó libre.
 
-> 🐾 WHATSAPP-BOT`,
+> 🐾 WHATSAPP-BOT • V5.5`,
+
+        [id]
+    )
+}
+
+// ============================================================
+// ⏭️ PASAR SIN PERDER PUNTOS
+// ============================================================
+
+function pasar(s, t, m, ids, id) {
+
+    if (
+        !vigente(s, t) ||
+        !cerrar(s, t)
+    ) return
+
+    registrarFin(
+        t.chat,
+        t,
+        'pasadas',
+        ids
+    )
+
+    return responder(
+
+        t.conn,
+
+        m,
+
+        `⏭️ ${tag(id)} pasó el turno.
+
+⭐ Sin pérdida de puntos.`,
+
         [id]
     )
 }
@@ -953,16 +1225,152 @@ function ocupado(conn, m, t) {
     if (
         Date.now() - t.ultimoAviso <
         CONFIG.avisoOcupado
-    ) {
-        return
-    }
+    ) return
 
     t.ultimoAviso = Date.now()
 
     return responder(
+
         conn,
+
         m,
-        '⚠️ Ya hay un turno en curso.'
+
+        `⚠️ Hay un turno en curso.
+
+👤 ${tag(t.id)}
+
+⏳ ${segundos(t)}s`,
+
+        []
+    )
+}
+
+// ============================================================
+// 📋 MENÚ INDEPENDIENTE V5.5
+// ============================================================
+
+function menu(p) {
+
+    return `╭━━〔 🎭 *VERDAD O RETO ULTRA V5.5* 〕━━╮
+┃
+┃ 🎲 ${TOTAL} desafíos
+┃ 📚 ${CATEGORIAS.length} categorías
+┃
+┃ 💬 ${p}verdad [categoría]
+┃ 🔥 ${p}reto [categoría]
+┃ 🎰 ${p}vor sorpresa [categoría]
+┃
+┣━━〔 👥 *MODO GRUPAL* 〕━━
+┃
+┃ ${p}vor entrar — Anotarse
+┃ ${p}vor salir — Abandonar
+┃ ${p}vor jugadores — Lista
+┃ ${p}vor jugar — Sortear
+┃ ${p}vor ronda — Progreso
+┃
+┣━━〔 ⚙️ *CONTROLES* 〕━━
+┃
+┃ ${p}vor hecho — Manual
+┃ ${p}vor pasar — Saltar
+┃ ${p}vor estado — Turno
+┃ ${p}vor ranking — Top 10
+┃ ${p}vor perfil — Estadísticas
+┃ ${p}vor categorias — Categorías
+┃ ${p}vor cancelar — Admin/owner
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+📚 *CATEGORÍAS*
+
+🎉 diversion
+🤝 amistad
+🎨 creatividad
+🍕 gustos
+🌟 personalidad
+🤪 locuras
+
+💡 Ejemplo: ${p}reto locuras
+
+⭐ *RECOMPENSAS*
+
+💬 Verdad: +10 puntos.
+🔥 Reto: +15 puntos.
+
+⏳ 60s para elegir y 120s para responder.
+
+🔔 Aviso a los 15s y 30s restantes, respectivamente.
+
+🤖 *RESPUESTAS AUTOMÁTICAS*
+
+Citá el turno con verdad, reto o sorpresa.
+
+Citá el desafío o su aviso con cualquier respuesta.
+
+🤝 Participación voluntaria. Pasar o vencer no resta puntos; reinicia la racha si ya había desafío.
+
+> 🐾 WHATSAPP-BOT
+> 👑 Ultimate Party Edition`
+}
+
+// ============================================================
+// 👥 ACTUALIZAR JUGADORES
+// ============================================================
+
+function actualizarJugadores(s, e) {
+
+    const ps = miembros(e)
+
+    const nuevos = []
+
+    for (const j of s.jugadores) {
+
+        const ids = ampliar(j.ids, e)
+
+        // Eliminar jugadores que salieron del grupo
+        // cuando tenemos los miembros disponibles.
+
+        if (
+            ps.length &&
+            !ps.some(v =>
+                coincide(idsMiembro(v), ids)
+            )
+        ) continue
+
+        const d = nuevos.find(v =>
+
+            coincide(v.ids, ids)
+        )
+
+        if (d) {
+
+            d.ids = unicos([
+                ...d.ids,
+                ...ids
+            ])
+
+        } else {
+
+            nuevos.push({
+                ids,
+                id: mencion(ids, e, j.id)
+            })
+        }
+    }
+
+    s.jugadores = nuevos
+}
+
+function pendientes(s, e) {
+
+    return s.jugadores.filter(j =>
+
+        !s.ronda.some(a =>
+
+            coincide(
+                ampliar(a, e),
+                j.ids
+            )
+        )
     )
 }
 
@@ -970,28 +1378,28 @@ function ocupado(conn, m, t) {
 // 🚀 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, extra = {}) => {
+const handler = async (m, e = {}) => {
 
-    const conn = extra.conn
+    const conn = e.conn
 
     if (!conn || !esGrupo(m)) return
 
     const chat = m.chat
 
-    const p = extra.usedPrefix || '.'
+    const p = e.usedPrefix || '.'
 
-    const cmd = normalizar(extra.command)
+    const cmd = normalizar(e.command)
 
     const tokens = normalizar(
 
-        typeof extra.text === 'string'
+        typeof e.text === 'string'
 
-            ? extra.text
+            ? e.text
 
             : (
-                Array.isArray(extra.args)
+                Array.isArray(e.args)
 
-                    ? extra.args.join(' ')
+                    ? e.args.join(' ')
 
                     : ''
             )
@@ -1008,18 +1416,38 @@ const handler = async (m, extra = {}) => {
 
                 ? cmd
 
-                : (tokens.shift() || 'menu')
+                : tokens.shift() || 'menu'
 
-    const ids = idsDe(m, extra)
+    let s = grupos.get(chat)
+
+    // Comprobar juegos antes de resolver identidades.
+
+    if (
+        !juegosActivos(chat) &&
+        accion !== 'salir'
+    ) {
+
+        if (s) cerrar(s, s.turno)
+
+        return aviso(m, conn, p)
+    }
+
+    const turnoInicial = s && s.turno
+
+    const ids = await resolver(
+        idsDe(m, e),
+        e,
+        conn
+    )
 
     const id = mencion(
         ids,
-        extra,
+        e,
         jid(m.key && m.key.participant) ||
         jid(m.sender)
     )
 
-    let s = grupos.get(chat)
+    s = grupos.get(chat)
 
     // ========================================================
     // 👋 PERMITIR ABANDONAR EL SORTEO
@@ -1034,7 +1462,7 @@ const handler = async (m, extra = {}) => {
         s.jugadores = s.jugadores.filter(j =>
 
             !coincide(
-                ampliar(j.ids, extra),
+                ampliar(j.ids, e),
                 ids
             )
         )
@@ -1042,7 +1470,7 @@ const handler = async (m, extra = {}) => {
         if (
             s.turno &&
             coincide(
-                ampliar(s.turno.ids, extra),
+                ampliar(s.turno.ids, e),
                 ids
             )
         ) {
@@ -1052,7 +1480,7 @@ const handler = async (m, extra = {}) => {
     }
 
     // ========================================================
-    // 🎮 COMPROBAR ESTADO
+    // 🎮 COMPROBAR ESTADO NUEVAMENTE
     // ========================================================
 
     if (!juegosActivos(chat)) {
@@ -1073,13 +1501,14 @@ const handler = async (m, extra = {}) => {
             return await responder(
                 conn,
                 m,
-                '⚠️ El juego está ocupado. Probá más tarde.'
+                '⚠️ Juego ocupado. Probá más tarde.'
             )
         }
 
         let t = s.turno
 
-        if (t && !vigente(s, t, chat)) {
+        if (t && !vigente(s, t)) {
+
             t = null
         }
 
@@ -1099,24 +1528,47 @@ const handler = async (m, extra = {}) => {
         }
 
         // ====================================================
+        // 📚 CATEGORÍAS
+        // ====================================================
+
+        if (accion === 'categorias') {
+
+            return await responder(
+
+                conn,
+
+                m,
+
+                '📚 *CATEGORÍAS*\n\n' +
+
+                CATEGORIAS.map(c =>
+
+                    `• ${c}: ${BANCO.verdad[c].length} verdades y ${BANCO.reto[c].length} retos`
+
+                ).join('\n')
+            )
+        }
+
+        // ====================================================
         // 👥 ANOTARSE
         // ====================================================
 
         if (accion === 'entrar') {
 
-            const j = s.jugadores.find(j =>
+            const j = s.jugadores.find(v =>
 
                 coincide(
-                    ampliar(j.ids, extra),
+                    ampliar(v.ids, e),
                     ids
                 )
             )
 
             if (j) {
 
-                j.ids = [
-                    ...new Set([...j.ids, ...ids])
-                ]
+                j.ids = unicos([
+                    ...j.ids,
+                    ...ids
+                ])
 
                 j.id = id
 
@@ -1131,22 +1583,25 @@ const handler = async (m, extra = {}) => {
                 return await responder(
                     conn,
                     m,
-                    '⚠️ La lista está llena.'
+                    '⚠️ Lista llena.'
                 )
             }
 
             s.jugadores.push({
-                id,
-                ids
+                ids,
+                id
             })
 
             return await responder(
-                conn,
-                m,
-                `✅ ${tag(id)} participa en el sorteo.
 
-🎭 ${p}vor jugar
-👋 ${p}vor salir`,
+                conn,
+
+                m,
+
+                `✅ ${tag(id)} se anotó.
+
+🎲 ${p}vor jugar`,
+
                 [id]
             )
         }
@@ -1165,41 +1620,57 @@ const handler = async (m, extra = {}) => {
         }
 
         // ====================================================
-        // 📋 LISTA DE JUGADORES
+        // 🔄 RONDAS Y JUGADORES
         // ====================================================
 
-        if (accion === 'jugadores') {
+        if (
+            accion === 'jugadores' ||
+            accion === 'ronda'
+        ) {
+
+            actualizarJugadores(s, e)
+
+            const lista = s.jugadores.map((j, i) => {
+
+                const jugo = s.ronda.some(a =>
+
+                    coincide(
+                        ampliar(a, e),
+                        j.ids
+                    )
+                )
+
+                return `${i + 1}. ${tag(j.id)} ${jugo ? '✅' : '⏳'}`
+
+            }).join('\n')
 
             return await responder(
+
                 conn,
+
                 m,
-                '👥 *JUGADORES VOLUNTARIOS*\n\n' +
 
-                (
-                    s.jugadores.map((j, i) =>
+                `👥 *RONDA ${s.numeroRonda}*
 
-                        `${i + 1}. ${tag(j.id)}`
+${lista || 'Todavía no hay jugadores.'}
 
-                    ).join('\n') ||
+Pendientes: ${pendientes(s, e).length}/${s.jugadores.length}
 
-                    'Nadie se anotó todavía.'
-                ) +
-
-                `\n\n${p}vor entrar`,
+${p}vor entrar`,
 
                 s.jugadores.map(j => j.id)
             )
         }
 
         // ====================================================
-        // 🏆 RANKING
+        // 🏆 RANKING TOP 10
         // ====================================================
 
         if (
-            ['ranking', 'top'].includes(accion)
+            ['ranking', 'top', 'tabla'].includes(accion)
         ) {
 
-            const lista = Object.entries(
+            const rows = Object.entries(
                 registro(chat).usuarios
             )
 
@@ -1219,27 +1690,26 @@ const handler = async (m, extra = {}) => {
                     num(a[1].victorias)
                 )
 
-            const vistos = new Set()
-
             const top = []
 
-            for (const [k, u] of lista) {
+            const vistos = new Set()
 
-                const a = ampliar(
-                    [jid(k)],
-                    extra
-                )
+            for (const [k, u] of rows) {
+
+                const a = ampliar([jid(k)], e)
 
                 if (a.some(v => vistos.has(v))) {
+
                     continue
                 }
 
                 for (const v of a) {
+
                     vistos.add(v)
                 }
 
                 top.push([
-                    mencion(a, extra, jid(k)),
+                    mencion(a, e, jid(k)),
                     u
                 ])
 
@@ -1250,38 +1720,37 @@ const handler = async (m, extra = {}) => {
 
                 const medalla =
 
-                    i === 0 ? '🥇' :
+                    ['🥇', '🥈', '🥉'][i] ||
 
-                    i === 1 ? '🥈' :
+                    (i + 1) + '.'
 
-                    i === 2 ? '🥉' :
-
-                    `${i + 1}.`
-
-                return `${medalla} ${tag(k)} — *${num(u.puntos)} pts*`
+                return `${medalla} ${tag(k)} — ${num(u.puntos)} pts`
 
             }).join('\n')
 
             return await responder(
+
                 conn,
+
                 m,
-                `╭━━〔 🏆 *RANKING VERDAD O RETO* 〕━━╮
 
-${ranking || 'Todavía no hay puntos.'}
+                '🏆 *RANKING VERDAD O RETO*\n\n' +
 
-╰━━━━━━━━━━━━━━━━━━╯
+                (
+                    ranking ||
+                    'Todavía no hay puntos.'
+                ),
 
-> 🐾 WHATSAPP-BOT`,
                 top.map(([k]) => k)
             )
         }
 
         // ====================================================
-        // 👤 PERFIL DEL JUGADOR
+        // 👤 PERFIL COMPLETO
         // ====================================================
 
         if (
-            ['perfil', 'stats'].includes(accion)
+            ['perfil', 'stats', 'puntos'].includes(accion)
         ) {
 
             const u = stats(
@@ -1290,9 +1759,12 @@ ${ranking || 'Todavía no hay puntos.'}
             )
 
             return await responder(
+
                 conn,
+
                 m,
-                `╭━━〔 👤 *PERFIL VERDAD O RETO* 〕━━╮
+
+                `╭━━〔 👤 *PERFIL VOR* 〕━━╮
 ┃
 ┃ ${tag(id)}
 ┃ ${rango(num(u.puntos))}
@@ -1302,21 +1774,31 @@ ${ranking || 'Todavía no hay puntos.'}
 ┃ 🔥 Retos: ${num(u.retos)}
 ┃ 🏆 Completados: ${num(u.victorias)}
 ┃
-╰━━━━━━━━━━━━━━━━━━╯
+┃ 🤖 Automáticos: ${num(u.automaticas)}
+┃ ✅ Manuales: ${num(u.manuales)}
+┃
+┃ 🔥 Racha: ${num(u.racha)}
+┃ ⚡ Mejor racha: ${num(u.mejorRacha)}
+┃
+┃ ⏭️ Pasados: ${num(u.pasadas)}
+┃ ⌛ Vencidos: ${num(u.expiradas)}
+┃
+╰━━━━━━━━━━━━━━━━━━╯`,
 
-> 🐾 WHATSAPP-BOT`,
                 [id]
             )
         }
 
         // ====================================================
-        // 📊 ESTADO DEL TURNO
+        // 📊 ESTADO ACTUAL
         // ====================================================
 
         if (accion === 'estado') {
 
             return await responder(
+
                 conn,
+
                 m,
 
                 t
@@ -1325,9 +1807,9 @@ ${ranking || 'Todavía no hay puntos.'}
 
 👤 ${tag(t.id)}
 
-📋 Estado: ${t.fase === 'elegir' ? 'Eligiendo' : t.fase === 'desafio' ? 'Desafío activo' : 'Preparando'}
+📋 ${t.fase === 'elegir' ? 'Eligiendo' : t.fase === 'desafio' ? t.tipo : 'Preparando'}
 
-⏳ Quedan ${Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)} segundos.`
+⏳ ${segundos(t)} segundos`
 
                     : '🎭 No hay turno activo.',
 
@@ -1336,12 +1818,12 @@ ${ranking || 'Todavía no hay puntos.'}
         }
 
         // ====================================================
-        // 🛑 CANCELAR
+        // 🛑 CANCELAR TURNO
         // ====================================================
 
         if (accion === 'cancelar') {
 
-            if (!privilegiado(m, extra)) {
+            if (!privilegiado(m, e)) {
 
                 return await responder(
                     conn,
@@ -1351,7 +1833,9 @@ ${ranking || 'Todavía no hay puntos.'}
             }
 
             return await responder(
+
                 conn,
+
                 m,
 
                 cerrar(s, t)
@@ -1363,12 +1847,17 @@ ${ranking || 'Todavía no hay puntos.'}
         }
 
         // ====================================================
-        // ✅ COMPLETAR O PASAR MANUALMENTE
+        // ✅ CONFIRMAR O PASAR MANUALMENTE
         // ====================================================
 
         if (
             ['hecho', 'pasar'].includes(accion)
         ) {
+
+            // No aplicar una orden antigua
+            // a un turno nuevo.
+
+            if (t && t !== turnoInicial) return
 
             if (!t) {
 
@@ -1381,7 +1870,7 @@ ${ranking || 'Todavía no hay puntos.'}
 
             if (
                 !coincide(
-                    ampliar(t.ids, extra),
+                    ampliar(t.ids, e),
                     ids
                 )
             ) {
@@ -1393,10 +1882,18 @@ ${ranking || 'Todavía no hay puntos.'}
                 )
             }
 
-            if (
-                accion === 'hecho' &&
-                t.fase !== 'desafio'
-            ) {
+            if (accion === 'pasar') {
+
+                return await pasar(
+                    s,
+                    t,
+                    m,
+                    ids,
+                    id
+                )
+            }
+
+            if (t.fase !== 'desafio') {
 
                 return await responder(
                     conn,
@@ -1405,37 +1902,19 @@ ${ranking || 'Todavía no hay puntos.'}
                 )
             }
 
-            if (accion === 'pasar') {
-
-                if (
-                    !vigente(s, t, chat) ||
-                    !cerrar(s, t)
-                ) {
-                    return
-                }
-
-                return await responder(
-                    conn,
-                    m,
-                    `⏭️ ${tag(id)} pasó sin penalización.`,
-                    [id]
-                )
-            }
-
             return await completar(
-                conn,
-                m,
                 s,
                 t,
+                m,
                 ids,
                 id,
                 false,
-                extra
+                e
             )
         }
 
         // ====================================================
-        // 🎲 SORTEAR PARTICIPANTE
+        // 🎲 SORTEO INTELIGENTE POR RONDAS
         // ====================================================
 
         if (
@@ -1451,60 +1930,11 @@ ${ranking || 'Todavía no hay puntos.'}
                 )
             }
 
-            const ps = miembros(extra)
-
-            // Actualizar participantes y evitar
-            // duplicados de PN y LID.
-
-            if (ps.length) {
-
-                const nuevos = []
-
-                for (const j of s.jugadores) {
-
-                    const a = ampliar(
-                        j.ids,
-                        extra
-                    )
-
-                    const member = ps.find(v =>
-
-                        coincide(
-                            idsMiembro(v),
-                            a
-                        )
-                    )
-
-                    if (!member) continue
-
-                    const duplicado = nuevos.find(v =>
-
-                        coincide(v.ids, a)
-                    )
-
-                    if (duplicado) {
-
-                        duplicado.ids = [
-                            ...new Set([
-                                ...duplicado.ids,
-                                ...a
-                            ])
-                        ]
-
-                    } else {
-
-                        nuevos.push({
-                            id: mencion(a, extra, j.id),
-                            ids: a
-                        })
-                    }
-                }
-
-                s.jugadores = nuevos
-            }
+            actualizarJugadores(s, e)
 
             if (
                 !s.jugadores.some(j =>
+
                     coincide(j.ids, ids)
                 )
             ) {
@@ -1512,7 +1942,7 @@ ${ranking || 'Todavía no hay puntos.'}
                 return await responder(
                     conn,
                     m,
-                    `💡 Anotate con *${p}vor entrar*.`
+                    `💡 Anotate con ${p}vor entrar.`
                 )
             }
 
@@ -1528,88 +1958,114 @@ ${ranking || 'Todavía no hay puntos.'}
             // Administradores y owners sin cooldown.
 
             if (
-                !privilegiado(m, extra) &&
+                !privilegiado(m, e) &&
                 Date.now() - s.ultimo <
                 CONFIG.cooldown
-            ) {
-                return
+            ) return
+
+            let pool = pendientes(s, e)
+
+            // Nueva ronda cuando todos tuvieron turno.
+
+            if (!pool.length) {
+
+                s.ronda = []
+
+                s.numeroRonda++
+
+                pool = s.jugadores
             }
 
-            s.ultimo = Date.now()
+            // Evitar repetir jugador inmediatamente.
 
-            // Evitar seleccionar dos veces seguidas
-            // al mismo jugador.
+            const distintos = pool.filter(j =>
 
-            const pool = s.jugadores.filter(j =>
-
-                !coincide(j.ids, s.anterior)
+                !coincide(
+                    j.ids,
+                    ampliar(s.anterior, e)
+                )
             )
 
             const j = elegir(
 
-                pool.length
+                distintos.length
 
-                    ? pool
+                    ? distintos
 
-                    : s.jugadores
+                    : pool
             )
 
-            s.anterior = [...j.ids]
+            s.ultimo = Date.now()
 
             t = nuevoTurno(
                 s,
                 chat,
                 j.ids,
-                j.id
+                j.id,
+                conn,
+                p
             )
 
-            return await enviarTurno(
-                conn,
-                m,
+            const ok = await enviarTurno(
+
                 s,
+
                 t,
+
+                m,
+
                 `╭━━〔 🎲 *¡TU TURNO!* 〕━━╮
 ┃
 ┃ 👑 ${tag(j.id)}
+┃ 🔄 Ronda ${s.numeroRonda}
 ┃
 ┃ ¿Verdad o reto?
 ┃
-┃ 💬 *${p}verdad*
-┃ 🔥 *${p}reto*
+┃ 💬 ${p}verdad
+┃ 🔥 ${p}reto
+┃ 🎰 ${p}vor sorpresa
 ┃
 ┃ ⏭️ ${p}vor pasar
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-⏳ Tenés 60 segundos para elegir.
+⏳ Tenés ${CONFIG.espera / 1000} segundos.
 
-> 🐾 WHATSAPP-BOT
-> ✨ Auto Response Edition`,
+💡 Citá este mensaje y escribí verdad, reto o sorpresa.
+
+> 🐾 Ultimate Party Edition`,
+
                 'elegir',
-                CONFIG.espera,
-                p
+
+                CONFIG.espera
             )
+
+            if (ok) {
+
+                s.ronda.push([...j.ids])
+
+                s.anterior = [...j.ids]
+            }
+
+            return
         }
 
         // ====================================================
-        // 💬 VERDAD / RETO
+        // 💬 VERDAD, RETO O SORPRESA
         // ====================================================
 
         if (
-            ['verdad', 'reto'].includes(accion)
+            ['verdad', 'reto', 'sorpresa'].includes(accion)
         ) {
 
             const categoria = tokens[0]
 
             if (
-
                 tokens.length > 1 ||
-
                 (
                     categoria &&
-                    !own(BANCO[accion], categoria)
+                    !CATEGORIAS.includes(categoria)
                 )
-
             ) {
 
                 return await responder(
@@ -1622,14 +2078,11 @@ ${ranking || 'Todavía no hay puntos.'}
             if (t) {
 
                 if (
-
+                    t.fase !== 'elegir' ||
                     !coincide(
-                        ampliar(t.ids, extra),
+                        ampliar(t.ids, e),
                         ids
-                    ) ||
-
-                    t.fase !== 'elegir'
-
+                    )
                 ) {
 
                     return await ocupado(
@@ -1639,23 +2092,23 @@ ${ranking || 'Todavía no hay puntos.'}
                     )
                 }
 
-                t.ids = [
-                    ...new Set([...t.ids, ...ids])
-                ]
+                t.ids = unicos([
+                    ...t.ids,
+                    ...ids
+                ])
 
                 t.id = id
 
             } else {
 
                 // Modo individual.
+                // No requiere inscripción.
 
                 if (
-                    !privilegiado(m, extra) &&
+                    !privilegiado(m, e) &&
                     Date.now() - s.ultimo <
                     CONFIG.cooldown
-                ) {
-                    return
-                }
+                ) return
 
                 s.ultimo = Date.now()
 
@@ -1663,18 +2116,18 @@ ${ranking || 'Todavía no hay puntos.'}
                     s,
                     chat,
                     ids,
-                    id
+                    id,
+                    conn,
+                    p
                 )
             }
 
             return await lanzar(
-                conn,
-                m,
                 s,
                 t,
+                m,
                 accion,
-                categoria,
-                p
+                categoria
             )
         }
 
@@ -1708,65 +2161,61 @@ ${ranking || 'Todavía no hay puntos.'}
 }
 
 // ============================================================
-// 💬 OBTENER MENSAJE CITADO
-// Compatible con texto y multimedia.
+// 💬 EXTRAER MENSAJE CITADO
+// Compatible con serializador y Baileys.
 // ============================================================
 
 function contextoMensaje(m) {
 
-    let mensaje = m.message
+    let msg = m.message || {}
 
-    // Desenvolver mensajes especiales de WhatsApp.
+    // Desenvolver mensajes especiales.
 
-    for (
-        let i = 0;
-        i < 5 && mensaje && typeof mensaje === 'object';
-        i++
-    ) {
+    for (let i = 0; i < 8; i++) {
 
-        const wrapper =
+        const w =
 
-            mensaje.ephemeralMessage ||
+            msg.ephemeralMessage ||
 
-            mensaje.viewOnceMessage ||
+            msg.viewOnceMessage ||
 
-            mensaje.viewOnceMessageV2 ||
+            msg.viewOnceMessageV2 ||
 
-            mensaje.viewOnceMessageV2Extension ||
+            msg.viewOnceMessageV2Extension ||
 
-            mensaje.documentWithCaptionMessage
+            msg.documentWithCaptionMessage ||
 
-        if (!wrapper || !wrapper.message) {
-            break
-        }
+            msg.deviceSentMessage
 
-        mensaje = wrapper.message
+        if (!w || !w.message) break
+
+        msg = w.message
     }
 
-    const tipo = Object.keys(mensaje || {}).find(k =>
+    const tipo = Object.keys(msg).find(k =>
 
-        k !== 'messageContextInfo' &&
+        k === 'conversation' ||
 
-        k !== 'senderKeyDistributionMessage'
+        (
+            k.endsWith('Message') &&
+            k !== 'senderKeyDistributionMessage'
+        ) ||
+
+        /^pollCreationMessageV[2345]$/.test(k)
 
     ) || m.mtype || ''
 
-    const contenido =
-
-        (mensaje && mensaje[tipo]) ||
-
-        m.msg
-
-    const contexto =
-
-        (contenido && contenido.contextInfo) ||
-
-        (m.msg && m.msg.contextInfo)
+    const c = msg[tipo] || m.msg || {}
 
     const q = m.quoted || {}
 
-    // Obtener el ID del mensaje citado desde
-    // el serializador o directamente de Baileys.
+    const ctx =
+
+        c.contextInfo ||
+
+        (m.msg && m.msg.contextInfo) ||
+
+        {}
 
     const citado =
 
@@ -1776,138 +2225,126 @@ function contextoMensaje(m) {
 
         q.stanzaId ||
 
-        (contexto && contexto.stanzaId)
+        ctx.stanzaId ||
+
+        ''
+
+    const raw = typeof c === 'string'
+
+        ? c
+
+        : c.text || c.caption || ''
+
+    const texto =
+
+        (
+            typeof m.text === 'string' &&
+            m.text.trim()
+        ) ||
+
+        (
+            typeof raw === 'string' &&
+            raw.trim()
+        ) ||
+
+        ''
 
     return {
         tipo,
-        contenido,
         citado,
-        mensaje
+        texto
     }
 }
 
 // ============================================================
-// ✅ VALIDAR CUALQUIER RESPUESTA
-// No se evalúa si es correcta.
+// ✅ ACEPTAR CUALQUIER RESPUESTA
+// No hay respuestas incorrectas.
 // ============================================================
 
-function respuestaValida(m, datos, t, extra) {
+function respuestaValida(m, d, t, e) {
 
-    // Ignorar mensajes enviados por el propio bot.
+    // No interpretar mensajes propios del bot.
 
     if (
         m.fromMe ||
         (m.key && m.key.fromMe)
     ) {
+
         return false
     }
 
-    // Ignorar eventos internos y reacciones.
+    // Ignorar reacciones y eventos internos.
 
     if (
-        /^(reactionMessage|protocolMessage|pollUpdateMessage|senderKeyDistributionMessage|messageContextInfo)$/
-            .test(datos.tipo)
+        /^(reactionMessage|encReactionMessage|protocolMessage|pollUpdateMessage|senderKeyDistributionMessage|messageContextInfo|editedMessage|keepInChatMessage)$/
+            .test(d.tipo)
     ) {
+
         return false
     }
 
-    const texto = typeof m.text === 'string'
+    // Multimedia válida incluso sin descripción.
 
-        ? m.text.trim()
+    if (
+        /^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/
+            .test(d.tipo)
+    ) {
 
-        : ''
+        return true
+    }
 
-    const contenido = datos.contenido
+    // Aceptar cualquier texto, número o emoji.
 
-    const cuerpo =
+    if (!d.texto) return false
 
-        typeof contenido === 'string'
+    // Reservar exclusivamente los comandos de control
+    // para que sigan funcionando normalmente.
 
-            ? contenido.trim()
-
-            : contenido &&
-              typeof contenido.text === 'string'
-
-                ? contenido.text.trim()
-
-                : contenido &&
-                  typeof contenido.caption === 'string'
-
-                    ? contenido.caption.trim()
-
-                    : ''
-
-    const respuesta = texto || cuerpo
-
-    // Evitar que otros comandos se interpreten
-    // como respuestas al juego.
-    // .vor hecho y .vor pasar siguen funcionando.
-
-    const prefijos = [
+    const prefijos = unicos([
         t.prefijo,
-        extra.usedPrefix
+        e.usedPrefix
+    ]).filter(v =>
+        typeof v === 'string'
+    )
+
+    const reservados = [
+        ...COMANDOS,
+        'juegos',
+        'menuj',
+        'mj'
     ]
 
-    if (
-        respuesta &&
-        prefijos.some(p =>
+    return !prefijos.some(p =>
 
-            typeof p === 'string' &&
+        d.texto.startsWith(p) &&
 
-            p &&
+        reservados.includes(
 
-            respuesta.startsWith(p) &&
-
-            /^\p{L}/u.test(
-                respuesta.slice(p.length)
-            )
+            normalizar(
+                d.texto.slice(p.length)
+            ).split(/\s+/)[0]
         )
-    ) {
-
-        return false
-    }
-
-    // Aceptar cualquier texto o emoji.
-
-    if (respuesta) return true
-
-    // También aceptar contenido multimedia,
-    // aunque no tenga texto ni descripción.
-
-    return /^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/
-        .test(datos.tipo)
+    )
 }
 
 // ============================================================
-// 🤖 RESPUESTAS CITADAS AUTOMÁTICAS
+// 🤖 DETECTOR AUTOMÁTICO DE RESPUESTAS V5.5
 // ============================================================
 
-handler.before = async (m, extra = {}) => {
+handler.before = async (m, e = {}) => {
 
     if (!esGrupo(m)) return
 
     const s = grupos.get(m.chat)
 
-    if (!s || !s.turno) return
-
-    const t = s.turno
-
-    // ========================================================
-    // 🎮 COMPROBAR ESTADO DE JUEGOS
-    // ========================================================
-
-    if (!juegosActivos(m.chat)) {
-
-        cerrar(s, t)
-
-        return
-    }
+    const t = s && s.turno
 
     if (
-        !extra.conn ||
-        t.fase !== 'desafio' ||
-        !t.messageId
+        !t ||
+        !vigente(s, t) ||
+        !['elegir', 'desafio'].includes(t.fase)
     ) {
+
         return
     }
 
@@ -1915,63 +2352,127 @@ handler.before = async (m, extra = {}) => {
     // 💬 COMPROBAR MENSAJE CITADO
     // ========================================================
 
-    const datos = contextoMensaje(m)
+    const d = contextoMensaje(m)
+
+    // Puede citar el desafío original o el recordatorio.
 
     if (
-        !datos.citado ||
-        datos.citado !== t.messageId
+        !t.citas.has(d.citado) ||
+        !respuestaValida(m, d, t, e)
     ) {
+
         return
     }
 
-    // ========================================================
-    // ✅ ACEPTAR RESPUESTA
-    // ========================================================
-
-    if (!respuestaValida(m, datos, t, extra)) {
-        return
-    }
-
-    // ========================================================
-    // 👤 COMPROBAR PARTICIPANTE
-    // ========================================================
-
-    const ids = idsDe(m, extra)
-
-    if (
-        !ids.length ||
-        !coincide(
-            ampliar(t.ids, extra),
-            ids
-        )
-    ) {
-        return
-    }
-
-    const id = mencion(
-        ids,
-        extra,
-        jid(m.key && m.key.participant) ||
-        jid(m.sender)
-    )
-
-    if (!id) return
-
-    // ========================================================
-    // 🏆 COMPLETAR AUTOMÁTICAMENTE
-    // ========================================================
+    const fase = t.fase
 
     try {
 
-        await completar(
-            extra.conn,
-            m,
-            s,
-            t,
+        // ====================================================
+        // 👤 IDENTIFICAR PARTICIPANTE
+        // ====================================================
+
+        const ids = await resolver(
+            idsDe(m, e),
+            e,
+            e.conn || t.conn
+        )
+
+        // Volver a comprobar el turno después
+        // de resolver PN/LID.
+
+        if (
+            !vigente(s, t) ||
+            t.fase !== fase ||
+            !t.citas.has(d.citado) ||
+            !coincide(
+                ampliar(t.ids, e),
+                ids
+            )
+        ) {
+
+            return
+        }
+
+        const id = mencion(
             ids,
+            e,
+            jid(m.key && m.key.participant) ||
+            jid(m.sender)
+        )
+
+        if (!id) return
+
+        // ====================================================
+        // 🎭 ELEGIR CITANDO SIN COMANDOS
+        // ====================================================
+
+        if (fase === 'elegir') {
+
+            const [
+                tipo,
+                categoria,
+                ...resto
+            ] = normalizar(d.texto).split(/\s+/)
+
+            if (
+                !['verdad', 'reto', 'sorpresa'].includes(tipo) ||
+
+                resto.length ||
+
+                (
+                    categoria &&
+                    !CATEGORIAS.includes(categoria)
+                )
+            ) {
+
+                return
+            }
+
+            t.ids = unicos([
+                ...t.ids,
+                ...ids
+            ])
+
+            t.id = id
+
+            await lanzar(
+                s,
+                t,
+                m,
+                tipo,
+                categoria
+            )
+
+            return
+        }
+
+        // ====================================================
+        // 🏆 COMPLETAR AUTOMÁTICAMENTE
+        // ====================================================
+        //
+        // No importa qué diga la respuesta.
+        // No importa si cumple realmente el reto.
+        // Solo debe citar el mensaje correspondiente
+        // y pertenecer al jugador del turno.
+        //
+        // ====================================================
+
+        await completar(
+
+            s,
+
+            t,
+
+            m,
+
+            ids,
+
             id,
+
             true,
-            extra
+
+            e
         )
 
     } catch (e) {
@@ -1982,26 +2483,18 @@ handler.before = async (m, extra = {}) => {
         )
     }
 
-    // Sin avisos por mensajes normales.
-    // No se evalúa el contenido de la respuesta.
-    // No se requiere escribir .vor hecho.
+    // No enviar avisos por mensajes normales.
+    // No requiere escribir .vor hecho.
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN DEL PLUGIN
+// ⚙️ REGISTRO DEL PLUGIN
 // ============================================================
 
 handler.command =
     /^(vor|verdadoreto|verdad|reto|menuvor|menuverdadoreto)$/i
 
-handler.help = [
-    'vor',
-    'verdadoreto',
-    'verdad',
-    'reto',
-    'menuvor',
-    'menuverdadoreto'
-]
+handler.help = COMANDOS
 
 handler.tags = ['juegos']
 

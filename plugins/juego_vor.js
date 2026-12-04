@@ -1,8 +1,8 @@
 
 // 📂 plugins/juegos-verdadoreto.js
 // ============================================================
-// 🌶️ WHATSAPP-BOT — VERDAD O RETO ULTRA V5.5
-// 🔥 PICANTE EDITION — 100% PICANTE
+// 🔥 WHATSAPP-BOT — VERDAD O RETO ULTRA V6.0
+// 🌶️ INFERNO EDITION
 // ============================================================
 
 import { randomInt } from 'node:crypto'
@@ -13,7 +13,7 @@ const CONFIG = {
     desafio: 120000,
     envio: 15000,
     cooldown: 5000,
-    avisoOcupado: 3500,
+    ocupado: 15000,
     maxGrupos: 1000,
     maxJugadores: 100,
     avisoElegir: 15000,
@@ -21,181 +21,220 @@ const CONFIG = {
 }
 
 // ============================================================
-// 🌶️ BANCO DE VERDADES Y RETOS PICANTES
+// 🌶️ 160 VERDADES Y RETOS
 // ============================================================
 
 const BANCO = {
-
     verdad: {
-
         coqueteo: [
-            '¿Qué tipo de mirada te hace sonreír sin querer?',
-            '¿Qué piropo te gustaría recibir de alguien que te gusta?',
-            '¿Te animás a dar el primer paso o preferís que te conquisten?',
-            '¿Qué gesto coqueto te pone nervioso de una linda manera?',
-            '¿Cuál sería tu frase favorita para romper el hielo con un crush?',
-            '¿Qué detalle hace que alguien te parezca irresistible?',
-            '¿Preferís un coqueteo directo o lleno de misterio?',
-            '¿Qué emoji usás cuando querés tirar una indirecta?',
-            '¿Qué es lo más atrevido que dirías para invitar a alguien a salir?',
-            '¿Qué te conquista más: una sonrisa, el humor o una buena conversación?'
+            '¿Qué tipo de beso te hace olvidar todo lo demás?',
+            '¿Qué te atrae primero de alguien: la mirada, los labios o la actitud?',
+            '¿Alguna vez sentiste tanta química que te costó disimularla?',
+            '¿Qué frase de conquista te dejaría completamente sin palabras?',
+            '¿Qué te pone más nervioso: una mirada fija o que te digan me gustás?',
+            '¿Te animarías a pedir un beso si sabés que la otra persona también quiere?',
+            '¿Preferís dar el primer beso o que te sorprendan después de preguntarte?',
+            '¿Qué gesto de coqueteo te parece imposible de resistir?',
+            '¿Qué es lo más descarado que dijiste intentando conquistar a alguien?',
+            '¿Qué detalle te hace pensar que entre dos personas hay mucha química?'
         ],
-
         confesiones: [
-            '¿Alguna vez ensayaste un mensaje para alguien que te gustaba?',
-            '¿Alguna vez te hiciste el interesante para impresionar a tu crush?',
-            '¿Qué confesión romántica te daría más vergüenza hacer?',
-            '¿Alguna vez confundiste una indirecta con una simple amistad?',
-            '¿Te ha pasado esperar una notificación de alguien especial?',
-            '¿Alguna vez te gustó alguien y tardaste mucho en admitirlo?',
-            '¿Qué canción te delataría cuando estás enamorado?',
-            '¿Cuál es tu mayor debilidad cuando alguien intenta conquistarte?',
-            '¿Alguna vez borraste un mensaje coqueto antes de enviarlo?',
-            '¿Qué cumplido te dejaría sin saber qué responder?'
+            '¿Alguna vez te gustaron dos personas al mismo tiempo?',
+            '¿Alguna vez negaste que te gustaba alguien cuando era evidente?',
+            '¿Volverías a besar a alguien de tu pasado si ambos quisieran?',
+            '¿Alguna vez te arrepentiste de no haber dado un beso?',
+            '¿Te pasó que una amistad terminó despertándote sentimientos?',
+            '¿Alguna vez tuviste ganas de volver con un ex aunque sabías que no convenía?',
+            '¿Cuál fue tu mayor metida de pata intentando ligar?',
+            '¿Alguna vez mandaste una indirecta esperando que alguien específico la captara?',
+            '¿Te enamoraste alguna vez de alguien que juraste que nunca te iba a gustar?',
+            '¿Qué confesión amorosa te daría más vergüenza admitir sin mencionar nombres?'
         ],
-
         amor: [
-            '¿Creés en el amor a primera vista o en la química que aparece después?',
-            '¿Qué gesto romántico te derrite por completo?',
-            '¿Qué te hace sentir mariposas en el estómago?',
-            '¿Preferís un amor de película o uno lleno de bromas y complicidad?',
-            '¿Qué característica te enamora aunque no la esperes?',
-            '¿Qué detalle te haría pensar que alguien realmente te conoce?',
-            '¿Qué frase romántica te gustaría escuchar alguna vez?',
-            '¿Sos de enamorarte despacio o de sentir química enseguida?',
-            '¿Qué canción dedicarías a un amor imaginario?',
-            '¿Qué sería más especial para vos: un abrazo inesperado o una carta romántica?'
+            '¿Qué es peor para vos: un beso sin química o mucha química sin un beso?',
+            '¿Perdonarías una infidelidad o sería el final de la relación?',
+            '¿Alguna vez dijiste que no sentías nada para proteger tu orgullo?',
+            '¿Qué red flag te haría perder el interés por alguien que te encanta?',
+            '¿Preferís una relación tranquila o una con mucha chispa y complicidad?',
+            '¿Qué te enamora más: que te busquen, que te escuchen o que te hagan reír?',
+            '¿Qué cosa no volverías a tolerar por amor?',
+            '¿Qué harías si descubrieras que tu crush también está enamorado de vos?',
+            '¿Te cuesta más decir te quiero o admitir que extrañás a alguien?',
+            '¿Qué te haría elegir a alguien por encima de cualquier otro interés romántico?'
         ],
-
         citas: [
-            '¿Cómo sería tu cita ideal si tuvieras que sorprender a alguien?',
-            '¿Preferís una cita bajo las estrellas o una salida espontánea?',
-            '¿Qué haría inolvidable una primera cita?',
-            '¿Qué plan romántico te animarías a proponer primero?',
-            '¿Qué ropa elegirías para una cita en la que querés impresionar?',
-            '¿Qué pregunta divertida harías para romper la tensión de una cita?',
-            '¿Te gustaría más una cena romántica o bailar bajo las estrellas?',
-            '¿Qué harías si en una cita ambos se quedan sin tema de conversación?',
-            '¿Qué detalle te gustaría que alguien preparara para sorprenderte?',
-            '¿Cuál sería la despedida perfecta de una cita que salió increíble?'
+            '¿Besarías en la primera cita si hay química y ganas de ambos?',
+            '¿Cuál sería tu lugar ideal para un beso de película?',
+            '¿Qué te haría querer una segunda cita inmediatamente?',
+            '¿Qué situación en una cita te haría sonrojar hasta las orejas?',
+            '¿Qué preferís: una cita de madrugada conversando o una noche bailando juntos?',
+            '¿Qué harías si tu cita te confesara que lleva meses queriendo invitarte?',
+            '¿Qué es lo más atrevido que te animarías a decir en una primera cita?',
+            '¿Qué te hace sentir más química: el contacto visual o una conversación llena de indirectas?',
+            '¿Qué te haría rechazar una cita incluso si la persona te parece muy atractiva?',
+            '¿Cómo terminaría tu cita perfecta si los dos estuvieran encantados?'
         ],
-
         indirectas: [
-            '¿Qué indirecta romántica te gustaría que alguien entendiera?',
-            '¿Qué frase usarías para decir me gustás sin decirlo directamente?',
-            '¿Sos bueno captando indirectas o necesitás que te lo digan de frente?',
-            '¿Qué canción pondrías en un estado para insinuar que te gusta alguien?',
-            '¿Qué mensaje te haría sospechar que le gustás a alguien?',
-            '¿Qué frase te haría sonrojar si llegara de forma inesperada?',
-            '¿Preferís un mensaje misterioso o una declaración sin vueltas?',
-            '¿Qué palabra o emoji te delata cuando estás coqueteando?',
-            '¿Qué indirecta sería demasiado obvia incluso para vos?',
-            '¿Cómo reaccionarías si alguien te dijera que le alegrás el día?'
+            '¿Qué indirecta tuya fue tan obvia que todos menos tu crush la entendieron?',
+            '¿Qué responderías a un mensaje que dice: tengo ganas de verte y no precisamente para hablar?',
+            '¿Alguna vez publicaste una canción pensando en alguien que no debía enterarse?',
+            '¿Qué mensaje de buenas noches te haría quedarte pensando hasta tarde?',
+            '¿Preferís que te digan te extraño o que te inviten directamente a verse?',
+            '¿Qué frase con doble sentido te haría reír y sonrojar al mismo tiempo?',
+            '¿Qué indirecta te gustaría recibir después de una cita?',
+            '¿Alguna vez interpretaste una mirada como una invitación a acercarte y después preguntaste?',
+            '¿Qué emoji mandarías para insinuar que te gustaría un beso?',
+            '¿Qué frase te delata cuando estás intentando hacerte el difícil?'
         ],
-
         atrevimiento: [
-            '¿Te animarías a confesar que te gusta alguien sin conocer su respuesta?',
-            '¿Qué harías si tu crush te invitara a una cita de repente?',
-            '¿Cuál sería tu mayor reto al intentar conquistar a alguien?',
-            '¿Preferís una declaración romántica inesperada o una invitación divertida?',
-            '¿Qué frase atrevida te haría perder la compostura de la risa?',
-            '¿Te animarías a dedicar una canción romántica en público?',
-            '¿Qué situación de comedia romántica te daría más vergüenza vivir?',
-            '¿Qué harías si alguien te respondiera con un piropo mejor que el tuyo?',
-            '¿Cuál es tu mejor estrategia para ocultar que estás sonrojado?',
-            '¿Qué promesa divertida harías en una cita ficticia para causar buena impresión?'
+            '¿Qué te atreverías a confesarle a tu crush si supieras que no te va a juzgar?',
+            '¿Alguna vez tuviste un flechazo tan fuerte que cambiaste tus planes?',
+            '¿Cuál fue tu momento más vergonzoso después de un beso, sin dar nombres?',
+            '¿Qué te daría más nervios: pedir una cita o preguntar si podés besar a alguien?',
+            '¿Te animarías a decirle a alguien que te encanta su manera de mirarte?',
+            '¿Qué harías si alguien que te gusta te dijera que no puede dejar de pensar en vos?',
+            '¿Qué preferís: un beso largo o muchos besos cortos, si ambos quieren?',
+            '¿Qué es lo más inesperado que te hizo sentir atraído por alguien?',
+            '¿Qué pregunta de amor te pondría contra las cuerdas en este juego?',
+            '¿Qué te cuesta más disimular: los celos, los nervios o las ganas de ver a alguien?'
+        ],
+        besos: [
+            '¿Qué recordás más de un beso: los nervios antes o la sonrisa después?',
+            '¿Alguna vez un beso cambió lo que sentías por alguien?',
+            '¿Te gusta más que te pidan un beso directamente o con una pregunta coqueta?',
+            '¿Qué hace que un primer beso sea inolvidable para vos?',
+            '¿Alguna vez te quedaste con ganas de un segundo beso?',
+            '¿Qué lugar elegirías para un beso bajo las estrellas?',
+            '¿Qué harías si después de un beso los dos se ponen a reír?',
+            '¿Qué canción elegirías para un primer beso de película?',
+            '¿Te daría vergüenza admitir que querés besar a alguien?',
+            '¿Un beso puede salvar una cita aburrida si ambos tienen ganas?'
+        ],
+        secretos: [
+            '¿Alguna vez fingiste que no extrañabas a alguien?',
+            '¿Te ilusionaste con una persona que parecía imposible de conquistar?',
+            '¿Qué mensaje romántico te costaría más admitir que esperás?',
+            '¿Alguna vez te pusiste nervioso al ver que tu crush estaba escribiendo?',
+            '¿Qué error romántico no repetirías jamás?',
+            '¿Te pasó que alguien te gustaba más de lo que querías admitir?',
+            '¿Qué te da más vergüenza: un cumplido o que te descubran una indirecta?',
+            '¿Alguna vez te arrepentiste de hacerte el difícil?',
+            '¿Cuál es tu mayor contradicción cuando te enamorás?',
+            '¿Qué pregunta de amor preferirías que nadie te hiciera?'
         ]
     },
 
     reto: {
-
         coqueteo: [
-            'Inventá un piropo irresistible sin usar las palabras lindo ni hermosa.',
-            'Escribí una frase coqueta que empiece con: No sé qué tenés, pero…',
-            'Creá un mensaje para conquistar a un crush ficticio usando solo cinco palabras.',
-            'Inventá un piropo tan malo que termine siendo encantador.',
-            'Escribí una frase de conquista con las palabras mate, sonrisa y corazón.',
-            'Interpretá por texto a un galán o una galana de telenovela.',
-            'Inventá un saludo coqueto para alguien imaginario que recién conocés.',
-            'Creá una frase de coqueteo con un juego de palabras.',
-            'Escribí un cumplido elegante que haga sonreír a quien lo lea.',
-            'Inventá una frase coqueta usando únicamente emojis.'
+            'Tirá tu mejor frase para pedir un beso, sin usar la palabra beso.',
+            'Escribí un piropo que haga sonrojar y reír a la vez.',
+            'Mandá un audio de coqueteo de película si querés, o escribilo en el grupo.',
+            'Inventá una respuesta atrevida para alguien que te dice que le encantan tus ojos.',
+            'Escribí una frase con tanta confianza que parezca que ya ganaste la cita.',
+            'Completá: Si me seguís mirando así, voy a terminar…',
+            'Inventá una frase de conquista con las palabras labios, sonrisa y peligro.',
+            'Describí con cinco emojis cómo pedirías un beso a tu crush.',
+            'Escribí la frase más descarada que usarías para invitar a alguien a salir.',
+            'Hacé un cumplido coqueto sin etiquetar a nadie y sin mencionar el físico.'
         ],
-
         confesiones: [
-            'Escribí una confesión romántica ficticia que empiece con: Tengo que admitir algo…',
-            'Inventá un mensaje que te daría vergüenza enviarle a un crush imaginario.',
-            'Contá una anécdota romántica graciosa, real o inventada, sin identificar a nadie.',
-            'Escribí una declaración de amor exagerada dedicada a un personaje ficticio.',
-            'Inventá el mensaje que escribiría alguien demasiado tímido para coquetear.',
-            'Representá con emojis el momento en que alguien te gusta.',
-            'Completá la frase: Mi corazón me traiciona cuando…',
-            'Inventá una confesión romántica como si fuera un titular de prensa.',
-            'Escribí dos frases: una para parecer misterioso y otra para admitir que estás nervioso.',
-            'Inventá una carta de amor de exactamente diez palabras.'
+            'Confesá una debilidad romántica tuya o inventá una si preferís.',
+            'Escribí el mensaje que nunca te animaste a mandar, sin nombres ni destinatarios.',
+            'Contá una anécdota graciosa de un beso o inventá una, sin identificar a nadie.',
+            'Completá: Me hago el interesante, pero cuando alguien me gusta…',
+            'Inventá una confesión que deje al grupo con ganas de saber más.',
+            'Escribí tres señales que te delatan cuando estás enamorado.',
+            'Admití una red flag romántica propia, si te sentís cómodo, o inventá una.',
+            'Escribí una declaración que empiece con: No quería admitirlo, pero…',
+            'Inventá una confesión de amor que termine en un giro inesperado.',
+            'Describí tu peor intento de coqueteo en una frase, real o ficticio.'
         ],
-
         amor: [
-            'Escribí una dedicatoria romántica de dos versos.',
-            'Inventá una canción de amor en cuatro líneas.',
-            'Escribí una frase romántica que no suene a película cursi.',
-            'Creá una declaración de amor usando tres emojis y una oración.',
-            'Inventá una escena romántica de comedia en tres líneas.',
-            'Describí cómo sería conquistar a alguien con un gesto sencillo.',
-            'Escribí una frase que empiece con: Si pudiera regalarte un momento…',
-            'Inventá un nombre de película para una historia de amor imaginaria.',
-            'Creá un poema coqueto que rime con corazón.',
-            'Escribí el mensaje de buenos días más encantador que se te ocurra.'
+            'Escribí una declaración de amor intensa que no use te amo ni te quiero.',
+            'Inventá un diálogo de reconciliación entre dos personajes de una novela romántica.',
+            'Elegí tres palabras para describir una relación con mucha química.',
+            'Escribí una frase que sirva para decir que extrañás a alguien sin rogarle.',
+            'Inventá el título de una novela de amor prohibido entre dos personajes ficticios adultos.',
+            'Escribí una carta de despedida a un crush imaginario en diez palabras.',
+            'Completá: No necesito que seas perfecto, necesito que…',
+            'Escribí una promesa romántica atrevida pero realista.',
+            'Inventá una frase de amor que parezca una canción de despecho.',
+            'Declarale tu amor a un personaje ficticio con una sola oración inolvidable.'
         ],
-
         citas: [
-            'Inventá una invitación a una cita ficticia que sea imposible de olvidar.',
-            'Diseñá una cita romántica con presupuesto imaginario de cero pesos.',
-            'Escribí cómo invitarías a un crush ficticio a bailar.',
-            'Inventá tres preguntas divertidas para una primera cita.',
-            'Creá el menú de una cena romántica con nombres graciosos.',
-            'Inventá una escena en la que dos personas descubren que tienen química.',
-            'Escribí un anuncio para ofrecer la cita más original del mundo.',
-            'Describí una despedida romántica ficticia usando solo emojis.',
-            'Inventá un plan sorpresa para una cita en un día de lluvia.',
-            'Escribí un diálogo coqueto de dos líneas entre personajes inventados.'
+            'Inventá una invitación a una cita tan directa que no deje lugar a indirectas.',
+            'Describí un primer beso de película, sin detalles íntimos, en una sola frase.',
+            'Escribí cómo pedirías permiso para besar a alguien después de una cita increíble.',
+            'Inventá una excusa graciosa para prolongar una cita que va demasiado bien.',
+            'Escribí un mensaje para proponer una segunda cita sin hacerte el misterioso.',
+            'Armá una cita de ensueño con tres cosas y un final romántico.',
+            'Inventá un diálogo de dos líneas entre dos personajes que se atraen.',
+            'Describí con emojis una cita que termina con un beso consentido.',
+            'Escribí una frase para romper el silencio justo antes de un posible beso.',
+            'Inventá un anuncio de la cita más irresistible del planeta.'
         ],
-
         indirectas: [
-            'Escribí una indirecta romántica sin mencionar a ninguna persona.',
-            'Inventá un estado coqueto que deje a todos con curiosidad.',
-            'Completá la frase: Hay sonrisas que deberían venir con advertencia porque…',
-            'Escribí un mensaje misterioso que termine con un corazón.',
-            'Inventá una indirecta tan graciosa que sea imposible no entenderla.',
-            'Creá una frase de conquista sin utilizar la palabra amor.',
-            'Escribí una indirecta con las palabras destino, casualidad y sonrisa.',
-            'Inventá una frase para decir me encantás sin usar esas palabras.',
-            'Creá un mensaje coqueto con un doble sentido inocente.',
-            'Escribí una frase que podría ser la letra de una canción dedicada a un crush ficticio.'
+            'Tirá una indirecta que empiece con: Si supieras las ganas que tengo de verte…',
+            'Inventá un estado coqueto de cuatro palabras, sin publicarlo ni mencionar a nadie.',
+            'Escribí una indirecta con doble sentido juguetón que no sea explícita.',
+            'Completá: No soy adivino, pero esa mirada tuya…',
+            'Escribí un mensaje que parezca casual y termine siendo una invitación romántica.',
+            'Inventá una indirecta usando las palabras noche, química y sonrisa.',
+            'Escribí una respuesta graciosa a: ¿Me extrañaste o te hacés el difícil?',
+            'Mandá una indirecta usando únicamente tres emojis.',
+            'Inventá la frase más coqueta que pondrías en un estado, sin tener que publicarla.',
+            'Escribí cómo dirías que querés un beso sin decirlo directamente.'
         ],
-
         atrevimiento: [
-            'Escribí tu mejor frase de conquista como si estuvieras en una película.',
-            'Inventá un discurso de diez segundos para conquistar a alguien imaginario.',
-            'Creá un piropo con tanta confianza que parezca un anuncio de lujo.',
-            'Escribí una respuesta divertida a un cumplido romántico imaginario.',
-            'Inventá un reto de coqueteo que se pueda completar solo con texto.',
-            'Describí una escena de tensión romántica sin usar nombres reales.',
-            'Inventá el mensaje de un personaje que intenta hacerse el difícil y termina sonrojado.',
-            'Escribí una frase atrevida y graciosa para pedir una cita ficticia.',
-            'Creá un título de rey o reina del coqueteo y explicá tu poder imaginario.',
-            'Inventá una declaración romántica tan dramática que merezca un premio de actuación.'
+            'Escribí una frase de conquista nivel final de telenovela, sin destinatario real.',
+            'Inventá un duelo de piropos entre dos personajes ficticios en dos líneas.',
+            'Completá: La química entre nosotros es tan evidente que…',
+            'Escribí una frase atrevida que empiece con: Te voy a hacer una propuesta…',
+            'Inventá tu respuesta más descarada a alguien que te pregunta si te gusta.',
+            'Describí con una frase una mirada que termine en un beso de película.',
+            'Tirá una frase de doble sentido romántico usando mate y corazón.',
+            'Inventá una declaración de conquista que parezca un desafío de concurso.',
+            'Escribí una frase para alguien ficticio que te pone nervioso sin tocarte.',
+            'Creá tu lema de conquista más atrevido, sin presionar ni etiquetar a nadie.'
+        ],
+        besos: [
+            'Escribí una pregunta coqueta para pedir un beso sin presionar.',
+            'Inventá un diálogo en el que ambos quieren besarse pero se mueren de risa.',
+            'Completá: Te pediría un beso, pero primero…',
+            'Representá con tres emojis la vergüenza de pedir un primer beso.',
+            'Inventá el título de una película que termina con un beso.',
+            'Escribí una frase para admitir que te quedaste con ganas de otro beso.',
+            'Creá un piropo que rime con beso.',
+            'Inventá un mensaje para preguntar si la otra persona quiere acercarse.',
+            'Describí el beso perfecto en tres palabras, sin detalles íntimos.',
+            'Escribí una despedida de cita que deje abierta la posibilidad de otro encuentro.'
+        ],
+        secretos: [
+            'Completá: Mi orgullo dice que no, pero mi corazón…',
+            'Inventá una confesión romántica que empiece con: Nadie se imagina que…',
+            'Escribí una indirecta que parezca una noticia de último momento.',
+            'Contá un secreto romántico inventado, como si fuera una gran revelación.',
+            'Inventá la respuesta más ingeniosa a: ¿Por qué te ponés nervioso conmigo?',
+            'Escribí una frase para admitir que te gusta alguien sin identificarlo.',
+            'Completá: Si mi crush leyera mis pensamientos…',
+            'Inventá una confesión que termine con: y ahí perdí toda mi dignidad.',
+            'Escribí un mensaje ficticio de alguien que acaba de descubrir que el amor es mutuo.',
+            'Inventá una declaración tan inesperada que parezca el final de una novela.'
         ]
     }
 }
 
 // ============================================================
-// 📚 CATEGORÍAS Y COMPATIBILIDAD
+// 💾 VARIABLES Y UTILIDADES
 // ============================================================
 
-const CATEGORIAS = Object.keys(BANCO.verdad)
+const CATS = Object.keys(BANCO.verdad)
 
-const ALIAS_CATEGORIAS = {
+const TOTAL = Object.values(BANCO)
+    .flatMap(b => Object.values(b))
+    .reduce((n, a) => n + a.length, 0)
+
+const ALIAS = {
     diversion: 'coqueteo',
     amistad: 'confesiones',
     creatividad: 'indirectas',
@@ -204,75 +243,7 @@ const ALIAS_CATEGORIAS = {
     locuras: 'atrevimiento'
 }
 
-function categoriaPicante(valor) {
-
-    const c = normalizar(valor)
-
-    if (!c || c === 'picante' || c === 'hot') {
-        return ''
-    }
-
-    return Object.prototype.hasOwnProperty.call(
-        ALIAS_CATEGORIAS,
-        c
-    ) ? ALIAS_CATEGORIAS[c] : c
-}
-
-const TOTAL = Object.values(BANCO).reduce(
-    (n, b) => n + Object.values(b).reduce(
-        (a, v) => a + v.length, 0
-    ), 0
-)
-
-// ============================================================
-// 💾 ESTADO Y UTILIDADES
-// ============================================================
-
-const grupos = new Map()
-const avisos = new Map()
-
-const elegir = a => a[randomInt(a.length)]
-
-const num = v =>
-    Number.isFinite(Number(v))
-        ? Math.max(0, Number(v))
-        : 0
-
-const objeto = v =>
-    v && typeof v === 'object' && !Array.isArray(v)
-
-const normalizar = v => String(v || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase()
-
-const esGrupo = m => Boolean(
-    m &&
-    m.isGroup &&
-    String(m.chat || '').endsWith('@g.us')
-)
-
-const coincide = (a, b) =>
-    a.some(v => b.includes(v))
-
-const unicos = a =>
-    [...new Set(a.filter(Boolean))]
-
-const tag = id =>
-    '@' + id.split('@')[0]
-
-const segundos = t =>
-    Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)
-
-const privilegiado = (m, e) => Boolean(
-    e.isAdmin ||
-    e.isOwner ||
-    e.isROwner ||
-    m.fromMe
-)
-
-const COMANDOS = [
+const COMMANDS = [
     'vor',
     'verdadoreto',
     'verdad',
@@ -281,8 +252,69 @@ const COMANDOS = [
     'menuverdadoreto'
 ]
 
+const grupos = new Map()
+const avisos = new Map()
+
+const unicos = a =>
+    [...new Set(a.filter(Boolean))]
+
+const norm = v => String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+
+const num = v =>
+    Number.isFinite(Number(v))
+        ? Math.max(0, Number(v))
+        : 0
+
+const obj = v =>
+    v && typeof v === 'object' && !Array.isArray(v)
+
+const azar = a =>
+    a[randomInt(a.length)]
+
+const coincide = (a, b) =>
+    a.some(v => b.includes(v))
+
+const grupoValido = m =>
+    m &&
+    m.isGroup &&
+    String(m.chat || '').endsWith('@g.us')
+
+const tag = id =>
+    '@' + id.split('@')[0]
+
+const segundos = t =>
+    Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)
+
+const admin = (m, e) => Boolean(
+    e.isAdmin ||
+    e.isOwner ||
+    e.isROwner ||
+    m.fromMe
+)
+
+const idMensaje = m =>
+    m && ((m.key && m.key.id) || m.id) || ''
+
+function categoria(v) {
+
+    const c = norm(v)
+
+    if (
+        ['', 'picante', 'hot', 'fuego', 'inferno']
+            .includes(c)
+    ) return ''
+
+    return Object.prototype.hasOwnProperty.call(ALIAS, c)
+        ? ALIAS[c]
+        : c
+}
+
 // ============================================================
-// 👤 IDENTIFICADORES PN / LID
+// 👤 MENCIONES REALES PN / LID
 // ============================================================
 
 function jid(v) {
@@ -293,7 +325,6 @@ function jid(v) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(s)) {
-
         s = s.replace(/^\+/, '') + '@s.whatsapp.net'
     }
 
@@ -319,76 +350,87 @@ function idsMiembro(p) {
         p.id,
         p.jid,
         p.lid,
-        p.phoneNumber
+        p.phoneNumber,
+        p.pn,
+        p.participant,
+        p.participantAlt
     ].map(jid))
 }
 
 function ampliar(ids, e) {
 
-    const a = new Set(ids.filter(Boolean))
+    const set = new Set(
+        ids.map(jid).filter(Boolean)
+    )
 
     let n
 
     do {
 
-        n = a.size
+        n = set.size
 
         for (const p of miembros(e)) {
 
-            const b = idsMiembro(p)
+            const a = idsMiembro(p)
 
-            if (b.some(v => a.has(v))) {
+            if (a.some(v => set.has(v))) {
 
-                for (const v of b) {
-
-                    a.add(v)
+                for (const v of a) {
+                    set.add(v)
                 }
             }
         }
 
-    } while (n !== a.size)
+    } while (n !== set.size)
 
-    return [...a]
+    return [...set]
 }
 
-function idsDe(m, e) {
+function contexto(e, m) {
 
     const k = m.key || {}
+    const meta = e.groupMetadata || {}
 
-    return ampliar([
-        m.sender,
-        k.participant,
-        k.participantAlt,
-        m.senderPn,
-        m.senderLid
-    ].map(jid), e)
+    const modo = String(
+        meta.addressingMode ||
+        k.addressingMode ||
+        ''
+    ).toLowerCase()
+
+    return {
+        ...e,
+        modo: modo === 'lid' || modo === 'pn'
+            ? modo
+            : jid(k.participant || m.sender).endsWith('@lid')
+                ? 'lid'
+                : 'pn'
+    }
 }
 
-// ============================================================
-// 🔄 RESOLVER IDENTIDADES BAILEYS
-// ============================================================
-
 async function resolver(ids, e, conn) {
+
+    ids = ampliar(ids, e)
 
     if (
         !ids.length ||
         (
-            ids.some(v => v.endsWith('@lid')) &&
-            ids.some(v => v.endsWith('@s.whatsapp.net'))
+            ids.some(x => x.endsWith('@lid')) &&
+            ids.some(x => x.endsWith('@s.whatsapp.net'))
         )
     ) return ids
 
     const map =
+        conn &&
         conn.signalRepository &&
         conn.signalRepository.lidMapping
 
-    const metodo = ids[0].endsWith('@lid')
+    const fn = ids[0].endsWith('@lid')
         ? 'getPNForLID'
         : 'getLIDForPN'
 
     if (
         !map ||
-        typeof map[metodo] !== 'function'
+        typeof map[fn] !== 'function'
     ) return ids
 
     let timer
@@ -396,21 +438,16 @@ async function resolver(ids, e, conn) {
     try {
 
         const alt = await Promise.race([
-
             Promise.resolve()
-                .then(() => map[metodo](ids[0])),
+                .then(() => map[fn](ids[0])),
 
             new Promise(r => {
-
-                timer = setTimeout(
-                    () => r(null),
-                    1000
-                )
+                timer = setTimeout(() => r(null), 1000)
             })
         ])
 
         return ampliar(
-            unicos([...ids, jid(alt)]),
+            [...ids, jid(alt)],
             e
         )
 
@@ -424,23 +461,47 @@ async function resolver(ids, e, conn) {
     }
 }
 
+function idsDe(m) {
+
+    const k = m.key || {}
+
+    return [
+        k.participant,
+        m.sender,
+        k.participantAlt,
+        m.senderPn,
+        m.senderLid
+    ].map(jid).filter(Boolean)
+}
+
 function mencion(ids, e, fallback) {
 
+    const a = ampliar(ids, e)
+
     const p = miembros(e).find(v =>
-        coincide(idsMiembro(v), ids)
+        coincide(idsMiembro(v), a)
     )
 
-    return (
-        p &&
-        jid(p.id || p.jid || p.lid)
-    ) || fallback || ids[0]
+    const candidatos = unicos([
+        jid(fallback),
+        p && jid(p.id),
+        ...a
+    ]).filter(v => a.includes(v))
+
+    const suf = e.modo === 'lid'
+        ? '@lid'
+        : '@s.whatsapp.net'
+
+    return candidatos.find(v => v.endsWith(suf)) ||
+        candidatos[0] ||
+        ''
 }
 
 // ============================================================
-// 🎮 CONTROL DE MINIJUEGOS
+// 🎮 CONTROL DE MINI-JUEGOS
 // ============================================================
 
-function juegosActivos(chat) {
+function activo(chat) {
 
     const db = global.db
 
@@ -457,10 +518,6 @@ function juegosActivos(chat) {
     )
 }
 
-// ============================================================
-// ⚠️ AVISO UNIFICADO — 15 SEGUNDOS
-// ============================================================
-
 async function aviso(m, conn, p) {
 
     const ahora = Date.now()
@@ -468,7 +525,6 @@ async function aviso(m, conn, p) {
     for (const [c, t] of avisos) {
 
         if (ahora - t >= CONFIG.aviso) {
-
             avisos.delete(c)
         }
     }
@@ -492,21 +548,20 @@ async function aviso(m, conn, p) {
     } catch {}
 }
 
-function responder(conn, m, text, mentions = []) {
+function enviar(conn, chat, text, mentions = [], m) {
 
-    if (!juegosActivos(m.chat)) {
-
+    if (!activo(chat)) {
         return Promise.resolve(null)
     }
 
-    return conn.sendMessage(
-        m.chat,
-        {
-            text,
-            mentions: unicos(mentions)
-        },
-        { quoted: m }
-    )
+    const data = {
+        text,
+        mentions: unicos(mentions.map(jid))
+    }
+
+    return m
+        ? conn.sendMessage(chat, data, { quoted: m })
+        : conn.sendMessage(chat, data)
 }
 
 // ============================================================
@@ -517,12 +572,11 @@ function registro(chat) {
 
     const db = global.db.data
 
-    if (!objeto(db.truthDareWorld)) {
-
+    if (!obj(db.truthDareWorld)) {
         db.truthDareWorld = {}
     }
 
-    if (!objeto(db.truthDareWorld[chat])) {
+    if (!obj(db.truthDareWorld[chat])) {
 
         db.truthDareWorld[chat] = {
             partidas: 0,
@@ -533,8 +587,7 @@ function registro(chat) {
 
     const r = db.truthDareWorld[chat]
 
-    if (!objeto(r.usuarios)) {
-
+    if (!obj(r.usuarios)) {
         r.usuarios = {}
     }
 
@@ -547,17 +600,9 @@ function stats(r, ids, crear = false) {
         .filter(k => ids.includes(jid(k)))
 
     const k =
-
-        keys.find(v =>
-            jid(v).endsWith('@s.whatsapp.net')
-        ) ||
-
+        keys.find(x => jid(x).endsWith('@s.whatsapp.net')) ||
         keys[0] ||
-
-        ids.find(v =>
-            v.endsWith('@s.whatsapp.net')
-        ) ||
-
+        ids.find(x => x.endsWith('@s.whatsapp.net')) ||
         ids[0]
 
     const base = {
@@ -575,7 +620,7 @@ function stats(r, ids, crear = false) {
 
     if (!k) return base
 
-    if (!objeto(r.usuarios[k])) {
+    if (!obj(r.usuarios[k])) {
 
         if (!crear) return base
 
@@ -585,45 +630,32 @@ function stats(r, ids, crear = false) {
     return r.usuarios[k]
 }
 
-// ============================================================
-// 🏅 RANGOS
-// ============================================================
-
 function rango(p) {
 
     if (p >= 1000) return '👑 Leyenda'
-
     if (p >= 500) return '💎 Maestro'
-
     if (p >= 200) return '🔥 Valiente'
-
     if (p >= 75) return '⭐ Atrevido'
 
     return '🌱 Principiante'
 }
 
-function registrarFin(chat, t, campo, ids = t.ids) {
+function fin(t, campo) {
 
-    const r = registro(chat)
-
-    const u = stats(
-        r,
-        unicos([...t.ids, ...ids]),
-        true
-    )
+    const r = registro(t.chat)
+    const u = stats(r, t.ids, true)
 
     u[campo] = num(u[campo]) + 1
 
     r[campo] = num(r[campo]) + 1
 
     if (t.fase === 'desafio') {
-
         u.racha = 0
     }
 }
 
 // ============================================================
-// 👥 ESTADO DEL GRUPO
+// 👥 ESTADO DE PARTIDAS
 // ============================================================
 
 function grupo(chat) {
@@ -639,15 +671,13 @@ function grupo(chat) {
                 if (!g.turno) {
 
                     grupos.delete(k)
-
                     break
                 }
             }
+        }
 
-            if (grupos.size >= CONFIG.maxGrupos) {
-
-                return null
-            }
+        if (grupos.size >= CONFIG.maxGrupos) {
+            return null
         }
 
         s = {
@@ -662,27 +692,19 @@ function grupo(chat) {
     }
 
     grupos.delete(chat)
-
     grupos.set(chat, s)
 
     return s
 }
 
-// ============================================================
-// 🧹 CERRAR TURNO
-// ============================================================
-
 function cerrar(s, t) {
 
     if (!s || !t || s.turno !== t) {
-
         return false
     }
 
     clearTimeout(t.timer)
-
     clearTimeout(t.avisoTimer)
-
     clearInterval(t.vigilancia)
 
     s.turno = null
@@ -698,77 +720,51 @@ function expirar(s, t) {
 
     if (
         !cerrar(s, t) ||
-        !juegosActivos(t.chat) ||
+        !activo(t.chat) ||
         t.fase === 'enviando'
     ) return
 
     try {
 
-        registrarFin(
-            t.chat,
-            t,
-            'expiradas'
-        )
+        fin(t, 'expiradas')
 
     } catch (e) {
 
-        console.error(
-            '[VOR] Estadísticas:',
-            e.message
-        )
+        console.error('[VOR]', e.message)
     }
 
-    const motivo =
+    const motivo = t.fase === 'elegir'
 
-        t.fase === 'elegir'
+        ? 'No elegiste verdad o reto a tiempo.'
 
-            ? 'No elegiste verdad o reto a tiempo.'
+        : `No respondiste tu ${t.tipo} a tiempo.`
 
-            : t.tipo === 'verdad'
-
-                ? 'No respondiste tu verdad a tiempo.'
-
-                : 'No respondiste tu reto a tiempo.'
-
-    const texto = `╭━━〔 ⌛ *¡TIEMPO AGOTADO!* 〕━━╮
+    return enviar(
+        t.conn,
+        t.chat,
+        `╭━━〔 ⌛ *¡TIEMPO AGOTADO!* 〕━━╮
 ┃
 ┃ 👤 ${tag(t.id)}
 ┃
 ┃ ${motivo}
 ┃
-┃ ⭐ No perdiste puntos.
-┃ 🎲 El turno quedó libre.
+┃ ⭐ Sin pérdida de puntos.
+┃ 🎲 Turno libre.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-💡 Volvé a jugar con *${t.prefijo}verdad*, *${t.prefijo}reto* o *${t.prefijo}vor jugar*.
+💡 Volvé a jugar con *${t.p}verdad* o *${t.p}reto*.
 
-> 🐾 VERDAD O RETO ULTRA V5.5`
-
-    try {
-
-        return Promise.resolve(
-            t.conn.sendMessage(
-                t.chat,
-                {
-                    text: texto,
-                    mentions: [t.id]
-                }
-            )
-        ).catch(() => {})
-
-    } catch {}
+> 🔥 INFERNO EDITION V6.0`,
+        [t.id]
+    ).catch(() => {})
 }
-
-// ============================================================
-// 🛡️ COMPROBAR TURNO VIGENTE
-// ============================================================
 
 function vigente(s, t) {
 
-    if (s.turno !== t) return false
+    if (!t || s.turno !== t) return false
 
-    if (!juegosActivos(t.chat)) {
+    if (!activo(t.chat)) {
 
         cerrar(s, t)
 
@@ -786,13 +782,12 @@ function vigente(s, t) {
 }
 
 // ============================================================
-// ⏰ TEMPORIZADOR INTELIGENTE
+// ⏰ TEMPORIZADORES INTELIGENTES
 // ============================================================
 
 function reloj(s, t, ms) {
 
     clearTimeout(t.timer)
-
     clearTimeout(t.avisoTimer)
 
     t.expira = Date.now() + ms
@@ -812,10 +807,7 @@ function reloj(s, t, ms) {
     }, ms)
 
     t.timer = timer
-
     timer.unref()
-
-    // Recordatorio antes del vencimiento.
 
     const restante = fase === 'elegir'
 
@@ -829,73 +821,56 @@ function reloj(s, t, ms) {
         restante <= 0
     ) return
 
-    const avisoTimer = setTimeout(async () => {
+    t.avisoTimer = setTimeout(async () => {
 
         if (
-            s.turno !== t ||
             t.timer !== timer ||
             !vigente(s, t)
         ) return
 
-        const accion = fase === 'elegir'
-
-            ? 'para elegir verdad o reto'
-
-            : 'para responder tu ' + t.tipo
-
         try {
 
-            const msg = await t.conn.sendMessage(
+            const msg = await enviar(
+                t.conn,
                 t.chat,
-                {
-                    text: `⏳ *¡ÚLTIMOS SEGUNDOS!*
+                `⏳ *¡ÚLTIMOS SEGUNDOS!*
 
-${tag(t.id)}, te quedan *${segundos(t)} segundos* ${accion}.
+${tag(t.id)}, te quedan *${segundos(t)} segundos* ${fase === 'elegir' ? 'para elegir' : 'para responder tu ' + t.tipo}.
 
 💬 Citá ${fase === 'elegir' ? 'el turno' : 'el desafío'} o este aviso.
 
-⏭️ ${t.prefijo}vor pasar para saltarlo.`,
-                    mentions: [t.id]
-                }
+⏭️ ${t.p}vor pasar`,
+                [t.id]
             )
 
-            // Permitir citar también el recordatorio.
-
             if (
-                s.turno === t &&
                 t.timer === timer &&
-                vigente(s, t)
+                vigente(s, t) &&
+                idMensaje(msg)
             ) {
 
-                const id = idMensaje(msg)
-
-                if (id) {
-
-                    t.citas.add(id)
-                }
+                t.citas.add(idMensaje(msg))
             }
 
         } catch {}
 
     }, ms - restante)
 
-    t.avisoTimer = avisoTimer
-
-    avisoTimer.unref()
+    t.avisoTimer.unref()
 }
 
 // ============================================================
-// 🎲 CREAR TURNO
+// 🎲 NUEVO TURNO
 // ============================================================
 
-function nuevoTurno(s, chat, ids, id, conn, p) {
+function nuevo(s, chat, ids, id, conn, p) {
 
     const t = {
         chat,
         ids: [...ids],
         id,
         conn,
-        prefijo: p,
+        p,
         fase: 'enviando',
         citas: new Set(),
         ultimoAviso: 0,
@@ -904,11 +879,9 @@ function nuevoTurno(s, chat, ids, id, conn, p) {
 
     s.turno = t
 
-    // Cancelación silenciosa si se desactivan los juegos.
-
     t.vigilancia = setInterval(() => {
 
-        if (!juegosActivos(chat)) {
+        if (!activo(chat)) {
 
             cerrar(s, t)
         }
@@ -921,24 +894,18 @@ function nuevoTurno(s, chat, ids, id, conn, p) {
 }
 
 // ============================================================
-// 🧠 PREGUNTAS Y RETOS SIN REPETICIONES
+// 🧠 DESAFÍOS SIN REPETICIONES
 // ============================================================
 
-function pregunta(s, tipo, categoria) {
+function pregunta(s, tipo, cat) {
 
-    const cats = categoria
-
-        ? [categoria]
-
-        : CATEGORIAS
-
-    const pool = cats.flatMap(c =>
-
-        BANCO[tipo][c].map(texto => ({
-            texto,
-            categoria: c
-        }))
-    )
+    const pool = (cat ? [cat] : CATS)
+        .flatMap(c =>
+            BANCO[tipo][c].map(texto => ({
+                texto,
+                cat: c
+            }))
+        )
 
     const h = s.historial.get(tipo) || {
         usadas: new Set(),
@@ -962,13 +929,10 @@ function pregunta(s, tipo, categoria) {
             q.texto !== h.ultima
         )
 
-        if (!libres.length) {
-
-            libres = pool
-        }
+        if (!libres.length) libres = pool
     }
 
-    const q = elegir(libres)
+    const q = azar(libres)
 
     h.usadas.add(q.texto)
 
@@ -979,16 +943,8 @@ function pregunta(s, tipo, categoria) {
     return q
 }
 
-function idMensaje(msg) {
-
-    return msg && (
-        (msg.key && msg.key.id) ||
-        msg.id
-    ) || ''
-}
-
 // ============================================================
-// 📤 ENVIAR TURNO Y GUARDAR ID DEL MENSAJE
+// 📤 ENVIAR DESAFÍO
 // ============================================================
 
 async function enviarTurno(
@@ -1008,11 +964,12 @@ async function enviarTurno(
 
     try {
 
-        const msg = await responder(
+        const msg = await enviar(
             t.conn,
-            m,
+            t.chat,
             texto,
-            [t.id]
+            [t.id],
+            m
         )
 
         if (!vigente(s, t) || !msg) {
@@ -1026,9 +983,7 @@ async function enviarTurno(
 
         if (!id) {
 
-            cerrar(s, t)
-
-            throw new Error('Mensaje sin ID')
+            throw Error('Mensaje sin ID')
         }
 
         t.citas.add(id)
@@ -1057,58 +1012,55 @@ async function enviarTurno(
 }
 
 // ============================================================
-// 🌶️ GENERAR VERDAD O RETO PICANTE
+// 🌶️ VERDAD O RETO INFERNO
 // ============================================================
 
-function lanzar(s, t, m, tipo, categoria) {
+function lanzar(s, t, m, tipo, cat) {
 
     t.tipo = tipo === 'sorpresa'
 
-        ? elegir(['verdad', 'reto'])
+        ? azar(['verdad', 'reto'])
 
         : tipo
 
-    const q = pregunta(
+    t.q = pregunta(
         s,
         t.tipo,
-        categoria
+        cat
     )
 
-    const verdad = t.tipo === 'verdad'
-
-    t.q = q
+    const v = t.tipo === 'verdad'
 
     return enviarTurno(
         s,
         t,
         m,
-        `╭━━〔 ${verdad ? '🌶️ *VERDAD PICANTE*' : '🔥 *RETO PICANTE*'} 〕━━╮
+        `╭━━〔 ${v ? '🌶️ *VERDAD PICANTE*' : '🔥 *RETO PICANTE*'} 〕━━╮
 ┃
 ┃ 👤 ${tag(t.id)}
-┃ 🌶️ ${q.categoria}
-┃ ⭐ +${verdad ? 10 : 15} puntos
+┃ 🌶️ ${t.q.cat.toUpperCase()}
+┃ ⭐ +${v ? 10 : 15} puntos
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-${q.texto}
+${t.q.texto}
 
 ⏳ Tenés ${CONFIG.desafio / 1000} segundos.
 
 💬 *Citá ESTE mensaje con cualquier respuesta.*
 
-✅ Se acepta cualquier respuesta: texto, emojis o multimedia.
-🤝 No tenés que revelar datos íntimos ni involucrar a otras personas.
+✅ Texto, emojis o multimedia.
 
-⏭️ ${t.prefijo}vor pasar
+⏭️ ${t.p}vor pasar — Sin penalización.
 
-> 🐾 WHATSAPP-BOT • V5.5`,
+> 🔥 WHATSAPP-BOT • INFERNO V6.0`,
         'desafio',
         CONFIG.desafio
     )
 }
 
 // ============================================================
-// 🏆 COMPLETAR VERDAD O RETO AUTOMÁTICAMENTE
+// 🏆 COMPLETAR DESAFÍO AUTOMÁTICAMENTE
 // ============================================================
 
 async function completar(
@@ -1122,17 +1074,17 @@ async function completar(
 ) {
 
     if (
+        !vigente(s, t) ||
         t.fase !== 'desafio' ||
-        !coincide(ampliar(t.ids, e), ids) ||
-        !vigente(s, t)
+        !coincide(ampliar(t.ids, e), ids)
     ) return
 
-    // Cerrar el turno antes de otorgar puntos.
-    // Protección contra recompensas duplicadas.
+    // Cerrar antes de sumar puntos.
+    // Evita recompensas duplicadas.
 
     if (
         !cerrar(s, t) ||
-        !juegosActivos(t.chat)
+        !activo(t.chat)
     ) return
 
     const r = registro(t.chat)
@@ -1143,25 +1095,19 @@ async function completar(
         true
     )
 
-    const verdad = t.tipo === 'verdad'
+    const v = t.tipo === 'verdad'
 
-    const puntos = verdad ? 10 : 15
+    const pts = v ? 10 : 15
 
-    const campo = verdad
+    const antes = rango(num(u.puntos))
 
-        ? 'verdades'
-
-        : 'retos'
+    const campo = v ? 'verdades' : 'retos'
 
     const modo = automatico
-
         ? 'automaticas'
-
         : 'manuales'
 
-    const anterior = rango(num(u.puntos))
-
-    u.puntos = num(u.puntos) + puntos
+    u.puntos = num(u.puntos) + pts
 
     u.victorias = num(u.victorias) + 1
 
@@ -1178,178 +1124,42 @@ async function completar(
 
     r.acertadas = num(r.acertadas) + 1
 
-    const actual = rango(u.puntos)
+    const tiempo = (
+        Math.max(0, Date.now() - t.inicio) / 1000
+    ).toFixed(1)
 
-    const tiempo = Math.max(
-        0,
-        Date.now() - t.inicio
-    ) / 1000
-
-    const titulo = verdad
-
-        ? '💬 *¡VERDAD RESPONDIDA!*'
-
-        : '🔥 *¡RETO COMPLETADO!*'
-
-    const confirmacion = automatico
-
-        ? '✅ Respuesta aceptada automáticamente.'
-
-        : '✅ Confirmación manual aceptada.'
-
-    return responder(
+    return enviar(
         t.conn,
-        m,
-        `╭━━〔 ${titulo} 〕━━╮
+        t.chat,
+        `╭━━〔 ${v ? '💬 *¡VERDAD RESPONDIDA!*' : '🔥 *¡RETO COMPLETADO!*'} 〕━━╮
 ┃
 ┃ 👤 ${tag(id)}
 ┃
-┃ ⭐ +${puntos} puntos
+┃ ⭐ +${pts} puntos
 ┃ 💎 Total: ${u.puntos} pts
-┃ ⚡ Tiempo: ${tiempo.toFixed(1)}s
+┃ ⚡ Tiempo: ${tiempo}s
 ┃ 🔥 Racha: ${u.racha}
-┃ 🏅 ${actual}
+┃ 🏅 ${rango(u.puntos)}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-${confirmacion}${anterior !== actual ? '\n🎉 ¡Subiste de rango!' : ''}
+${automatico ? '✅ Respuesta aceptada automáticamente.' : '✅ Confirmación manual aceptada.'}${antes !== rango(u.puntos) ? '\n🎉 ¡Subiste de rango!' : ''}
 
-🎲 El turno quedó libre.
+🎲 Turno libre.
 
-> 🐾 WHATSAPP-BOT • V5.5`,
-        [id]
+> 🔥 INFERNO V6.0`,
+        [id],
+        m
     )
 }
 
 // ============================================================
-// ⏭️ PASAR SIN PERDER PUNTOS
-// ============================================================
-
-function pasar(s, t, m, ids, id) {
-
-    if (
-        !vigente(s, t) ||
-        !cerrar(s, t)
-    ) return
-
-    registrarFin(
-        t.chat,
-        t,
-        'pasadas',
-        ids
-    )
-
-    return responder(
-        t.conn,
-        m,
-        `⏭️ ${tag(id)} pasó el turno.
-
-⭐ Sin pérdida de puntos.`,
-        [id]
-    )
-}
-
-// ============================================================
-// 🛡️ ANTISPAM DE TURNO OCUPADO
-// ============================================================
-
-function ocupado(conn, m, t) {
-
-    if (
-        Date.now() - t.ultimoAviso <
-        CONFIG.avisoOcupado
-    ) return
-
-    t.ultimoAviso = Date.now()
-
-    return responder(
-        conn,
-        m,
-        `⚠️ Hay un turno en curso.
-
-👤 ${tag(t.id)}
-
-⏳ ${segundos(t)}s`,
-        []
-    )
-}
-
-// ============================================================
-// 📋 MENÚ PICANTE V5.5
-// ============================================================
-
-function menu(p) {
-
-    return `╭━━〔 🎭 *VERDAD O RETO ULTRA V5.5* 〕━━╮
-┃
-┃ 🌶️ ${TOTAL} desafíos picantes
-┃ 📚 ${CATEGORIAS.length} categorías
-┃
-┃ 💬 ${p}verdad [categoría]
-┃ 🔥 ${p}reto [categoría]
-┃ 🎰 ${p}vor sorpresa [categoría]
-┃
-┣━━〔 👥 *MODO GRUPAL* 〕━━
-┃
-┃ ${p}vor entrar — Anotarse
-┃ ${p}vor salir — Abandonar
-┃ ${p}vor jugadores — Lista
-┃ ${p}vor jugar — Sortear
-┃ ${p}vor ronda — Progreso
-┃
-┣━━〔 ⚙️ *CONTROLES* 〕━━
-┃
-┃ ${p}vor hecho — Manual
-┃ ${p}vor pasar — Saltar
-┃ ${p}vor estado — Turno
-┃ ${p}vor ranking — Top 10
-┃ ${p}vor perfil — Estadísticas
-┃ ${p}vor categorias — Categorías
-┃ ${p}vor cancelar — Admin/owner
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
-📚 *CATEGORÍAS*
-
-💘 coqueteo
-🙈 confesiones
-❤️ amor
-🌹 citas
-😉 indirectas
-🔥 atrevimiento
-
-💡 ${p}verdad picante — Al azar
-💡 ${p}reto atrevimiento — Por categoría
-
-⭐ *RECOMPENSAS*
-
-💬 Verdad: +10 puntos.
-🔥 Reto: +15 puntos.
-
-⏳ 60s para elegir y 120s para responder.
-
-🔔 Aviso a los 15s y 30s restantes, respectivamente.
-
-🤖 *RESPUESTAS AUTOMÁTICAS*
-
-Citá el turno con verdad, reto o sorpresa.
-
-Citá el desafío o su aviso con cualquier respuesta.
-
-🤝 Participación voluntaria. No hace falta identificar a nadie ni compartir información íntima. Pasar o vencer no resta puntos; reinicia la racha si ya había desafío.
-
-> 🐾 WHATSAPP-BOT
-> 👑 Picante Edition`
-}
-
-// ============================================================
-// 👥 ACTUALIZAR JUGADORES
+// 👥 ACTUALIZAR JUGADORES Y RONDAS
 // ============================================================
 
 function actualizarJugadores(s, e) {
 
     const ps = miembros(e)
-
     const nuevos = []
 
     for (const j of s.jugadores) {
@@ -1358,8 +1168,8 @@ function actualizarJugadores(s, e) {
 
         if (
             ps.length &&
-            !ps.some(v =>
-                coincide(idsMiembro(v), ids)
+            !ps.some(p =>
+                coincide(idsMiembro(p), ids)
             )
         ) continue
 
@@ -1387,18 +1197,74 @@ function actualizarJugadores(s, e) {
     s.jugadores = nuevos
 }
 
-function pendientes(s, e) {
-
-    return s.jugadores.filter(j =>
-
+const pendientes = (s, e) =>
+    s.jugadores.filter(j =>
         !s.ronda.some(a =>
-
-            coincide(
-                ampliar(a, e),
-                j.ids
-            )
+            coincide(ampliar(a, e), j.ids)
         )
     )
+
+// ============================================================
+// 📋 MENÚ INFERNO V6.0
+// ============================================================
+
+function menu(p) {
+
+    return `╭━━〔 🔥 *VERDAD O RETO V6.0* 〕━━╮
+┃
+┃ 🌶️ ${TOTAL} desafíos
+┃ 📚 ${CATS.length} categorías
+┃
+┃ 💬 ${p}verdad [categoría]
+┃ 🔥 ${p}reto [categoría]
+┃ 🎰 ${p}vor sorpresa [categoría]
+┃
+┣━━〔 👥 *MODO GRUPAL* 〕━━
+┃
+┃ ${p}vor entrar / salir
+┃ ${p}vor jugadores / ronda
+┃ ${p}vor jugar — Sortear turno
+┃
+┣━━〔 ⚙️ *CONTROLES* 〕━━
+┃
+┃ ${p}vor hecho — Manual
+┃ ${p}vor pasar — Saltar
+┃ ${p}vor estado
+┃ ${p}vor ranking
+┃ ${p}vor perfil
+┃ ${p}vor categorias
+┃ ${p}vor cancelar — Admin/owner
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+📚 *CATEGORÍAS*
+
+${CATS.map(c => '🌶️ ' + c).join('\n')}
+
+💡 ${p}verdad besos
+💡 ${p}reto secretos
+
+⭐ *RECOMPENSAS*
+
+💬 Verdad: +10 puntos.
+🔥 Reto: +15 puntos.
+
+⏳ 60s para elegir y 120s para responder.
+
+🔔 Avisos con 15s y 30s restantes.
+
+🤖 *RESPUESTAS AUTOMÁTICAS*
+
+Citá el turno con verdad, reto o sorpresa.
+
+Citá el desafío o su aviso con cualquier respuesta.
+
+🤝 Participación voluntaria. Podés responder sin nombres, inventar o pasar. No se exige material íntimo.
+
+Pasar o vencer no resta puntos; reinicia la racha si había desafío.
+
+> 🐾 WHATSAPP-BOT
+> 🔥 INFERNO EDITION`
 }
 
 // ============================================================
@@ -1407,29 +1273,29 @@ function pendientes(s, e) {
 
 const handler = async (m, e = {}) => {
 
+    if (
+        !grupoValido(m) ||
+        !e.conn
+    ) return
+
+    e = contexto(e, m)
+
     const conn = e.conn
-
-    if (!conn || !esGrupo(m)) return
-
     const chat = m.chat
-
     const p = e.usedPrefix || '.'
+    const cmd = norm(e.command)
 
-    const cmd = normalizar(e.command)
-
-    const tokens = normalizar(
+    const a = norm(
 
         typeof e.text === 'string'
 
             ? e.text
 
-            : (
-                Array.isArray(e.args)
+            : Array.isArray(e.args)
 
-                    ? e.args.join(' ')
+                ? e.args.join(' ')
 
-                    : ''
-            )
+                : ''
 
     ).split(/\s+/).filter(Boolean)
 
@@ -1443,16 +1309,19 @@ const handler = async (m, e = {}) => {
 
                 ? cmd
 
-                : tokens.shift() || 'menu'
+                : a.shift() || 'menu'
 
     let s = grupos.get(chat)
 
-    // ========================================================
-    // 🎮 COMPROBAR JUEGOS ACTIVADOS
-    // ========================================================
+    const inicial = s && s.turno
+
+    const faseInicial = inicial && inicial.fase
+
+    const reply = (text, mentions = []) =>
+        enviar(conn, chat, text, mentions, m)
 
     if (
-        !juegosActivos(chat) &&
+        !activo(chat) &&
         accion !== 'salir'
     ) {
 
@@ -1461,71 +1330,62 @@ const handler = async (m, e = {}) => {
         return aviso(m, conn, p)
     }
 
-    const turnoInicial = s && s.turno
+    try {
 
-    const ids = await resolver(
-        idsDe(m, e),
-        e,
-        conn
-    )
-
-    const id = mencion(
-        ids,
-        e,
-        jid(m.key && m.key.participant) ||
-        jid(m.sender)
-    )
-
-    s = grupos.get(chat)
-
-    // ========================================================
-    // 👋 PERMITIR ABANDONAR EL JUEGO
-    // ========================================================
-
-    if (
-        accion === 'salir' &&
-        s &&
-        ids.length
-    ) {
-
-        s.jugadores = s.jugadores.filter(j =>
-
-            !coincide(
-                ampliar(j.ids, e),
-                ids
-            )
+        const ids = await resolver(
+            idsDe(m),
+            e,
+            conn
         )
 
-        if (
-            s.turno &&
-            coincide(
-                ampliar(s.turno.ids, e),
-                ids
+        const id = mencion(
+            ids,
+            e,
+            (m.key || {}).participant || m.sender
+        )
+
+        if (!id) return
+
+        s = grupos.get(chat)
+
+        // ====================================================
+        // 👋 ABANDONAR JUEGO
+        // ====================================================
+
+        if (accion === 'salir' && s) {
+
+            s.jugadores = s.jugadores.filter(j =>
+
+                !coincide(
+                    ampliar(j.ids, e),
+                    ids
+                )
             )
-        ) {
 
-            cerrar(s, s.turno)
+            if (
+                s.turno &&
+                coincide(
+                    ampliar(s.turno.ids, e),
+                    ids
+                )
+            ) {
+
+                cerrar(s, s.turno)
+            }
         }
-    }
 
-    if (!juegosActivos(chat)) {
+        if (!activo(chat)) {
 
-        if (s) cerrar(s, s.turno)
+            if (s) cerrar(s, s.turno)
 
-        return aviso(m, conn, p)
-    }
-
-    if (!id || !ids.length) return
-
-    try {
+            return aviso(m, conn, p)
+        }
 
         s = grupo(chat)
 
         if (!s) {
 
-            return await responder(
-                conn,
-                m,
+            return reply(
                 '⚠️ Juego ocupado. Probá más tarde.'
             )
         }
@@ -1537,33 +1397,54 @@ const handler = async (m, e = {}) => {
             t = null
         }
 
+        // Actualizar las menciones del turno.
+
+        if (t) {
+
+            t.ids = ampliar(t.ids, e)
+
+            t.id = mencion(t.ids, e, t.id) || t.id
+        }
+
         // ====================================================
-        // 📋 MENÚ PRINCIPAL
+        // 🛡️ ANTISPAM DE TURNO OCUPADO
+        // ====================================================
+
+        const ocupado = () => {
+
+            if (
+                !t ||
+                Date.now() - t.ultimoAviso < CONFIG.ocupado
+            ) return
+
+            t.ultimoAviso = Date.now()
+
+            return reply(
+                `⚠️ Turno de ${tag(t.id)}.
+
+⏳ ${segundos(t)} segundos.`,
+                [t.id]
+            )
+        }
+
+        // ====================================================
+        // 📋 MENÚ Y CATEGORÍAS
         // ====================================================
 
         if (
             ['menu', 'ayuda', 'help'].includes(accion)
         ) {
 
-            return await responder(
-                conn,
-                m,
-                menu(p)
-            )
+            return await reply(menu(p))
         }
-
-        // ====================================================
-        // 📚 CATEGORÍAS
-        // ====================================================
 
         if (accion === 'categorias') {
 
-            return await responder(
-                conn,
-                m,
+            return await reply(
+
                 '📚 *CATEGORÍAS*\n\n' +
 
-                CATEGORIAS.map(c =>
+                CATS.map(c =>
 
                     `• ${c}: ${BANCO.verdad[c].length} verdades y ${BANCO.reto[c].length} retos`
 
@@ -1572,15 +1453,15 @@ const handler = async (m, e = {}) => {
         }
 
         // ====================================================
-        // 👥 ANOTARSE PARA PARTICIPAR
+        // 👥 INSCRIPCIÓN
         // ====================================================
 
         if (accion === 'entrar') {
 
-            const j = s.jugadores.find(v =>
+            const j = s.jugadores.find(j =>
 
                 coincide(
-                    ampliar(v.ids, e),
+                    ampliar(j.ids, e),
                     ids
                 )
             )
@@ -1598,13 +1479,10 @@ const handler = async (m, e = {}) => {
             }
 
             if (
-                s.jugadores.length >=
-                CONFIG.maxJugadores
+                s.jugadores.length >= CONFIG.maxJugadores
             ) {
 
-                return await responder(
-                    conn,
-                    m,
+                return await reply(
                     '⚠️ Lista llena.'
                 )
             }
@@ -1614,9 +1492,7 @@ const handler = async (m, e = {}) => {
                 id
             })
 
-            return await responder(
-                conn,
-                m,
+            return await reply(
                 `✅ ${tag(id)} se anotó.
 
 🎲 ${p}vor jugar`,
@@ -1624,52 +1500,36 @@ const handler = async (m, e = {}) => {
             )
         }
 
-        // ====================================================
-        // 👋 ABANDONAR
-        // ====================================================
-
         if (accion === 'salir') {
 
-            return await responder(
-                conn,
-                m,
-                '👋 Ya no participás en el sorteo.'
+            return await reply(
+                `👋 ${tag(id)}, ya no participás en el sorteo.`,
+                [id]
             )
         }
 
         // ====================================================
-        // 🔄 RONDAS Y JUGADORES
+        // 🔄 RONDAS
         // ====================================================
 
         if (
-            accion === 'jugadores' ||
-            accion === 'ronda'
+            ['jugadores', 'ronda'].includes(accion)
         ) {
 
             actualizarJugadores(s, e)
 
-            const lista = s.jugadores.map((j, i) => {
+            const falta = pendientes(s, e)
 
-                const jugo = s.ronda.some(a =>
-
-                    coincide(
-                        ampliar(a, e),
-                        j.ids
-                    )
-                )
-
-                return `${i + 1}. ${tag(j.id)} ${jugo ? '✅' : '⏳'}`
-
-            }).join('\n')
-
-            return await responder(
-                conn,
-                m,
+            return await reply(
                 `👥 *RONDA ${s.numeroRonda}*
 
-${lista || 'Todavía no hay jugadores.'}
+${s.jugadores.map((j, i) =>
 
-Pendientes: ${pendientes(s, e).length}/${s.jugadores.length}
+    `${i + 1}. ${tag(j.id)} ${falta.includes(j) ? '⏳' : '✅'}`
+
+).join('\n') || 'Sin jugadores.'}
+
+Pendientes: ${falta.length}/${s.jugadores.length}
 
 ${p}vor entrar`,
                 s.jugadores.map(j => j.id)
@@ -1677,7 +1537,7 @@ ${p}vor entrar`,
         }
 
         // ====================================================
-        // 🏆 RANKING TOP 10
+        // 🏆 RANKING INFERNO
         // ====================================================
 
         if (
@@ -1691,7 +1551,7 @@ ${p}vor entrar`,
                 .filter(([k, u]) =>
 
                     jid(k) &&
-                    objeto(u) &&
+                    obj(u) &&
                     num(u.puntos) > 0
                 )
 
@@ -1710,49 +1570,44 @@ ${p}vor entrar`,
 
             for (const [k, u] of rows) {
 
-                const a = ampliar([jid(k)], e)
+                const ids = ampliar(
+                    [jid(k)],
+                    e
+                )
 
-                if (a.some(v => vistos.has(v))) {
+                if (ids.some(x => vistos.has(x))) {
 
                     continue
                 }
 
-                for (const v of a) {
+                for (const x of ids) {
 
-                    vistos.add(v)
+                    vistos.add(x)
                 }
 
                 top.push([
-                    mencion(a, e, jid(k)),
+                    mencion(ids, e, k),
                     u
                 ])
 
                 if (top.length === 10) break
             }
 
-            const ranking = top.map(([k, u], i) => {
+            return await reply(
 
-                const medalla =
-
-                    ['🥇', '🥈', '🥉'][i] ||
-
-                    (i + 1) + '.'
-
-                return `${medalla} ${tag(k)} — ${num(u.puntos)} pts`
-
-            }).join('\n')
-
-            return await responder(
-                conn,
-                m,
-                '🏆 *RANKING VERDAD O RETO*\n\n' +
+                '🏆 *RANKING INFERNO*\n\n' +
 
                 (
-                    ranking ||
+                    top.map(([k, u], i) =>
+
+                        `${['🥇', '🥈', '🥉'][i] || i + 1 + '.'} ${tag(k)} — ${num(u.puntos)} pts`
+
+                    ).join('\n') ||
+
                     'Todavía no hay puntos.'
                 ),
 
-                top.map(([k]) => k)
+                top.map(x => x[0])
             )
         }
 
@@ -1769,10 +1624,8 @@ ${p}vor entrar`,
                 ids
             )
 
-            return await responder(
-                conn,
-                m,
-                `╭━━〔 👤 *PERFIL VOR* 〕━━╮
+            return await reply(
+                `╭━━〔 👤 *PERFIL VOR V6.0* 〕━━╮
 ┃
 ┃ ${tag(id)}
 ┃ ${rango(num(u.puntos))}
@@ -1802,18 +1655,15 @@ ${p}vor entrar`,
 
         if (accion === 'estado') {
 
-            return await responder(
-                conn,
-                m,
+            return await reply(
+
                 t
 
                     ? `🎭 *TURNO ACTIVO*
 
 👤 ${tag(t.id)}
-
-📋 ${t.fase === 'elegir' ? 'Eligiendo' : t.fase === 'desafio' ? t.tipo : 'Preparando'}
-
-⏳ ${segundos(t)} segundos`
+📋 ${t.fase === 'desafio' ? t.tipo : t.fase}
+⏳ ${segundos(t)} segundos.`
 
                     : '🎭 No hay turno activo.',
 
@@ -1822,48 +1672,57 @@ ${p}vor entrar`,
         }
 
         // ====================================================
-        // 🛑 CANCELACIÓN — ADMINISTRADORES Y OWNERS
+        // 🛑 CANCELACIÓN ADMIN / OWNER
         // ====================================================
 
         if (accion === 'cancelar') {
 
-            if (t && t !== turnoInicial) return
+            if (!admin(m, e)) {
 
-            if (!privilegiado(m, e)) {
-
-                return await responder(
-                    conn,
-                    m,
+                return await reply(
                     '🚫 Solo admins y owners pueden cancelar.'
                 )
             }
 
-            return await responder(
-                conn,
-                m,
+            if (
+                t &&
+                (
+                    t !== inicial ||
+                    t.fase !== faseInicial
+                )
+            ) return
+
+            return await reply(
+
                 cerrar(s, t)
 
-                    ? '🛑 Turno cancelado.'
+                    ? `🛑 Turno de ${tag(t.id)} cancelado.`
 
-                    : '🎭 No hay turno activo.'
+                    : '🎭 No hay turno activo.',
+
+                t ? [t.id] : []
             )
         }
 
         // ====================================================
-        // ✅ CONFIRMAR O PASAR MANUALMENTE
+        // ✅ CONFIRMAR O PASAR
         // ====================================================
 
         if (
             ['hecho', 'pasar'].includes(accion)
         ) {
 
-            if (t && t !== turnoInicial) return
+            if (
+                t &&
+                (
+                    t !== inicial ||
+                    t.fase !== faseInicial
+                )
+            ) return
 
             if (!t) {
 
-                return await responder(
-                    conn,
-                    m,
+                return await reply(
                     '🎭 No hay turno activo.'
                 )
             }
@@ -1875,29 +1734,32 @@ ${p}vor entrar`,
                 )
             ) {
 
-                return await ocupado(
-                    conn,
-                    m,
-                    t
-                )
+                return await ocupado()
             }
 
             if (accion === 'pasar') {
 
-                return await pasar(
-                    s,
-                    t,
-                    m,
-                    ids,
-                    id
+                if (
+                    !vigente(s, t) ||
+                    !cerrar(s, t)
+                ) return
+
+                t.ids = unicos([
+                    ...t.ids,
+                    ...ids
+                ])
+
+                fin(t, 'pasadas')
+
+                return await reply(
+                    `⏭️ ${tag(id)} pasó sin perder puntos.`,
+                    [id]
                 )
             }
 
             if (t.fase !== 'desafio') {
 
-                return await responder(
-                    conn,
-                    m,
+                return await reply(
                     '⏳ Primero elegí verdad o reto.'
                 )
             }
@@ -1914,43 +1776,34 @@ ${p}vor entrar`,
         }
 
         // ====================================================
-        // 🎲 SORTEO INTELIGENTE POR RONDAS
+        // 🎲 SORTEO POR RONDAS
         // ====================================================
 
         if (
-            ['jugar', 'azar'].includes(accion)
+            ['jugar', 'azar', 'siguiente'].includes(accion)
         ) {
 
             if (t) {
 
-                return await ocupado(
-                    conn,
-                    m,
-                    t
-                )
+                return await ocupado()
             }
 
             actualizarJugadores(s, e)
 
             if (
                 !s.jugadores.some(j =>
-
                     coincide(j.ids, ids)
                 )
             ) {
 
-                return await responder(
-                    conn,
-                    m,
+                return await reply(
                     `💡 Anotate con ${p}vor entrar.`
                 )
             }
 
             if (s.jugadores.length < 2) {
 
-                return await responder(
-                    conn,
-                    m,
+                return await reply(
                     '👥 Se necesitan al menos dos voluntarios.'
                 )
             }
@@ -1958,9 +1811,8 @@ ${p}vor entrar`,
             // Admins y owners sin cooldown.
 
             if (
-                !privilegiado(m, e) &&
-                Date.now() - s.ultimo <
-                CONFIG.cooldown
+                !admin(m, e) &&
+                Date.now() - s.ultimo < CONFIG.cooldown
             ) return
 
             let pool = pendientes(s, e)
@@ -1974,7 +1826,7 @@ ${p}vor entrar`,
                 pool = s.jugadores
             }
 
-            const distintos = pool.filter(j =>
+            const otros = pool.filter(j =>
 
                 !coincide(
                     j.ids,
@@ -1982,18 +1834,16 @@ ${p}vor entrar`,
                 )
             )
 
-            const j = elegir(
+            const j = azar(
 
-                distintos.length
-
-                    ? distintos
-
+                otros.length
+                    ? otros
                     : pool
             )
 
             s.ultimo = Date.now()
 
-            t = nuevoTurno(
+            t = nuevo(
                 s,
                 chat,
                 j.ids,
@@ -2006,12 +1856,10 @@ ${p}vor entrar`,
                 s,
                 t,
                 m,
-                `╭━━〔 🎲 *¡TU TURNO!* 〕━━╮
+                `╭━━〔 🔥 *¡TU TURNO!* 〕━━╮
 ┃
 ┃ 👑 ${tag(j.id)}
 ┃ 🔄 Ronda ${s.numeroRonda}
-┃
-┃ ¿Verdad o reto?
 ┃
 ┃ 💬 ${p}verdad
 ┃ 🔥 ${p}reto
@@ -2023,9 +1871,7 @@ ${p}vor entrar`,
 
 ⏳ Tenés ${CONFIG.espera / 1000} segundos.
 
-💡 Citá este mensaje y escribí verdad, reto o sorpresa.
-
-> 🐾 Picante Edition`,
+💡 Citá y escribí verdad, reto o sorpresa.`,
                 'elegir',
                 CONFIG.espera
             )
@@ -2048,27 +1894,21 @@ ${p}vor entrar`,
             ['verdad', 'reto', 'sorpresa'].includes(accion)
         ) {
 
-            const categoria =
-                categoriaPicante(tokens[0])
+            const cat = categoria(a[0])
 
             if (
-                tokens.length > 1 ||
-                (
-                    categoria &&
-                    !CATEGORIAS.includes(categoria)
-                )
+                a.length > 1 ||
+                (cat && !CATS.includes(cat))
             ) {
 
-                return await responder(
-                    conn,
-                    m,
-                    menu(p)
-                )
+                return await reply(menu(p))
             }
 
             if (t) {
 
                 if (
+                    t !== inicial ||
+                    t.fase !== faseInicial ||
                     t.fase !== 'elegir' ||
                     !coincide(
                         ampliar(t.ids, e),
@@ -2076,11 +1916,7 @@ ${p}vor entrar`,
                     )
                 ) {
 
-                    return await ocupado(
-                        conn,
-                        m,
-                        t
-                    )
+                    return await ocupado()
                 }
 
                 t.ids = unicos([
@@ -2092,17 +1928,19 @@ ${p}vor entrar`,
 
             } else {
 
-                // Modo individual sin inscripción.
+                // No iniciar un desafío nuevo
+                // desde una orden de un turno anterior.
+
+                if (inicial) return
 
                 if (
-                    !privilegiado(m, e) &&
-                    Date.now() - s.ultimo <
-                    CONFIG.cooldown
+                    !admin(m, e) &&
+                    Date.now() - s.ultimo < CONFIG.cooldown
                 ) return
 
                 s.ultimo = Date.now()
 
-                t = nuevoTurno(
+                t = nuevo(
                     s,
                     chat,
                     ids,
@@ -2117,32 +1955,22 @@ ${p}vor entrar`,
                 t,
                 m,
                 accion,
-                categoria
+                cat
             )
         }
 
-        // ====================================================
-        // 📋 COMANDO DESCONOCIDO
-        // ====================================================
+        return await reply(menu(p))
 
-        return await responder(
-            conn,
-            m,
-            menu(p)
-        )
-
-    } catch (e) {
+    } catch (err) {
 
         console.error(
             '[VOR]',
-            e.message
+            err.message
         )
 
         try {
 
-            await responder(
-                conn,
-                m,
+            await reply(
                 '❌ No se pudo ejecutar el juego.'
             )
 
@@ -2151,28 +1979,21 @@ ${p}vor entrar`,
 }
 
 // ============================================================
-// 💬 EXTRAER MENSAJE CITADO
-// Compatible con texto y multimedia.
+// 💬 DETECTAR MENSAJE CITADO
 // ============================================================
 
-function contextoMensaje(m) {
+function contenido(m) {
 
     let msg = m.message || {}
 
     for (let i = 0; i < 8; i++) {
 
         const w =
-
             msg.ephemeralMessage ||
-
             msg.viewOnceMessage ||
-
             msg.viewOnceMessageV2 ||
-
             msg.viewOnceMessageV2Extension ||
-
             msg.documentWithCaptionMessage ||
-
             msg.deviceSentMessage
 
         if (!w || !w.message) break
@@ -2207,13 +2028,13 @@ function contextoMensaje(m) {
 
     const citado =
 
+        ctx.stanzaId ||
+
         (q.key && q.key.id) ||
 
         q.id ||
 
         q.stanzaId ||
-
-        ctx.stanzaId ||
 
         ''
 
@@ -2248,63 +2069,50 @@ function contextoMensaje(m) {
 // ✅ ACEPTAR CUALQUIER RESPUESTA
 // ============================================================
 
-function respuestaValida(m, d, t, e) {
-
-    // Ignorar mensajes propios del bot.
+function valida(m, d, t, e) {
 
     if (
         m.fromMe ||
         (m.key && m.key.fromMe)
-    ) {
-
-        return false
-    }
-
-    // Ignorar reacciones y eventos internos.
+    ) return false
 
     if (
         /^(reactionMessage|encReactionMessage|protocolMessage|pollUpdateMessage|senderKeyDistributionMessage|messageContextInfo|editedMessage|keepInChatMessage)$/
             .test(d.tipo)
-    ) {
-
-        return false
-    }
-
-    // Reservar los comandos propios del juego.
-
-    const prefijos = unicos([
-        t.prefijo,
-        e.usedPrefix
-    ]).filter(v =>
-
-        typeof v === 'string' &&
-        v.length
-    )
+    ) return false
 
     const reservados = [
-        ...COMANDOS,
+        ...COMMANDS,
         'juegos',
         'menuj',
         'mj'
     ]
 
+    // Reservar los comandos del juego para
+    // no confundirlos con respuestas normales.
+
     if (
         d.texto &&
-        prefijos.some(p =>
 
-            d.texto.startsWith(p) &&
+        unicos([t.p, e.usedPrefix])
 
-            reservados.includes(
+            .filter(x => typeof x === 'string')
 
-                normalizar(
-                    d.texto.slice(p.length)
-                ).split(/\s+/)[0]
+            .some(p =>
+
+                d.texto.startsWith(p) &&
+
+                reservados.includes(
+
+                    norm(
+                        d.texto.slice(p.length)
+                    ).split(/\s+/)[0]
+                )
             )
-        )
     ) return false
 
-    // Cualquier texto, número o emoji.
-    // También multimedia sin descripción.
+    // No evaluar el contenido de la respuesta.
+    // Aceptar texto o cualquier multimedia compatible.
 
     return Boolean(d.texto) ||
 
@@ -2313,12 +2121,12 @@ function respuestaValida(m, d, t, e) {
 }
 
 // ============================================================
-// 🤖 DETECTOR AUTOMÁTICO DE RESPUESTAS CITADAS
+// 🤖 RESPUESTAS AUTOMÁTICAS INFERNO V6.0
 // ============================================================
 
 handler.before = async (m, e = {}) => {
 
-    if (!esGrupo(m)) return
+    if (!grupoValido(m)) return
 
     const s = grupos.get(m.chat)
 
@@ -2328,40 +2136,32 @@ handler.before = async (m, e = {}) => {
         !t ||
         !vigente(s, t) ||
         !['elegir', 'desafio'].includes(t.fase)
-    ) {
+    ) return
 
-        return
-    }
+    e = contexto(e, m)
 
-    // ========================================================
-    // 💬 COMPROBAR MENSAJE CITADO
-    // ========================================================
-
-    const d = contextoMensaje(m)
-
-    // Aceptar el desafío original o su recordatorio.
-
-    if (
-        !t.citas.has(d.citado) ||
-        !respuestaValida(m, d, t, e)
-    ) {
-
-        return
-    }
+    const d = contenido(m)
 
     const fase = t.fase
 
+    // Aceptar únicamente el mensaje del desafío
+    // o su correspondiente recordatorio.
+
+    if (
+        !t.citas.has(d.citado) ||
+        !valida(m, d, t, e)
+    ) return
+
     try {
 
-        // ====================================================
-        // 👤 COMPROBAR IDENTIDAD DEL PARTICIPANTE
-        // ====================================================
-
         const ids = await resolver(
-            idsDe(m, e),
+            idsDe(m),
             e,
             e.conn || t.conn
         )
+
+        // Revalidar el turno después de resolver
+        // la identidad del participante.
 
         if (
             !vigente(s, t) ||
@@ -2371,48 +2171,37 @@ handler.before = async (m, e = {}) => {
                 ampliar(t.ids, e),
                 ids
             )
-        ) {
-
-            return
-        }
+        ) return
 
         const id = mencion(
             ids,
             e,
-            jid(m.key && m.key.participant) ||
-            jid(m.sender)
+            (m.key || {}).participant || m.sender
         )
 
         if (!id) return
 
         // ====================================================
-        // 🎭 ELEGIR VERDAD O RETO SIN COMANDOS
+        // 🎭 ELEGIR CITANDO SIN PREFIJO
         // ====================================================
 
         if (fase === 'elegir') {
 
             const [
                 tipo,
-                categoriaOriginal,
+                catOriginal,
                 ...resto
-            ] = normalizar(d.texto).split(/\s+/)
+            ] = norm(d.texto).split(/\s+/)
 
-            const categoria =
-                categoriaPicante(categoriaOriginal)
+            const cat = categoria(catOriginal)
 
             if (
                 !['verdad', 'reto', 'sorpresa'].includes(tipo) ||
 
                 resto.length ||
 
-                (
-                    categoria &&
-                    !CATEGORIAS.includes(categoria)
-                )
-            ) {
-
-                return
-            }
+                (cat && !CATS.includes(cat))
+            ) return
 
             t.ids = unicos([
                 ...t.ids,
@@ -2426,18 +2215,20 @@ handler.before = async (m, e = {}) => {
                 t,
                 m,
                 tipo,
-                categoria
+                cat
             )
 
             return
         }
 
         // ====================================================
-        // 🏆 COMPLETAR AUTOMÁTICAMENTE
+        // 🏆 COMPLETAR VERDAD O RETO
         // ====================================================
-        // No se evalúa el contenido de la respuesta.
-        // Solo debe citar el mensaje correspondiente
-        // y pertenecer al jugador del turno.
+        //
+        // Acepta cualquier respuesta citada.
+        // No importa lo que responda el participante.
+        // No requiere escribir .vor hecho.
+        //
         // ====================================================
 
         await completar(
@@ -2450,16 +2241,13 @@ handler.before = async (m, e = {}) => {
             e
         )
 
-    } catch (e) {
+    } catch (err) {
 
         console.error(
             '[VOR] Respuesta automática:',
-            e.message
+            err.message
         )
     }
-
-    // Sin avisos por mensajes normales.
-    // Sin necesidad de escribir .vor hecho.
 }
 
 // ============================================================
@@ -2469,7 +2257,7 @@ handler.before = async (m, e = {}) => {
 handler.command =
     /^(vor|verdadoreto|verdad|reto|menuvor|menuverdadoreto)$/i
 
-handler.help = COMANDOS
+handler.help = COMMANDS
 
 handler.tags = ['juegos']
 

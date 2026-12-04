@@ -1,18 +1,22 @@
+
 /**
  * 📂 plugins/_play2.js
  * 🤖 WHATSAPP-BOT
  *
- * 🎬 PLAY2 ULTRA V2
- * STABLE VIDEO EDITION
+ * 🎬 PLAY2 ULTRA V2.1
+ * CLEAN CONSOLE EDITION
  *
- * ⚡ Descarga optimizada
- * 🔎 Búsqueda directa mediante yt-dlp
- * 🍪 Cookies automáticas
- * 🎥 Conversión selectiva
- * 📁 Video y documento
- * 👑 Owners y admins sin cooldown
- * 👥 Exclusivamente grupos
- * 🔇 Consola limpia
+ * ✅ Descarga optimizada
+ * ✅ Consola limpia
+ * ✅ Tres registros por envío exitoso
+ * ✅ Errores sin spam
+ * ✅ Cookies automáticas
+ * ✅ Conversión inteligente
+ * ✅ Video y documento
+ * ✅ Owners y admins sin cooldown
+ * ✅ Compatible con PN y LID
+ * 🚫 Sin privados
+ * 🚫 Sin spam
  */
 
 import ffmpeg from 'ffmpeg-static'
@@ -64,9 +68,14 @@ const CONFIG = {
     maxCache: 200,
 
     reacciones: true,
-    debug: false,
+
+    // Consola limpia.
     mostrarErrores: true,
-    mostrarEnvios: false
+    mostrarEnvios: true,
+    mostrarProgreso: true,
+
+    // Un error idéntico cada 60 segundos.
+    cooldownError: 60000
 }
 
 // ============================================================
@@ -88,6 +97,10 @@ if (!global[REGISTRO]) {
 }
 
 const memoria = global[REGISTRO]
+
+if (!(memoria.errores instanceof Map)) {
+    memoria.errores = new Map()
+}
 
 const DOCUMENTOS = new Set([
     'play4',
@@ -142,14 +155,16 @@ function conTimeout(promesa, tiempo) {
                 )
             }, tiempo)
         })
+
     ]).finally(() => clearTimeout(timer))
 }
 
 // ============================================================
-// 🔇 CONSOLA LIMPIA
+// 🖥️ CONSOLA LIMPIA V2.1
 // ============================================================
 
 function errorTexto(error) {
+
     if (!error) return 'Error desconocido'
 
     return [
@@ -171,22 +186,110 @@ function errorTexto(error) {
         .slice(-10000)
 }
 
+// ============================================================
+// 📋 REGISTROS ESENCIALES
+// ============================================================
+
+function playLog(mensaje, final = false) {
+
+    if (
+        final
+            ? !CONFIG.mostrarEnvios
+            : !CONFIG.mostrarProgreso
+    ) return
+
+    const seguro = limpiar(
+        String(mensaje || '')
+
+            .replace(
+                /[\u202A-\u202E\u2066-\u2069]/g,
+                ''
+            )
+
+            .replace(
+                /https?:\/\/[^\s"'<>]+/gi,
+                '[URL]'
+            )
+
+            .replace(
+                /\b(?:authorization|cookies?|set-cookie|password|token|access_token|refresh_token|api[_-]?key)\s*[:=]\s*[^\r\n]+/gi,
+                '[DATO PROTEGIDO]'
+            )
+
+            .replace(
+                /\bBearer\s+\S+/gi,
+                '[DATO PROTEGIDO]'
+            ),
+
+        350
+    )
+
+    console.log('[PLAY2] ' + seguro)
+}
+
+// ============================================================
+// ❌ ERRORES SIN SPAM
+// ============================================================
+
 function logError(etapa, error) {
+
     if (!CONFIG.mostrarErrores) return
 
-    const lineas = errorTexto(error)
-        .split(/\r?\n/)
-        .map(linea => linea.trim())
-        .filter(Boolean)
+    const detalle = errorTexto(error)
 
-    const mensaje = lineas.find(
-        linea => /^ERROR:/i.test(linea)
-    ) || lineas[0] || 'Error desconocido'
+    let motivo = mensajeError(error, etapa)
+        .replace(/^[^\p{L}\p{N}]+/u, '')
+
+    if (etapa === 'Limpieza') {
+
+        motivo = 'No pude eliminar los archivos temporales.'
+
+    } else if (
+        /no se encontr[oó].*yt-dlp/i.test(detalle)
+    ) {
+
+        motivo = 'No se encontró yt-dlp.'
+
+    } else if (
+        /no se gener[oó] el archivo de video/i.test(detalle)
+    ) {
+
+        motivo = 'No se generó el archivo de video.'
+
+    } else if (
+        /video inv[aá]lido/i.test(detalle)
+    ) {
+
+        motivo = 'Archivo de video inválido.'
+    }
+
+    const ahora = Date.now()
+
+    const clave = etapa + ':' + motivo
+
+    // Eliminar registros vencidos.
+
+    for (const [id, vence] of memoria.errores) {
+
+        if (vence <= ahora) {
+
+            memoria.errores.delete(id)
+        }
+    }
+
+    // No repetir el mismo error durante 60 segundos.
+
+    if (
+        (memoria.errores.get(clave) || 0) > ahora
+    ) return
+
+    memoria.errores.set(
+        clave,
+        ahora + CONFIG.cooldownError
+    )
 
     console.error(
-        '[PLAY2-V2] ❌ ' +
-        etapa + ': ' +
-        limpiar(mensaje, 300)
+        `[PLAY2] ❌ ${etapa}: ${motivo}`
     )
 }
 
@@ -195,12 +298,14 @@ function logError(etapa, error) {
 // ============================================================
 
 function normalizarJid(value) {
+
     let jid = String(value || '')
         .trim()
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(jid)) {
+
         jid = jid.replace(/^\+/, '') +
             '@s.whatsapp.net'
     }
@@ -211,6 +316,7 @@ function normalizarJid(value) {
 }
 
 async function obtenerIdentidades(m, conn) {
+
     const key = m.key || {}
 
     const ids = new Set([
@@ -226,14 +332,18 @@ async function obtenerIdentidades(m, conn) {
     if (!mapping) return [...ids]
 
     await Promise.allSettled(
+
         [...ids].map(async jid => {
+
             try {
+
                 let resultado = null
 
                 if (
                     jid.endsWith('@lid') &&
                     typeof mapping.getPNForLID === 'function'
                 ) {
+
                     resultado = await conTimeout(
                         mapping.getPNForLID(jid),
                         1500
@@ -243,6 +353,7 @@ async function obtenerIdentidades(m, conn) {
                     jid.endsWith('@s.whatsapp.net') &&
                     typeof mapping.getLIDForPN === 'function'
                 ) {
+
                     resultado = await conTimeout(
                         mapping.getLIDForPN(jid),
                         1500
@@ -252,6 +363,7 @@ async function obtenerIdentidades(m, conn) {
                         resultado &&
                         /^\d+$/.test(String(resultado))
                     ) {
+
                         resultado += '@lid'
                     }
                 }
@@ -260,6 +372,7 @@ async function obtenerIdentidades(m, conn) {
                     normalizarJid(resultado)
 
                 if (normalizado) {
+
                     ids.add(normalizado)
                 }
 
@@ -275,6 +388,7 @@ async function obtenerIdentidades(m, conn) {
 // ============================================================
 
 function esPrivilegiado(m, contexto, ids) {
+
     if (
         contexto.isAdmin ||
         contexto.isOwner ||
@@ -283,6 +397,7 @@ function esPrivilegiado(m, contexto, ids) {
         m.fromMe ||
         (m.key && m.key.fromMe)
     ) {
+
         return true
     }
 
@@ -291,6 +406,7 @@ function esPrivilegiado(m, contexto, ids) {
         : []
 
     return owners.some(owner => {
+
         const numero = Array.isArray(owner)
             ? owner[0]
             : owner
@@ -306,18 +422,24 @@ function esPrivilegiado(m, contexto, ids) {
 // ============================================================
 
 async function react(conn, m, emoji) {
+
     if (!CONFIG.reacciones || !m.key) return
 
     try {
+
         await conTimeout(
+
             conn.sendMessage(m.chat, {
+
                 react: {
                     text: emoji,
                     key: m.key
                 }
             }),
+
             5000
         )
+
     } catch {}
 }
 
@@ -326,22 +448,29 @@ async function react(conn, m, emoji) {
 // ============================================================
 
 function limpiarMemoria() {
+
     const ahora = Date.now()
 
     for (const [id, vence] of memoria.cooldowns) {
+
         if (vence <= ahora) {
+
             memoria.cooldowns.delete(id)
         }
     }
 
     for (const [id, vence] of memoria.avisos) {
+
         if (vence <= ahora) {
+
             memoria.avisos.delete(id)
         }
     }
 
     for (const [id, dato] of memoria.cache) {
+
         if (dato.vence <= ahora) {
+
             memoria.cache.delete(id)
         }
     }
@@ -352,13 +481,16 @@ function limpiarMemoria() {
 // ============================================================
 
 function obtenerVideoId(value) {
+
     const texto = String(value || '').trim()
 
     if (/^[A-Za-z0-9_-]{11}$/.test(texto)) {
+
         return texto
     }
 
     try {
+
         const url = new URL(texto)
 
         if (
@@ -366,30 +498,38 @@ function obtenerVideoId(value) {
             url.username ||
             url.password
         ) {
+
             return null
         }
 
         let id = ''
 
         if (url.hostname === 'youtu.be') {
+
             id = url.pathname.split('/')[1]
 
-        } else if ([
-            'youtube.com',
-            'www.youtube.com',
-            'm.youtube.com',
-            'music.youtube.com'
-        ].includes(url.hostname)) {
+        } else if (
+
+            [
+                'youtube.com',
+                'www.youtube.com',
+                'm.youtube.com',
+                'music.youtube.com'
+            ].includes(url.hostname)
+
+        ) {
 
             id = url.searchParams.get('v') || ''
 
             if (!id) {
+
                 const partes = url.pathname.split('/')
 
                 if (
                     ['shorts', 'live', 'embed']
                         .includes(partes[1])
                 ) {
+
                     id = partes[2]
                 }
             }
@@ -400,6 +540,7 @@ function obtenerVideoId(value) {
             : null
 
     } catch {
+
         return null
     }
 }
@@ -412,18 +553,22 @@ let ejecutableYTDLP = null
 let buscandoEjecutable = null
 
 async function buscarEjecutable() {
+
     const candidatos = []
 
     if (process.env.YTDLP_PATH) {
+
         candidatos.push(process.env.YTDLP_PATH)
     }
 
     try {
+
         const paquete = require.resolve(
             'youtube-dl-exec'
         )
 
         candidatos.push(
+
             path.resolve(
                 path.dirname(paquete),
                 '../bin/yt-dlp'
@@ -434,9 +579,11 @@ async function buscarEjecutable() {
                 '../bin/yt-dlp.exe'
             )
         )
+
     } catch {}
 
     candidatos.push(
+
         path.join(
             ROOT,
             'node_modules',
@@ -448,12 +595,16 @@ async function buscarEjecutable() {
         '/home/container/node_modules/youtube-dl-exec/bin/yt-dlp',
 
         '/usr/local/bin/yt-dlp',
+
         '/usr/bin/yt-dlp',
+
         'yt-dlp'
     )
 
     for (const candidato of new Set(candidatos)) {
+
         try {
+
             await exec(
                 candidato,
                 ['--version'],
@@ -474,17 +625,24 @@ async function buscarEjecutable() {
 }
 
 async function localizarYTDLP() {
+
     if (ejecutableYTDLP) {
+
         return ejecutableYTDLP
     }
 
     if (!buscandoEjecutable) {
+
         buscandoEjecutable = buscarEjecutable()
+
             .then(binario => {
+
                 ejecutableYTDLP = binario
+
                 return binario
-            })
-            .finally(() => {
+
+            }).finally(() => {
+
                 buscandoEjecutable = null
             })
     }
@@ -493,17 +651,19 @@ async function localizarYTDLP() {
 }
 
 // ============================================================
-// 🚀 EJECUCIÓN DIRECTA
-// Sin yt-search.
-// Sin wrapper de descarga.
+// 🚀 EJECUTAR YT-DLP SIN SPAM
 // ============================================================
 
 async function ejecutarYTDLP(argumentos, timeout) {
+
     const binario = await localizarYTDLP()
 
     const resultado = await exec(
+
         binario,
+
         argumentos,
+
         {
             cwd: ROOT,
             timeout,
@@ -514,14 +674,8 @@ async function ejecutarYTDLP(argumentos, timeout) {
         }
     )
 
-    if (CONFIG.debug && resultado.stderr) {
-        console.log(
-            '[PLAY2-V2]',
-            errorTexto({
-                stderr: resultado.stderr
-            })
-        )
-    }
+    // No imprimir stdout ni stderr.
+    // Sin registros técnicos innecesarios.
 
     return resultado.stdout
 }
@@ -531,35 +685,44 @@ async function ejecutarYTDLP(argumentos, timeout) {
 // ============================================================
 
 async function detectarCookies() {
+
     if (!CONFIG.usarCookies) return null
 
     const rutas = [
+
         path.join(ROOT, 'cookies.txt'),
+
         path.join(ROOT, 'youtube-cookies.txt'),
+
         path.join(ROOT, 'cookies', 'cookies.txt'),
+
         path.join(ROOT, 'cookies', 'youtube.txt'),
+
         path.join(ROOT, 'database', 'cookies.txt'),
+
         path.join(process.cwd(), 'cookies.txt'),
+
         '/home/container/cookies.txt'
     ]
 
     if (process.env.YOUTUBE_COOKIES_FILE) {
+
         rutas.unshift(
             process.env.YOUTUBE_COOKIES_FILE
         )
     }
 
     for (const ruta of new Set(rutas)) {
+
         try {
+
             const info = await fs.stat(ruta)
 
             if (
                 !info.isFile() ||
                 info.size < 30 ||
                 info.size > 5 * 1024 * 1024
-            ) {
-                continue
-            }
+            ) continue
 
             const contenido = await fs.readFile(
                 ruta,
@@ -579,6 +742,7 @@ async function detectarCookies() {
             if (!formatoValido) continue
 
             const tieneYoutube = lineas.some(linea => {
+
                 const campos = linea
                     .replace(/^#HttpOnly_/, '')
                     .split('\t')
@@ -591,6 +755,7 @@ async function detectarCookies() {
             })
 
             if (tieneYoutube) {
+
                 return ruta
             }
 
@@ -601,6 +766,7 @@ async function detectarCookies() {
 }
 
 async function prepararCookies(folder) {
+
     const original = await detectarCookies()
 
     if (!original) return null
@@ -616,6 +782,7 @@ async function prepararCookies(folder) {
     )
 
     await fs.writeFile(
+
         destino,
 
         contenido
@@ -631,31 +798,37 @@ async function prepararCookies(folder) {
 }
 
 // ============================================================
-// ⚙️ ARGUMENTOS BASE YT-DLP
+// ⚙️ ARGUMENTOS BASE
 // ============================================================
 
 function opcionesBase(cookies) {
+
     const argumentos = [
+
         '--ignore-config',
+
         '--no-playlist',
+
         '--no-progress',
+
         '--no-cache-dir',
 
         '--socket-timeout', '20',
 
         '--retries', '1',
+
         '--fragment-retries', '2',
 
         '--js-runtimes',
         `node:${process.execPath}`
     ]
 
-    if (CONFIG.debug) {
-        argumentos.push('--verbose')
-    }
-
     if (cookies) {
-        argumentos.push('--cookies', cookies)
+
+        argumentos.push(
+            '--cookies',
+            cookies
+        )
     }
 
     return argumentos
@@ -666,11 +839,13 @@ function opcionesBase(cookies) {
 // ============================================================
 
 function cookiesInvalidas(error) {
+
     return /cookies.*(?:expired|invalid|no longer valid|rotated|not valid)|does not look like a netscape|failed to load cookies|cookie file.*(?:invalid|not found)/i
         .test(errorTexto(error))
 }
 
 function accesoRestringido(error) {
+
     return /sign in|confirm.*not a bot|login required|authentication required|age.restricted|members.only|private video|429|too many requests|403|forbidden|copyright|not available in your country/i
         .test(errorTexto(error))
 }
@@ -680,28 +855,37 @@ function accesoRestringido(error) {
 // ============================================================
 
 function interpretarJSON(texto) {
+
     const contenido = String(texto || '').trim()
 
     if (!contenido) {
+
         throw new Error(
             'Respuesta vacía de yt-dlp.'
         )
     }
 
     try {
+
         return JSON.parse(contenido)
 
     } catch {
+
         const lineas = contenido.split(/\r?\n/)
 
         for (const linea of lineas.reverse()) {
+
             try {
+
                 return JSON.parse(linea)
+
             } catch {}
         }
     }
 
-    throw new Error('Respuesta JSON inválida.')
+    throw new Error(
+        'Respuesta JSON inválida.'
+    )
 }
 
 // ============================================================
@@ -709,17 +893,21 @@ function interpretarJSON(texto) {
 // ============================================================
 
 function normalizarVideo(data) {
+
     if (!data || typeof data !== 'object') {
+
         return null
     }
 
     const id = String(data.id || '')
 
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+
         return null
     }
 
     return {
+
         videoId: id,
 
         title: limpiar(
@@ -749,6 +937,7 @@ function normalizarVideo(data) {
 }
 
 function videoPermitido(video) {
+
     return Boolean(
         video &&
         !video.isLive &&
@@ -760,20 +949,26 @@ function videoPermitido(video) {
 
 // ============================================================
 // 🧠 CACHÉ DE BÚSQUEDAS
-// Solo información, no archivos de video.
 // ============================================================
 
 function claveCache(query, cookies) {
+
     return (
+
         cookies ? 'cookies:' : 'publico:'
+
     ) + (
+
         obtenerVideoId(query) ||
+
         query.toLowerCase().trim()
     )
 }
 
 function obtenerCache(query, cookies) {
+
     const clave = claveCache(query, cookies)
+
     const dato = memoria.cache.get(clave)
 
     if (!dato) return null
@@ -782,7 +977,9 @@ function obtenerCache(query, cookies) {
         dato.vence <= Date.now() ||
         !videoPermitido(dato.video)
     ) {
+
         memoria.cache.delete(clave)
+
         return null
     }
 
@@ -790,6 +987,7 @@ function obtenerCache(query, cookies) {
 }
 
 function guardarCache(query, cookies, video) {
+
     if (!videoPermitido(video)) return
 
     const clave = claveCache(query, cookies)
@@ -797,6 +995,7 @@ function guardarCache(query, cookies, video) {
     memoria.cache.delete(clave)
 
     memoria.cache.set(clave, {
+
         video: { ...video },
 
         vence:
@@ -805,6 +1004,7 @@ function guardarCache(query, cookies, video) {
     })
 
     while (memoria.cache.size > CONFIG.maxCache) {
+
         memoria.cache.delete(
             memoria.cache.keys().next().value
         )
@@ -816,16 +1016,21 @@ function guardarCache(query, cookies, video) {
 // ============================================================
 
 async function obtenerMetadatos(id, cookies) {
+
     const salida = await ejecutarYTDLP(
+
         [
             ...opcionesBase(cookies),
 
             '--dump-single-json',
+
             '--skip-download',
 
             '--',
+
             'https://www.youtube.com/watch?v=' + id
         ],
+
         CONFIG.searchTimeout
     )
 
@@ -839,6 +1044,7 @@ async function obtenerMetadatos(id, cookies) {
 // ============================================================
 
 async function buscarVideo(query, cookies) {
+
     const cache = obtenerCache(query, cookies)
 
     if (cache) return cache
@@ -849,6 +1055,7 @@ async function buscarVideo(query, cookies) {
         !id &&
         /https?:\/\/|www\./i.test(query)
     ) {
+
         throw new Error(
             'Enlace de YouTube inválido.'
         )
@@ -857,12 +1064,14 @@ async function buscarVideo(query, cookies) {
     // Enlace directo.
 
     if (id) {
+
         const video = await obtenerMetadatos(
             id,
             cookies
         )
 
         if (!videoPermitido(video)) {
+
             throw new Error(
                 'Solo se permiten videos de hasta 7 minutos.'
             )
@@ -880,16 +1089,21 @@ async function buscarVideo(query, cookies) {
     // Buscar hasta cinco resultados.
 
     const salida = await ejecutarYTDLP(
+
         [
             ...opcionesBase(cookies),
 
             '--flat-playlist',
+
             '--dump-single-json',
+
             '--skip-download',
 
             '--',
+
             'ytsearch5:' + query
         ],
+
         CONFIG.searchTimeout
     )
 
@@ -904,13 +1118,16 @@ async function buscarVideo(query, cookies) {
         .filter(Boolean)
 
     if (!videos.length) {
+
         throw new Error(
             'No encontré ningún video.'
         )
     }
 
     const candidatos = videos.filter(video =>
+
         !video.isLive &&
+
         (
             video.seconds === 0 ||
             video.seconds <= CONFIG.maxDuration
@@ -918,6 +1135,7 @@ async function buscarVideo(query, cookies) {
     )
 
     if (!candidatos.length) {
+
         throw new Error(
             'No encontré videos de hasta 7 minutos.'
         )
@@ -926,13 +1144,16 @@ async function buscarVideo(query, cookies) {
     let ultimoError = null
 
     for (const candidato of candidatos.slice(0, 3)) {
+
         try {
+
             const video = await obtenerMetadatos(
                 candidato.videoId,
                 cookies
             )
 
             if (videoPermitido(video)) {
+
                 guardarCache(
                     query,
                     cookies,
@@ -949,12 +1170,14 @@ async function buscarVideo(query, cookies) {
             }
 
         } catch (error) {
+
             ultimoError = error
 
             if (
                 cookiesInvalidas(error) ||
                 accesoRestringido(error)
             ) {
+
                 throw error
             }
         }
@@ -968,12 +1191,15 @@ async function buscarVideo(query, cookies) {
 }
 
 // ============================================================
-// 🔎 BÚSQUEDA SEGURA
+// 🛡️ BÚSQUEDA SEGURA
 // ============================================================
 
 async function buscarSeguro(query, cookies) {
+
     try {
+
         return {
+
             video: await buscarVideo(
                 query,
                 cookies
@@ -983,13 +1209,16 @@ async function buscarSeguro(query, cookies) {
         }
 
     } catch (error) {
+
         if (
             cookies &&
             CONFIG.fallbackSinCookies &&
             cookiesInvalidas(error) &&
             !accesoRestringido(error)
         ) {
+
             return {
+
                 video: await buscarVideo(
                     query,
                     null
@@ -1014,12 +1243,17 @@ async function descargarVideo(
     documento,
     cookies
 ) {
+
     const quality = documento
+
         ? CONFIG.documentQuality
+
         : CONFIG.videoQuality
 
     const maxSize = documento
+
         ? CONFIG.maxDocument
+
         : CONFIG.maxVideo
 
     const maxMB = Math.floor(
@@ -1032,7 +1266,7 @@ async function descargarVideo(
 
     const format = [
 
-        // MP4 directo, sin combinar pistas.
+        // MP4 directo.
 
         `b[height<=${quality}][ext=mp4][vcodec^=avc1][acodec^=mp4a][filesize<=${maxMB}M]`,
 
@@ -1048,7 +1282,7 @@ async function descargarVideo(
 
         `bv[height<=${quality}][vcodec^=avc1]+ba`,
 
-        // Otros formatos como último recurso.
+        // Otros formatos como última opción.
 
         `bv[height<=${quality}]+ba`,
 
@@ -1057,6 +1291,7 @@ async function descargarVideo(
     ].join('/')
 
     const salida = await ejecutarYTDLP(
+
         [
             ...opcionesBase(cookies),
 
@@ -1090,12 +1325,15 @@ async function descargarVideo(
             '--no-simulate',
 
             '--',
+
             video.url
         ],
+
         CONFIG.downloadTimeout
     )
 
     if (salida.trim()) {
+
         const lineas = salida.trim().split(/\r?\n/)
 
         video.title = limpiar(
@@ -1107,16 +1345,22 @@ async function descargarVideo(
     const archivos = await fs.readdir(folder)
 
     const source = archivos.find(file =>
+
         /^source\.(mp4|webm|mkv|mov)$/i.test(file)
     )
 
     if (!source) {
+
         throw new Error(
             'No se generó el archivo de video.'
         )
     }
 
-    const file = path.join(folder, source)
+    const file = path.join(
+        folder,
+        source
+    )
+
     const stats = await fs.stat(file)
 
     if (
@@ -1124,6 +1368,7 @@ async function descargarVideo(
         stats.size < 1024 ||
         stats.size > CONFIG.maxDownload
     ) {
+
         throw new Error(
             'Tamaño de descarga inválido.'
         )
@@ -1142,7 +1387,9 @@ async function descargarSeguro(
     documento,
     cookies
 ) {
+
     try {
+
         return await descargarVideo(
             video,
             folder,
@@ -1151,18 +1398,22 @@ async function descargarSeguro(
         )
 
     } catch (error) {
+
         if (
             cookies &&
             CONFIG.fallbackSinCookies &&
             cookiesInvalidas(error) &&
             !accesoRestringido(error)
         ) {
+
             const archivos = await fs.readdir(
                 folder
             )
 
             for (const nombre of archivos) {
+
                 if (!nombre.startsWith('source.')) {
+
                     continue
                 }
 
@@ -1192,32 +1443,41 @@ async function descargarSeguro(
 // ============================================================
 
 function obtenerFFprobe() {
+
     return typeof ffprobe === 'string'
+
         ? ffprobe
+
         : ffprobe && ffprobe.path
 }
 
 async function analizarVideo(file) {
+
     const ejecutable = obtenerFFprobe()
 
     if (!ejecutable) {
+
         throw new Error(
             'FFprobe no está disponible.'
         )
     }
 
     const resultado = await exec(
+
         ejecutable,
+
         [
             '-v', 'error',
 
             '-show_format',
+
             '-show_streams',
 
             '-of', 'json',
 
             file
         ],
+
         {
             timeout: 15000,
             maxBuffer: 4 * 1024 * 1024
@@ -1229,7 +1489,9 @@ async function analizarVideo(file) {
     )
 
     const streams = Array.isArray(data.streams)
+
         ? data.streams
+
         : []
 
     const video = streams.find(
@@ -1246,16 +1508,20 @@ async function analizarVideo(file) {
     )
 
     if (!video) {
+
         throw new Error('Video inválido.')
     }
 
     const stats = await fs.stat(file)
 
     return {
+
         file,
+
         size: stats.size,
 
         width: Number(video.width || 0),
+
         height: Number(video.height || 0),
 
         videoCodec: video.codec_name,
@@ -1288,11 +1554,13 @@ async function analizarVideo(file) {
 // ============================================================
 
 function validarDuracion(info) {
+
     if (
         !Number.isFinite(info.duration) ||
         info.duration <= 0 ||
         info.duration > CONFIG.maxDuration + 1
     ) {
+
         throw new Error(
             'Solo se permiten videos de hasta 7 minutos.'
         )
@@ -1300,7 +1568,11 @@ function validarDuracion(info) {
 }
 
 function dimensionesPermitidas(info, documento) {
-    const maxWidth = documento ? 1280 : 854
+
+    const maxWidth = documento
+        ? 1280
+        : 854
+
     const maxHeight = documento
         ? CONFIG.documentQuality
         : CONFIG.videoQuality
@@ -1320,6 +1592,7 @@ function dimensionesPermitidas(info, documento) {
 // ============================================================
 
 function videoCompatible(info, documento) {
+
     return (
         info.videoCodec === 'h264' &&
         info.pixelFormat === 'yuv420p' &&
@@ -1331,6 +1604,7 @@ function videoCompatible(info, documento) {
 }
 
 function audioCompatible(info) {
+
     return (
         info.audioCodec === 'aac' ||
         info.audioCodec === null
@@ -1338,7 +1612,9 @@ function audioCompatible(info) {
 }
 
 function compatible(info, maxSize, documento) {
+
     return (
+
         path.extname(info.file)
             .toLowerCase() === '.mp4' &&
 
@@ -1353,25 +1629,33 @@ function compatible(info, maxSize, documento) {
         audioCompatible(info) &&
 
         info.size >= 1024 &&
+
         info.size <= maxSize
     )
 }
 
 // ============================================================
-// 🛠️ EJECUTAR FFMPEG
+// 🛠️ EJECUTAR FFMPEG SIN SPAM
 // ============================================================
 
 async function ejecutarFFmpeg(args, timeout) {
+
     await exec(
+
         ffmpeg,
+
         [
             '-hide_banner',
+
             '-loglevel', 'error',
+
             '-nostdin',
+
             '-y',
 
             ...args
         ],
+
         {
             timeout,
             maxBuffer: 4 * 1024 * 1024,
@@ -1385,14 +1669,20 @@ async function ejecutarFFmpeg(args, timeout) {
 // ============================================================
 
 function mapearPistas(info) {
+
     const args = [
+
         '-map',
+
         `0:${info.videoIndex}`
     ]
 
     if (info.audioIndex !== null) {
+
         args.push(
+
             '-map',
+
             `0:${info.audioIndex}`
         )
     }
@@ -1405,7 +1695,9 @@ function mapearPistas(info) {
 // ============================================================
 
 async function remuxVideo(original, output) {
+
     await ejecutarFFmpeg(
+
         [
             '-i', original.file,
 
@@ -1417,6 +1709,7 @@ async function remuxVideo(original, output) {
 
             output
         ],
+
         30000
     )
 
@@ -1425,14 +1718,15 @@ async function remuxVideo(original, output) {
 
 // ============================================================
 // 🎵 CONVERTIR SOLAMENTE EL AUDIO
-// Conserva intacta la pista de video.
 // ============================================================
 
 async function convertirSoloAudio(
     original,
     output
 ) {
+
     await ejecutarFFmpeg(
+
         [
             '-i', original.file,
 
@@ -1441,14 +1735,18 @@ async function convertirSoloAudio(
             '-c:v', 'copy',
 
             '-c:a', 'aac',
+
             '-b:a', '96k',
+
             '-ar', '44100',
+
             '-ac', '2',
 
             '-movflags', '+faststart',
 
             output
         ],
+
         60000
     )
 
@@ -1466,8 +1764,11 @@ async function convertirCompleto(
     documento,
     maxSize
 ) {
+
     const quality = documento
+
         ? CONFIG.documentQuality
+
         : CONFIG.videoQuality
 
     const maxWidth = documento
@@ -1475,6 +1776,7 @@ async function convertirCompleto(
         : 854
 
     const totalBitrate = Math.floor(
+
         maxSize *
         8 *
         0.82 /
@@ -1487,6 +1789,7 @@ async function convertirCompleto(
         : 0
 
     const bitrate = Math.max(
+
         150,
 
         Math.min(
@@ -1496,12 +1799,17 @@ async function convertirCompleto(
     )
 
     const filtro =
+
         `scale=w='min(${maxWidth},iw)':` +
+
         `h='min(${quality},ih)':` +
+
         'force_original_aspect_ratio=decrease:' +
+
         'force_divisible_by=2'
 
     const argumentos = [
+
         '-i', original.file,
 
         ...mapearPistas(original),
@@ -1517,29 +1825,39 @@ async function convertirCompleto(
         '-r', '30',
 
         '-b:v', `${bitrate}k`,
+
         '-maxrate', `${bitrate}k`,
+
         '-bufsize', `${bitrate * 2}k`,
 
         '-threads', '2'
     ]
 
     if (original.audioCodec) {
+
         argumentos.push(
+
             '-c:a', 'aac',
+
             '-b:a', '96k',
+
             '-ar', '44100',
+
             '-ac', '2'
         )
     }
 
     argumentos.push(
+
         '-movflags', '+faststart',
 
         output
     )
 
     await ejecutarFFmpeg(
+
         argumentos,
+
         CONFIG.conversionTimeout
     )
 
@@ -1556,6 +1874,7 @@ function resultadoValido(
     maxSize,
     documento
 ) {
+
     if (
         !compatible(
             resultado,
@@ -1563,6 +1882,7 @@ function resultadoValido(
             documento
         )
     ) {
+
         return false
     }
 
@@ -1570,6 +1890,7 @@ function resultadoValido(
         original.audioCodec &&
         !resultado.audioCodec
     ) {
+
         return false
     }
 
@@ -1578,15 +1899,19 @@ function resultadoValido(
         resultado.duration <= 0 ||
         resultado.duration > CONFIG.maxDuration + 1
     ) {
+
         return false
     }
 
     const diferencia = Math.abs(
+
         original.duration -
+
         resultado.duration
     )
 
     if (diferencia > 3) {
+
         return false
     }
 
@@ -1604,12 +1929,15 @@ async function prepararVideo(
     conn,
     m
 ) {
+
     const original = await analizarVideo(source)
 
     validarDuracion(original)
 
     const maxSize = documento
+
         ? CONFIG.maxDocument
+
         : CONFIG.maxVideo
 
     // ========================================================
@@ -1623,8 +1951,11 @@ async function prepararVideo(
             documento
         )
     ) {
+
         return {
+
             ...original,
+
             modo: 'DIRECTO'
         }
     }
@@ -1638,7 +1969,6 @@ async function prepararVideo(
 
     // ========================================================
     // 🔄 MODO 2: REMUX
-    // Sin pérdida de calidad.
     // ========================================================
 
     if (
@@ -1646,7 +1976,9 @@ async function prepararVideo(
         audioCompatible(original) &&
         original.size <= maxSize
     ) {
+
         try {
+
             const resultado = await remuxVideo(
                 original,
                 output
@@ -1660,22 +1992,20 @@ async function prepararVideo(
                     documento
                 )
             ) {
+
                 return {
+
                     ...resultado,
+
                     modo: 'REMUX'
                 }
             }
 
-        } catch (error) {
-            if (CONFIG.debug) {
-                logError('Remux', error)
-            }
-        }
+        } catch {}
     }
 
     // ========================================================
     // 🎵 MODO 3: CONVERTIR SOLO AUDIO
-    // Mucho más rápido que recodificar el video.
     // ========================================================
 
     if (
@@ -1683,7 +2013,9 @@ async function prepararVideo(
         !audioCompatible(original) &&
         original.size <= maxSize
     ) {
+
         try {
+
             const resultado =
                 await convertirSoloAudio(
                     original,
@@ -1698,17 +2030,16 @@ async function prepararVideo(
                     documento
                 )
             ) {
+
                 return {
+
                     ...resultado,
+
                     modo: 'SOLO AUDIO'
                 }
             }
 
-        } catch (error) {
-            if (CONFIG.debug) {
-                logError('Conversión de audio', error)
-            }
-        }
+        } catch {}
     }
 
     // ========================================================
@@ -1730,20 +2061,22 @@ async function prepararVideo(
             documento
         )
     ) {
+
         throw new Error(
             'El video convertido no es compatible o supera el límite.'
         )
     }
 
     return {
+
         ...resultado,
+
         modo: 'CONVERSIÓN COMPLETA'
     }
 }
 
 // ============================================================
 // 📤 ENVIAR VIDEO O DOCUMENTO
-// No carga todo el archivo manualmente en RAM.
 // ============================================================
 
 async function enviarVideo(
@@ -1753,16 +2086,29 @@ async function enviarVideo(
     resultado,
     documento
 ) {
+
     const caption =
+
         `🎬 *${video.title}*\n` +
+
         `⏱️ ${duracion(resultado.duration)} │ ` +
+
         `📐 ${resultado.width}×${resultado.height} │ ` +
+
         `📦 ${mb(resultado.size)} MB`
 
+    // ========================================================
+    // 📁 ENVÍO COMO DOCUMENTO
+    // ========================================================
+
     if (documento) {
+
         await conn.sendMessage(
+
             m.chat,
+
             {
+
                 document: {
                     url: resultado.file
                 },
@@ -1774,7 +2120,9 @@ async function enviarVideo(
 
                 caption
             },
+
             {
+
                 quoted: m
             }
         )
@@ -1782,9 +2130,16 @@ async function enviarVideo(
         return
     }
 
+    // ========================================================
+    // 🎥 ENVÍO COMO VIDEO
+    // ========================================================
+
     await conn.sendMessage(
+
         m.chat,
+
         {
+
             video: {
                 url: resultado.file
             },
@@ -1795,7 +2150,9 @@ async function enviarVideo(
 
             caption
         },
+
         {
+
             quoted: m
         }
     )
@@ -1806,21 +2163,26 @@ async function enviarVideo(
 // ============================================================
 
 function mensajeError(error, etapa) {
+
     const texto = errorTexto(error)
 
     if (etapa === 'Envío') {
+
         return '❌ No pude enviar el video.'
     }
 
     if (cookiesInvalidas(error)) {
+
         return '🍪 Las cookies de YouTube parecen inválidas.'
     }
 
     if (/429|too many requests/i.test(texto)) {
+
         return '📡 YouTube está limitando las solicitudes.'
     }
 
     if (accesoRestringido(error)) {
+
         return '🔒 YouTube restringió la descarga.'
     }
 
@@ -1828,18 +2190,22 @@ function mensajeError(error, etapa) {
         /timeout|timed out|etimedout|SIGKILL|tiempo de espera/i
             .test(texto)
     ) {
+
         return '⌛ La operación tardó demasiado.'
     }
 
     if (/7 minutos|duraci[oó]n/i.test(texto)) {
+
         return '⏱️ Máximo permitido: 7 minutos.'
     }
 
     if (/tama[nñ]o|supera el límite/i.test(texto)) {
+
         return '📦 El video supera el tamaño permitido.'
     }
 
     if (/enlace.*inválido/i.test(texto)) {
+
         return '🔗 Solo se permiten enlaces de YouTube.'
     }
 
@@ -1847,10 +2213,12 @@ function mensajeError(error, etapa) {
         /no encontr[eé]|no se encontraron/i
             .test(texto)
     ) {
+
         return '🔎 No encontré ese video.'
     }
 
     if (/ENOSPC/i.test(texto)) {
+
         return '💾 El servidor no tiene espacio.'
     }
 
@@ -1858,10 +2226,12 @@ function mensajeError(error, etapa) {
         /ENOENT|EACCES|ejecutable|ffmpeg|ffprobe/i
             .test(texto)
     ) {
+
         return '⚙️ Falta una dependencia del servidor.'
     }
 
     if (etapa === 'Conversión') {
+
         return '❌ No pude preparar el video.'
     }
 
@@ -1869,22 +2239,35 @@ function mensajeError(error, etapa) {
 }
 
 // ============================================================
-// 📋 MENÚ
+// 📋 MENÚ SIMPLE
 // ============================================================
 
 function crearMenu(prefijo) {
+
     return [
+
         '🎬 *PLAY2 ULTRA*',
+
         '',
+
         `➜ ${prefijo}play2 nombre o enlace`,
+
         `➜ ${prefijo}play4 nombre o enlace`,
+
         '',
+
         '🎥 Video: hasta 480p / 50 MB',
+
         '📁 Documento: hasta 720p / 100 MB',
+
         '⏱️ Máximo: 7 minutos',
+
         '⌛ Cooldown: 5 minutos',
+
         '',
+
         '👑 Owners y admins sin cooldown.'
+
     ].join('\n')
 }
 
@@ -1893,24 +2276,27 @@ function crearMenu(prefijo) {
 // ============================================================
 
 const handler = async (m, contexto = {}) => {
+
     const conn = contexto.conn
 
     if (!conn) return
 
-    // Exclusivamente grupos.
+    // ========================================================
+    // 🏢 EXCLUSIVAMENTE EN GRUPOS
+    // ========================================================
 
     if (
         !m.isGroup ||
         typeof m.chat !== 'string' ||
         !m.chat.endsWith('@g.us')
-    ) {
-        return
-    }
+    ) return
 
     const inicio = Date.now()
 
     const args = Array.isArray(contexto.args)
+
         ? contexto.args
+
         : []
 
     const query = limpiar(
@@ -1927,11 +2313,16 @@ const handler = async (m, contexto = {}) => {
 
     const documento = DOCUMENTOS.has(command)
 
+    // ========================================================
+    // 📋 MOSTRAR MENÚ
+    // ========================================================
+
     if (
         !query ||
         ['menu', 'ayuda', 'help']
             .includes(query.toLowerCase())
     ) {
+
         return m.reply(
             crearMenu(prefijo)
         )
@@ -1961,20 +2352,26 @@ const handler = async (m, contexto = {}) => {
     )
 
     // ========================================================
-    // ⌛ COOLDOWN
+    // ⏳ COOLDOWN DE USUARIOS
+    // Sin registros en consola.
     // ========================================================
 
     if (!exento) {
+
         const restante = Math.max(
+
             0,
 
             ...identidades.map(jid =>
+
                 (memoria.cooldowns.get(jid) || 0) -
+
                 Date.now()
             )
         )
 
         if (restante > 0) {
+
             const aviso =
                 memoria.avisos.get(clave) || 0
 
@@ -1988,6 +2385,7 @@ const handler = async (m, contexto = {}) => {
             await react(conn, m, '⏳')
 
             return m.reply(
+
                 `⏳ Esperá *${duracion(
                     Math.ceil(restante / 1000)
                 )}*.`
@@ -2002,6 +2400,7 @@ const handler = async (m, contexto = {}) => {
     // ========================================================
 
     if (
+
         memoria.grupos.has(m.chat) ||
 
         identidades.some(
@@ -2009,21 +2408,27 @@ const handler = async (m, contexto = {}) => {
         ) ||
 
         memoria.grupos.size >= CONFIG.maxConcurrent
+
     ) {
+
         await react(conn, m, '⏳')
+
         return
     }
 
     memoria.grupos.add(m.chat)
 
     for (const jid of identidades) {
+
         memoria.usuarios.add(jid)
     }
 
     let folder = null
+
     let etapa = 'Preparación'
 
     try {
+
         // ====================================================
         // 🎬 REACCIÓN INICIAL
         // ====================================================
@@ -2031,21 +2436,25 @@ const handler = async (m, contexto = {}) => {
         await react(conn, m, '🎬')
 
         // ====================================================
-        // ⚙️ COMPROBAR DEPENDENCIAS
+        // ⚙️ COMPROBAR DEPENDENCIAS SILENCIOSAMENTE
         // ====================================================
 
         const ejecutableFFprobe =
             obtenerFFprobe()
 
         if (!ffmpeg || !ejecutableFFprobe) {
+
             throw new Error(
                 'FFmpeg o FFprobe no disponibles.'
             )
         }
 
         await Promise.all([
+
             localizarYTDLP(),
+
             fs.access(ffmpeg),
+
             fs.access(ejecutableFFprobe)
         ])
 
@@ -2054,6 +2463,7 @@ const handler = async (m, contexto = {}) => {
         // ====================================================
 
         folder = await fs.mkdtemp(
+
             path.join(
                 os.tmpdir(),
                 'play2-ultra-'
@@ -2061,8 +2471,8 @@ const handler = async (m, contexto = {}) => {
         )
 
         // ====================================================
-        // 🍪 COOKIES
-        // No modifica el archivo original.
+        // 🍪 PREPARAR COOKIES
+        // Sin mostrar información sensible.
         // ====================================================
 
         let cookies = await prepararCookies(
@@ -2071,9 +2481,14 @@ const handler = async (m, contexto = {}) => {
 
         // ====================================================
         // 🔎 BUSCAR VIDEO
+        // PRIMER REGISTRO DE CONSOLA
         // ====================================================
 
         etapa = 'Búsqueda'
+
+        playLog(
+            '🔎 Buscando: ' + query
+        )
 
         const busqueda = await buscarSeguro(
             query,
@@ -2085,16 +2500,22 @@ const handler = async (m, contexto = {}) => {
         cookies = busqueda.cookies
 
         if (!videoPermitido(video)) {
+
             throw new Error(
                 'Solo se permiten videos de hasta 7 minutos.'
             )
         }
 
         // ====================================================
-        // 📥 DESCARGAR
+        // 📥 DESCARGAR VIDEO
+        // SEGUNDO REGISTRO DE CONSOLA
         // ====================================================
 
         etapa = 'Descarga'
+
+        playLog(
+            '📥 Descargando: ' + video.title
+        )
 
         await react(conn, m, '📥')
 
@@ -2107,6 +2528,7 @@ const handler = async (m, contexto = {}) => {
 
         // ====================================================
         // 🎥 VALIDAR Y PREPARAR VIDEO
+        // Sin registros innecesarios.
         // ====================================================
 
         etapa = 'Conversión'
@@ -2120,8 +2542,7 @@ const handler = async (m, contexto = {}) => {
         )
 
         // ====================================================
-        // 📤 ENVIAR
-        // Solo cuando el video está listo.
+        // 📤 ENVIAR VIDEO O DOCUMENTO
         // ====================================================
 
         etapa = 'Envío'
@@ -2137,15 +2558,19 @@ const handler = async (m, contexto = {}) => {
         )
 
         // ====================================================
-        // ⌛ COOLDOWN DESPUÉS DEL ENVÍO
+        // ⏳ COOLDOWN DESPUÉS DEL ENVÍO
         // ====================================================
 
         if (!exento) {
+
             const vence =
+
                 Date.now() +
+
                 CONFIG.cooldown
 
             for (const jid of identidades) {
+
                 memoria.cooldowns.set(
                     jid,
                     vence
@@ -2154,30 +2579,42 @@ const handler = async (m, contexto = {}) => {
         }
 
         // ====================================================
-        // ✅ FINALIZADO
+        // ✅ REACCIÓN FINAL
         // ====================================================
 
         await react(conn, m, '✅')
 
-        if (CONFIG.mostrarEnvios) {
-            console.log(
-                '[PLAY2-V2] ✅',
-                video.title,
-                '|',
-                resultado.modo,
-                '|',
-                `${mb(resultado.size)} MB`,
-                '|',
-                `${(
-                    (Date.now() - inicio) / 1000
-                ).toFixed(1)}s`
-            )
-        }
+        // ====================================================
+        // ✅ TERCER Y ÚLTIMO REGISTRO DE CONSOLA
+        // ====================================================
+
+        playLog(
+
+            `✅ Enviado | ${duracion(resultado.duration)} | ` +
+
+            `${resultado.width}×${resultado.height} | ` +
+
+            `${mb(resultado.size)} MB | ` +
+
+            `${documento ? 'DOCUMENTO' : 'VIDEO'} | ` +
+
+            `${resultado.modo} | ` +
+
+            `${((Date.now() - inicio) / 1000).toFixed(1)}s`,
+
+            true
+        )
 
     } catch (error) {
+
+        // ====================================================
+        // ❌ ERROR CONTROLADO SIN SPAM
+        // ====================================================
+
         logError(etapa, error)
 
         if (etapa === 'Descarga') {
+
             memoria.cache.delete(
                 claveCache(query, true)
             )
@@ -2190,34 +2627,47 @@ const handler = async (m, contexto = {}) => {
         await react(conn, m, '❌')
 
         try {
+
             await m.reply(
                 mensajeError(error, etapa)
             )
+
         } catch {}
 
     } finally {
+
         // ====================================================
-        // 🧹 LIMPIEZA AUTOMÁTICA
+        // 🧹 LIMPIEZA AUTOMÁTICA SILENCIOSA
         // ====================================================
 
         if (folder) {
+
             try {
+
                 await fs.rm(
+
                     folder,
+
                     {
+
                         recursive: true,
+
                         force: true
                     }
                 )
 
             } catch (error) {
+
                 logError('Limpieza', error)
             }
         }
 
+        // Liberar recursos.
+
         memoria.grupos.delete(m.chat)
 
         for (const jid of identidades) {
+
             memoria.usuarios.delete(jid)
         }
     }
@@ -2242,12 +2692,5 @@ handler.command =
     /^(play2|video|ytmp4|play4|playdoc2|videodoc)$/i
 
 handler.group = true
-handler.private = false
-handler.admin = false
-handler.botAdmin = false
-handler.owner = false
-handler.rowner = false
-handler.register = false
-handler.limit = false
 
 export default handler

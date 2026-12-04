@@ -1,9 +1,14 @@
 
 // 📂 plugins/juegos-verdadoreto.js
-// 🤖 WHATSAPP-BOT — VERDAD O RETO ULTRA V1.1
-// 🎭 Party Edition
+// 🤖 WHATSAPP-BOT
+// 🎭 VERDAD O RETO ULTRA V1.2
+// ✨ Auto Response Edition
 
 import { randomInt } from 'node:crypto'
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
 
 const CONFIG = {
     aviso: 15000,
@@ -21,7 +26,9 @@ const CONFIG = {
 // ============================================================
 
 const BANCO = {
+
     verdad: {
+
         diversion: [
             '¿Cuál fue tu momento más gracioso?',
             '¿Qué canción te sabés de memoria?',
@@ -34,6 +41,7 @@ const BANCO = {
             '¿Qué emoji te representa mejor?',
             '¿Qué moda antigua volverías a usar?'
         ],
+
         amistad: [
             '¿Qué valorás más en una amistad?',
             '¿Qué gesto sencillo te alegra el día?',
@@ -46,6 +54,7 @@ const BANCO = {
             '¿Qué regalo sencillo te haría ilusión?',
             '¿Cómo sería un día perfecto con tus amigos?'
         ],
+
         creatividad: [
             '¿Qué superpoder elegirías y por qué?',
             '¿Qué invento te gustaría crear?',
@@ -59,7 +68,9 @@ const BANCO = {
             '¿Qué tres objetos llevarías a una isla imaginaria?'
         ]
     },
+
     reto: {
+
         diversion: [
             'Contá un chiste en el grupo.',
             'Describí tu día usando solo cinco emojis.',
@@ -72,6 +83,7 @@ const BANCO = {
             'Describí una pizza usando palabras elegantes.',
             'Escribí una frase que rime con mate.'
         ],
+
         amistad: [
             'Escribí un mensaje positivo para todo el grupo.',
             'Inventá un saludo divertido para la comunidad.',
@@ -84,6 +96,7 @@ const BANCO = {
             'Recomendá una película y explicá por qué.',
             'Escribí un agradecimiento general a tus amigos.'
         ],
+
         creatividad: [
             'Inventá una historia de exactamente diez palabras.',
             'Creá un eslogan para un kiosco imaginario.',
@@ -100,7 +113,7 @@ const BANCO = {
 }
 
 // ============================================================
-// 💾 ESTADO EN MEMORIA Y UTILIDADES
+// 💾 ESTADO EN MEMORIA
 // ============================================================
 
 const grupos = new Map()
@@ -146,7 +159,6 @@ function jid(v) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(s)) {
-
         s = s.replace(/^\+/, '') + '@s.whatsapp.net'
     }
 
@@ -239,7 +251,7 @@ function privilegiado(m, extra) {
 }
 
 // ============================================================
-// 🎮 CONTROL UNIFORME DE MINIJUEGOS
+// 🎮 CONTROL DE MINIJUEGOS
 // ============================================================
 
 function juegosActivos(chat) {
@@ -263,14 +275,13 @@ function juegosActivos(chat) {
 // ⚠️ AVISO UNIFICADO — 15 SEGUNDOS
 // ============================================================
 
-async function aviso(m, conn, p) {
+async function aviso(m, conn, p = '.') {
 
     const ahora = Date.now()
 
     for (const [c, t] of avisos) {
 
         if (ahora - t >= CONFIG.aviso) {
-
             avisos.delete(c)
         }
     }
@@ -301,7 +312,6 @@ async function aviso(m, conn, p) {
 function responder(conn, m, text, mentions = []) {
 
     if (!juegosActivos(m.chat)) {
-
         return Promise.resolve(null)
     }
 
@@ -338,7 +348,6 @@ function grupo(chat) {
             }
 
             if (grupos.size >= CONFIG.maxGrupos) {
-
                 return null
             }
         }
@@ -366,7 +375,6 @@ function grupo(chat) {
 function cerrar(s, t) {
 
     if (!s || !t || s.turno !== t) {
-
         return false
     }
 
@@ -410,9 +418,14 @@ function reloj(
 
             await conn.sendMessage(chat, {
 
-                text: `⌛ Turno terminado. Sin penalización.
+                text: `⌛ *TURNO TERMINADO*
+
+No se recibió una respuesta a tiempo.
+
+🤝 Sin penalización.
 
 🎭 Usá *${p}vor jugar* o *${p}verdad* para jugar.`
+
             })
 
         } catch {}
@@ -424,22 +437,20 @@ function reloj(
     timer.unref()
 }
 
+// ============================================================
+// 🎲 CREAR TURNO
+// ============================================================
+
 function nuevoTurno(s, chat, ids, id) {
 
     const t = {
-
         ids: [...ids],
-
         id,
-
         fase: 'enviando',
-
         timer: null,
-
         vigilancia: null,
-
+        messageId: null,
         expira: Date.now() + CONFIG.envio,
-
         ultimoAviso: 0
     }
 
@@ -448,7 +459,6 @@ function nuevoTurno(s, chat, ids, id) {
     t.vigilancia = setInterval(() => {
 
         if (!juegosActivos(chat)) {
-
             cerrar(s, t)
         }
 
@@ -483,9 +493,7 @@ function vigente(s, t, chat) {
 function pregunta(s, tipo, categoria) {
 
     const cats = categoria
-
         ? [categoria]
-
         : Object.keys(BANCO[tipo])
 
     const pool = cats.flatMap(c =>
@@ -497,31 +505,25 @@ function pregunta(s, tipo, categoria) {
     )
 
     const h = s.historial.get(tipo) || {
-
         usadas: new Set(),
-
         ultima: ''
     }
 
     let libres = pool.filter(q =>
-
         !h.usadas.has(q.texto)
     )
 
     if (!libres.length) {
 
         for (const q of pool) {
-
             h.usadas.delete(q.texto)
         }
 
         libres = pool.filter(q =>
-
             q.texto !== h.ultima
         )
 
         if (!libres.length) {
-
             libres = pool
         }
     }
@@ -553,18 +555,14 @@ function registro(chat) {
     const db = global.db.data
 
     if (!objeto(db.truthDareWorld)) {
-
         db.truthDareWorld = {}
     }
 
     if (!objeto(db.truthDareWorld[chat])) {
 
         db.truthDareWorld[chat] = {
-
             partidas: 0,
-
             acertadas: 0,
-
             usuarios: {}
         }
     }
@@ -572,7 +570,6 @@ function registro(chat) {
     const r = db.truthDareWorld[chat]
 
     if (!objeto(r.usuarios)) {
-
         r.usuarios = {}
     }
 
@@ -582,7 +579,6 @@ function registro(chat) {
 function stats(r, ids, crear = false) {
 
     const keys = Object.keys(r.usuarios)
-
         .filter(k => ids.includes(jid(k)))
 
     const k =
@@ -600,13 +596,9 @@ function stats(r, ids, crear = false) {
         ids[0]
 
     const base = {
-
         puntos: 0,
-
         victorias: 0,
-
         verdades: 0,
-
         retos: 0
     }
 
@@ -623,7 +615,7 @@ function stats(r, ids, crear = false) {
 }
 
 // ============================================================
-// 🏅 RANGOS
+// 🏅 RANGOS DE JUGADORES
 // ============================================================
 
 function rango(p) {
@@ -646,36 +638,60 @@ function rango(p) {
 function menu(p) {
 
     return `╭━━〔 🎭 *VERDAD O RETO ULTRA* 〕━━╮
+┃
+┃ ⚡ Versión: V1.2
 ┃ 🎲 60 desafíos • 3 categorías
+┃
 ┃ 💬 ${p}verdad — Verdad para vos
 ┃ 🔥 ${p}reto — Reto para vos
 ┃
-┃ 📚 *CATEGORÍAS*
+┣━━〔 📚 *CATEGORÍAS* 〕━━
+┃
 ┃ 🎉 diversion
 ┃ 🤝 amistad
 ┃ 🎨 creatividad
-┃ Ej: ${p}verdad amistad
-┃ Ej: ${p}reto creatividad
+┃
+┃ 📌 Ejemplos:
+┃ ${p}verdad amistad
+┃ ${p}reto creatividad
+┃
 ┣━━〔 👥 *MODO GRUPAL* 〕━━
+┃
 ┃ ${p}vor entrar — Participar
 ┃ ${p}vor salir — Abandonar
 ┃ ${p}vor jugadores — Lista
 ┃ ${p}vor jugar — Sortear turno
 ┃ ${p}vor verdad / reto — Elegir
+┃
 ┣━━〔 ⚙️ *CONTROLES* 〕━━
-┃ ✅ ${p}vor hecho — Confirmar
-┃ ⏭️ ${p}vor pasar — Sin penalización
-┃ 📊 ${p}vor estado
-┃ 🏆 ${p}vor ranking
-┃ 👤 ${p}vor perfil
-┃ 🛑 ${p}vor cancelar — Admin/owner
+┃
+┃ ${p}vor hecho — Confirmación manual
+┃ ${p}vor pasar — Saltar desafío
+┃ ${p}vor estado — Turno actual
+┃ ${p}vor ranking — Clasificación
+┃ ${p}vor perfil — Estadísticas
+┃ ${p}vor cancelar — Admin/owner
+┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-⭐ Verdad: 10 pts | Reto: 15 pts
-⏳ 60s para elegir y 120s para completar.
-🤝 Participación voluntaria. Los puntos se confirman por el jugador.
+🤖 *RESPUESTAS AUTOMÁTICAS*
 
-> 🐾 WHATSAPP-BOT • Party Edition`
+💬 Citá la pregunta o el reto con cualquier respuesta.
+
+📸 Podés responder con texto, emojis, imágenes, audios, videos o stickers.
+
+✅ El bot dará el desafío por completado automáticamente.
+
+⭐ Verdad: +10 puntos.
+🔥 Reto: +15 puntos.
+
+⏳ Tenés 60 segundos para elegir y 120 segundos para completar.
+
+🤝 Participación voluntaria.
+⏭️ Podés pasar sin penalización.
+
+> 🐾 WHATSAPP-BOT
+> ✨ Auto Response Edition`
 }
 
 // ============================================================
@@ -726,6 +742,16 @@ async function enviarTurno(
 
         if (fase === 'desafio') {
 
+            // Guardar el ID exacto del mensaje
+            // que el jugador tiene que citar.
+
+            t.messageId =
+                (msg.key && msg.key.id) ||
+                msg.id ||
+                null
+
+            t.prefijo = p
+
             const r = registro(m.chat)
 
             r.partidas = num(r.partidas) + 1
@@ -774,26 +800,147 @@ function lanzar(
 
     t.q = q
 
+    const verdad = tipo === 'verdad'
+
+    const titulo = verdad
+        ? '💬 *VERDAD*'
+        : '🔥 *RETO*'
+
+    const puntos = verdad ? 10 : 15
+
     return enviarTurno(
         conn,
         m,
         s,
         t,
-        `╭━━〔 ${tipo === 'verdad' ? '💬 *VERDAD*' : '🔥 *RETO*'} 〕━━╮
+        `╭━━〔 ${titulo} 〕━━╮
+┃
 ┃ 👤 ${tag(t.id)}
-┃ 📚 ${q.categoria}
+┃ 📚 Categoría: ${q.categoria}
+┃ ⭐ Recompensa: ${puntos} puntos
+┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
 ${q.texto}
 
 ⏳ Tenés 120 segundos.
-✅ ${p}vor hecho — +${tipo === 'verdad' ? 10 : 15} puntos
-⏭️ ${p}vor pasar — Sin penalización
 
-> 🐾 VERDAD O RETO ULTRA`,
+💬 *Citá ESTE mensaje con tu respuesta.*
+
+✅ Se dará por completado automáticamente.
+
+⏭️ ${p}vor pasar — Sin penalización.
+
+> 🐾 VERDAD O RETO ULTRA
+> ✨ Auto Response Edition`,
         'desafio',
         CONFIG.desafio,
         p
+    )
+}
+
+// ============================================================
+// ✅ COMPLETAR DESAFÍO
+// Automáticamente o mediante .vor hecho
+// ============================================================
+
+async function completar(
+    conn,
+    m,
+    s,
+    t,
+    ids,
+    id,
+    automatico,
+    extra
+) {
+
+    const chat = m.chat
+
+    if (!id || !ids.length) return
+
+    // Solo el participante correspondiente.
+
+    if (!coincide(ampliar(t.ids, extra), ids)) {
+        return
+    }
+
+    if (
+        t.fase !== 'desafio' ||
+        !['verdad', 'reto'].includes(t.tipo)
+    ) {
+        return
+    }
+
+    // Comprobar que el turno siga activo.
+
+    if (!vigente(s, t, chat)) return
+
+    // Cerrar antes de otorgar puntos.
+    // Evita entregar dos recompensas.
+
+    if (
+        !cerrar(s, t) ||
+        !juegosActivos(chat)
+    ) {
+        return
+    }
+
+    const r = registro(chat)
+
+    const u = stats(
+        r,
+        [...new Set([...t.ids, ...ids])],
+        true
+    )
+
+    const verdad = t.tipo === 'verdad'
+
+    const puntos = verdad ? 10 : 15
+
+    const campo = verdad
+        ? 'verdades'
+        : 'retos'
+
+    u.puntos = num(u.puntos) + puntos
+
+    u.victorias = num(u.victorias) + 1
+
+    u[campo] = num(u[campo]) + 1
+
+    r.acertadas = num(r.acertadas) + 1
+
+    const titulo = verdad
+
+        ? '💬 *¡VERDAD RESPONDIDA!*'
+
+        : '🔥 *¡RETO COMPLETADO!*'
+
+    const confirmacion = automatico
+
+        ? '✅ Respuesta aceptada automáticamente.'
+
+        : '✅ Confirmado por el jugador.'
+
+    return await responder(
+        conn,
+        m,
+        `╭━━〔 ${titulo} 〕━━╮
+┃
+┃ 👤 ${tag(id)}
+┃
+┃ ⭐ +${puntos} puntos
+┃ 💎 Total: ${u.puntos} pts
+┃ 🏅 ${rango(u.puntos)}
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+${confirmacion}
+
+🎉 ¡Muy bien jugado!
+
+> 🐾 WHATSAPP-BOT`,
+        [id]
     )
 }
 
@@ -806,7 +953,9 @@ function ocupado(conn, m, t) {
     if (
         Date.now() - t.ultimoAviso <
         CONFIG.avisoOcupado
-    ) return
+    ) {
+        return
+    }
 
     t.ultimoAviso = Date.now()
 
@@ -873,7 +1022,7 @@ const handler = async (m, extra = {}) => {
     let s = grupos.get(chat)
 
     // ========================================================
-    // 👋 PERMITIR ABANDONAR AUNQUE ESTÉ DESACTIVADO
+    // 👋 PERMITIR ABANDONAR EL SORTEO
     // ========================================================
 
     if (
@@ -903,7 +1052,7 @@ const handler = async (m, extra = {}) => {
     }
 
     // ========================================================
-    // 🎮 COMPROBAR ESTADO DE MINIJUEGOS
+    // 🎮 COMPROBAR ESTADO
     // ========================================================
 
     if (!juegosActivos(chat)) {
@@ -931,7 +1080,6 @@ const handler = async (m, extra = {}) => {
         let t = s.turno
 
         if (t && !vigente(s, t, chat)) {
-
             t = null
         }
 
@@ -951,7 +1099,7 @@ const handler = async (m, extra = {}) => {
         }
 
         // ====================================================
-        // 👥 ANOTARSE PARA JUGAR
+        // 👥 ANOTARSE
         // ====================================================
 
         if (accion === 'entrar') {
@@ -1023,11 +1171,8 @@ const handler = async (m, extra = {}) => {
         if (accion === 'jugadores') {
 
             return await responder(
-
                 conn,
-
                 m,
-
                 '👥 *JUGADORES VOLUNTARIOS*\n\n' +
 
                 (
@@ -1047,7 +1192,7 @@ const handler = async (m, extra = {}) => {
         }
 
         // ====================================================
-        // 🏆 RANKING DEL GRUPO
+        // 🏆 RANKING
         // ====================================================
 
         if (
@@ -1085,12 +1230,11 @@ const handler = async (m, extra = {}) => {
                     extra
                 )
 
-                if (
-                    a.some(v => vistos.has(v))
-                ) continue
+                if (a.some(v => vistos.has(v))) {
+                    continue
+                }
 
                 for (const v of a) {
-
                     vistos.add(v)
                 }
 
@@ -1102,24 +1246,32 @@ const handler = async (m, extra = {}) => {
                 if (top.length === 10) break
             }
 
+            const ranking = top.map(([k, u], i) => {
+
+                const medalla =
+
+                    i === 0 ? '🥇' :
+
+                    i === 1 ? '🥈' :
+
+                    i === 2 ? '🥉' :
+
+                    `${i + 1}.`
+
+                return `${medalla} ${tag(k)} — *${num(u.puntos)} pts*`
+
+            }).join('\n')
+
             return await responder(
-
                 conn,
-
                 m,
+                `╭━━〔 🏆 *RANKING VERDAD O RETO* 〕━━╮
 
-                '🏆 *RANKING VERDAD O RETO*\n\n' +
+${ranking || 'Todavía no hay puntos.'}
 
-                (
-                    top.map(([k, u], i) =>
+╰━━━━━━━━━━━━━━━━━━╯
 
-                        `${i + 1}. ${tag(k)} — ${num(u.puntos)} pts`
-
-                    ).join('\n') ||
-
-                    'Todavía no hay puntos.'
-                ),
-
+> 🐾 WHATSAPP-BOT`,
                 top.map(([k]) => k)
             )
         }
@@ -1141,13 +1293,18 @@ const handler = async (m, extra = {}) => {
                 conn,
                 m,
                 `╭━━〔 👤 *PERFIL VERDAD O RETO* 〕━━╮
+┃
 ┃ ${tag(id)}
 ┃ ${rango(num(u.puntos))}
+┃
 ┃ ⭐ Puntos: ${num(u.puntos)}
 ┃ 💬 Verdades: ${num(u.verdades)}
 ┃ 🔥 Retos: ${num(u.retos)}
 ┃ 🏆 Completados: ${num(u.victorias)}
-╰━━━━━━━━━━━━━━━━━━╯`,
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+> 🐾 WHATSAPP-BOT`,
                 [id]
             )
         }
@@ -1159,16 +1316,18 @@ const handler = async (m, extra = {}) => {
         if (accion === 'estado') {
 
             return await responder(
-
                 conn,
-
                 m,
 
                 t
 
-                    ? `🎭 Turno de ${tag(t.id)}
-📋 ${t.fase === 'elegir' ? 'Eligiendo' : t.fase === 'desafio' ? 'Desafío activo' : 'Preparando'}
-⏳ ${Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)}s`
+                    ? `🎭 *TURNO ACTIVO*
+
+👤 ${tag(t.id)}
+
+📋 Estado: ${t.fase === 'elegir' ? 'Eligiendo' : t.fase === 'desafio' ? 'Desafío activo' : 'Preparando'}
+
+⏳ Quedan ${Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)} segundos.`
 
                     : '🎭 No hay turno activo.',
 
@@ -1177,7 +1336,7 @@ const handler = async (m, extra = {}) => {
         }
 
         // ====================================================
-        // 🛑 CANCELAR — ADMINS Y OWNERS
+        // 🛑 CANCELAR
         // ====================================================
 
         if (accion === 'cancelar') {
@@ -1192,9 +1351,7 @@ const handler = async (m, extra = {}) => {
             }
 
             return await responder(
-
                 conn,
-
                 m,
 
                 cerrar(s, t)
@@ -1206,7 +1363,7 @@ const handler = async (m, extra = {}) => {
         }
 
         // ====================================================
-        // ✅ COMPLETAR O PASAR DESAFÍO
+        // ✅ COMPLETAR O PASAR MANUALMENTE
         // ====================================================
 
         if (
@@ -1244,19 +1401,18 @@ const handler = async (m, extra = {}) => {
                 return await responder(
                     conn,
                     m,
-                    '⏳ Primero elegí verdad o reto y esperá el desafío.'
+                    '⏳ Primero elegí verdad o reto.'
                 )
             }
 
-            // Cerrar antes de sumar puntos.
-            // Evita puntuaciones duplicadas.
-
-            if (
-                !vigente(s, t, chat) ||
-                !cerrar(s, t)
-            ) return
-
             if (accion === 'pasar') {
+
+                if (
+                    !vigente(s, t, chat) ||
+                    !cerrar(s, t)
+                ) {
+                    return
+                }
 
                 return await responder(
                     conn,
@@ -1266,52 +1422,15 @@ const handler = async (m, extra = {}) => {
                 )
             }
 
-            const r = registro(chat)
-
-            const u = stats(
-
-                r,
-
-                [
-                    ...new Set([...t.ids, ...ids])
-                ],
-
-                true
-            )
-
-            const puntos = t.tipo === 'verdad'
-
-                ? 10
-
-                : 15
-
-            const campo = t.tipo === 'verdad'
-
-                ? 'verdades'
-
-                : 'retos'
-
-            u.puntos = num(u.puntos) + puntos
-
-            u.victorias = num(u.victorias) + 1
-
-            u[campo] = num(u[campo]) + 1
-
-            r.acertadas = num(r.acertadas) + 1
-
-            return await responder(
+            return await completar(
                 conn,
                 m,
-                `╭━━〔 🎉 *¡DESAFÍO COMPLETADO!* 〕━━╮
-┃ 👤 ${tag(id)}
-┃ ⭐ +${puntos} puntos
-┃ 💎 Total: ${u.puntos} pts
-┃ 🏅 ${rango(u.puntos)}
-╰━━━━━━━━━━━━━━━━━━╯
-
-> Confirmado por el jugador.
-> 🐾 WHATSAPP-BOT`,
-                [id]
+                s,
+                t,
+                ids,
+                id,
+                false,
+                extra
             )
         }
 
@@ -1334,9 +1453,8 @@ const handler = async (m, extra = {}) => {
 
             const ps = miembros(extra)
 
-            // Actualizar jugadores y evitar duplicados PN/LID.
-            // Retirar quienes abandonaron el grupo cuando
-            // están disponibles los miembros actuales.
+            // Actualizar participantes y evitar
+            // duplicados de PN y LID.
 
             if (ps.length) {
 
@@ -1367,7 +1485,6 @@ const handler = async (m, extra = {}) => {
                     if (duplicado) {
 
                         duplicado.ids = [
-
                             ...new Set([
                                 ...duplicado.ids,
                                 ...a
@@ -1377,9 +1494,7 @@ const handler = async (m, extra = {}) => {
                     } else {
 
                         nuevos.push({
-
                             id: mencion(a, extra, j.id),
-
                             ids: a
                         })
                     }
@@ -1410,19 +1525,20 @@ const handler = async (m, extra = {}) => {
                 )
             }
 
-            // Owners y administradores sin cooldown.
+            // Administradores y owners sin cooldown.
 
             if (
                 !privilegiado(m, extra) &&
-
                 Date.now() - s.ultimo <
                 CONFIG.cooldown
-            ) return
+            ) {
+                return
+            }
 
             s.ultimo = Date.now()
 
             // Evitar seleccionar dos veces seguidas
-            // al mismo participante.
+            // al mismo jugador.
 
             const pool = s.jugadores.filter(j =>
 
@@ -1453,16 +1569,22 @@ const handler = async (m, extra = {}) => {
                 s,
                 t,
                 `╭━━〔 🎲 *¡TU TURNO!* 〕━━╮
+┃
 ┃ 👑 ${tag(j.id)}
+┃
 ┃ ¿Verdad o reto?
+┃
 ┃ 💬 *${p}verdad*
 ┃ 🔥 *${p}reto*
+┃
 ┃ ⏭️ ${p}vor pasar
+┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
 ⏳ Tenés 60 segundos para elegir.
 
-> 🐾 WHATSAPP-BOT`,
+> 🐾 WHATSAPP-BOT
+> ✨ Auto Response Edition`,
                 'elegir',
                 CONFIG.espera,
                 p
@@ -1518,7 +1640,6 @@ const handler = async (m, extra = {}) => {
                 }
 
                 t.ids = [
-
                     ...new Set([...t.ids, ...ids])
                 ]
 
@@ -1527,14 +1648,14 @@ const handler = async (m, extra = {}) => {
             } else {
 
                 // Modo individual.
-                // No necesita inscripción.
 
                 if (
                     !privilegiado(m, extra) &&
-
                     Date.now() - s.ultimo <
                     CONFIG.cooldown
-                ) return
+                ) {
+                    return
+                }
 
                 s.ultimo = Date.now()
 
@@ -1587,29 +1708,287 @@ const handler = async (m, extra = {}) => {
 }
 
 // ============================================================
-// 🛡️ CONTROL AUTOMÁTICO
+// 💬 OBTENER MENSAJE CITADO
+// Compatible con texto y multimedia.
 // ============================================================
 
-handler.before = async m => {
+function contextoMensaje(m) {
+
+    let mensaje = m.message
+
+    // Desenvolver mensajes especiales de WhatsApp.
+
+    for (
+        let i = 0;
+        i < 5 && mensaje && typeof mensaje === 'object';
+        i++
+    ) {
+
+        const wrapper =
+
+            mensaje.ephemeralMessage ||
+
+            mensaje.viewOnceMessage ||
+
+            mensaje.viewOnceMessageV2 ||
+
+            mensaje.viewOnceMessageV2Extension ||
+
+            mensaje.documentWithCaptionMessage
+
+        if (!wrapper || !wrapper.message) {
+            break
+        }
+
+        mensaje = wrapper.message
+    }
+
+    const tipo = Object.keys(mensaje || {}).find(k =>
+
+        k !== 'messageContextInfo' &&
+
+        k !== 'senderKeyDistributionMessage'
+
+    ) || m.mtype || ''
+
+    const contenido =
+
+        (mensaje && mensaje[tipo]) ||
+
+        m.msg
+
+    const contexto =
+
+        (contenido && contenido.contextInfo) ||
+
+        (m.msg && m.msg.contextInfo)
+
+    const q = m.quoted || {}
+
+    // Obtener el ID del mensaje citado desde
+    // el serializador o directamente de Baileys.
+
+    const citado =
+
+        (q.key && q.key.id) ||
+
+        q.id ||
+
+        q.stanzaId ||
+
+        (contexto && contexto.stanzaId)
+
+    return {
+        tipo,
+        contenido,
+        citado,
+        mensaje
+    }
+}
+
+// ============================================================
+// ✅ VALIDAR CUALQUIER RESPUESTA
+// No se evalúa si es correcta.
+// ============================================================
+
+function respuestaValida(m, datos, t, extra) {
+
+    // Ignorar mensajes enviados por el propio bot.
+
+    if (
+        m.fromMe ||
+        (m.key && m.key.fromMe)
+    ) {
+        return false
+    }
+
+    // Ignorar eventos internos y reacciones.
+
+    if (
+        /^(reactionMessage|protocolMessage|pollUpdateMessage|senderKeyDistributionMessage|messageContextInfo)$/
+            .test(datos.tipo)
+    ) {
+        return false
+    }
+
+    const texto = typeof m.text === 'string'
+
+        ? m.text.trim()
+
+        : ''
+
+    const contenido = datos.contenido
+
+    const cuerpo =
+
+        typeof contenido === 'string'
+
+            ? contenido.trim()
+
+            : contenido &&
+              typeof contenido.text === 'string'
+
+                ? contenido.text.trim()
+
+                : contenido &&
+                  typeof contenido.caption === 'string'
+
+                    ? contenido.caption.trim()
+
+                    : ''
+
+    const respuesta = texto || cuerpo
+
+    // Evitar que otros comandos se interpreten
+    // como respuestas al juego.
+    // .vor hecho y .vor pasar siguen funcionando.
+
+    const prefijos = [
+        t.prefijo,
+        extra.usedPrefix
+    ]
+
+    if (
+        respuesta &&
+        prefijos.some(p =>
+
+            typeof p === 'string' &&
+
+            p &&
+
+            respuesta.startsWith(p) &&
+
+            /^\p{L}/u.test(
+                respuesta.slice(p.length)
+            )
+        )
+    ) {
+
+        return false
+    }
+
+    // Aceptar cualquier texto o emoji.
+
+    if (respuesta) return true
+
+    // También aceptar contenido multimedia,
+    // aunque no tenga texto ni descripción.
+
+    return /^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/
+        .test(datos.tipo)
+}
+
+// ============================================================
+// 🤖 RESPUESTAS CITADAS AUTOMÁTICAS
+// ============================================================
+
+handler.before = async (m, extra = {}) => {
 
     if (!esGrupo(m)) return
 
     const s = grupos.get(m.chat)
 
-    if (
-        s &&
-        !juegosActivos(m.chat)
-    ) {
+    if (!s || !s.turno) return
 
-        cerrar(s, s.turno)
+    const t = s.turno
+
+    // ========================================================
+    // 🎮 COMPROBAR ESTADO DE JUEGOS
+    // ========================================================
+
+    if (!juegosActivos(m.chat)) {
+
+        cerrar(s, t)
+
+        return
     }
 
-    // Silencioso en mensajes normales.
-    // No enviar avisos innecesarios.
+    if (
+        !extra.conn ||
+        t.fase !== 'desafio' ||
+        !t.messageId
+    ) {
+        return
+    }
+
+    // ========================================================
+    // 💬 COMPROBAR MENSAJE CITADO
+    // ========================================================
+
+    const datos = contextoMensaje(m)
+
+    if (
+        !datos.citado ||
+        datos.citado !== t.messageId
+    ) {
+        return
+    }
+
+    // ========================================================
+    // ✅ ACEPTAR RESPUESTA
+    // ========================================================
+
+    if (!respuestaValida(m, datos, t, extra)) {
+        return
+    }
+
+    // ========================================================
+    // 👤 COMPROBAR PARTICIPANTE
+    // ========================================================
+
+    const ids = idsDe(m, extra)
+
+    if (
+        !ids.length ||
+        !coincide(
+            ampliar(t.ids, extra),
+            ids
+        )
+    ) {
+        return
+    }
+
+    const id = mencion(
+        ids,
+        extra,
+        jid(m.key && m.key.participant) ||
+        jid(m.sender)
+    )
+
+    if (!id) return
+
+    // ========================================================
+    // 🏆 COMPLETAR AUTOMÁTICAMENTE
+    // ========================================================
+
+    try {
+
+        await completar(
+            extra.conn,
+            m,
+            s,
+            t,
+            ids,
+            id,
+            true,
+            extra
+        )
+
+    } catch (e) {
+
+        console.error(
+            '[VOR] Respuesta automática:',
+            e.message
+        )
+    }
+
+    // Sin avisos por mensajes normales.
+    // No se evalúa el contenido de la respuesta.
+    // No se requiere escribir .vor hecho.
 }
 
 // ============================================================
-// ⚙️ REGISTRO DEL PLUGIN
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command =

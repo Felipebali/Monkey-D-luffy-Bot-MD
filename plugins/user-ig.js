@@ -1,15 +1,16 @@
+
 /**
- * WHATSAPP-BOT — INSTAGRAM ULTRA V2
- * Social Profile Edition
+ * WHATSAPP-BOT — INSTAGRAM ULTRA V2.1
+ * Royal Special Edition
  *
- * Imagen premium generada con Canvas
- * Menciones reales PN / LID
- * Validación de usuarios y enlaces
- * Sin APIs externas
- * Sin cooldown
- * Sin reacciones
- * Sin privados
- * Sin registros de consola
+ * Tarjetas exclusivas para Owner y Patrona.
+ * Imagen premium generada con Canvas.
+ * Menciones reales PN / LID.
+ * Sin APIs externas.
+ * Sin cooldown.
+ * Sin reacciones.
+ * Sin privados.
+ * Sin registros de consola.
  */
 
 import {
@@ -26,26 +27,113 @@ const procesando = new Set()
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.0 ULTRA',
+    version: '2.1 ULTRA',
     width: 1000,
     height: 1100,
     maxConcurrent: 3
 }
 
+// ============================================================
+// 👑 PERFILES EXCLUSIVOS
+// ============================================================
+
+const ESPECIALES = new Map([
+
+    // 👑 OWNER DEL BOT
+
+    ['_diper_01', {
+
+        titulo: 'OWNER DEL BOT',
+
+        subtitulo: 'ROYAL GOLD EDITION',
+
+        frase: 'El dueño de WHATSAPP-BOT.',
+
+        etiqueta: 'OWNER EXCLUSIVO',
+
+        fondo: [
+            '#100D08',
+            '#352514',
+            '#140E09'
+        ],
+
+        colores: [
+            '#FFF3B0',
+            '#D4AF37',
+            '#B57B29'
+        ],
+
+        claro: '#FFF3B0',
+
+        insignia: '👑 *Owner de WHATSAPP-BOT*',
+
+        dedicatoria:
+            'El dueño del bot merece una tarjeta exclusiva.',
+
+        tipo: 'owner'
+    }],
+
+    // 💖 LA PATRONA
+
+    ['rominitaa.20', {
+
+        titulo: 'LA PATRONA',
+
+        subtitulo: 'ROYAL ROSE EDITION',
+
+        frase: 'Hermosa, única y toda una patrona.',
+
+        etiqueta: 'HERMOSA Y LA PATRONA',
+
+        fondo: [
+            '#210C22',
+            '#541B3E',
+            '#200D29'
+        ],
+
+        colores: [
+            '#FFE2ED',
+            '#F77CB4',
+            '#D4AF37'
+        ],
+
+        claro: '#FFE2ED',
+
+        insignia: '👑 *La patrona* 💖',
+
+        dedicatoria:
+            'Hermosa, única y toda una patrona. 🌹',
+
+        tipo: 'patrona'
+    }]
+])
+
+// ============================================================
+// 🔤 FUENTE
+// ============================================================
+
 let FUENTE = 'sans-serif'
 
 try {
+
     const font = require.resolve(
         '@fontsource/roboto/files/roboto-latin-700-normal.woff'
     )
 
-    if (GlobalFonts.registerFromPath(font, 'InstagramRoboto')) {
+    if (
+        GlobalFonts.registerFromPath(
+            font,
+            'InstagramRoboto'
+        )
+    ) {
+
         FUENTE = 'InstagramRoboto'
     }
+
 } catch (error) {}
 
 // ============================================================
-// COLORES OFICIALES
+// 🎨 COLORES ORIGINALES
 // ============================================================
 
 const COLORES = [
@@ -57,10 +145,11 @@ const COLORES = [
 ]
 
 // ============================================================
-// NORMALIZAR JID
+// 👤 NORMALIZAR JID
 // ============================================================
 
 function normalizarJid(valor) {
+
     if (!valor) return ''
 
     let jid = String(valor)
@@ -69,12 +158,14 @@ function normalizarJid(valor) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(jid)) {
+
         jid =
             jid.replace(/\D/g, '') +
             '@s.whatsapp.net'
     }
 
     if (!/^\d+@(lid|s\.whatsapp\.net)$/.test(jid)) {
+
         return ''
     }
 
@@ -82,23 +173,24 @@ function normalizarJid(valor) {
 }
 
 // ============================================================
-// OBTENER USUARIO DE INSTAGRAM
+// 📸 OBTENER USUARIO DE INSTAGRAM
 // ============================================================
 
 function obtenerUsuario(entrada) {
-    let usuario = String(entrada || '')
-        .trim()
+
+    let usuario = String(entrada || '').trim()
 
     if (!usuario) return ''
-
-    // Aceptar enlaces completos o sin protocolo.
 
     if (
         /^(https?:\/\/|(?:www\.)?instagram\.com\/)/i
             .test(usuario)
     ) {
+
         try {
+
             if (!/^https?:\/\//i.test(usuario)) {
+
                 usuario = 'https://' + usuario
             }
 
@@ -113,6 +205,7 @@ function obtenerUsuario(entrada) {
             ]
 
             if (!dominios.includes(host)) {
+
                 return ''
             }
 
@@ -121,6 +214,7 @@ function obtenerUsuario(entrada) {
                 url.password ||
                 url.port
             ) {
+
                 return ''
             }
 
@@ -128,30 +222,26 @@ function obtenerUsuario(entrada) {
                 .split('/')
                 .filter(Boolean)
 
-            // Solo enlaces de perfiles.
-
             if (partes.length !== 1) {
+
                 return ''
             }
 
             usuario = decodeURIComponent(partes[0])
 
         } catch (error) {
+
             return ''
         }
     }
-
-    // Quitar arroba inicial.
 
     usuario = usuario
         .replace(/^@/, '')
         .trim()
         .toLowerCase()
 
-    // Instagram admite letras, números,
-    // puntos y guiones bajos.
-
     if (!/^[a-z0-9._]{1,30}$/.test(usuario)) {
+
         return ''
     }
 
@@ -160,12 +250,12 @@ function obtenerUsuario(entrada) {
         usuario.endsWith('.') ||
         usuario.includes('..')
     ) {
+
         return ''
     }
 
-    // Evitar rutas reservadas de Instagram.
-
     const reservados = [
+
         'p',
         'reel',
         'reels',
@@ -183,6 +273,7 @@ function obtenerUsuario(entrada) {
     ]
 
     if (reservados.includes(usuario)) {
+
         return ''
     }
 
@@ -190,10 +281,11 @@ function obtenerUsuario(entrada) {
 }
 
 // ============================================================
-// RECTÁNGULO REDONDEADO
+// 🖌️ RECTÁNGULO REDONDEADO
 // ============================================================
 
 function rectangulo(ctx, x, y, w, h, r) {
+
     r = Math.min(r, w / 2, h / 2)
 
     ctx.beginPath()
@@ -228,7 +320,7 @@ function rectangulo(ctx, x, y, w, h, r) {
 }
 
 // ============================================================
-// TEXTO ADAPTABLE
+// 🔤 TEXTO ADAPTABLE
 // ============================================================
 
 function texto(
@@ -240,17 +332,20 @@ function texto(
     color,
     ancho = 850
 ) {
+
     contenido = String(contenido)
 
     ctx.font = `bold ${size}px ${FUENTE}`
 
     ctx.textAlign = 'center'
+
     ctx.textBaseline = 'middle'
 
     while (
         ctx.measureText(contenido).width > ancho &&
         size > 14
     ) {
+
         size -= 2
 
         ctx.font = `bold ${size}px ${FUENTE}`
@@ -267,16 +362,11 @@ function texto(
 }
 
 // ============================================================
-// DEGRADADO INSTAGRAM
+// 🌈 DEGRADADO INSTAGRAM
 // ============================================================
 
-function degradadoInstagram(
-    ctx,
-    x,
-    y,
-    w,
-    h
-) {
+function degradadoInstagram(ctx, x, y, w, h) {
+
     const gradiente = ctx.createLinearGradient(
         x,
         y + h,
@@ -285,6 +375,7 @@ function degradadoInstagram(
     )
 
     COLORES.forEach((color, i) => {
+
         gradiente.addColorStop(
             i / (COLORES.length - 1),
             color
@@ -295,16 +386,11 @@ function degradadoInstagram(
 }
 
 // ============================================================
-// DESTELLOS
+// ✨ DESTELLOS
 // ============================================================
 
-function destello(
-    ctx,
-    x,
-    y,
-    size,
-    color
-) {
+function destello(ctx, x, y, size, color) {
+
     ctx.save()
 
     ctx.translate(x, y)
@@ -312,35 +398,36 @@ function destello(
     ctx.beginPath()
 
     ctx.moveTo(0, -size)
+
     ctx.lineTo(size * 0.25, -size * 0.25)
+
     ctx.lineTo(size, 0)
+
     ctx.lineTo(size * 0.25, size * 0.25)
+
     ctx.lineTo(0, size)
+
     ctx.lineTo(-size * 0.25, size * 0.25)
+
     ctx.lineTo(-size, 0)
+
     ctx.lineTo(-size * 0.25, -size * 0.25)
 
     ctx.closePath()
 
     ctx.fillStyle = color
+
     ctx.fill()
 
     ctx.restore()
 }
 
 // ============================================================
-// ILUMINACIÓN
+// 💡 ILUMINACIÓN
 // ============================================================
 
-function iluminar(
-    ctx,
-    x,
-    y,
-    radio,
-    color,
-    W,
-    H
-) {
+function iluminar(ctx, x, y, radio, color, W, H) {
+
     const brillo = ctx.createRadialGradient(
         x, y, 0,
         x, y, radio
@@ -358,22 +445,15 @@ function iluminar(
 
     ctx.fillStyle = brillo
 
-    ctx.fillRect(
-        0, 0,
-        W, H
-    )
+    ctx.fillRect(0, 0, W, H)
 }
 
 // ============================================================
-// LOGO VECTORIAL DE INSTAGRAM
+// 📸 LOGO VECTORIAL DE INSTAGRAM
 // ============================================================
 
-function dibujarLogo(
-    ctx,
-    x,
-    y,
-    size
-) {
+function dibujarLogo(ctx, x, y, size) {
+
     ctx.save()
 
     ctx.translate(x, y)
@@ -398,13 +478,12 @@ function dibujarLogo(
     )
 
     ctx.shadowColor = '#D62976'
+
     ctx.shadowBlur = 35
 
     ctx.fill()
 
     ctx.shadowBlur = 0
-
-    // Marco blanco de la cámara.
 
     const interior = size * 0.62
 
@@ -418,11 +497,10 @@ function dibujarLogo(
     )
 
     ctx.strokeStyle = '#FFFFFF'
+
     ctx.lineWidth = size * 0.055
 
     ctx.stroke()
-
-    // Lente central.
 
     ctx.beginPath()
 
@@ -436,8 +514,6 @@ function dibujarLogo(
 
     ctx.stroke()
 
-    // Punto superior.
-
     ctx.beginPath()
 
     ctx.arc(
@@ -449,21 +525,18 @@ function dibujarLogo(
     )
 
     ctx.fillStyle = '#FFFFFF'
+
     ctx.fill()
 
     ctx.restore()
 }
 
 // ============================================================
-// ICONO DE USUARIO
+// 👤 ICONO DE USUARIO
 // ============================================================
 
-function dibujarUsuario(
-    ctx,
-    x,
-    y,
-    radio
-) {
+function dibujarUsuario(ctx, x, y, radio) {
+
     ctx.save()
 
     ctx.translate(x, y)
@@ -478,9 +551,11 @@ function dibujarUsuario(
     )
 
     ctx.fillStyle = '#D6297625'
+
     ctx.fill()
 
     ctx.strokeStyle = '#F472B6'
+
     ctx.lineWidth = 3
 
     ctx.stroke()
@@ -498,6 +573,7 @@ function dibujarUsuario(
     )
 
     ctx.fillStyle = '#F9A8D4'
+
     ctx.fill()
 
     // Cuerpo.
@@ -524,31 +600,32 @@ function dibujarUsuario(
     )
 
     ctx.closePath()
+
     ctx.fill()
 
     ctx.restore()
 }
 
 // ============================================================
-// FONDO PREMIUM
+// 🎨 FONDO PREMIUM ORIGINAL
 // ============================================================
 
 function dibujarFondo(ctx, W, H) {
+
     const fondo = ctx.createLinearGradient(
         0, 0,
         W, H
     )
 
     fondo.addColorStop(0, '#190D24')
+
     fondo.addColorStop(0.5, '#110B1C')
+
     fondo.addColorStop(1, '#30152D')
 
     ctx.fillStyle = fondo
 
-    ctx.fillRect(
-        0, 0,
-        W, H
-    )
+    ctx.fillRect(0, 0, W, H)
 
     iluminar(
         ctx,
@@ -579,6 +656,7 @@ function dibujarFondo(ctx, W, H) {
     ctx.save()
 
     for (let i = 0; i < 180; i++) {
+
         ctx.globalAlpha =
             randomInt(10, 45) / 100
 
@@ -607,6 +685,7 @@ function dibujarFondo(ctx, W, H) {
     ctx.globalAlpha = 0.2
 
     for (let i = 0; i < 25; i++) {
+
         destello(
             ctx,
             randomInt(40, W - 40),
@@ -635,6 +714,7 @@ function dibujarFondo(ctx, W, H) {
     )
 
     ctx.lineWidth = 5
+
     ctx.stroke()
 
     // Segundo marco.
@@ -648,39 +728,31 @@ function dibujarFondo(ctx, W, H) {
     )
 
     ctx.strokeStyle = '#F9A8D430'
+
     ctx.lineWidth = 2
 
     ctx.stroke()
 }
 
 // ============================================================
-// GENERAR TARJETA DE INSTAGRAM
+// 📸 TARJETA ORIGINAL PARA TODOS LOS DEMÁS USUARIOS
 // ============================================================
 
 function crearImagen(usuario) {
+
     const W = CONFIG.width
+
     const H = CONFIG.height
 
     const canvas = createCanvas(W, H)
 
     const ctx = canvas.getContext('2d')
 
-    dibujarFondo(
-        ctx,
-        W,
-        H
-    )
+    dibujarFondo(ctx, W, H)
 
-    // ========================================================
-    // LOGO PRINCIPAL
-    // ========================================================
+    // Logo principal.
 
-    dibujarLogo(
-        ctx,
-        500,
-        180,
-        210
-    )
+    dibujarLogo(ctx, 500, 180, 210)
 
     destello(
         ctx,
@@ -698,9 +770,7 @@ function crearImagen(usuario) {
         '#F9A8D4'
     )
 
-    // ========================================================
-    // ENCABEZADO
-    // ========================================================
+    // Encabezado.
 
     texto(
         ctx,
@@ -716,9 +786,7 @@ function crearImagen(usuario) {
         '#F9A8D4'
     )
 
-    // ========================================================
-    // TARJETA CENTRAL
-    // ========================================================
+    // Tarjeta central.
 
     rectangulo(
         ctx,
@@ -728,6 +796,7 @@ function crearImagen(usuario) {
     )
 
     ctx.fillStyle = '#FFFFFF0B'
+
     ctx.fill()
 
     ctx.strokeStyle = degradadoInstagram(
@@ -737,9 +806,8 @@ function crearImagen(usuario) {
     )
 
     ctx.lineWidth = 3
-    ctx.stroke()
 
-    // Icono de usuario.
+    ctx.stroke()
 
     dibujarUsuario(
         ctx,
@@ -748,16 +816,12 @@ function crearImagen(usuario) {
         48
     )
 
-    // Etiqueta.
-
     texto(
         ctx,
         'USUARIO SOLICITADO',
         500, 655, 24,
         '#F9A8D4'
     )
-
-    // Nombre de usuario.
 
     texto(
         ctx,
@@ -767,8 +831,6 @@ function crearImagen(usuario) {
         790
     )
 
-    // Dirección del perfil.
-
     texto(
         ctx,
         'instagram.com/' + usuario,
@@ -777,9 +839,7 @@ function crearImagen(usuario) {
         790
     )
 
-    // ========================================================
-    // ETIQUETA DECORATIVA
-    // ========================================================
+    // Etiqueta decorativa.
 
     rectangulo(
         ctx,
@@ -795,6 +855,7 @@ function crearImagen(usuario) {
     )
 
     ctx.shadowColor = '#D62976'
+
     ctx.shadowBlur = 20
 
     ctx.fill()
@@ -809,9 +870,7 @@ function crearImagen(usuario) {
         580
     )
 
-    // ========================================================
-    // PIE DE IMAGEN
-    // ========================================================
+    // Pie de imagen.
 
     texto(
         ctx,
@@ -831,7 +890,421 @@ function crearImagen(usuario) {
 }
 
 // ============================================================
-// MENSAJE DE AYUDA
+// 👑 CORONA VECTORIAL
+// ============================================================
+
+function corona(ctx, x, y, escala, color) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.scale(escala, escala)
+
+    ctx.beginPath()
+
+    ctx.moveTo(-54, -20)
+
+    ctx.lineTo(-27, 0)
+
+    ctx.lineTo(0, -42)
+
+    ctx.lineTo(27, 0)
+
+    ctx.lineTo(54, -20)
+
+    ctx.lineTo(42, 34)
+
+    ctx.lineTo(-42, 34)
+
+    ctx.closePath()
+
+    ctx.fillStyle = color
+
+    ctx.fill()
+
+    rectangulo(
+        ctx,
+        -42, 41,
+        84, 9,
+        4
+    )
+
+    ctx.fill()
+
+    ctx.restore()
+}
+
+// ============================================================
+// 💖 CORAZÓN VECTORIAL
+// ============================================================
+
+function corazon(ctx, x, y, size, color) {
+
+    ctx.save()
+
+    ctx.translate(x, y)
+
+    ctx.scale(size, size)
+
+    ctx.beginPath()
+
+    ctx.moveTo(0, 0.9)
+
+    ctx.bezierCurveTo(
+        -1.8, -0.25,
+        -0.65, -1.35,
+        0, -0.5
+    )
+
+    ctx.bezierCurveTo(
+        0.65, -1.35,
+        1.8, -0.25,
+        0, 0.9
+    )
+
+    ctx.closePath()
+
+    ctx.fillStyle = color
+
+    ctx.fill()
+
+    ctx.restore()
+}
+
+// ============================================================
+// 👑 GENERADOR DE TARJETAS EXCLUSIVAS
+// ============================================================
+
+function crearEspecial(usuario, e) {
+
+    const W = CONFIG.width
+
+    const H = CONFIG.height
+
+    const canvas = createCanvas(W, H)
+
+    const ctx = canvas.getContext('2d')
+
+    // Degradado personalizado.
+
+    const grad = (x, y, w, h) => {
+
+        const g = ctx.createLinearGradient(
+            x,
+            y + h,
+            x + w,
+            y
+        )
+
+        e.colores.forEach((color, i) => {
+
+            g.addColorStop(
+                i / 2,
+                color
+            )
+        })
+
+        return g
+    }
+
+    // ========================================================
+    // 🎨 FONDO EXCLUSIVO
+    // ========================================================
+
+    const fondo = ctx.createLinearGradient(
+        0, 0, W, H
+    )
+
+    e.fondo.forEach((color, i) => {
+
+        fondo.addColorStop(
+            i / 2,
+            color
+        )
+    })
+
+    ctx.fillStyle = fondo
+
+    ctx.fillRect(0, 0, W, H)
+
+    iluminar(
+        ctx,
+        150, 180,
+        600,
+        e.colores[1],
+        W, H
+    )
+
+    iluminar(
+        ctx,
+        850, 850,
+        650,
+        e.colores[2],
+        W, H
+    )
+
+    // ========================================================
+    // ✨ PARTÍCULAS Y CORAZONES
+    // ========================================================
+
+    ctx.save()
+
+    for (let i = 0; i < 150; i++) {
+
+        ctx.globalAlpha =
+            randomInt(10, 45) / 100
+
+        const x = randomInt(45, W - 45)
+
+        const y = randomInt(45, H - 45)
+
+        const color = e.colores[
+            randomInt(e.colores.length)
+        ]
+
+        if (
+            e.tipo === 'patrona' &&
+            i % 7 === 0
+        ) {
+
+            corazon(
+                ctx,
+                x,
+                y,
+                randomInt(5, 14),
+                color
+            )
+
+        } else {
+
+            destello(
+                ctx,
+                x,
+                y,
+                randomInt(2, 9),
+                color
+            )
+        }
+    }
+
+    ctx.restore()
+
+    // ========================================================
+    // 🖼️ MARCO PREMIUM
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        25, 25,
+        W - 50,
+        H - 50,
+        40
+    )
+
+    ctx.strokeStyle = grad(
+        0, 0, W, H
+    )
+
+    ctx.lineWidth = 5
+
+    ctx.stroke()
+
+    rectangulo(
+        ctx,
+        38, 38,
+        W - 76,
+        H - 76,
+        30
+    )
+
+    ctx.strokeStyle =
+        e.claro + '40'
+
+    ctx.lineWidth = 2
+
+    ctx.stroke()
+
+    // ========================================================
+    // 👑 CORONA PRINCIPAL
+    // ========================================================
+
+    corona(
+        ctx,
+        500,
+        117,
+        1.65,
+        grad(410, 55, 180, 130)
+    )
+
+    if (e.tipo === 'patrona') {
+
+        corazon(
+            ctx,
+            322, 130,
+            25,
+            e.colores[1]
+        )
+
+        corazon(
+            ctx,
+            678, 130,
+            25,
+            e.colores[1]
+        )
+
+    } else {
+
+        destello(
+            ctx,
+            322, 130,
+            22,
+            e.claro
+        )
+
+        destello(
+            ctx,
+            678, 130,
+            22,
+            e.claro
+        )
+    }
+
+    // ========================================================
+    // 🏆 TÍTULO ESPECIAL
+    // ========================================================
+
+    texto(
+        ctx,
+        e.titulo,
+        500, 245, 79,
+        e.claro
+    )
+
+    texto(
+        ctx,
+        e.subtitulo,
+        500, 320, 28,
+        e.colores[1]
+    )
+
+    // ========================================================
+    // 📸 TARJETA CENTRAL
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        65, 375,
+        870, 375,
+        32
+    )
+
+    ctx.fillStyle = '#FFFFFF0D'
+
+    ctx.fill()
+
+    ctx.strokeStyle = grad(
+        65, 375,
+        870, 375
+    )
+
+    ctx.lineWidth = 3
+
+    ctx.stroke()
+
+    dibujarLogo(
+        ctx,
+        500,
+        465,
+        108
+    )
+
+    // Instagram.
+
+    texto(
+        ctx,
+        '@' + usuario,
+        500, 575, 70,
+        '#FFFFFF',
+        790
+    )
+
+    // Dirección.
+
+    texto(
+        ctx,
+        'instagram.com/' + usuario,
+        500, 640, 29,
+        e.claro,
+        790
+    )
+
+    // Dedicatoria.
+
+    texto(
+        ctx,
+        e.frase,
+        500, 702, 29,
+        e.claro,
+        790
+    )
+
+    // ========================================================
+    // 💎 INSIGNIA EXCLUSIVA
+    // ========================================================
+
+    rectangulo(
+        ctx,
+        125, 800,
+        750, 88,
+        44
+    )
+
+    ctx.fillStyle = grad(
+        125, 800,
+        750, 88
+    )
+
+    ctx.fill()
+
+    texto(
+        ctx,
+        e.etiqueta,
+        500, 844, 34,
+        e.fondo[0],
+        700
+    )
+
+    // ========================================================
+    // 🐾 PIE DE IMAGEN
+    // ========================================================
+
+    texto(
+        ctx,
+        'TARJETA EXCLUSIVA',
+        500, 953, 25,
+        e.claro
+    )
+
+    texto(
+        ctx,
+        CONFIG.nombre,
+        500, 1015, 30,
+        e.claro
+    )
+
+    texto(
+        ctx,
+        'SOCIAL MEDIA COLLECTION',
+        500, 1050, 19,
+        '#D4CCD6'
+    )
+
+    return canvas.toBuffer('image/png')
+}
+
+// ============================================================
+// 📋 MENSAJE DE AYUDA
 // ============================================================
 
 async function enviarAyuda(
@@ -841,6 +1314,7 @@ async function enviarAyuda(
     command,
     invalido = false
 ) {
+
     const mensaje = invalido
 
         ? '⚠️ *Usuario o enlace inválido.*'
@@ -864,10 +1338,13 @@ async function enviarAyuda(
 `.trim()
 
     await conn.sendMessage(
+
         m.chat,
+
         {
             text: caption
         },
+
         {
             quoted: m
         }
@@ -875,7 +1352,7 @@ async function enviarAyuda(
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// 🚀 HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -894,6 +1371,7 @@ const handler = async (
     if (!m.isGroup) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
+
         return
     }
 
@@ -901,9 +1379,8 @@ const handler = async (
 
     if (procesando.has(m.chat)) return
 
-    if (
-        procesando.size >= CONFIG.maxConcurrent
-    ) {
+    if (procesando.size >= CONFIG.maxConcurrent) {
+
         return
     }
 
@@ -912,7 +1389,7 @@ const handler = async (
     try {
 
         // ====================================================
-        // OBTENER ENTRADA
+        // 📥 OBTENER ENTRADA
         // ====================================================
 
         const entrada = String(
@@ -920,6 +1397,7 @@ const handler = async (
         ).trim()
 
         if (!entrada) {
+
             await enviarAyuda(
                 conn,
                 m,
@@ -931,7 +1409,7 @@ const handler = async (
         }
 
         // ====================================================
-        // VALIDAR USUARIO
+        // 🔎 VALIDAR USUARIO
         // ====================================================
 
         const usuario = obtenerUsuario(
@@ -939,6 +1417,7 @@ const handler = async (
         )
 
         if (!usuario) {
+
             await enviarAyuda(
                 conn,
                 m,
@@ -951,34 +1430,64 @@ const handler = async (
         }
 
         // ====================================================
-        // ENLACE DEL PERFIL
+        // 🔗 ENLACE DEL PERFIL
         // ====================================================
 
         const instagramUrl =
             `https://www.instagram.com/${usuario}/`
 
         // ====================================================
-        // IDENTIFICAR SOLICITANTE
+        // 👤 IDENTIFICAR SOLICITANTE
         // ====================================================
 
         const key = m.key || {}
 
         const jid =
+
             normalizarJid(key.participant) ||
+
             normalizarJid(m.sender) ||
+
             normalizarJid(key.participantAlt)
 
         const mencion = jid
+
             ? '@' + jid.split('@')[0]
+
             : 'Usuario'
 
         const mentions = jid ? [jid] : []
 
         // ====================================================
-        // MENSAJE PREMIUM
+        // 👑 DETECTAR INSTAGRAM ESPECIAL
         // ====================================================
 
-        const caption = `
+        const especial = ESPECIALES.get(usuario)
+
+        // ====================================================
+        // 💌 MENSAJE PERSONALIZADO
+        // ====================================================
+
+        const caption = especial ? `
+╭━━━〔 📸 *INSTAGRAM EXCLUSIVO* 〕━━━╮
+┃
+┃ 👤 *Usuario:* @${usuario}
+┃
+┃ ${especial.insignia}
+┃
+┃ 🔎 *Solicitado por:* ${mencion}
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+${especial.dedicatoria}
+
+🔗 *Perfil de Instagram:*
+${instagramUrl}
+
+✨ _Tocá el enlace para visitar el perfil._
+
+👑 _${especial.subtitulo}_
+`.trim() : `
 ╭━━━〔 📸 *INSTAGRAM* 〕━━━╮
 ┃
 ┃ 👤 *Usuario:* @${usuario}
@@ -996,31 +1505,42 @@ ${instagramUrl}
 `.trim()
 
         // ====================================================
-        // GENERAR IMAGEN
+        // 🎨 GENERAR IMAGEN
         // ====================================================
 
         let imagen = null
 
         try {
-            imagen = crearImagen(
-                usuario
-            )
+
+            imagen = especial
+
+                ? crearEspecial(
+                    usuario,
+                    especial
+                )
+
+                : crearImagen(usuario)
+
         } catch (error) {}
 
         // ====================================================
-        // RESPUESTA ALTERNATIVA SI FALLA CANVAS
+        // 📄 RESPUESTA ALTERNATIVA
         // ====================================================
 
         if (
             !Buffer.isBuffer(imagen) ||
             !imagen.length
         ) {
+
             await conn.sendMessage(
+
                 m.chat,
+
                 {
                     text: caption,
                     mentions
                 },
+
                 {
                     quoted: m
                 }
@@ -1030,16 +1550,19 @@ ${instagramUrl}
         }
 
         // ====================================================
-        // ENVIAR IMAGEN Y MENCIÓN REAL
+        // 📤 ENVIAR IMAGEN Y MENCIÓN REAL
         // ====================================================
 
         await conn.sendMessage(
+
             m.chat,
+
             {
                 image: imagen,
                 caption,
                 mentions
             },
+
             {
                 quoted: m
             }
@@ -1057,7 +1580,7 @@ ${instagramUrl}
 }
 
 // ============================================================
-// CONFIGURACIÓN DEL PLUGIN
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command =

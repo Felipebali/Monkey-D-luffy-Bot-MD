@@ -685,6 +685,8 @@ ${panel}
 ╭━━〔 🔔 *MENCIONES* 〕━━╮
 ┃
 ┃ 📢 ${p}tagall — Mencionar a todos
+┃ 👥 ${p}tag — Etiquetar participantes
+┃ 👻 ${p}ht — Mención oculta
 ┃ 🔕 ${p}notagall — Evitar menciones
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯

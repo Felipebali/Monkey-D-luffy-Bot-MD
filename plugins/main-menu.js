@@ -1,31 +1,441 @@
 
 // 📂 plugins/main-menu.js
 // ============================================================
-// WHATSAPP-BOT — MAIN MENU ULTRA
+// 🤖 WHATSAPP-BOT — MAIN MENU V12.1
+// 👑 NEXT GENERATION FULL EDITION
+//
+// ✅ Todos los comandos originales
+// ✅ Menús de stickers completos
+// ✅ Sugerencias arriba de menús
+// ✅ Información dinámica
+// ✅ Estado de las protecciones
+// ✅ Fecha y hora de Uruguay
+// ✅ Tiempo activo del bot
+// ✅ Rango del usuario
+// ✅ Contador de plugins
+// ✅ Protección antispam
+// ✅ Sin nuevas dependencias
 // ============================================================
 
 const botname = 'WhatsApp-Bot'
 const creador = 'Anónimo🐼'
-const versionBot = '11.0 ULTRA'
+const versionBot = '12.1 ULTRA'
+const edicion = 'NEXT GENERATION'
 
-const handler = async (m, { conn, usedPrefix } = {}) => {
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
 
-    if (!conn) return
+const CONFIG = {
+    cooldown: 10000,
+    maxMemoria: 2000,
+    zonaHoraria: 'America/Montevideo',
+    reaccion: true
+}
 
-    const p = usedPrefix || '.'
+// ============================================================
+// 🧠 MEMORIA GLOBAL
+// ============================================================
+
+const REGISTRO = Symbol.for(
+    'whatsapp-bot.main-menu.v12'
+)
+
+if (!global[REGISTRO]) {
+    global[REGISTRO] = {
+        cooldowns: new Map(),
+        activos: new Set()
+    }
+}
+
+const memoria = global[REGISTRO]
+
+// ============================================================
+// 🧹 LIMPIAR MEMORIA
+// ============================================================
+
+function limpiarMemoria() {
+
+    const ahora = Date.now()
+
+    for (const [chat, vence] of memoria.cooldowns) {
+
+        if (vence <= ahora) {
+
+            memoria.cooldowns.delete(chat)
+        }
+    }
+
+    while (
+        memoria.cooldowns.size >
+        CONFIG.maxMemoria
+    ) {
+
+        memoria.cooldowns.delete(
+            memoria.cooldowns.keys().next().value
+        )
+    }
+}
+
+// ============================================================
+// 👤 LIMPIAR NOMBRE DEL USUARIO
+// ============================================================
+
+function limpiarNombre(nombre) {
+
+    return String(nombre || 'Participante')
+
+        .replace(/[\x00-\x1F\x7F]/g, ' ')
+
+        .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
+
+        .replace(/[*_~`@]/g, '')
+
+        .replace(/\s+/g, ' ')
+
+        .trim()
+
+        .slice(0, 45) || 'Participante'
+}
+
+// ============================================================
+// 👑 IDENTIFICAR RANGO
+// ============================================================
+
+function obtenerRango(m, contexto) {
+
+    if (
+        contexto.isROwner ||
+        m.fromMe ||
+        (m.key && m.key.fromMe)
+    ) {
+
+        return '👑 Owner principal'
+    }
+
+    if (contexto.isOwner) {
+
+        return '💎 Owner'
+    }
+
+    if (contexto.isAdmin) {
+
+        return '🛡️ Administrador'
+    }
+
+    return '👤 Participante'
+}
+
+// ============================================================
+// 👑 EXENCIÓN DE COOLDOWN
+// ============================================================
+
+function esPrivilegiado(m, contexto) {
+
+    return Boolean(
+        contexto.isROwner ||
+        contexto.isOwner ||
+        contexto.isAdmin ||
+        m.fromMe ||
+        (m.key && m.key.fromMe)
+    )
+}
+
+// ============================================================
+// ⏳ TIEMPO ACTIVO DEL BOT
+// ============================================================
+
+function tiempoActivo() {
+
+    const total = Math.floor(
+        process.uptime()
+    )
+
+    const dias = Math.floor(
+        total / 86400
+    )
+
+    const horas = Math.floor(
+        (total % 86400) / 3600
+    )
+
+    const minutos = Math.floor(
+        (total % 3600) / 60
+    )
+
+    const segundos = total % 60
+
+    const partes = []
+
+    if (dias) {
+        partes.push(`${dias}d`)
+    }
+
+    if (horas) {
+        partes.push(`${horas}h`)
+    }
+
+    if (minutos) {
+        partes.push(`${minutos}m`)
+    }
+
+    partes.push(`${segundos}s`)
+
+    return partes.join(' ')
+}
+
+// ============================================================
+// 🇺🇾 FECHA Y HORA DE URUGUAY
+// ============================================================
+
+function fechaHora() {
+
+    const ahora = new Date()
+
+    const fecha = new Intl.DateTimeFormat(
+        'es-UY',
+        {
+            timeZone: CONFIG.zonaHoraria,
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        }
+    ).format(ahora)
+
+    const hora = new Intl.DateTimeFormat(
+        'es-UY',
+        {
+            timeZone: CONFIG.zonaHoraria,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23'
+        }
+    ).format(ahora)
+
+    return {
+        fecha,
+        hora
+    }
+}
+
+// ============================================================
+// 📊 CONTADOR DE PLUGINS ACTIVOS
+// ============================================================
+
+function contarPlugins() {
+
+    const plugins = global.plugins
+
+    if (!plugins) {
+
+        return 'No disponible'
+    }
+
+    const lista = plugins instanceof Map
+
+        ? [...plugins.values()]
+
+        : Object.values(plugins)
+
+    const activos = lista.filter(plugin =>
+
+        plugin &&
+        plugin.command &&
+        !plugin.disabled
+    )
+
+    return new Set(activos).size
+}
+
+// ============================================================
+// ⚙️ OBTENER CONFIGURACIÓN DEL GRUPO
+// ============================================================
+
+function obtenerChat(chat) {
+
+    const db =
+        global.db &&
+        global.db.data
+
+    const chats =
+        db &&
+        db.chats
+
+    return (
+        chats &&
+        chats[chat]
+    ) || {}
+}
+
+// ============================================================
+// 🟢 FORMATO DE ESTADO
+// ============================================================
+
+function estado(activo) {
+
+    return activo
+
+        ? '🟢 Activado'
+
+        : '🔴 Desactivado'
+}
+
+function estadoFlag(chat, propiedad) {
+
+    if (chat[propiedad] === undefined) {
+
+        return '⚪ Sin configurar'
+    }
+
+    return estado(
+        Boolean(chat[propiedad])
+    )
+}
+
+// ============================================================
+// 🛡️ PANEL DE ESTADO DEL GRUPO
+// ============================================================
+
+function panelGrupo(m) {
+
+    if (!m.isGroup) {
+
+        return `╭━━〔 ⚙️ *ESTADO DEL CHAT* 〕━━╮
+┃ 💬 Conversación privada
+┃ 👥 Las funciones grupales
+┃ requieren un grupo.
+╰━━━━━━━━━━━━━━━━━━╯`
+    }
+
+    const chat = obtenerChat(m.chat)
+
+    const juegos = Boolean(
+        chat.games &&
+        chat.juegos !== false
+    )
+
+    const nsfw = chat.nsfw === true
+
+    return `╭━━〔 ⚙️ *ESTADO DEL GRUPO* 〕━━╮
+┃
+┃ 🎮 Minijuegos: ${estado(juegos)}
+┃ 🎭 Acciones: ${estado(juegos)}
+┃ 🔞 Contenido +18: ${estado(nsfw)}
+┃ 🔗 Antilink: ${estadoFlag(chat, 'antilink')}
+┃ 🛡️ Antifake: ${estadoFlag(chat, 'antifake')}
+┃ 🚫 Antispam: ${estadoFlag(chat, 'antispam')}
+┃ 👋 Bienvenida: ${estadoFlag(chat, 'welcome')}
+┃ 📢 Antitagall: ${estadoFlag(chat, 'antitagall')}
+┃
+╰━━━━━━━━━━━━━━━━━━╯`
+}
+
+// ============================================================
+// 🚀 HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (m, contexto = {}) => {
+
+    const conn = contexto.conn
+
+    if (!conn || !m.chat) return
+
+    const inicio = process.hrtime.bigint()
+
+    const p = contexto.usedPrefix || '.'
+
+    const chat = m.chat
+
+    limpiarMemoria()
+
+    const privilegiado =
+        esPrivilegiado(m, contexto)
+
+    // ========================================================
+    // 🛡️ PROTECCIÓN ANTISPAM
+    // ========================================================
+
+    if (memoria.activos.has(chat)) {
+
+        return
+    }
+
+    if (
+        !privilegiado &&
+        (memoria.cooldowns.get(chat) || 0) >
+        Date.now()
+    ) {
+
+        return
+    }
+
+    memoria.activos.add(chat)
+
+    if (!privilegiado) {
+
+        memoria.cooldowns.set(
+            chat,
+            Date.now() + CONFIG.cooldown
+        )
+    }
+
+    let enviado = false
+    let envioIniciado = false
 
     try {
 
+        // ====================================================
+        // 📊 INFORMACIÓN DINÁMICA
+        // ====================================================
+
+        const usuario = limpiarNombre(
+            m.pushName || m.name
+        )
+
+        const rango = obtenerRango(
+            m,
+            contexto
+        )
+
+        const activo = tiempoActivo()
+
+        const plugins = contarPlugins()
+
+        const { fecha, hora } = fechaHora()
+
+        const panel = panelGrupo(m)
+
+        // ====================================================
+        // 📋 MENÚ PRINCIPAL V12.1
+        // ====================================================
+
         const menu = `
-╭━━━━━━━━━━━━━━━━━━━━╮
-┃   ✦ *WHATSAPP-BOT* ✦
-╰━━━━━━━━━━━━━━━━━━━━╯
+╔═══════『 👑 』═══════╗
 
-        ⚡ *ULTRA MODE* ⚡
+      *𝐖𝐇𝐀𝐓𝐒𝐀𝐏𝐏-𝐁𝐎𝐓*
 
-👤 Creador: ${creador}
-💎 Versión: ${versionBot}
-🟢 Estado: Online
+     ⚡ *${edicion}* ⚡
+
+╚════════════════════╝
+
+╭━━〔 👤 *INFORMACIÓN* 〕━━╮
+┃
+┃ 👋 Hola, *${usuario}*
+┃ ${rango}
+┃ 🐼 Creador: ${creador}
+┃ 💎 Versión: ${versionBot}
+┃ 🟢 Estado: Online
+┃ ⏳ Activo: ${activo}
+┃ 🧩 Plugins activos: ${plugins}
+┃ 📅 Fecha: ${fecha}
+┃ 🕐 Hora: ${hora}
+┃ 🇺🇾 Uruguay
+┃ ⚡ Preparación: __TIEMPO_MENU__ ms
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+${panel}
 
 ╭━━〔 💌 *SUGERENCIAS* 〕━━╮
 ┃
@@ -38,20 +448,26 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 📌 Ejemplo:
 ┃ ${p}sug Agregar nuevos juegos
 ┃
+┃ ✨ ¡Tu opinión también ayuda
+┃ a mejorar WhatsApp-Bot!
+┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 📚 *MENÚS* 〕━━╮
+╭━━〔 📚 *MENÚS PRINCIPALES* 〕━━╮
 ┃
 ┃ 👥 *${p}menugp*
 ┃ └ Administración de grupos.
 ┃
-┃ 🎮 *${p}menuj*
+┃ 🎮 *${p}menuj* | *${p}mj*
 ┃ └ Todos los minijuegos.
+┃
+┃ 🎭 *${p}menuacciones* | *${p}menua*
+┃ └ Acciones, bromas y venganzas.
 ┃
 ┃ 👤 *${p}menuperfil*
 ┃ └ Personalizá tu perfil ULTRA.
 ┃
-┃ 🎭 *${p}menupj*
+┃ 🌟 *${p}menupj*
 ┃ └ Menú de personajes.
 ┃
 ┃ 🔞 *${p}menuhot*
@@ -61,7 +477,16 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ └ Herramientas del dueño.
 ┃
 ┃ 🎨 *${p}ss*
-┃ └ Menú de stickers.
+┃ └ Menú general de stickers.
+┃
+┃ 🪧 *${p}ttp*
+┃ └ Menú de stickers con texto.
+┃
+┃ 🌈 *${p}ttp2*
+┃ └ Menú de texto con efectos.
+┃
+┃ 🎬 *${p}ttp3*
+┃ └ Menú de stickers animados.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -72,23 +497,14 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🕐 ${p}hora — Hora actual
 ┃ 🌍 ${p}traducir — Traducción
 ┃ 🚨 ${p}reportar — Enviar reporte
+┃ 💡 ${p}sug — Enviar sugerencia
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
 ╭━━〔 👤 *PERFIL ULTRA V2* 〕━━╮
 ┃
-┃ 🎨 Personalizá tu propia tarjeta
-┃ con temas, avatares e insignias.
-┃
-┃ 📚 *${p}menuperfil*
-┃ └ Abrir menú completo de perfil.
-┃
-┃ 🪪 ${p}perfil
-┃ └ Ver tu tarjeta personalizada.
-┃
-┃ 📄 ${p}perfil texto
-┃ └ Mostrar perfil sin imagen.
-┃
+┃ 🪪 ${p}perfil — Tarjeta de perfil
+┃ 📄 ${p}perfil texto — Perfil sin imagen
 ┃ 🎂 ${p}setbr — Cumpleaños
 ┃ 📝 ${p}bio — Biografía
 ┃ 🚻 ${p}genero — Género
@@ -112,7 +528,7 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ ❤️ Parejas y hermanos.
 ┃ 🎮 Estadísticas de minijuegos.
 ┃
-┃ 📚 Más información:
+┃ 📚 Menú completo:
 ┃ *${p}menuperfil*
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
@@ -125,9 +541,37 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 🧩 ${p}menuadivinanza
 ┃ 🔢 ${p}mayormenor menu
 ┃ 💡 ${p}menuconsejo
+┃ 🎭 ${p}menuvor
+┃ 🎯 ${p}menuopciones
 ┃
-┃ 📌 Todos los demás juegos:
-┃ *${p}menuj* o *${p}mj*
+┃ 📚 Todos los demás juegos:
+┃ *${p}menuj* | *${p}mj*
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 🎭 *ACCIONES ULTRA V8.5* 〕━━╮
+┃
+┃ 👊 ${p}pegar
+┃ 🖐️ ${p}cachetear
+┃ 😂 ${p}nalgear
+┃ 👉 ${p}empujar
+┃ 🦷 ${p}morder
+┃ 🦵 ${p}patear
+┃ 👻 ${p}asustar
+┃ 🤣 ${p}cosquillas
+┃ 🏃 ${p}perseguir
+┃ 💨 ${p}esquivar
+┃ 👏 ${p}aplaudir
+┃ 😜 ${p}trolear
+┃ 🔥 ${p}venganza
+┃
+┃ 🎯 Mencioná o citá a un usuario.
+┃ 🎲 480 frases diferentes.
+┃ 💎 5 niveles de rareza.
+┃ 🔥 Venganza durante 60 segundos.
+┃
+┃ 📚 Menú completo:
+┃ *${p}menuacciones* | *${p}menua*
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -202,11 +646,16 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 💬 ${p}qc — Mensaje a sticker
 ┃ 📝 ${p}st — Sticker con texto
 ┃ 🔊 ${p}su — Sticker con audio
+┃
+┃ 📚 *MENÚS DE STICKERS*
+┃
+┃ 🎨 ${p}ss — Menú general
 ┃ 🪧 ${p}ttp — Texto a sticker
 ┃ 🌈 ${p}ttp2 — Texto con efectos
 ┃ 🎬 ${p}ttp3 — Sticker animado
 ┃
-┃ 📚 Menú completo: *${p}ss*
+┃ 💡 Escribí cualquiera de estos
+┃ comandos para abrir su menú.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -218,14 +667,18 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 🎁 *SORTEOS* 〕━━╮
+╭━━〔 🎁 *SORTEOS ULTRA* 〕━━╮
 ┃
 ┃ 🎉 *${p}sortear <premio>*
 ┃ └ Sorteá un ganador.
 ┃
 ┃ 🏆 *${p}sortear 3 | <premio>*
 ┃ └ Sorteá varios ganadores.
-┃    Exclusivo para owners.
+┃
+┃ 📋 ${p}ultimosorteo
+┃ └ Consultar el último sorteo.
+┃
+┃ 👑 Exclusivo para owners.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -251,10 +704,10 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 📌 *INFORMACIÓN* 〕━━╮
+╭━━〔 📌 *INFORMACIÓN IMPORTANTE* 〕━━╮
 ┃
-┃ 🎮 Los juegos deben estar
-┃ activados en el grupo.
+┃ 🎮 Los juegos y las acciones
+┃ deben estar activados en el grupo.
 ┃
 ┃ 👤 El sistema de perfiles funciona
 ┃ independientemente de los juegos.
@@ -265,44 +718,76 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
 ┃ 👑 Algunos comandos son exclusivos
 ┃ para administradores y owners.
 ┃
-┃ ⚠️ Evitá el uso excesivo
+┃ 🛡️ Evitá el uso excesivo
 ┃ de los comandos.
+┃
+┃ 🤝 Respetá a los participantes.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━━━━━━━━━━━━━━━━━━━╮
-┃ 🐾 *${botname}*
-┃ ⚡ *ULTRA MODE*
+╔════════════════════╗
+┃
+┃ 👑 *${botname}*
+┃ 💎 *${versionBot}*
+┃ ⚡ *${edicion}*
 ┃ 🟢 *ONLINE*
-╰━━━━━━━━━━━━━━━━━━━━╯
+┃
+╚════════════════════╝
 
+> 🐼 POWERED BY ${creador}
 > Gracias por utilizar WhatsApp-Bot.
 `
+
+        // ====================================================
+        // ⚡ MEDIR TIEMPO DE PREPARACIÓN
+        // ====================================================
+
+        const tiempo = (
+            Number(
+                process.hrtime.bigint() - inicio
+            ) / 1000000
+        ).toFixed(2)
+
+        const mensajeFinal = menu
+
+            .replace(
+                '__TIEMPO_MENU__',
+                tiempo
+            )
+
+            .trim()
 
         // ====================================================
         // 📤 ENVIAR MENÚ PRINCIPAL
         // ====================================================
 
+        envioIniciado = true
+
         await conn.sendMessage(
-            m.chat,
+            chat,
             {
-                text: menu.trim()
+                text: mensajeFinal
             },
             {
                 quoted: m
             }
         )
 
+        enviado = true
+
         // ====================================================
         // 🐾 REACCIÓN AL COMANDO
         // ====================================================
 
-        try {
+        if (
+            CONFIG.reaccion &&
+            m.key
+        ) {
 
-            if (m.key) {
+            try {
 
                 await conn.sendMessage(
-                    m.chat,
+                    chat,
                     {
                         react: {
                             text: '🐾',
@@ -310,25 +795,44 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
                         }
                     }
                 )
-            }
 
-        } catch {}
+            } catch {}
+        }
 
     } catch {
 
-        try {
+        // ====================================================
+        // ❌ ERROR CONTROLADO SIN SPAM
+        // ====================================================
 
-            await conn.sendMessage(
-                m.chat,
-                {
-                    text: '❌ No se pudo mostrar el menú principal.'
-                },
-                {
-                    quoted: m
-                }
-            )
+        if (
+            !enviado &&
+            !envioIniciado
+        ) {
 
-        } catch {}
+            try {
+
+                await conn.sendMessage(
+                    chat,
+                    {
+                        text:
+                            '❌ No se pudo mostrar el menú principal.'
+                    },
+                    {
+                        quoted: m
+                    }
+                )
+
+            } catch {}
+        }
+
+    } finally {
+
+        // ====================================================
+        // 🧹 LIBERAR EL CHAT
+        // ====================================================
+
+        memoria.activos.delete(chat)
     }
 }
 
@@ -345,12 +849,5 @@ handler.help = [
 handler.tags = ['main']
 
 handler.command = /^(menu|menú|help)$/i
-
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
-handler.owner = false
-handler.rowner = false
 
 export default handler

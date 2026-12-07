@@ -1,14 +1,16 @@
 
 // 📂 plugins/propietario-listanegra.js
 // ============================================================
-// 🤖 WHATSAPP-BOT — BLACKLIST ULTRA VISUAL
-// 🎭 REACTION FIX V2
+// 🤖 WHATSAPP-BOT — SECURITY DATABASE V3.0
+// 🛡️ GLOBAL SECURITY EDITION
 //
-// ✅ Reacción al recibir el comando
-// ✅ Expulsión directa como .k
+// ✅ Bloqueo y expulsión en un mismo aviso
 // ✅ Menciones reales PN/LID
+// ✅ Fecha y hora de Uruguay
+// ✅ Expedientes individuales
 // ✅ Expulsión global
 // ✅ Autoexpulsión al hablar o ingresar
+// ✅ Reacciones originales
 // ✅ Exclusivo para owners
 // ✅ Protección contra error 429
 // 🚫 Sin privados
@@ -29,24 +31,41 @@ const PAUSA_429 = 15 * 60 * 1000
 const SEP = '━━━━━━━━━━━━━━━━━━'
 
 // ============================================================
-// 🎨 DISEÑO ULTRA VISUAL
+// 🎨 DISEÑO SECURITY DATABASE
 // ============================================================
 
 function panel(icono, titulo, cuerpo) {
-  return `╭━━〔 ${icono} *${titulo}* 〕━━╮
+  return `╔══════════════════╗
+     🤖 *WHATSAPP-BOT*
+   *SECURITY DATABASE*
+╚══════════════════╝
+
+${icono} *${titulo}*
+
+${SEP}
 
 ${cuerpo}
 
-╰━━━━━━━━━━━━━━━━╯
-      ⚙️ *WHATSAPP-BOT*`
+${SEP}
+
+╔══════════════════╗
+     🛡️ *GLOBAL SECURITY*
+       *WHATSAPP-BOT*
+╚══════════════════╝`
 }
 
+// ============================================================
+// 📅 FECHA Y HORA DE URUGUAY
+// ============================================================
+
 function fechaRegistro(valor) {
+
   const fecha = new Date(Number(valor))
 
-  if (!valor || !Number.isFinite(fecha.getTime())) {
-    return 'Sin fecha'
-  }
+  if (
+    !valor ||
+    !Number.isFinite(fecha.getTime())
+  ) return 'Sin fecha'
 
   return fecha.toLocaleDateString('es-UY', {
     timeZone: 'America/Montevideo',
@@ -56,8 +75,98 @@ function fechaRegistro(valor) {
   })
 }
 
+function horaRegistro(valor) {
+
+  const fecha = new Date(Number(valor))
+
+  if (
+    !valor ||
+    !Number.isFinite(fecha.getTime())
+  ) return 'Sin hora'
+
+  return fecha.toLocaleTimeString('es-UY', {
+    timeZone: 'America/Montevideo',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
+}
+
+const autorTag = j =>
+  normalize(j)
+    ? tag(normalize(j))
+    : 'No registrado'
+
 const aviso = texto =>
   panel('⚠️', 'SEGURIDAD', texto)
+
+// ============================================================
+// 🚨 AVISO DE BLOQUEO Y EXPULSIÓN
+// ============================================================
+
+function avisoBloqueo(mention, registro, expulsado) {
+
+  return panel(
+    '🚨',
+    'ALERTA DE SEGURIDAD',
+
+`👤 *Usuario:* ${tag(mention)}
+👑 *Bloqueado por:* ${autorTag(registro.addedBy)}
+📝 *Motivo:* ${motivo(registro.reason)}
+📅 *Fecha:* ${fechaRegistro(registro.addedAt)}
+🕒 *Hora:* ${horaRegistro(registro.addedAt)}
+
+${SEP}
+
+📡 *PROTOCOLO DE SEGURIDAD*
+
+[✓] Usuario identificado
+[✓] Registro almacenado
+[✓] Bloqueo global aplicado
+${expulsado
+    ? '[✓] Expulsión confirmada en este grupo'
+    : '[!] Expulsión no confirmada en este grupo'}
+
+${SEP}
+
+🔴 *ESTADO: BLACKLISTED*
+🌐 Alcance: Global
+🔒 Acceso restringido
+
+⚠️ Se intentará expulsarlo de los grupos protegidos donde el bot tenga permisos.`
+
+  )
+}
+
+// ============================================================
+// 🚫 AVISO DE EXPULSIÓN AUTOMÁTICA
+// ============================================================
+
+function avisoAuto(mention, registro) {
+
+  return panel(
+    '🚨',
+    'ACCESO NO AUTORIZADO',
+
+`👤 *Usuario:* ${tag(mention)}
+📝 *Motivo:* ${motivo(registro.reason)}
+📅 *Bloqueado desde:* ${fechaRegistro(registro.addedAt)}
+
+${SEP}
+
+[✓] Identidad verificada
+[✓] Coincidencia en base de datos
+[✓] Expulsión automática confirmada
+
+${SEP}
+
+🚫 *ACCESS DENIED*
+
+🔴 El bloqueo global continúa vigente.`
+
+  )
+}
 
 // ============================================================
 // 🧠 MEMORIA GLOBAL
@@ -66,6 +175,7 @@ const aviso = texto =>
 const KEY = Symbol.for('whatsapp-bot.blacklist.aviso')
 
 if (!globalThis[KEY]) {
+
   globalThis[KEY] = {
     busy: false,
     pausa: 0,
@@ -82,16 +192,20 @@ const sleep = ms =>
   new Promise(r => setTimeout(r, ms))
 
 const grupo = j =>
-  typeof j === 'string' && j.endsWith('@g.us')
+  typeof j === 'string' &&
+  j.endsWith('@g.us')
 
 const obj = x =>
-  x && typeof x === 'object' && !Array.isArray(x)
+  x &&
+  typeof x === 'object' &&
+  !Array.isArray(x)
 
 // ============================================================
 // 🆔 IDENTIFICADORES PN / LID
 // ============================================================
 
 function normalize(v, domain = 's.whatsapp.net') {
+
   let j = String(v ?? '')
     .trim()
     .toLowerCase()
@@ -99,6 +213,7 @@ function normalize(v, domain = 's.whatsapp.net') {
     .replace(/@c\.us$/, '@s.whatsapp.net')
 
   if (/^\+?\d+$/.test(j)) {
+
     j = j.replace(/^\+/, '') + '@' + domain
   }
 
@@ -108,6 +223,7 @@ function normalize(v, domain = 's.whatsapp.net') {
 }
 
 const ids = (...v) => [
+
   ...new Set(
     v.flat(Infinity)
       .map(x => normalize(x))
@@ -153,7 +269,9 @@ const rids = (j, d) => ids(
 // ============================================================
 
 function persona(meta, refs) {
+
   if (!Array.isArray(meta?.participants)) {
+
     throw Error('Participantes no disponibles')
   }
 
@@ -168,6 +286,7 @@ function persona(meta, refs) {
       !valid(ids(refs, pids(found[0])))
     )
   ) {
+
     throw Error('Identidad contradictoria')
   }
 
@@ -179,6 +298,7 @@ function persona(meta, refs) {
 // ============================================================
 
 function protegido(conn, meta, p, a) {
+
   const raw = Array.isArray(global.owner)
     ? global.owner
     : global.owner
@@ -186,6 +306,7 @@ function protegido(conn, meta, p, a) {
       : []
 
   const owners = raw.map(o => {
+
     const v = Array.isArray(o)
       ? o[0]
       : o
@@ -200,6 +321,7 @@ function protegido(conn, meta, p, a) {
     owners.some(x => !valid(x)) ||
     !valid(pids(conn.user))
   ) {
+
     return true
   }
 
@@ -207,6 +329,7 @@ function protegido(conn, meta, p, a) {
     p.admin === 'superadmin' ||
     p.isSuperAdmin === true
   ) {
+
     return true
   }
 
@@ -217,17 +340,24 @@ function protegido(conn, meta, p, a) {
   ].filter(x => x.length)
 
   for (const r of refs) {
+
     const member = persona(meta, r)
-    const linked = ids(r, pids(member))
+
+    const linked = ids(
+      r,
+      pids(member)
+    )
 
     if (
       member === p ||
       same(a, linked)
     ) {
+
       return true
     }
 
     if (!member && !comparable(a, linked)) {
+
       throw Error(
         'No pude descartar un owner protegido por PN/LID'
       )
@@ -242,7 +372,9 @@ function protegido(conn, meta, p, a) {
 // ============================================================
 
 function readDB() {
+
   try {
+
     const d = JSON.parse(
       fs.readFileSync(FILE, 'utf8')
     )
@@ -251,18 +383,22 @@ function readDB() {
       !obj(d) ||
       Object.values(d).some(x => !obj(x))
     ) {
+
       throw Error('Base inválida')
     }
 
     return d
 
   } catch (e) {
+
     if (e.code === 'ENOENT') return {}
+
     throw e
   }
 }
 
 function saveDB(d) {
+
   fs.mkdirSync(path.dirname(FILE), {
     recursive: true
   })
@@ -273,7 +409,10 @@ function saveDB(d) {
     { mode: 0o600 }
   )
 
-  fs.renameSync(FILE + '.tmp', FILE)
+  fs.renameSync(
+    FILE + '.tmp',
+    FILE
+  )
 }
 
 const lista = d =>
@@ -286,25 +425,32 @@ const lista = d =>
 // ============================================================
 
 function buscar(d, refs) {
+
   let a = ids(refs)
+
   const hits = []
 
   for (let changed = true; changed;) {
+
     changed = false
 
     for (const [j, v] of lista(d)) {
+
       if (
         hits.some(([k]) => k === j) ||
         !same(a, rids(j, v))
       ) continue
 
       a = ids(a, rids(j, v))
+
       hits.push([j, v])
+
       changed = true
     }
   }
 
   if (!valid(a)) {
+
     throw Error('Identidad ambigua')
   }
 
@@ -323,13 +469,16 @@ const motivo = t =>
 // ============================================================
 
 const rate = e => [
+
   e,
   e?.message,
   e?.data,
   e?.status,
   e?.statusCode,
   e?.output?.statusCode
+
 ].some(x =>
+
   /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
     .test(String(x || ''))
 )
@@ -338,7 +487,9 @@ const paused = () =>
   Date.now() < mem.pausa
 
 function pause() {
+
   if (!paused()) {
+
     console.warn(
       '[BLACKLIST] Error 429: operaciones pausadas.'
     )
@@ -351,7 +502,9 @@ function pause() {
 }
 
 async function api(fn) {
+
   if (paused()) {
+
     throw Error('PAUSA_429')
   }
 
@@ -363,15 +516,22 @@ async function api(fn) {
   )
 
   if (paused()) {
+
     throw Error('PAUSA_429')
   }
 
   try {
+
     return await fn()
+
   } catch (e) {
+
     if (rate(e)) pause()
+
     throw e
+
   } finally {
+
     mem.ultima = Date.now()
   }
 }
@@ -386,9 +546,11 @@ async function enviar(
   text,
   mentions = []
 ) {
+
   if (paused()) return false
 
   try {
+
     const a = ids(mentions)
 
     await api(() =>
@@ -403,7 +565,9 @@ async function enviar(
     return true
 
   } catch (e) {
+
     if (!paused()) {
+
       console.warn(
         '[BLACKLIST] Aviso no enviado:',
         e.message
@@ -415,33 +579,28 @@ async function enviar(
 }
 
 // ============================================================
-// 🎭 SISTEMA DE REACCIONES V2
+// 🎭 SISTEMA DE REACCIONES
 //
 // .ln   → 🚫
 // .unln → 🕊️
 // .vln  → 📋
 // .clrn → 🧹
-//
-// Utiliza m.react como el comando .k.
-// Una sola reacción por comando.
 // ============================================================
 
 async function reaccionar(conn, m, emoji) {
+
   if (!REACCIONES || !emoji || paused()) {
+
     return false
   }
 
   try {
-
-    // Método principal.
 
     if (typeof m.react === 'function') {
 
       await api(() => m.react(emoji))
 
     } else if (m.key?.id) {
-
-      // Método alternativo.
 
       await api(() =>
         conn.sendMessage(m.chat, {
@@ -453,6 +612,7 @@ async function reaccionar(conn, m, emoji) {
       )
 
     } else {
+
       console.warn(
         '[BLACKLIST] No hay clave para reaccionar.'
       )
@@ -465,8 +625,11 @@ async function reaccionar(conn, m, emoji) {
   } catch (e) {
 
     if (rate(e)) {
+
       pause()
+
     } else {
+
       console.warn(
         '[BLACKLIST] Reacción no enviada:',
         e?.message || 'Error desconocido'
@@ -485,6 +648,7 @@ async function reaccionar(conn, m, emoji) {
 // ============================================================
 
 function seleccionar(m, cmd) {
+
   const contexts = [
     m.msg?.contextInfo,
     m.contextInfo,
@@ -502,15 +666,13 @@ function seleccionar(m, cmd) {
     contexts.flatMap(c => c.mentionedJid || [])
   )
 
-  // 🕊️ Liberar mediante mención.
-
   if (cmd === 'unln' && menc.length) {
+
     return menc
   }
 
-  // 💬 Bloquear mediante cita.
-
   if (q || ctx) {
+
     if (
       [
         ctx?.remoteJid,
@@ -520,6 +682,7 @@ function seleccionar(m, cmd) {
         .filter(Boolean)
         .some(j => j !== m.chat)
     ) {
+
       throw Error('Citá un mensaje de este grupo')
     }
 
@@ -530,6 +693,7 @@ function seleccionar(m, cmd) {
       qid &&
       ctx.stanzaId !== qid
     ) {
+
       throw Error('Cita contradictoria')
     }
 
@@ -541,6 +705,7 @@ function seleccionar(m, cmd) {
     )
 
     if (!j) {
+
       throw Error(
         'No pude identificar al autor citado'
       )
@@ -560,11 +725,14 @@ async function kickUser(
   conn,
   chat,
   refs,
-  meta
+  meta,
+  manual = false
 ) {
+
   if (paused()) return false
 
   try {
+
     meta = meta || await api(
       () => conn.groupMetadata(chat)
     )
@@ -578,10 +746,11 @@ async function kickUser(
     // 👑 Proteger owners.
 
     if (protegido(conn, meta, p, a)) {
+
       throw Error('Usuario protegido')
     }
 
-    // 🤖 Comprobar administrador del bot.
+    // 🤖 Verificar permisos del bot.
 
     const bot = persona(
       meta,
@@ -591,15 +760,18 @@ async function kickUser(
     if (
       !['admin', 'superadmin'].includes(bot?.admin)
     ) {
+
       throw Error('Bot sin administrador')
     }
 
-    // 🆔 Identificador real del participante.
+    // 🆔 Identidad real del participante.
 
     const user = p.id || p.jid
+
     const mention = normalize(user)
 
     if (!mention) {
+
       throw Error('JID no disponible')
     }
 
@@ -615,7 +787,9 @@ async function kickUser(
     // ========================================================
 
     const result = await api(() => {
+
       if (!buscar(readDB(), a).hits.length) {
+
         throw Error('Usuario liberado')
       }
 
@@ -631,7 +805,9 @@ async function kickUser(
       : result?.status
 
     if (rate(status)) {
+
       pause()
+
       return false
     }
 
@@ -639,6 +815,7 @@ async function kickUser(
       status != null &&
       Number(status) !== 200
     ) {
+
       throw Error(
         'Expulsión rechazada: ' + status
       )
@@ -647,6 +824,7 @@ async function kickUser(
     // Confirmar si WhatsApp no devuelve estado.
 
     if (status == null) {
+
       const fresh = await api(
         () => conn.groupMetadata(chat)
       )
@@ -657,6 +835,7 @@ async function kickUser(
           p => !comparable(a, pids(p))
         )
       ) {
+
         throw Error('Expulsión sin confirmar')
       }
     }
@@ -666,39 +845,46 @@ async function kickUser(
     )
 
     // ========================================================
-    // 📢 AVISO ULTRA VISUAL
+    // 📢 AVISO SECURITY DATABASE
+    //
+    // Manual: bloqueo + expulsión.
+    // Automático: acceso no autorizado.
     // ========================================================
 
     if (AVISOS) {
+
       await enviar(
         conn,
         chat,
 
-        panel(
-          '🛡️',
-          'SEGURIDAD',
+        manual
+          ? avisoBloqueo(
+              mention,
+              record[1],
+              true
+            )
+          : avisoAuto(
+              mention,
+              record[1]
+            ),
 
-`🚨 *USUARIO EXPULSADO*
-
-👤 *Usuario:* ${tag(mention)}
-📝 *Motivo:* ${motivo(record[1].reason)}
-🚫 *Estado:* Bloqueado
-🌐 *Alcance:* Global
-
-⚠️ No podrá permanecer en los grupos protegidos por el bot.`
-
-        ),
-
-        [mention]
+        manual
+          ? [
+              mention,
+              normalize(record[1].addedBy)
+            ]
+          : [mention]
       )
     }
 
     return true
 
   } catch (e) {
+
     if (rate(e)) pause()
 
     if (!paused()) {
+
       console.warn(
         '[BLACKLIST]',
         e.message
@@ -721,6 +907,7 @@ const handler = async (
     text = ''
   } = {}
 ) => {
+
   if (
     !conn ||
     !m.isGroup ||
@@ -736,6 +923,7 @@ const handler = async (
   ) return
 
   if (mem.busy) {
+
     console.warn(
       '[BLACKLIST] Operación en curso.'
     )
@@ -751,9 +939,7 @@ const handler = async (
   try {
 
     // ========================================================
-    // 🎭 REACCIÓN AL RECIBIR EL COMANDO
-    //
-    // No espera a terminar las expulsiones.
+    // 🎭 REACCIÓN INICIAL
     // ========================================================
 
     const emojis = {
@@ -763,102 +949,150 @@ const handler = async (
       clrn: '🧹'
     }
 
-    await reaccionar(conn, m, emojis[cmd])
+    await reaccionar(
+      conn,
+      m,
+      emojis[cmd]
+    )
 
     // ========================================================
     // 💾 LEER BASE DE DATOS
     // ========================================================
 
     const db = readDB()
+
     const list = lista(db)
+
     const input = String(text).trim()
 
     // ========================================================
-    // 📋 VER LISTA NEGRA
+    // 📂 VER LISTA NEGRA — SECURITY DATABASE
     // ========================================================
 
     if (cmd === 'vln') {
+
       const entries = list.map(([j, d]) => [
         normalize(j) || rids(j, d)[0],
         d
       ])
 
       if (entries.some(([j]) => !j)) {
+
         throw Error(
           'Registro inválido en blacklist.json'
         )
       }
 
-      return await reply(
+      const cuerpo = entries.length
 
-        entries.length
+        ? `🔐 *ACCESO:* ROOT OWNER
+🚫 *Bloqueos activos:* ${String(entries.length).padStart(3, '0')}
+🌐 *Alcance:* Global
 
-          ? panel(
-              '📋',
-              'LISTA NEGRA',
-
-`👥 *Usuarios bloqueados:* ${entries.length}
-🛡️ *Protección:* Activa
+[✓] DATABASE LOADED
 
 ${SEP}
 
 ` +
 
-              entries.map(([j, d], i) =>
+          entries.map(([j, d], i) =>
 
-`*${String(i + 1).padStart(2, '0')}.* 👤 ${tag(j)}
-📝 Motivo: ${motivo(d.reason)}
-📅 Fecha: ${fechaRegistro(d.addedAt)}`
+`┏━━〔 📂 *REGISTRO #${String(i + 1).padStart(3, '0')}* 〕━━┓
 
-              ).join('\n\n') +
+👤 *Usuario:* ${tag(j)}
+📝 *Motivo:* ${motivo(d.reason)}
+👑 *Bloqueado por:* ${autorTag(d.addedBy)}
+📅 *Fecha:* ${fechaRegistro(d.addedAt)}
+🕒 *Hora:* ${horaRegistro(d.addedAt)}
+🔴 *Estado:* BLACKLISTED
+
+┗━━━━━━━━━━━━━━━━┛`
+
+          ).join('\n\n') +
 
 `\n\n${SEP}
 
-💡 Para liberar: *.unln 1* o mencioná al usuario.`
+⚙️ *CONTROL ADMINISTRATIVO*
 
-            )
+🔓 *.unln número* — Liberar
+🚫 *.ln* — Bloquear
+🧹 *.clrn* — Limpiar lista
+📋 *.vln* — Consultar registros`
 
-          : panel(
-              '📋',
-              'LISTA NEGRA',
+        : `🔐 *ACCESO:* ROOT OWNER
+👥 *Bloqueos activos:* 000
 
-`✅ *La lista negra está vacía.*
+✅ *DATABASE CLEAN*
 
-👥 Usuarios bloqueados: 0
+No hay usuarios bloqueados actualmente.
+
 💡 Usá *.ln* citando o mencionando al usuario.`
 
-            ),
+      return await reply(
 
-        entries.map(([j]) => j)
+        panel(
+          '📂',
+          'LISTA NEGRA',
+          cuerpo
+        ),
+
+        entries.flatMap(([j, d]) => [
+          j,
+          normalize(d.addedBy)
+        ])
       )
     }
 
     // ========================================================
-    // 🧹 LIMPIAR LISTA NEGRA
+    // 🧹 LIMPIEZA GENERAL — .CLRN
     // ========================================================
 
     if (cmd === 'clrn') {
+
       for (const [, d] of list) {
+
         d.banned = false
       }
 
       saveDB(db)
 
+      const ahora = Date.now()
+
+      const autor = normalize(
+        m.key?.participant || m.sender
+      )
+
       return await reply(
+
         panel(
           '🧹',
-          'SEGURIDAD',
+          'LIMPIEZA GENERAL COMPLETADA',
 
-`✅ *LISTA NEGRA VACIADA*
+`👑 *Ejecutado por:* ${autorTag(autor)}
+📅 *Fecha:* ${fechaRegistro(ahora)}
+🕒 *Hora:* ${horaRegistro(ahora)}
 
-👥 Registros liberados: ${list.length}
-📋 Bloqueos activos: 0
+📊 *RESUMEN DE OPERACIÓN*
 
-💾 Base de datos actualizada.`
+🔴 Bloqueos anteriores: ${list.length}
+🕊️ Registros liberados: ${list.length}
+🟢 Bloqueos actuales: 0
+
+${SEP}
+
+[✓] Registros procesados
+[✓] Bloqueos desactivados
+[✓] Restricciones retiradas
+[✓] Base de datos actualizada
+
+✅ *BLACKLIST CLEARED*
+
+📂 Lista negra vacía.
+💾 Se conservan los registros existentes.`
 
         ),
 
-        []
+        [autor]
       )
     }
 
@@ -875,10 +1109,13 @@ ${SEP}
       !refs.length &&
       /^\d+$/.test(input)
     ) {
+
       const item = list[Number(input) - 1]
 
       if (!item) {
+
         return await reply(
+
           aviso(
             '⚠️ *POSICIÓN INVÁLIDA*\n\n' +
             'Usá *.vln* para consultar la lista.'
@@ -890,7 +1127,9 @@ ${SEP}
     }
 
     if (!valid(refs)) {
+
       return await reply(
+
         aviso(
           '⚠️ *FALTA UN USUARIO VÁLIDO*\n\n' +
           'Citá o mencioná a un solo usuario.'
@@ -899,13 +1138,15 @@ ${SEP}
     }
 
     // ========================================================
-    // 🕊️ QUITAR DE LA LISTA NEGRA
+    // 🕊️ QUITAR DE LA LISTA NEGRA — .UNLN
     // ========================================================
 
     if (cmd === 'unln') {
+
       let f = buscar(db, refs)
 
       if (!f.hits.length && !paused()) {
+
         const meta = await api(
           () => conn.groupMetadata(m.chat)
         )
@@ -913,6 +1154,7 @@ ${SEP}
         const p = persona(meta, refs)
 
         if (p) {
+
           f = buscar(
             db,
             ids(refs, pids(p))
@@ -921,7 +1163,9 @@ ${SEP}
       }
 
       if (!f.hits.length) {
+
         return await reply(
+
           aviso(
             'ℹ️ *USUARIO SIN BLOQUEO*\n\n' +
             'El usuario no está en la lista negra.'
@@ -930,6 +1174,7 @@ ${SEP}
       }
 
       for (const [j, d] of f.hits) {
+
         db[j] = {
           ...d,
           banned: false,
@@ -941,29 +1186,49 @@ ${SEP}
 
       const j = refs[0]
 
+      const autor = normalize(
+        m.key?.participant || m.sender
+      )
+
+      const ahora = Date.now()
+
       return await reply(
+
         panel(
           '🕊️',
-          'SEGURIDAD',
+          'ACCESO RESTABLECIDO',
 
-`✅ *USUARIO LIBERADO*
+`👤 *Usuario:* ${tag(j)}
+👑 *Liberado por:* ${autorTag(autor)}
+📝 *Motivo original:* ${motivo(f.hits[0][1].reason)}
+📅 *Fecha:* ${fechaRegistro(ahora)}
+🕒 *Hora:* ${horaRegistro(ahora)}
 
-👤 *Usuario:* ${tag(j)}
-🟢 *Estado:* Desbloqueado
+${SEP}
 
-Ya puede permanecer en los grupos del bot.`
+📡 *PROTOCOLO DE LIBERACIÓN*
+
+[✓] Identidad verificada
+[✓] Bloqueo desactivado
+[✓] Base de datos actualizada
+[✓] Restricción global retirada
+
+🟢 *ESTADO: LIBERADO*
+
+🔓 Ya no será expulsado por este bloqueo.`
 
         ),
 
-        [j]
+        [j, autor]
       )
     }
 
     // ========================================================
-    // 🚫 AGREGAR A LISTA NEGRA
+    // 🚫 AGREGAR A LISTA NEGRA — .LN
     // ========================================================
 
     if (paused()) {
+
       console.warn(
         '[BLACKLIST] Pausa 429 activa.'
       )
@@ -981,7 +1246,9 @@ Ya puede permanecer en los grupos del bot.`
       !p ||
       !refs.every(j => pids(p).includes(j))
     ) {
+
       return await reply(
+
         aviso(
           '⚠️ *USUARIO NO ENCONTRADO*\n\n' +
           'Citá o mencioná a un participante del grupo.'
@@ -1015,7 +1282,9 @@ Ya puede permanecer en los grupos del bot.`
       same(a, ids(actor, pids(actorP))) ||
       protegido(conn, meta, p, a)
     ) {
+
       return await reply(
+
         aviso(
           '⛔ *ACCIÓN BLOQUEADA*\n\n' +
           'Usuario protegido o intento de autoexpulsión.'
@@ -1032,22 +1301,31 @@ Ya puede permanecer en los grupos del bot.`
       normalize(p.id || p.jid)
 
     if (!j) {
+
       throw Error('JID no disponible')
     }
 
     db[j] = {
+
       ...db[j],
+
       banned: true,
+
       reason: motivo(
         input.replace(/@\S+/g, '')
       ),
+
       addedBy: m.sender,
+
       addedAt: Date.now(),
+
       aliases: a
     }
 
     for (const [k] of old.hits) {
+
       if (k !== j) {
+
         db[k].banned = false
       }
     }
@@ -1056,14 +1334,48 @@ Ya puede permanecer en los grupos del bot.`
 
     // ========================================================
     // 🔪 EXPULSAR DEL GRUPO ACTUAL
+    //
+    // Un solo aviso con bloqueo y expulsión.
     // ========================================================
 
-    await kickUser(
+    const expulsado = await kickUser(
       conn,
       m.chat,
       a,
-      meta
+      meta,
+      true
     )
+
+    // Si falla la expulsión, informar el bloqueo
+    // sin afirmar que el usuario fue expulsado.
+
+    if (
+      !expulsado &&
+      AVISOS &&
+      !paused()
+    ) {
+
+      const mention = normalize(
+        p.id || p.jid
+      )
+
+      if (mention) {
+
+        await reply(
+
+          avisoBloqueo(
+            mention,
+            db[j],
+            false
+          ),
+
+          [
+            mention,
+            normalize(db[j].addedBy)
+          ]
+        )
+      }
+    }
 
     if (paused()) return
 
@@ -1079,6 +1391,7 @@ Ya puede permanecer en los grupos del bot.`
       const [g, info]
       of Object.entries(groups || {})
     ) {
+
       if (paused()) break
 
       if (
@@ -1099,23 +1412,29 @@ Ya puede permanecer en los grupos del bot.`
       await kickUser(
         conn,
         g,
-        a
+        a,
+        undefined,
+        true
       )
     }
 
-    // No volver a reaccionar.
-    // La reacción ya se realizó al recibir el comando.
+    // No se envía un resumen adicional.
+    // Cada expulsión tiene su propio aviso.
+    // No se repite la reacción.
 
   } catch (e) {
+
     if (rate(e)) pause()
 
     if (!paused()) {
+
       console.warn(
         '[BLACKLIST]',
         e.message
       )
 
       await reply(
+
         aviso(
           '⚠️ *OPERACIÓN NO COMPLETADA*\n\n' +
           motivo(e.message)
@@ -1124,6 +1443,7 @@ Ya puede permanecer en los grupos del bot.`
     }
 
   } finally {
+
     mem.busy = false
   }
 }
@@ -1133,6 +1453,7 @@ Ya puede permanecer en los grupos del bot.`
 // ============================================================
 
 async function auto(conn, m, refs) {
+
   if (
     !conn ||
     !grupo(m?.chat) ||
@@ -1144,6 +1465,7 @@ async function auto(conn, m, refs) {
   mem.busy = true
 
   try {
+
     const f = buscar(
       readDB(),
       refs
@@ -1159,7 +1481,9 @@ async function auto(conn, m, refs) {
     // Limpiar memoria vencida.
 
     for (const [k, v] of mem.auto) {
+
       if (v <= now) {
+
         mem.auto.delete(k)
       }
     }
@@ -1195,9 +1519,11 @@ async function auto(conn, m, refs) {
     )
 
   } catch (e) {
+
     if (rate(e)) pause()
 
   } finally {
+
     mem.busy = false
   }
 }
@@ -1207,6 +1533,7 @@ async function auto(conn, m, refs) {
 // ============================================================
 
 handler.all = async function (m) {
+
   if (
     !m?.isGroup ||
     m.fromMe ||
@@ -1217,6 +1544,7 @@ handler.all = async function (m) {
   await auto(
     this,
     m,
+
     ids(
       m.sender,
       m.senderAlt,
@@ -1234,17 +1562,20 @@ handler.before = async function (
   m,
   { conn } = {}
 ) {
+
   if (
     !m?.isGroup ||
     ![27, 31].includes(m.messageStubType)
   ) return false
 
   for (const u of m.messageStubParameters || []) {
+
     if (paused()) break
 
     await auto(
       conn || this,
       m,
+
       typeof u === 'string'
         ? ids(u)
         : pids(u)
@@ -1255,7 +1586,7 @@ handler.before = async function (
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN DEL HANDLER
 // ============================================================
 
 handler.command = /^(ln|unln|vln|clrn)$/i

@@ -1,861 +1,1175 @@
+
 // 📂 plugins/admin-warn.js
-// ⚠️ SISTEMA PRO DE ADVERTENCIAS PARA ADMINISTRADORES
-// WhatsApp-Bot — 2026
 // ============================================================
-// .admad @usuario motivo       → Dar advertencia
-// .unadmad @usuario            → Quitar 1 advertencia
-// .listadmad                   → Ver advertencias
-// .veradmad @usuario            → Ver historial
-// .clearadmad                  → Limpiar todas
-// ============================================================
-
-import fs from 'fs'
-import path from 'path'
-
-// ============================================================
-// 📂 BASE DE DATOS
+// 🤖 WHATSAPP-BOT — ADMIN WARN V2.1 OWNER ONLY
+//
+// ✅ Exclusivo para owners del bot
+// ✅ Compatibilidad PN / LID
+// ✅ Advertencias por grupo
+// ✅ Advertir citando o mencionando
+// ✅ Retirar advertencias mencionando
+// ✅ Despromoción automática al llegar a 3/3
+// ✅ Protección de owners, bot y creador
+// ✅ Conserva las advertencias si falla la despromoción
+// 🚫 Sin acceso para administradores comunes
+// 🚫 Sin privados
 // ============================================================
 
-const DATA_PATH = path.join(process.cwd(), 'data')
+import fs from 'node:fs'
+import path from 'node:path'
 
-if (!fs.existsSync(DATA_PATH)) {
-  fs.mkdirSync(DATA_PATH, { recursive: true })
-}
+const FILE = path.resolve('data/admin_warns.json')
 
-const warnsFile = path.join(DATA_PATH, 'admin_warns.json')
+const MAX = 3
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
+const locks = new Set()
 
-const MAX_WARNS = 3
+const now = () => new Date().toLocaleString(
+    'es-UY',
+    { timeZone: 'America/Montevideo' }
+)
 
-// ============================================================
-// 📥 CARGAR BASE DE DATOS
-// ============================================================
+const obj = x =>
+    x &&
+    typeof x === 'object' &&
+    !Array.isArray(x)
 
-function loadWarns() {
-
-  if (!fs.existsSync(warnsFile)) {
-    return {}
-  }
-
-  try {
-
-    const data = fs.readFileSync(
-      warnsFile,
-      'utf8'
-    )
-
-    return JSON.parse(data)
-
-  } catch (e) {
-
-    console.error(
-      '[ADMIN-WARN] Error leyendo la base:',
-      e
-    )
-
-    return {}
-  }
+const fail = s => {
+    throw new Error(s)
 }
 
 // ============================================================
-// 💾 GUARDAR BASE DE DATOS
+// 💾 BASE DE DATOS
 // ============================================================
 
-function saveWarns(data) {
+function read() {
 
-  try {
+    let d
+
+    try {
+
+        d = JSON.parse(
+            fs.readFileSync(FILE, 'utf8')
+        )
+
+    } catch (e) {
+
+        if (e.code === 'ENOENT') return {}
+
+        throw e
+    }
+
+    if (
+        !obj(d) ||
+        Object.values(d).some(g =>
+            !obj(g) ||
+            Object.values(g).some(r => !obj(r))
+        )
+    ) {
+
+        fail('Base de advertencias inválida.')
+    }
+
+    return d
+}
+
+function save(d) {
+
+    fs.mkdirSync(path.dirname(FILE), {
+        recursive: true
+    })
 
     fs.writeFileSync(
-      warnsFile,
-      JSON.stringify(data, null, 2),
-      'utf8'
+        FILE + '.tmp',
+        JSON.stringify(d, null, 2),
+        { mode: 0o600 }
     )
 
-  } catch (e) {
-
-    console.error(
-      '[ADMIN-WARN] Error guardando la base:',
-      e
+    fs.renameSync(
+        FILE + '.tmp',
+        FILE
     )
-  }
 }
 
 // ============================================================
-// 📱 NORMALIZAR JID
+// 🆔 IDENTIFICADORES PN / LID
 // ============================================================
 
-function normalizeJid(jid) {
+function jid(x, domain = 's.whatsapp.net') {
 
-  if (!jid) return null
+    if (x == null) return ''
 
-  return String(jid)
-    .replace(/@c\.us$/i, '@s.whatsapp.net')
-    .replace(/@s\.whatsapp\.net$/i, '@s.whatsapp.net')
+    let s = String(x)
+        .trim()
+        .toLowerCase()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?\d+$/.test(s)) {
+
+        s = s.replace(/^\+/, '') +
+            '@' + domain
+    }
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)
+        ? s
+        : ''
+}
+
+const ids = (...x) => [
+
+    ...new Set(
+
+        x.flat(Infinity)
+            .map(v => jid(v))
+            .filter(Boolean)
+    )
+]
+
+const part = p => ids(
+
+    p?.id,
+
+    p?.jid,
+
+    jid(p?.lid, 'lid'),
+
+    p?.phoneNumber,
+
+    p?.pn
+)
+
+const same = (a, b) =>
+    a.some(j => b.includes(j))
+
+const valid = a =>
+
+    a.length &&
+
+    a.filter(
+        j => j.endsWith('@lid')
+    ).length <= 1 &&
+
+    a.filter(
+        j => j.endsWith('@s.whatsapp.net')
+    ).length <= 1
+
+const tag = j =>
+    '@' + j.split('@')[0]
+
+// ============================================================
+// 🔎 BUSCAR PARTICIPANTE
+// ============================================================
+
+function find(meta, refs) {
+
+    if (!Array.isArray(meta?.participants)) {
+
+        fail(
+            'No pude consultar los participantes.'
+        )
+    }
+
+    const list = meta.participants.filter(
+
+        p => same(part(p), refs)
+    )
+
+    if (list.length > 1) {
+
+        fail(
+            'Identidad ambigua. No se aplicaron cambios.'
+        )
+    }
+
+    return list[0] || null
 }
 
 // ============================================================
-// 🔢 OBTENER NÚMERO
+// 🔄 RESOLVER IDENTIDAD PN / LID
 // ============================================================
 
-function getNumber(jid) {
+async function resolve(conn, meta, refs) {
 
-  return String(jid || '')
-    .split('@')[0]
+    if (!valid(refs)) {
+
+        fail(
+            'Identidad inválida o contradictoria.'
+        )
+    }
+
+    const initialRefs = refs
+
+    let p = find(meta, refs)
+
+    if (!p && refs.length === 1) {
+
+        const j = refs[0]
+
+        const lid = j.endsWith('@lid')
+
+        const map =
+            conn.signalRepository?.lidMapping
+
+        const method = lid
+            ? 'getPNForLID'
+            : 'getLIDForPN'
+
+        if (typeof map?.[method] === 'function') {
+
+            const alt = jid(
+
+                await map[method](j),
+
+                lid
+                    ? 's.whatsapp.net'
+                    : 'lid'
+            )
+
+            refs = ids(refs, alt)
+
+            p = find(meta, refs)
+        }
+    }
+
+    if (!p) return null
+
+    const a = ids(refs, part(p))
+
+    if (
+
+        !valid(a) ||
+
+        find(meta, a) !== p ||
+
+        (
+            initialRefs.length > 1 &&
+            !initialRefs.every(
+                j => part(p).includes(j)
+            )
+        )
+
+    ) {
+
+        fail('Identidad contradictoria.')
+    }
+
+    return {
+
+        p,
+
+        a,
+
+        j: jid(p.id || p.jid) || part(p)[0]
+    }
+}
+
+// ============================================================
+// 🎯 SELECCIONAR USUARIO
+//
+// .admad: prioridad al mensaje citado.
+// .unadmad: prioridad al mencionado.
+// ============================================================
+
+function selection(m, cmd) {
+
+    const ctx =
+
+        m.msg?.contextInfo ||
+
+        m.message?.extendedTextMessage?.contextInfo ||
+
+        m.contextInfo
+
+    const q = m.quoted
+
+    const mentions = ids(
+
+        m.mentionedJid || [],
+
+        ctx?.mentionedJid || []
+    )
+
+    // 🟢 Retirar advertencia mediante mención.
+
+    if (
+        cmd === 'unadmad' &&
+        mentions.length
+    ) {
+
+        return mentions
+    }
+
+    // 💬 Dar advertencia mediante cita.
+
+    if (
+        q ||
+        ctx?.stanzaId ||
+        ctx?.quotedMessage
+    ) {
+
+        if (
+
+            [
+                ctx?.remoteJid,
+                q?.chat,
+                q?.key?.remoteJid
+            ]
+
+                .filter(Boolean)
+
+                .some(j => j !== m.chat)
+
+        ) {
+
+            fail(
+                'Citá un mensaje de este grupo.'
+            )
+        }
+
+        const qid =
+            q?.key?.id || q?.id
+
+        if (
+            ctx?.stanzaId &&
+            qid &&
+            ctx.stanzaId !== qid
+        ) {
+
+            fail('Cita contradictoria.')
+        }
+
+        return ids(
+
+            ctx?.participant ||
+
+            q?.key?.participant ||
+
+            q?.sender ||
+
+            q?.participant
+        )
+    }
+
+    return mentions
 }
 
 // ============================================================
 // 👑 OBTENER OWNERS
 // ============================================================
 
-function getOwners() {
+function owners() {
 
-  return (global.owner || [])
-    .map(owner => {
+    const o = global.owner || []
 
-      if (Array.isArray(owner)) {
-        owner = owner[0]
-      }
+    return (
 
-      return normalizeJid(
-        String(owner)
-          .replace(/[^0-9]/g, '') +
-        '@s.whatsapp.net'
-      )
-    })
-    .filter(Boolean)
+        Array.isArray(o)
+            ? o
+            : [o]
+
+    ).map(v => {
+
+        const x = Array.isArray(v)
+            ? v[0]
+            : v
+
+        return obj(x)
+
+            ? ids(
+                part(x),
+                x.number,
+                x.numero
+            )
+
+            : ids(x)
+
+    }).filter(a => a.length)
 }
 
 // ============================================================
-// 👑 VERIFICAR OWNER
+// 🛡️ PROTEGER OWNERS, BOT Y CREADOR
 // ============================================================
 
-function isOwner(jid) {
+function protectedTarget(
+    conn,
+    meta,
+    t,
+    strict = false
+) {
 
-  const owners = getOwners()
+    if (
 
-  return owners.includes(
-    normalizeJid(jid)
-  )
+        t.p.admin === 'superadmin' ||
+
+        t.p.isSuperAdmin === true
+
+    ) {
+
+        return true
+    }
+
+    const refs = [
+
+        part(conn.user),
+
+        ids(
+            meta.owner,
+            meta.ownerPn
+        ),
+
+        ...owners()
+
+    ].filter(a => a.length)
+
+    if (
+        strict &&
+        (
+            !owners().length ||
+            !part(conn.user).length
+        )
+    ) {
+
+        return true
+    }
+
+    for (const ref of refs) {
+
+        const p = find(meta, ref)
+
+        const a = ids(ref, part(p))
+
+        if (
+            p === t.p ||
+            same(a, t.a)
+        ) {
+
+            return true
+        }
+
+        if (
+
+            strict &&
+
+            !p &&
+
+            !a.some(j =>
+
+                t.a.some(k =>
+
+                    j.split('@')[1] ===
+                    k.split('@')[1]
+                )
+            )
+
+        ) {
+
+            return true
+        }
+    }
+
+    return false
 }
 
 // ============================================================
-// 👥 OBTENER TARGET
+// 📋 BUSCAR REGISTROS PN / LID
 // ============================================================
 
-function getTarget(m) {
+function records(g, refs) {
 
-  let target =
-    m.quoted?.sender ||
-    m.mentionedJid?.[0] ||
-    null
+    const a = ids(refs)
 
-  return normalizeJid(target)
+    const hits = []
+
+    let changed = true
+
+    while (changed) {
+
+        changed = false
+
+        for (const [j, r] of Object.entries(g)) {
+
+            if (
+                hits.some(([k]) => k === j)
+            ) continue
+
+            const b = ids(
+
+                j,
+
+                Array.isArray(r.aliases)
+                    ? r.aliases
+                    : []
+            )
+
+            if (!same(a, b)) continue
+
+            hits.push([j, r])
+
+            a.push(
+                ...b.filter(k => !a.includes(k))
+            )
+
+            changed = true
+        }
+    }
+
+    if (!valid(a)) {
+
+        fail(
+            'Registros PN/LID contradictorios.'
+        )
+    }
+
+    return {
+        a,
+        hits
+    }
 }
 
 // ============================================================
-// 📝 OBTENER MOTIVO
+// 📊 CONSTRUIR REGISTRO
 // ============================================================
 
-function getReason(text, target) {
+function record(f) {
 
-  let motivo = String(text || '').trim()
+    const motivos = f.hits.flatMap(
 
-  if (target) {
+        ([, r]) =>
 
-    motivo = motivo.replace(
-      new RegExp(`@${getNumber(target)}`, 'g'),
-      ''
+            Array.isArray(r.motivos)
+
+                ? r.motivos
+
+                : []
     )
-  }
 
-  return motivo.trim() || 'Sin motivo especificado.'
+    const count = f.hits.reduce(
+
+        (n, [, r]) => n + (
+
+            Number.isSafeInteger(r.count) &&
+            r.count >= 0
+
+                ? r.count
+
+                : Array.isArray(r.motivos)
+
+                    ? r.motivos.length
+
+                    : 0
+        ),
+
+        0
+    )
+
+    return {
+
+        count,
+
+        motivos,
+
+        aliases: f.a,
+
+        updatedAt: now()
+    }
 }
 
 // ============================================================
-// 📊 CREAR REGISTRO
+// 👮 COMPROBAR ADMINISTRADOR
 // ============================================================
 
-function createRecord() {
+const admin = p =>
 
-  return {
-    count: 0,
-    motivos: [],
-    updatedAt: null
-  }
-}
+    ['admin', 'superadmin'].includes(p?.admin) ||
+
+    p?.isAdmin === true ||
+
+    p?.isSuperAdmin === true
 
 // ============================================================
-// 🚀 HANDLER
+// 🚀 HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
-  m,
-  {
-    conn,
-    text = '',
-    command
-  }
+    m,
+    {
+        conn,
+        command,
+        text = ''
+    }
 ) => {
 
-  // ==========================================================
-  // 👥 SOLO GRUPOS
-  // ==========================================================
+    // 🚫 Sin privados.
 
-  if (!m.isGroup) {
+    if (
 
-    return m.reply(
-      '🚫 Este sistema solo funciona en grupos.'
-    )
-  }
+        !m.isGroup ||
 
-  // ==========================================================
-  // 📂 CARGAR BASE
-  // ==========================================================
+        !String(m.chat).endsWith('@g.us')
 
-  const warnsDB = loadWarns()
+    ) return
 
-  if (!warnsDB[m.chat]) {
-    warnsDB[m.chat] = {}
-  }
+    // 👑 El permiso de owner principal se comprueba
+    // mediante handler.rowner en el handler principal.
 
-  const warns = warnsDB[m.chat]
+    const cmd =
+        String(command).toLowerCase()
 
-  // ==========================================================
-  // 👤 REMITENTE
-  // ==========================================================
+    // Evitar operaciones simultáneas.
 
-  const sender = normalizeJid(
-    m.sender
-  )
+    if (locks.has(m.chat)) return
 
-  // ==========================================================
-  // 🎯 TARGET
-  // ==========================================================
+    locks.add(m.chat)
 
-  const target = getTarget(m)
+    const send = (text, mentions = []) =>
 
-  // ==========================================================
-  // ⚠️ DAR ADVERTENCIA
-  // ==========================================================
+        conn.sendMessage(
 
-  if (command === 'admad') {
+            m.chat,
 
-    if (!target) {
+            { text, mentions },
 
-      return m.reply(
-`⚠️ *Debes indicar un administrador.*
-
-Ejemplos:
-
-.admad @usuario Falta de respeto
-.admad motivo respondiendo al mensaje del usuario`
-      )
-    }
-
-    // ========================================================
-    // 🚫 NO ADVERTIRSE A SÍ MISMO
-    // ========================================================
-
-    if (target === sender) {
-
-      return m.reply(
-        '🚫 No puedes colocarte una advertencia a ti mismo.'
-      )
-    }
-
-    // ========================================================
-    // 👑 PROTEGER OWNER
-    // ========================================================
-
-    if (isOwner(target)) {
-
-      return m.reply(
-        '👑 No puedes colocar advertencias a un Owner.'
-      )
-    }
-
-    // ========================================================
-    // 👮 VERIFICAR QUE SEA ADMIN
-    // ========================================================
+            { quoted: m }
+        )
 
     try {
 
-      const metadata =
-        await conn.groupMetadata(m.chat)
+        // ====================================================
+        // 📋 LISTAR / LIMPIAR ADVERTENCIAS
+        // ====================================================
 
-      const participant =
-        metadata.participants.find(
-          p => normalizeJid(p.id) === target
+        if (
+            cmd === 'listadmad' ||
+            cmd === 'clearadmad'
+        ) {
+
+            const db = read()
+
+            const g = db[m.chat] || {}
+
+            const entries = Object.entries(g)
+
+                .filter(
+                    ([, r]) => Number(r.count) > 0
+                )
+
+            // 🧹 Limpiar todas.
+
+            if (cmd === 'clearadmad') {
+
+                db[m.chat] = {}
+
+                save(db)
+
+                return await send(
+
+`🧹 *ADVERTENCIAS LIMPIADAS*
+
+📊 Registros eliminados: *${entries.length}*`
+                )
+            }
+
+            if (!entries.length) {
+
+                return await send(
+
+                    '✅ No hay administradores con advertencias activas.'
+                )
+            }
+
+            return await send(
+
+                '╭━━〔 ⚠️ ADVERTENCIAS DE ADMINS 〕━━⬣\n\n' +
+
+                entries.map(([j, r], i) =>
+
+`┃ ${i + 1}. 👤 ${tag(j)}
+┃ ⚠️ ${r.count}/${MAX}
+┃ 📝 ${r.motivos?.at(-1)?.motivo || 'Sin motivo'}`
+
+                ).join('\n\n') +
+
+                '\n╰━━━━━━━━━━━━━━━━━━⬣',
+
+                ids(entries.map(([j]) => j))
+            )
+        }
+
+        // ====================================================
+        // 🎯 IDENTIFICAR AL DESTINATARIO
+        // ====================================================
+
+        const refs = selection(m, cmd)
+
+        if (!valid(refs)) {
+
+            fail(
+                'Citá o mencioná a un solo administrador.'
+            )
+        }
+
+        const meta =
+            await conn.groupMetadata(m.chat)
+
+        const t = await resolve(
+
+            conn,
+
+            meta,
+
+            refs
         )
 
-      if (!participant) {
+        if (!t && cmd === 'admad') {
 
-        return m.reply(
-          '❌ El usuario no pertenece al grupo.'
+            fail(
+
+                'No encontré al administrador citado o mencionado en el grupo.'
+            )
+        }
+
+        const db = read()
+
+        const g = db[m.chat] ||
+            (db[m.chat] = {})
+
+        const f = records(
+
+            g,
+
+            t ? t.a : refs
         )
-      }
 
-      const isAdminTarget =
-        participant.admin === 'admin' ||
-        participant.admin === 'superadmin'
+        const r = record(f)
 
-      if (!isAdminTarget) {
+        const j =
 
-        return m.reply(
-          '⚠️ Este sistema está destinado únicamente a administradores.'
+            t?.j ||
+
+            f.hits[0]?.[0] ||
+
+            refs[0]
+
+        // Guardar un único registro PN/LID.
+
+        const put = () => {
+
+            for (const [k] of f.hits) {
+
+                delete g[k]
+            }
+
+            if (r.count > 0) {
+
+                g[j] = r
+            }
+
+            save(db)
+        }
+
+        // ====================================================
+        // 📜 VER HISTORIAL
+        // ====================================================
+
+        if (cmd === 'veradmad') {
+
+            if (!r.count) {
+
+                return await send(
+
+                    `✅ ${tag(j)} no tiene advertencias activas.`,
+
+                    [j]
+                )
+            }
+
+            return await send(
+
+`╭━━〔 📜 HISTORIAL DE ADVERTENCIAS 〕━━⬣
+👤 ${tag(j)}
+📊 Total: *${r.count}/${MAX}*
+
+` +
+
+                r.motivos.map((v, i) =>
+
+`⚠️ *Advertencia ${i + 1}*
+📝 ${v.motivo}
+🕒 ${v.fecha || 'Fecha desconocida'}
+👮 Por: ${tag(jid(v.otorgadaPor) || 'desconocido')}`
+
+                ).join('\n\n') +
+
+                '\n╰━━━━━━━━━━━━━━━━━━⬣',
+
+                ids(
+                    j,
+                    r.motivos.map(
+                        v => v.otorgadaPor
+                    )
+                )
+            )
+        }
+
+        // ====================================================
+        // 🟢 RETIRAR UNA ADVERTENCIA
+        // ====================================================
+
+        if (cmd === 'unadmad') {
+
+            if (!r.count) {
+
+                return await send(
+
+                    `✅ ${tag(j)} no tiene advertencias.`,
+
+                    [j]
+                )
+            }
+
+            r.count--
+
+            r.motivos.pop()
+
+            put()
+
+            return await send(
+
+`🟢 *ADVERTENCIA RETIRADA*
+
+👤 ${tag(j)}
+📋 Advertencias: *${r.count}/${MAX}*`,
+
+                [j]
+            )
+        }
+
+        // ====================================================
+        // ⚠️ DAR ADVERTENCIA
+        // ====================================================
+
+        if (cmd !== 'admad') return
+
+        if (!admin(t.p)) {
+
+            fail(
+
+                'Este sistema está destinado únicamente a administradores.'
+            )
+        }
+
+        // ====================================================
+        // 🚫 PROTEGER AL EJECUTOR
+        // ====================================================
+
+        const actor = ids(
+
+            m.sender,
+
+            m.senderAlt,
+
+            m.key?.participant,
+
+            m.key?.participantAlt,
+
+            m.participant
         )
-      }
+
+        if (
+
+            same(actor, t.a) ||
+
+            find(meta, actor) === t.p
+
+        ) {
+
+            fail(
+                'No podés advertirte a vos mismo.'
+            )
+        }
+
+        // ====================================================
+        // 👑 PROTEGER OWNERS
+        // ====================================================
+
+        if (protectedTarget(conn, meta, t)) {
+
+            fail(
+
+                '👑 Usuario protegido: owner, bot o creador del grupo.'
+            )
+        }
+
+        // ====================================================
+        // 📝 MOTIVO
+        // ====================================================
+
+        const reason = String(text)
+
+            .replace(/@\S+/g, '')
+
+            .trim()
+
+            .slice(0, 300) ||
+
+            'Sin motivo especificado.'
+
+        // ====================================================
+        // 📊 GUARDAR ADVERTENCIA
+        // ====================================================
+
+        if (r.count < MAX) {
+
+            r.count++
+
+            r.motivos.push({
+
+                motivo: reason,
+
+                fecha: now(),
+
+                otorgadaPor: jid(m.sender)
+            })
+
+            put()
+        }
+
+        // ====================================================
+        // ⚠️ ADVERTENCIA NORMAL
+        // ====================================================
+
+        if (r.count < MAX) {
+
+            return await send(
+
+`⚠️ *ADVERTENCIA DE ADMINISTRADOR*
+
+👤 ${tag(j)}
+📝 Motivo: ${reason}
+📋 Advertencias: *${r.count}/${MAX}*
+⏳ Restantes: *${MAX - r.count}*
+
+${r.count === MAX - 1
+
+    ? '🚨 ¡La próxima advertencia provocará la despromoción!'
+
+    : 'Al alcanzar 3 advertencias será despromovido.'}`,
+
+                [j]
+            )
+        }
+
+        // ====================================================
+        // 🚨 LÍMITE DE TRES ADVERTENCIAS
+        // ====================================================
+
+        if (protectedTarget(conn, meta, t, true)) {
+
+            fail(
+
+                'Límite alcanzado. Advertencias guardadas; no pude descartar una identidad protegida PN/LID.'
+            )
+        }
+
+        // Comprobar que el bot sea administrador.
+
+        if (!admin(find(meta, part(conn.user)))) {
+
+            fail(
+
+                'Límite alcanzado. Advertencias guardadas; el bot debe ser administrador.'
+            )
+        }
+
+        // ====================================================
+        // 🔥 QUITAR ADMINISTRADOR
+        //
+        // No expulsa al usuario.
+        // ====================================================
+
+        const result = await conn.groupParticipantsUpdate(
+
+            m.chat,
+
+            [t.j],
+
+            'demote'
+        )
+
+        const status = Array.isArray(result)
+
+            ? result[0]?.status
+
+            : result?.status
+
+        // No eliminar advertencias si falla.
+
+        if (
+
+            status != null &&
+
+            Number(status) !== 200
+
+        ) {
+
+            fail(
+
+                `WhatsApp rechazó la despromoción (${status}). Advertencias conservadas.`
+            )
+        }
+
+        // Confirmar si no devuelve estado.
+
+        if (status == null) {
+
+            const fresh =
+                await conn.groupMetadata(m.chat)
+
+            const p = find(fresh, t.a)
+
+            if (!p || admin(p)) {
+
+                fail(
+
+                    'Despromoción sin confirmar. Advertencias conservadas.'
+                )
+            }
+        }
+
+        // ====================================================
+        // 🧹 REINICIAR ADVERTENCIAS
+        //
+        // Solo después de confirmar la operación.
+        // ====================================================
+
+        const freshDB = read()
+
+        const group =
+            freshDB[m.chat] || {}
+
+        for (
+
+            const [k]
+
+            of records(group, t.a).hits
+
+        ) {
+
+            delete group[k]
+        }
+
+        save(freshDB)
+
+        // ====================================================
+        // 📢 AVISO DE DESPROMOCIÓN
+        // ====================================================
+
+        return await send(
+
+`🚫 *ADMINISTRADOR DESPROMOVIDO*
+
+👤 ${tag(j)}
+⚠️ Motivo final: ${r.motivos.at(-1)?.motivo || reason}
+📋 Alcanzó *${MAX}/${MAX}* advertencias.
+🧹 Advertencias reiniciadas.`,
+
+            [j]
+        )
 
     } catch (e) {
 
-      console.error(
-        '[ADMIN-WARN] Error obteniendo metadata:',
-        e
-      )
+        console.warn(
 
-      return m.reply(
-        '❌ No pude comprobar si el usuario es administrador.'
-      )
-    }
+            '[ADMIN-WARN]',
 
-    // ========================================================
-    // 📝 MOTIVO
-    // ========================================================
+            e?.message || 'Error desconocido'
+        )
 
-    const motivo =
-      getReason(text, target)
+        // No insistir si WhatsApp devuelve 429.
 
-    // ========================================================
-    // 📊 CREAR REGISTRO
-    // ========================================================
+        if (
 
-    if (!warns[target]) {
+            !/rate[-_ ]?overlimit|too many requests|rate limit|\b429\b/i
 
-      warns[target] =
-        createRecord()
-    }
+                .test(String(e?.message)) &&
 
-    const registro =
-      warns[target]
+            Number(e?.data) !== 429 &&
 
-    // ========================================================
-    // 🛡️ LIMPIAR ESTRUCTURA ANTIGUA
-    // ========================================================
+            Number(e?.output?.statusCode) !== 429
 
-    if (!Array.isArray(registro.motivos)) {
-      registro.motivos = []
-    }
+        ) {
 
-    if (
-      typeof registro.count !== 'number'
-    ) {
-      registro.count =
-        registro.motivos.length
-    }
+            try {
 
-    // ========================================================
-    // 🔢 AUMENTAR ADVERTENCIA
-    // ========================================================
+                await send(
 
-    registro.count += 1
+                    '⚠️ ' +
 
-    const fecha =
-      new Date().toLocaleString(
-        'es-UY',
-        {
-          timeZone: 'America/Montevideo'
+                    String(
+
+                        e?.message ||
+
+                        'No se pudo completar la operación.'
+
+                    ).slice(0, 220)
+                )
+
+            } catch {}
         }
-      )
 
-    registro.motivos.push({
-      motivo,
-      fecha,
-      otorgadaPor: sender
-    })
+    } finally {
 
-    registro.updatedAt = fecha
-
-    saveWarns(warnsDB)
-
-    // ========================================================
-    // ⚠️ REACCIÓN
-    // ========================================================
-
-    try {
-
-      await conn.sendMessage(
-        m.chat,
-        {
-          react: {
-            text: '⚠️',
-            key: m.key
-          }
-        }
-      )
-
-    } catch {}
-
-    // ========================================================
-    // 🔥 3 ADVERTENCIAS
-    // ========================================================
-
-    if (registro.count >= MAX_WARNS) {
-
-      try {
-
-        await conn.groupParticipantsUpdate(
-          m.chat,
-          [target],
-          'demote'
-        )
-
-      } catch (e) {
-
-        console.error(
-          '[ADMIN-WARN] Error despromoviendo:',
-          e
-        )
-
-        return conn.sendMessage(
-          m.chat,
-          {
-            text:
-`⚠️ *Límite de advertencias alcanzado*
-
-👤 @${getNumber(target)}
-📋 Advertencias: *${registro.count}/${MAX_WARNS}*
-
-❌ No pude despromover al administrador.
-Verifica que el bot sea administrador y tenga permisos.`,
-            mentions: [target]
-          },
-          { quoted: m }
-        )
-      }
-
-      // ======================================================
-      // 🧹 BORRAR ADVERTENCIAS DESPUÉS DE DESPROMOVER
-      // ======================================================
-
-      delete warns[target]
-
-      saveWarns(warnsDB)
-
-      return conn.sendMessage(
-        m.chat,
-        {
-          text:
-`🚫 *ADMINISTRADOR DESPROMOVIDO*
-
-👤 Usuario: @${getNumber(target)}
-⚠️ Motivo final: ${motivo}
-
-📋 Ha alcanzado *${MAX_WARNS}/${MAX_WARNS}* advertencias.
-
-👮 Acción:
-↳ Administrador despromovido
-🧹 Advertencias reiniciadas`,
-          mentions: [target]
-        },
-        { quoted: m }
-      )
+        locks.delete(m.chat)
     }
-
-    // ========================================================
-    // 📊 ADVERTENCIA NORMAL
-    // ========================================================
-
-    const restantes =
-      MAX_WARNS - registro.count
-
-    return conn.sendMessage(
-      m.chat,
-      {
-        text:
-`⚠️ *ADVERTENCIA DE ADMINISTRADOR*
-
-👤 Usuario: @${getNumber(target)}
-
-📝 Motivo:
-${motivo}
-
-📋 Advertencias:
-*${registro.count}/${MAX_WARNS}*
-
-⏳ Restantes:
-*${restantes}*
-
-${restantes === 1
-  ? '🚨 ¡La próxima advertencia provocará la despromoción!'
-  : '⚠️ Al alcanzar 3 advertencias será despromovido.'}`,
-        mentions: [target]
-      },
-      { quoted: m }
-    )
-  }
-
-  // ==========================================================
-  // 🟢 QUITAR UNA ADVERTENCIA
-  // ==========================================================
-
-  if (command === 'unadmad') {
-
-    if (!target) {
-
-      return m.reply(
-`⚠️ Debes mencionar o responder al administrador.
-
-Ejemplo:
-.unadmad @usuario`
-      )
-    }
-
-    if (!warns[target]) {
-
-      return m.reply(
-        `✅ @${getNumber(target)} no tiene advertencias.`,
-        null,
-        { mentions: [target] }
-      )
-    }
-
-    const registro =
-      warns[target]
-
-    if (
-      !registro.count ||
-      registro.count <= 0
-    ) {
-
-      delete warns[target]
-      saveWarns(warnsDB)
-
-      return m.reply(
-        `✅ @${getNumber(target)} no tiene advertencias.`,
-        null,
-        { mentions: [target] }
-      )
-    }
-
-    // ========================================================
-    // ⬇️ QUITAR LA ÚLTIMA
-    // ========================================================
-
-    registro.count =
-      Math.max(
-        0,
-        registro.count - 1
-      )
-
-    if (
-      Array.isArray(registro.motivos) &&
-      registro.motivos.length
-    ) {
-
-      registro.motivos.pop()
-    }
-
-    if (registro.count === 0) {
-
-      delete warns[target]
-
-    } else {
-
-      registro.updatedAt =
-        new Date().toLocaleString(
-          'es-UY',
-          {
-            timeZone:
-              'America/Montevideo'
-          }
-        )
-    }
-
-    saveWarns(warnsDB)
-
-    try {
-
-      await conn.sendMessage(
-        m.chat,
-        {
-          react: {
-            text: '🟢',
-            key: m.key
-          }
-        }
-      )
-
-    } catch {}
-
-    const nuevoTotal =
-      warns[target]?.count || 0
-
-    return conn.sendMessage(
-      m.chat,
-      {
-        text:
-`🟢 *ADVERTENCIA RETIRADA*
-
-👤 Usuario: @${getNumber(target)}
-
-📋 Advertencias actuales:
-*${nuevoTotal}/${MAX_WARNS}*
-
-✅ Se retiró la última advertencia registrada.`,
-        mentions: [target]
-      },
-      { quoted: m }
-    )
-  }
-
-  // ==========================================================
-  // 📜 LISTA GENERAL
-  // ==========================================================
-
-  if (command === 'listadmad') {
-
-    const entries =
-      Object.entries(warns)
-        .filter(
-          ([, data]) =>
-            data &&
-            Number(data.count) > 0
-        )
-
-    if (!entries.length) {
-
-      return m.reply(
-        '✅ No hay administradores con advertencias activas.'
-      )
-    }
-
-    let texto =
-`╭━━〔 ⚠️ ADVERTENCIAS DE ADMINS 〕━━⬣
-
-`
-
-    const mentions = []
-
-    entries.forEach(
-      ([jid, data], index) => {
-
-        const ultimo =
-          Array.isArray(data.motivos) &&
-          data.motivos.length
-            ? data.motivos[
-                data.motivos.length - 1
-              ]
-            : null
-
-        const motivo =
-          ultimo?.motivo ||
-          'Sin motivo'
-
-        texto +=
-`┃ ${index + 1}. 👤 @${getNumber(jid)}
-┃    ⚠️ ${data.count}/${MAX_WARNS}
-┃    📝 ${motivo}
-
-`
-
-        mentions.push(jid)
-      }
-    )
-
-    texto +=
-`╰━━━━━━━━━━━━━━━━━━⬣
-
-⚠️ Al llegar a ${MAX_WARNS}/${MAX_WARNS} se despromueve al administrador.`
-
-    return conn.sendMessage(
-      m.chat,
-      {
-        text: texto,
-        mentions
-      },
-      { quoted: m }
-    )
-  }
-
-  // ==========================================================
-  // 🔎 VER HISTORIAL DE UN ADMIN
-  // ==========================================================
-
-  if (command === 'veradmad') {
-
-    if (!target) {
-
-      return m.reply(
-`⚠️ Menciona o responde al administrador.
-
-Ejemplo:
-.veradmad @usuario`
-      )
-    }
-
-    const registro =
-      warns[target]
-
-    if (
-      !registro ||
-      !registro.count
-    ) {
-
-      return m.reply(
-        `✅ @${getNumber(target)} no tiene advertencias activas.`,
-        null,
-        { mentions: [target] }
-      )
-    }
-
-    let texto =
-`╭━━〔 📜 HISTORIAL DE ADVERTENCIAS 〕━━⬣
-
-👤 Usuario: @${getNumber(target)}
-📊 Total: *${registro.count}/${MAX_WARNS}*
-
-`
-
-    const motivos =
-      Array.isArray(registro.motivos)
-        ? registro.motivos
-        : []
-
-    motivos.forEach(
-      (item, index) => {
-
-        texto +=
-`⚠️ *Advertencia ${index + 1}*
-📝 ${item.motivo}
-🕒 ${item.fecha || 'Fecha desconocida'}
-👮 Por: @${getNumber(item.otorgadaPor)}
-
-`
-      }
-    )
-
-    texto +=
-`╰━━━━━━━━━━━━━━━━━━⬣`
-
-    const mentions = [
-      target,
-      ...motivos
-        .map(x => x.otorgadaPor)
-        .filter(Boolean)
-    ]
-
-    return conn.sendMessage(
-      m.chat,
-      {
-        text: texto,
-        mentions: [
-          ...new Set(
-            mentions.map(normalizeJid)
-          )
-        ]
-      },
-      { quoted: m }
-    )
-  }
-
-  // ==========================================================
-  // 🧹 LIMPIAR TODAS
-  // ==========================================================
-
-  if (command === 'clearadmad') {
-
-    const cantidad =
-      Object.keys(warns).length
-
-    if (!cantidad) {
-
-      return m.reply(
-        '✅ No existen advertencias activas para eliminar.'
-      )
-    }
-
-    warnsDB[m.chat] = {}
-
-    saveWarns(warnsDB)
-
-    try {
-
-      await conn.sendMessage(
-        m.chat,
-        {
-          react: {
-            text: '🧹',
-            key: m.key
-          }
-        }
-      )
-
-    } catch {}
-
-    return conn.sendMessage(
-      m.chat,
-      {
-        text:
-`🧹 *ADVERTENCIAS LIMPIADAS*
-
-✅ Se eliminaron todas las advertencias activas de este grupo.
-
-📊 Registros eliminados: *${cantidad}*`
-      },
-      { quoted: m }
-    )
-  }
 }
 
 // ============================================================
-// 📚 COMANDOS
+// ⚙️ CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
 handler.command = [
-  'admad',
-  'unadmad',
-  'listadmad',
-  'veradmad',
-  'clearadmad'
+
+    'admad',
+
+    'unadmad',
+
+    'listadmad',
+
+    'veradmad',
+
+    'clearadmad'
 ]
 
-// ============================================================
-// 👥 SOLO GRUPOS
-// ============================================================
+// 👥 Exclusivamente grupos.
 
 handler.group = true
 
-// ============================================================
-// 👮 SOLO ADMINISTRADORES
-// ============================================================
+// 🚫 Los administradores comunes no tienen acceso.
 
-handler.admin = true
+handler.admin = false
+
+// 👑 Exclusivamente owners principales del bot.
+
+handler.rowner = true
 
 // ============================================================
 // 📖 AYUDA
 // ============================================================
 
 handler.help = [
-  'admad @usuario <motivo>',
-  'unadmad @usuario',
-  'listadmad',
-  'veradmad @usuario',
-  'clearadmad'
+
+    'admad @usuario <motivo>',
+
+    'unadmad @usuario',
+
+    'listadmad',
+
+    'veradmad @usuario',
+
+    'clearadmad'
 ]
 
-// ============================================================
-// 🏷️ CATEGORÍA
-// ============================================================
-
-handler.tags = [
-  'admin'
-]
-
-// ============================================================
-// 📤 EXPORT
-// ============================================================
+handler.tags = ['admin']
 
 export default handler

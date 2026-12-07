@@ -1,12 +1,13 @@
 
 // ============================================================
-// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V2.0
-// 💎 PN / LID FIX
+// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V2.1
+// 💎 PN / LID + ADMIN WARNS
 //
-// ✅ Menciones reales
-// ✅ Compatible con números y LID
-// ✅ Detecta usuarios mencionados y citados
-// ✅ Elimina registros asociados
+// ✅ Advertencias normales
+// ✅ Advertencias administrativas
+// ✅ Perfiles, parejas y hermandades
+// ✅ Base de datos global
+// ✅ Compatible con PN/LID
 // ✅ Exclusivo para owners
 // 🚫 Sin privados
 // ============================================================
@@ -18,6 +19,7 @@ import fs from 'node:fs'
 // ============================================================
 
 const WARN_FILE = './data/warns.json'
+const ADMIN_WARN_FILE = './data/admin_warns.json'
 const PAREJAS_FILE = './database/parejas.json'
 const HERMANOS_FILE = './database/hermanos.json'
 const PERFILES_FILE = './database/perfiles.json'
@@ -32,7 +34,6 @@ function normalizeJid(
   value,
   domain = 's.whatsapp.net'
 ) {
-
   if (value == null) return ''
 
   let jid = String(value)
@@ -43,11 +44,7 @@ function normalizeJid(
     .replace(/@c\.us$/, '@s.whatsapp.net')
 
   if (/^\+?\d+$/.test(jid)) {
-
-    jid =
-      jid.replace(/^\+/, '') +
-      '@' +
-      domain
+    jid = jid.replace(/^\+/, '') + '@' + domain
   }
 
   return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
@@ -56,9 +53,7 @@ function normalizeJid(
 }
 
 function uniqueIds(...values) {
-
   return [...new Set(
-
     values
       .flat(Infinity)
       .map(value => normalizeJid(value))
@@ -71,9 +66,7 @@ function uniqueIds(...values) {
 // ============================================================
 
 function participantIds(p) {
-
   return uniqueIds(
-
     p?.id,
     p?.jid,
     normalizeJid(p?.lid, 'lid'),
@@ -83,15 +76,11 @@ function participantIds(p) {
 }
 
 function validIds(ids) {
-
   return (
-
     ids.length > 0 &&
-
     ids.filter(
       j => j.endsWith('@lid')
     ).length <= 1 &&
-
     ids.filter(
       j => j.endsWith('@s.whatsapp.net')
     ).length <= 1
@@ -103,7 +92,6 @@ function validIds(ids) {
 // ============================================================
 
 function loadJson(file) {
-
   if (!fs.existsSync(file)) return null
 
   const data = JSON.parse(
@@ -111,13 +99,10 @@ function loadJson(file) {
   )
 
   if (
-
     !data ||
     typeof data !== 'object' ||
     Array.isArray(data)
-
   ) {
-
     throw new Error(
       `Base de datos inválida: ${file}`
     )
@@ -127,7 +112,6 @@ function loadJson(file) {
 }
 
 function saveJson(file, data) {
-
   const temp = file + '.tmp'
 
   fs.writeFileSync(
@@ -140,6 +124,101 @@ function saveJson(file, data) {
 }
 
 // ============================================================
+// 🛡️ ADVERTENCIAS ADMINISTRATIVAS PN/LID
+// ============================================================
+
+function resetAdminWarns(db, refs) {
+  if (!db) return 0
+
+  const isObject = v =>
+    v &&
+    typeof v === 'object' &&
+    !Array.isArray(v)
+
+  const entries = []
+
+  // Validar todos los grupos y registros.
+
+  for (const group of Object.values(db)) {
+
+    if (!isObject(group)) {
+      throw Error(
+        'Base admin_warns.json inválida'
+      )
+    }
+
+    for (const [key, record] of Object.entries(group)) {
+
+      if (!isObject(record)) {
+        throw Error(
+          'Registro administrativo inválido'
+        )
+      }
+
+      entries.push({
+        group,
+        key,
+        ids: uniqueIds(
+          key,
+          Array.isArray(record.aliases)
+            ? record.aliases
+            : []
+        )
+      })
+    }
+  }
+
+  // Buscar coincidencias PN/LID almacenadas.
+
+  let linked = uniqueIds(refs)
+
+  const hits = new Set()
+
+  let changed = true
+
+  while (changed) {
+
+    changed = false
+
+    for (const entry of entries) {
+
+      if (hits.has(entry)) continue
+
+      if (
+        !entry.ids.some(
+          id => linked.includes(id)
+        )
+      ) continue
+
+      linked = uniqueIds(
+        linked,
+        entry.ids
+      )
+
+      // Evitar eliminar registros de otro usuario.
+
+      if (!validIds(linked)) {
+        throw Error(
+          'Identidades contradictorias en admin_warns.json'
+        )
+      }
+
+      hits.add(entry)
+
+      changed = true
+    }
+  }
+
+  // Eliminar solamente los registros del usuario.
+
+  for (const { group, key } of hits) {
+    delete group[key]
+  }
+
+  return hits.size
+}
+
+// ============================================================
 // 🎯 DETECTAR USUARIO
 // ============================================================
 
@@ -149,23 +228,16 @@ async function getTarget(
   text,
   mentionedJid
 ) {
-
   const ctx =
-
     m.msg?.contextInfo ||
-
     m.message?.extendedTextMessage?.contextInfo ||
-
     m.contextInfo
 
-  // 👤 PRIORIDAD A LA MENCIÓN
+  // Prioridad a la mención.
 
   const mentions = uniqueIds(
-
     m.mentionedJid || [],
-
     mentionedJid || [],
-
     ctx?.mentionedJid || []
   )
 
@@ -181,27 +253,23 @@ async function getTarget(
     ctx?.quotedMessage
   ) {
 
-    // 💬 USUARIO CITADO
+    // Usuario citado.
 
     refs = uniqueIds(
-
       ctx?.participant ||
-
       m.quoted?.key?.participant ||
-
       m.quoted?.sender
     )
 
   } else {
 
-    // 📱 NÚMERO ESCRITO
+    // Número escrito.
 
     const input = String(text || '').trim()
 
     if (
       /^\+?\d{5,20}(?:@lid|@s\.whatsapp\.net)?$/.test(input)
     ) {
-
       refs = uniqueIds(input)
     }
   }
@@ -222,26 +290,20 @@ async function getTarget(
   }
 
   if (!Array.isArray(meta?.participants)) {
-
     throw new Error(
       'No pude consultar los participantes.'
     )
   }
 
-  // ==========================================================
-  // 🔎 BUSCAR PN Y LID REALES
-  // ==========================================================
+  // Buscar PN y LID reales.
 
   const encontrados = meta.participants.filter(
-
     p => participantIds(p).some(
-
       id => refs.includes(id)
     )
   )
 
   if (encontrados.length > 1) {
-
     throw new Error(
       'Se encontraron varias identidades. Operación cancelada.'
     )
@@ -250,51 +312,34 @@ async function getTarget(
   const participante = encontrados[0]
 
   const aliases = uniqueIds(
-
     refs,
-
     participantIds(participante)
   )
 
   if (
     !validIds(aliases) ||
-
     (
       refs.length > 1 &&
-
       (
         !participante ||
-
         !refs.every(
           j => participantIds(participante).includes(j)
         )
       )
     )
   ) {
-
     throw new Error(
       'No pude vincular los identificadores del usuario.'
     )
   }
 
-  // ==========================================================
-  // 📢 IDENTIFICADOR REAL PARA LA MENCIÓN
-  //
-  // Nunca convertir automáticamente LID a PN.
-  // ==========================================================
-
   const mention =
-
     normalizeJid(participante?.id) ||
-
     normalizeJid(participante?.jid) ||
-
     refs[0]
 
   return {
-
     mention,
-
     aliases
   }
 }
@@ -304,7 +349,6 @@ async function getTarget(
 // ============================================================
 
 function panel(icon, title, body) {
-
   return `╭━━〔 ${icon} *${title}* 〕━━╮
 
 ${body}
@@ -327,14 +371,14 @@ const handler = async (
   }
 ) => {
 
-  // 🚫 SOLO GRUPOS
+  // Solo grupos.
 
   if (
     !m.isGroup ||
     !String(m.chat).endsWith('@g.us')
   ) return
 
-  // Evitar dos resets simultáneos.
+  // Evitar resets simultáneos.
 
   if (locks.size) return
 
@@ -349,7 +393,6 @@ const handler = async (
     // ========================================================
 
     const target = await getTarget(
-
       m,
       conn,
       text,
@@ -359,7 +402,6 @@ const handler = async (
     if (!target) {
 
       return await conn.reply(
-
         m.chat,
 
         panel(
@@ -372,6 +414,7 @@ Mencioná, citá o escribí el número.
 
 📌 Ejemplo:
 *${usedPrefix}re @usuario*`
+
         ),
 
         m
@@ -381,7 +424,6 @@ Mencioná, citá o escribí el número.
     const { mention, aliases } = target
 
     const matches = jid =>
-
       aliases.includes(
         normalizeJid(jid)
       )
@@ -391,23 +433,36 @@ Mencioná, citá o escribí el número.
     // ========================================================
 
     const resultados = {
-
       warns: 0,
+      adminWarns: 0,
       perfiles: 0,
       parejas: 0,
       hermanos: 0,
       global: 0
     }
 
-    // Leer las bases antes de modificar registros.
+    // Leer todas las bases antes de guardar cambios.
 
     const warns = loadJson(WARN_FILE)
+
+    const adminWarns = loadJson(ADMIN_WARN_FILE)
+
     const perfiles = loadJson(PERFILES_FILE)
+
     const parejas = loadJson(PAREJAS_FILE)
+
     const hermanos = loadJson(HERMANOS_FILE)
 
+    // Verificar los registros administrativos antes
+    // de modificar los archivos.
+
+    resultados.adminWarns = resetAdminWarns(
+      adminWarns,
+      aliases
+    )
+
     // ========================================================
-    // ⚠️ BORRAR ADVERTENCIAS
+    // ⚠️ BORRAR ADVERTENCIAS NORMALES
     // ========================================================
 
     if (warns) {
@@ -441,6 +496,20 @@ Mencioná, citá o escribí el número.
     }
 
     // ========================================================
+    // 🛡️ BORRAR ADVERTENCIAS ADMINISTRATIVAS
+    // ========================================================
+
+    if (resultados.adminWarns > 0) {
+
+      saveJson(
+        ADMIN_WARN_FILE,
+        adminWarns
+      )
+
+      removed = true
+    }
+
+    // ========================================================
     // 👤 BORRAR PERFILES
     // ========================================================
 
@@ -457,7 +526,10 @@ Mencioná, citá o escribí el número.
 
       if (resultados.perfiles > 0) {
 
-        saveJson(PERFILES_FILE, perfiles)
+        saveJson(
+          PERFILES_FILE,
+          perfiles
+        )
 
         removed = true
       }
@@ -472,11 +544,8 @@ Mencioná, citá o escribí el número.
       for (const id of Object.keys(parejas)) {
 
         if (
-
           matches(id) ||
-
           matches(parejas[id]?.pareja)
-
         ) {
 
           delete parejas[id]
@@ -487,7 +556,10 @@ Mencioná, citá o escribí el número.
 
       if (resultados.parejas > 0) {
 
-        saveJson(PAREJAS_FILE, parejas)
+        saveJson(
+          PAREJAS_FILE,
+          parejas
+        )
 
         removed = true
       }
@@ -502,11 +574,8 @@ Mencioná, citá o escribí el número.
       for (const id of Object.keys(hermanos)) {
 
         if (
-
           matches(id) ||
-
           matches(hermanos[id]?.hermano)
-
         ) {
 
           delete hermanos[id]
@@ -517,7 +586,10 @@ Mencioná, citá o escribí el número.
 
       if (resultados.hermanos > 0) {
 
-        saveJson(HERMANOS_FILE, hermanos)
+        saveJson(
+          HERMANOS_FILE,
+          hermanos
+        )
 
         removed = true
       }
@@ -566,7 +638,6 @@ Mencioná, citá o escribí el número.
         m.chat,
 
         {
-
           text: panel(
             '♻️',
             'RESET DE USUARIO',
@@ -576,6 +647,7 @@ Mencioná, citá o escribí el número.
 👤 *Usuario:* @${mention.split('@')[0]}
 
 No se encontraron datos asociados a los identificadores disponibles.`
+
           ),
 
           mentions: [mention]
@@ -586,24 +658,19 @@ No se encontraron datos asociados a los identificadores disponibles.`
     }
 
     // ========================================================
-    // 📅 FECHA Y HORA
+    // 📅 FECHA Y HORA DE URUGUAY
     // ========================================================
 
     const fecha = new Date().toLocaleString(
-
       'es-UY',
-
       {
         timeZone: 'America/Montevideo'
       }
     )
 
     const estado = cantidad =>
-
       cantidad > 0
-
         ? `✅ Eliminados: ${cantidad}`
-
         : '➖ Sin registros'
 
     // ========================================================
@@ -615,7 +682,6 @@ No se encontraron datos asociados a los identificadores disponibles.`
       m.chat,
 
       {
-
         text: panel(
           '♻️',
           'RESET COMPLETADO',
@@ -631,6 +697,9 @@ No se encontraron datos asociados a los identificadores disponibles.`
 
 ⚠️ Advertencias
 ↳ ${estado(resultados.warns)}
+
+🛡️ Advertencias administrativas
+↳ ${estado(resultados.adminWarns)}
 
 👤 Perfil
 ↳ ${estado(resultados.perfiles)}
@@ -648,9 +717,8 @@ No se encontraron datos asociados a los identificadores disponibles.`
 
 💾 Registros actualizados.
 🛡️ *Operación finalizada.*`
-        ),
 
-        // ✅ MENCIÓN REAL PN / LID
+        ),
 
         mentions: [mention]
       },
@@ -671,18 +739,13 @@ No se encontraron datos asociados a los identificadores disponibles.`
   } catch (error) {
 
     console.warn(
-
       '[RESET]',
-
       error?.message || 'Error desconocido'
     )
 
     const rateLimited =
-
       Number(error?.data) === 429 ||
-
       Number(error?.output?.statusCode) === 429 ||
-
       /rate[-_ ]?overlimit|too many requests|\b429\b/i
         .test(String(error?.message || ''))
 
@@ -699,9 +762,7 @@ No se encontraron datos asociados a los identificadores disponibles.`
             'RESET INCOMPLETO',
 
             removed
-
               ? 'Algunos registros pudieron eliminarse antes del error. Revisá las bases de datos.'
-
               : 'No se pudo completar la operación.'
           ),
 
@@ -722,27 +783,19 @@ No se encontraron datos asociados a los identificadores disponibles.`
 // ============================================================
 
 handler.command = [
-
   'resetabsoluto',
-
   're',
-
   'resetuser',
-
   'borrardatos'
 ]
 
 handler.help = [
-
   're @usuario',
-
   'resetabsoluto @usuario'
 ]
 
 handler.rowner = true
 handler.group = true
-handler.admin = false
-handler.botAdmin = false
 handler.tags = ['owner']
 
 export default handler

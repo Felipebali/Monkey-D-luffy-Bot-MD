@@ -1,14 +1,17 @@
 
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — LISTA NEGRA KICK FIX
 // ============================================================
+// 🤖 WHATSAPP-BOT — BLACKLIST ULTRA VISUAL
+//
 // ✅ Expulsión directa como el comando .k
+// ✅ Nuevo diseño de mensajes
 // ✅ Menciones reales
 // ✅ Compatibilidad PN / LID
 // ✅ Expulsión global
 // ✅ Autoexpulsión al hablar o ingresar
 // ✅ Exclusivo para owners
 // ✅ Protección contra error 429
+// 🚫 Sin privados
 // ============================================================
 
 import fs from 'node:fs'
@@ -16,10 +19,51 @@ import path from 'node:path'
 
 const FILE = path.resolve('./database/blacklist.json')
 
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
+
 const INTERVALO = 1800
 const AVISOS = true
 const PAUSA_429 = 15 * 60 * 1000
-const SEP = '━━━━━━━━━━━━━━━━━━━━'
+const SEP = '━━━━━━━━━━━━━━━━━━'
+
+// ============================================================
+// 🎨 DISEÑO ULTRA VISUAL
+// ============================================================
+
+function panel(icono, titulo, cuerpo) {
+
+  return `╭━━〔 ${icono} *${titulo}* 〕━━╮
+
+${cuerpo}
+
+╰━━━━━━━━━━━━━━━━╯
+      ⚙️ *WHATSAPP-BOT*`
+}
+
+function fechaRegistro(valor) {
+
+  const fecha = new Date(Number(valor))
+
+  if (!valor || !Number.isFinite(fecha.getTime())) {
+    return 'Sin fecha'
+  }
+
+  return fecha.toLocaleDateString('es-UY', {
+    timeZone: 'America/Montevideo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  })
+}
+
+const aviso = texto =>
+  panel('⚠️', 'SEGURIDAD', texto)
+
+// ============================================================
+// 🧠 MEMORIA GLOBAL
+// ============================================================
 
 const KEY = Symbol.for('whatsapp-bot.blacklist.aviso')
 
@@ -317,6 +361,7 @@ const paused = () =>
 function pause() {
 
   if (!paused()) {
+
     console.warn(
       '[BLACKLIST] Error 429: operaciones pausadas.'
     )
@@ -392,6 +437,7 @@ async function enviar(
   } catch (e) {
 
     if (!paused()) {
+
       console.warn(
         '[BLACKLIST] Aviso no enviado:',
         e.message
@@ -468,6 +514,7 @@ function seleccionar(m, cmd) {
     )
 
     if (!j) {
+
       throw Error(
         'No pude identificar al autor citado'
       )
@@ -572,6 +619,7 @@ async function kickUser(
       status != null &&
       Number(status) !== 200
     ) {
+
       throw Error(
         'Expulsión rechazada: ' + status
       )
@@ -600,7 +648,7 @@ async function kickUser(
     )
 
     // ========================================================
-    // 📢 AVISO CON MENCIÓN REAL
+    // 📢 AVISO ULTRA VISUAL CON MENCIÓN REAL
     // ========================================================
 
     if (AVISOS) {
@@ -609,12 +657,20 @@ async function kickUser(
         conn,
         chat,
 
-`🚫 *USUARIO BLOQUEADO — LISTA NEGRA*
-${SEP}
-👤 ${tag(mention)}
+        panel(
+          '🛡️',
+          'SEGURIDAD',
+
+`🚨 *USUARIO EXPULSADO*
+
+👤 *Usuario:* ${tag(mention)}
 📝 *Motivo:* ${motivo(record[1].reason)}
-🚷 *Expulsión automática*
-${SEP}`,
+🚫 *Estado:* Bloqueado
+🌐 *Alcance:* Global
+
+⚠️ No podrá permanecer en los grupos protegidos por el bot.`
+
+        ),
 
         [mention]
       )
@@ -627,6 +683,7 @@ ${SEP}`,
     if (rate(e)) pause()
 
     if (!paused()) {
+
       console.warn(
         '[BLACKLIST]',
         e.message
@@ -698,6 +755,7 @@ const handler = async (
       ])
 
       if (entries.some(([j]) => !j)) {
+
         throw Error(
           'Registro inválido en blacklist.json'
         )
@@ -707,20 +765,41 @@ const handler = async (
 
         entries.length
 
-          ? `🚫 *LISTA NEGRA — ${entries.length} USUARIOS*
+          ? panel(
+              '📋',
+              'LISTA NEGRA',
+
+`👥 *Usuarios bloqueados:* ${entries.length}
+🛡️ *Protección:* Activa
+
 ${SEP}
+
 ` +
 
-            entries.map(([j, d], i) =>
+              entries.map(([j, d], i) =>
 
-`*${i + 1}.* 👤 ${tag(j)}
-📝 ${motivo(d.reason)}`
+`*${String(i + 1).padStart(2, '0')}.* 👤 ${tag(j)}
+📝 Motivo: ${motivo(d.reason)}
+📅 Fecha: ${fechaRegistro(d.addedAt)}`
 
-            ).join('\n\n') +
+              ).join('\n\n') +
 
-            '\n' + SEP
+`\n\n${SEP}
 
-          : '✅ *La lista negra está vacía.*',
+💡 Para liberar: *.unln 1* o mencioná al usuario.`
+
+            )
+
+          : panel(
+              '📋',
+              'LISTA NEGRA',
+
+`✅ *La lista negra está vacía.*
+
+👥 Usuarios bloqueados: 0
+💡 Usá *.ln* citando o mencionando al usuario.`
+
+            ),
 
         entries.map(([j]) => j)
       )
@@ -739,7 +818,19 @@ ${SEP}
       saveDB(db)
 
       return await reply(
-        '✅ *LISTA NEGRA VACIADA*'
+
+        panel(
+          '🧹',
+          'SEGURIDAD',
+
+`✅ *LISTA NEGRA VACIADA*
+
+👥 Registros liberados: ${list.length}
+📋 Bloqueos activos: 0
+
+💾 Base de datos actualizada.`
+
+        )
       )
     }
 
@@ -760,8 +851,13 @@ ${SEP}
       const item = list[Number(input) - 1]
 
       if (!item) {
+
         return await reply(
-          '⚠️ Número de lista inválido.'
+
+          aviso(
+            '⚠️ *POSICIÓN INVÁLIDA*\n\n' +
+            'Usá *.vln* para consultar la lista.'
+          )
         )
       }
 
@@ -769,8 +865,13 @@ ${SEP}
     }
 
     if (!valid(refs)) {
+
       return await reply(
-        '⚠️ Citá o mencioná a un solo usuario.'
+
+        aviso(
+          '⚠️ *FALTA UN USUARIO VÁLIDO*\n\n' +
+          'Citá o mencioná a un solo usuario.'
+        )
       )
     }
 
@@ -791,6 +892,7 @@ ${SEP}
         const p = persona(meta, refs)
 
         if (p) {
+
           f = buscar(
             db,
             ids(refs, pids(p))
@@ -799,8 +901,13 @@ ${SEP}
       }
 
       if (!f.hits.length) {
+
         return await reply(
-          '⚠️ El usuario no está en la lista negra.'
+
+          aviso(
+            'ℹ️ *USUARIO SIN BLOQUEO*\n\n' +
+            'El usuario no está en la lista negra.'
+          )
         )
       }
 
@@ -819,10 +926,18 @@ ${SEP}
 
       return await reply(
 
+        panel(
+          '🕊️',
+          'SEGURIDAD',
+
 `✅ *USUARIO LIBERADO*
-${SEP}
-👤 ${tag(j)}
-${SEP}`,
+
+👤 *Usuario:* ${tag(j)}
+🟢 *Estado:* Desbloqueado
+
+Ya puede permanecer en los grupos del bot.`
+
+        ),
 
         [j]
       )
@@ -851,8 +966,13 @@ ${SEP}`,
       !p ||
       !refs.every(j => pids(p).includes(j))
     ) {
+
       return await reply(
-        '⚠️ No encontré al usuario citado o mencionado.'
+
+        aviso(
+          '⚠️ *USUARIO NO ENCONTRADO*\n\n' +
+          'Citá o mencioná a un participante del grupo.'
+        )
       )
     }
 
@@ -882,8 +1002,13 @@ ${SEP}`,
       same(a, ids(actor, pids(actorP))) ||
       protegido(conn, meta, p, a)
     ) {
+
       return await reply(
-        '⛔ Usuario protegido o autoexpulsión.'
+
+        aviso(
+          '⛔ *ACCIÓN BLOQUEADA*\n\n' +
+          'Usuario protegido o intento de autoexpulsión.'
+        )
       )
     }
 
@@ -983,7 +1108,11 @@ ${SEP}`,
       )
 
       await reply(
-        '⚠️ ' + motivo(e.message)
+
+        aviso(
+          '⚠️ *OPERACIÓN NO COMPLETADA*\n\n' +
+          motivo(e.message)
+        )
       )
     }
 

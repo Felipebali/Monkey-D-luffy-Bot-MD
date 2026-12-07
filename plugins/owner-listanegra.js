@@ -1,15 +1,20 @@
 
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V3.4 MINIMAL
-// ✅ Aviso por cada expulsión confirmada
-// ✅ Lista numerada sin mostrar owner
-// ✅ PN/LID
-// ✅ Protección 429 y antispam
+// 🤖 WHATSAPP-BOT — BLACKLIST V3.5 MINIMAL
+// ✅ Motivo en todas las expulsiones
+// ✅ Diseño unificado
+// ✅ Avisos sin mostrar al owner
+// ✅ Lista numerada
+// ✅ Compatible con PN/LID
+// ✅ Protección antispam y error 429
+// 🚫 Sin privados
 
 import fs from 'node:fs'
 import path from 'node:path'
 
-// CONFIGURACIÓN
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
 
 const FILE = path.resolve('./database/blacklist.json')
 const INTERVALO = 1800
@@ -46,7 +51,9 @@ const grupo = j =>
 const obj = x =>
   x && typeof x === 'object' && !Array.isArray(x)
 
-// IDENTIDADES PN/LID
+// ============================================================
+// 🆔 IDENTIDADES PN/LID
+// ============================================================
 
 function normalize(v, domain = 's.whatsapp.net') {
   let j = String(v ?? '')
@@ -111,10 +118,37 @@ const motivo = t =>
     .trim()
     .slice(0, 160) || 'No especificado'
 
-// DISEÑO MINIMALISTA
+// ============================================================
+// 🎨 DISEÑO MINIMALISTA UNIFICADO
+// ============================================================
 
 const panel = (titulo, cuerpo) =>
   `🤖 *WHATSAPP-BOT*\n${titulo}\n\n${cuerpo}`
+
+// Mismo aviso para todos los grupos.
+// Siempre muestra el motivo original del bloqueo.
+
+function avisoExpulsion(
+  jid,
+  registro,
+  confirmado = true
+) {
+  return panel(
+    '🚫 *LISTA NEGRA*',
+
+`👤 Usuario: ${tag(jid)}
+📝 Motivo: ${motivo(registro?.reason)}
+
+${confirmado
+  ? '🔒 Expulsado por bloqueo global.'
+  : '⚠️ Bloqueo registrado. Expulsión sin confirmar.'}`
+
+  )
+}
+
+// ============================================================
+// 📅 FECHA Y HORA DE URUGUAY
+// ============================================================
 
 function fecha(v) {
   const d = new Date(Number(v))
@@ -140,7 +174,9 @@ function fecha(v) {
   })
 }
 
-// BUSCAR PARTICIPANTE
+// ============================================================
+// 👤 BUSCAR PARTICIPANTE
+// ============================================================
 
 function persona(meta, refs) {
   if (!Array.isArray(meta?.participants)) {
@@ -164,7 +200,9 @@ function persona(meta, refs) {
   return found[0] || null
 }
 
-// PROTEGER OWNERS, BOT Y CREADOR
+// ============================================================
+// 🛡️ PROTEGER OWNERS, BOT Y CREADOR
+// ============================================================
 
 function protegido(conn, meta, p, a) {
   const raw = Array.isArray(global.owner)
@@ -216,7 +254,9 @@ function protegido(conn, meta, p, a) {
   return false
 }
 
-// BASE DE DATOS
+// ============================================================
+// 💾 BASE DE DATOS ORIGINAL
+// ============================================================
 
 function readDB() {
   try {
@@ -284,7 +324,9 @@ function buscar(d, refs) {
   return { a, hits }
 }
 
-// PROTECCIÓN CONTRA ERROR 429
+// ============================================================
+// 🚨 PROTECCIÓN CONTRA ERROR 429
+// ============================================================
 
 const rate = e => [
   e,
@@ -336,9 +378,16 @@ async function api(fn) {
   }
 }
 
-// MENSAJES Y REACCIONES
+// ============================================================
+// 📢 MENSAJES Y REACCIONES
+// ============================================================
 
-async function enviar(conn, chat, text, mentions = []) {
+async function enviar(
+  conn,
+  chat,
+  text,
+  mentions = []
+) {
   if (paused()) return false
 
   try {
@@ -387,11 +436,16 @@ async function reaccionar(conn, m, emoji) {
 
   } catch (e) {
     if (rate(e)) pause()
-    else console.warn('[BLACKLIST] Reacción:', e?.message)
+    else console.warn(
+      '[BLACKLIST] Reacción:',
+      e?.message
+    )
   }
 }
 
-// CONTROL ANTISPAM
+// ============================================================
+// 🔕 CONTROL ANTISPAM
+// ============================================================
 
 function permitir(map, key, ms) {
   const now = Date.now()
@@ -409,7 +463,9 @@ function permitir(map, key, ms) {
   return true
 }
 
-// ACCESO DENEGADO
+// ============================================================
+// 🔒 ACCESO DENEGADO
+// ============================================================
 
 async function denegar(conn, m) {
   if (
@@ -431,7 +487,9 @@ async function denegar(conn, m) {
   }
 }
 
-// SELECCIONAR USUARIO
+// ============================================================
+// 🎯 SELECCIONAR USUARIO
+// ============================================================
 
 function seleccionar(m, cmd) {
   const contexts = [
@@ -496,7 +554,7 @@ function seleccionar(m, cmd) {
 }
 
 // ============================================================
-// EXPULSIÓN DIRECTA CON AVISO OPCIONAL
+// 🚫 EXPULSIÓN CON MOTIVO EN TODOS LOS GRUPOS
 // ============================================================
 
 async function kickUser(
@@ -519,9 +577,13 @@ async function kickUser(
 
     const a = ids(refs, pids(p))
 
+    // Proteger propietarios.
+
     if (protegido(conn, meta, p, a)) {
       throw Error('Usuario protegido')
     }
+
+    // Verificar administrador del bot.
 
     const bot = persona(
       meta,
@@ -540,11 +602,18 @@ async function kickUser(
       throw Error('JID no disponible')
     }
 
-    if (!buscar(readDB(), a).hits.length) {
-      return false
-    }
+    // Recuperar el registro y motivo originales.
 
+    const registro = buscar(
+      readDB(),
+      a
+    ).hits[0]
+
+    if (!registro) return false
+
+    // ========================================================
     // EXPULSAR
+    // ========================================================
 
     const result = await api(() => {
       if (!buscar(readDB(), a).hits.length) {
@@ -592,7 +661,7 @@ async function kickUser(
     }
 
     // ========================================================
-    // AVISO DE EXPULSIÓN CONFIRMADA
+    // AVISO UNIFICADO CON MOTIVO
     // ========================================================
 
     if (avisar && AVISOS && !paused()) {
@@ -600,7 +669,10 @@ async function kickUser(
         conn,
         chat,
 
-        `🚫 ${tag(user)} fue expulsado por estar en la lista negra.`,
+        avisoExpulsion(
+          user,
+          registro[1]
+        ),
 
         [user]
       )
@@ -619,7 +691,9 @@ async function kickUser(
   }
 }
 
-// HANDLER PRINCIPAL
+// ============================================================
+// 👑 HANDLER PRINCIPAL
+// ============================================================
 
 const handler = async (
   m,
@@ -673,12 +747,8 @@ const handler = async (
     const list = lista(db)
     const input = String(text).trim()
 
-    const autor = normalize(
-      m.key?.participant || m.sender
-    )
-
     // ========================================================
-    // .VLN — LISTA NUMERADA SIN OWNER
+    // 📋 .VLN — LISTA NUMERADA SIN OWNER
     // ========================================================
 
     if (cmd === 'vln') {
@@ -708,13 +778,13 @@ const handler = async (
         : '✅ No hay usuarios bloqueados.'
 
       return await reply(
-        panel('🚫 *LISTA NEGRA*', cuerpo),
+        panel('📋 *LISTA NEGRA*', cuerpo),
         entries.map(([j]) => j)
       )
     }
 
     // ========================================================
-    // .CLRN — LIMPIAR LISTA NEGRA
+    // 🧹 .CLRN — LIMPIAR LISTA NEGRA
     // ========================================================
 
     if (cmd === 'clrn') {
@@ -729,21 +799,21 @@ const handler = async (
         panel(
           '🧹 *LISTA VACIADA*',
 
-`👑 Por: ${tag(autor)}
-🕊️ Registros liberados: ${list.length}
+`🕊️ Registros liberados: ${list.length}
 ✅ Bloqueos activos: 0`
 
-        ),
-
-        [autor]
+        )
       )
     }
 
     // ========================================================
-    // SELECCIÓN POR NÚMERO, CITA O MENCIÓN
+    // 🎯 SELECCIÓN POR NÚMERO, CITA O MENCIÓN
     // ========================================================
 
     let refs
+
+    // El número tiene prioridad.
+    // .unln 1, .unln 2, .unln 3...
 
     if (
       cmd === 'unln' &&
@@ -775,7 +845,7 @@ const handler = async (
     }
 
     // ========================================================
-    // .UNLN — LIBERAR USUARIO
+    // 🕊️ .UNLN — LIBERAR USUARIO
     // ========================================================
 
     if (cmd === 'unln') {
@@ -821,18 +891,19 @@ const handler = async (
         panel(
           '🕊️ *USUARIO LIBERADO*',
 
-`👤 ${tag(j)}
-👑 Por: ${tag(autor)}
+`👤 Usuario: ${tag(j)}
+📝 Motivo original: ${motivo(f.hits[0][1].reason)}
+
 ✅ Bloqueo global retirado.`
 
         ),
 
-        [j, autor]
+        [j]
       )
     }
 
     // ========================================================
-    // .LN — BLOQUEAR Y EXPULSAR
+    // 🚫 .LN — BLOQUEAR Y EXPULSAR
     // ========================================================
 
     const meta = await api(
@@ -866,6 +937,8 @@ const handler = async (
 
     const actorP = persona(meta, actor)
 
+    // Proteger owners y evitar autoexpulsiones.
+
     if (
       !actorP ||
       actorP === p ||
@@ -885,7 +958,9 @@ const handler = async (
       throw Error('JID no disponible')
     }
 
-    // Guardar bloqueo global.
+    // ========================================================
+    // 💾 GUARDAR BLOQUEO Y MOTIVO
+    // ========================================================
 
     db[j] = {
       ...db[j],
@@ -895,6 +970,9 @@ const handler = async (
       reason: motivo(
         input.replace(/@\S+/g, '')
       ),
+
+      // Owner guardado internamente.
+      // No aparece en los avisos.
 
       addedBy: m.sender,
       addedAt: Date.now(),
@@ -910,7 +988,7 @@ const handler = async (
     saveDB(db)
 
     // ========================================================
-    // EXPULSAR DEL GRUPO ACTUAL
+    // 🚫 EXPULSAR DEL GRUPO ACTUAL
     // ========================================================
 
     const expulsado = await kickUser(
@@ -925,37 +1003,30 @@ const handler = async (
       p.id || p.jid
     )
 
-    // Un solo aviso combinado.
-    // Evita duplicar bloqueo y expulsión.
+    // Un único aviso en el grupo original.
 
     if (AVISOS && !paused()) {
 
       await reply(
-        panel(
-          '🚫 *LISTA NEGRA*',
 
-`👤 ${tag(mention)}
-📝 Motivo: ${db[j].reason}
-👑 Por: ${tag(autor)}
-
-${expulsado
-  ? '✅ Bloqueado globalmente y expulsado de este grupo por estar en la lista negra.'
-  : '⚠️ Bloqueo registrado. Expulsión sin confirmar.'}`
-
+        avisoExpulsion(
+          mention,
+          db[j],
+          expulsado
         ),
 
-        [mention, autor]
+        [mention]
       )
     }
 
     // ========================================================
-    // EXPULSAR DE LOS DEMÁS GRUPOS
-    // CON UN AVISO CORTO EN CADA GRUPO
+    // 🌎 EXPULSAR DE TODOS LOS DEMÁS GRUPOS
     // ========================================================
 
     if (paused()) return
 
     try {
+
       const groups = await api(
         () => conn.groupFetchAllParticipating()
       )
@@ -979,7 +1050,8 @@ ${expulsado
           )
         ) continue
 
-        // TRUE activa el aviso de expulsión.
+        // Cada expulsión confirmada tendrá
+        // su aviso con el motivo original.
 
         await kickUser(
           conn,
@@ -1017,7 +1089,7 @@ ${expulsado
 }
 
 // ============================================================
-// AUTOEXPULSIÓN
+// 🚨 AUTOEXPULSIÓN CON MOTIVO
 // ============================================================
 
 async function auto(conn, m, refs) {
@@ -1033,6 +1105,7 @@ async function auto(conn, m, refs) {
   mem.busy = true
 
   try {
+
     const f = buscar(readDB(), refs)
 
     if (!f.hits.length) return
@@ -1057,8 +1130,6 @@ async function auto(conn, m, refs) {
       persona(meta, f.a) !== p
     ) return
 
-    // Expulsar sin aviso interno para aplicar antispam.
-
     const ok = await kickUser(
       conn,
       m.chat,
@@ -1067,8 +1138,9 @@ async function auto(conn, m, refs) {
       false
     )
 
-    // Aviso automático.
-    // Máximo uno cada 15 segundos por grupo.
+    // ========================================================
+    // 📢 AVISO AUTOMÁTICO UNIFICADO
+    // ========================================================
 
     if (
       ok &&
@@ -1086,7 +1158,10 @@ async function auto(conn, m, refs) {
         conn,
         m.chat,
 
-        `🚫 ${tag(j)} fue expulsado por estar en la lista negra.`,
+        avisoExpulsion(
+          j,
+          f.hits[0][1]
+        ),
 
         [j]
       )
@@ -1100,7 +1175,9 @@ async function auto(conn, m, refs) {
   }
 }
 
-// AUTOEXPULSIÓN AL HABLAR
+// ============================================================
+// 🚫 AUTOEXPULSIÓN AL HABLAR
+// ============================================================
 
 handler.all = async function (m) {
 
@@ -1124,7 +1201,9 @@ handler.all = async function (m) {
   )
 }
 
-// AUTOEXPULSIÓN AL INGRESAR
+// ============================================================
+// 🚫 AUTOEXPULSIÓN AL INGRESAR
+// ============================================================
 
 handler.before = async function (
   m,
@@ -1153,7 +1232,9 @@ handler.before = async function (
   return false
 }
 
-// CONFIGURACIÓN FINAL
+// ============================================================
+// ⚙️ CONFIGURACIÓN FINAL
+// ============================================================
 
 handler.command = /^(ln|unln|vln|clrn)$/i
 

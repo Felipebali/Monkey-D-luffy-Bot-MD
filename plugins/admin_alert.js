@@ -1,6 +1,18 @@
 
 // 📂 plugins/admin-warn.js
-// 🤖 WHATSAPP-BOT — ADMIN WARN V3.0 OWNER EDITION
+// ============================================================
+// 🤖 WHATSAPP-BOT — ADMIN WARN V3.1
+// 💎 OWNER EDITION — COMMAND FIX
+//
+// ✅ Comandos corregidos
+// ✅ Exclusivo para owners
+// ✅ Menciones reales PN / LID
+// ✅ Advertencias por grupo
+// ✅ Despromoción automática 3/3
+// ✅ Protección de owners y bot
+// 🚫 Sin expulsiones
+// 🚫 Sin privados
+// ============================================================
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -501,7 +513,6 @@ const handler = async (
     conn,
     command,
     text = '',
-    isROwner,
     usedPrefix = '.'
   } = {}
 ) => {
@@ -518,8 +529,12 @@ const handler = async (
 
   ) return
 
+  // ✅ Normalizar comando.
+
   const cmd =
-    String(command || '').toLowerCase()
+    String(command || '')
+      .toLowerCase()
+      .replace(/^\./, '')
 
   if (!commands.includes(cmd)) return
 
@@ -527,7 +542,8 @@ const handler = async (
   // 👑 EXCLUSIVO PARA OWNERS PRINCIPALES
   // ==========================================================
 
-  if (isROwner !== true) return
+  // El handler principal verifica handler.rowner = true.
+  // Igual que el plugin de lista negra que funciona.
 
   // Evitar operaciones simultáneas.
 
@@ -1138,10 +1154,11 @@ const handler = async (
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN — COMMAND FIX
 // ============================================================
 
-handler.command = commands
+handler.command =
+  /^(admad|unadmad|listadmad|veradmad|clearadmad)$/i
 
 handler.help = [
 
@@ -1156,7 +1173,7 @@ handler.help = [
   'clearadmad'
 ]
 
-handler.tags = ['admin']
+handler.tags = ['owner']
 
 handler.group = true
 

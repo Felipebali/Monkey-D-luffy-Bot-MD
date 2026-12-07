@@ -1,6 +1,10 @@
 
 // 📂 plugins/propietario-listanegra.js
-// WHATSAPP-BOT — BLACKLIST V3.2 MINIMAL
+// 🤖 WHATSAPP-BOT — BLACKLIST V3.3 MINIMAL
+// ✅ Lista numerada sin mostrar al owner
+// ✅ Expulsiones globales silenciosas
+// ✅ Compatible con PN/LID
+// ✅ Protección antispam y error 429
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -643,7 +647,7 @@ const handler = async (
     )
 
     // ==========================================
-    // .VLN — VER LISTA NEGRA NUMERADA
+    // .VLN — LISTA NUMERADA SIN MOSTRAR OWNER
     // ==========================================
 
     if (cmd === 'vln') {
@@ -664,7 +668,6 @@ const handler = async (
 
 `*${i + 1}.* ${tag(j)}
 📝 ${motivo(d.reason)}
-👑 Por: ${tag(d.addedBy)}
 📅 ${fecha(d.addedAt)}`
 
           ).join('\n\n') +
@@ -676,10 +679,10 @@ const handler = async (
       return await reply(
         panel('🚫 *LISTA NEGRA*', cuerpo),
 
-        entries.flatMap(([j, d]) => [
-          j,
-          d.addedBy
-        ])
+        // Solo mencionar a los usuarios bloqueados.
+        // No mencionar al owner que los bloqueó.
+
+        entries.map(([j]) => j)
       )
     }
 
@@ -867,6 +870,9 @@ const handler = async (
         input.replace(/@\S+/g, '')
       ),
 
+      // Se guarda internamente.
+      // No se muestra en .vln.
+
       addedBy: m.sender,
       addedAt: Date.now(),
       aliases: a
@@ -914,7 +920,7 @@ ${expulsado
       )
     }
 
-    // Expulsar de los demás grupos SILENCIOSAMENTE.
+    // Expulsar de los demás grupos silenciosamente.
     // Sin mensajes, reacciones ni resumen extra.
 
     if (paused()) return

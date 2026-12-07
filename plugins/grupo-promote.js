@@ -568,8 +568,4 @@ handler.owner = false
 
 handler.rowner = false
 
-handler.limit = false
-
-handler.register = false
-
 export default handler

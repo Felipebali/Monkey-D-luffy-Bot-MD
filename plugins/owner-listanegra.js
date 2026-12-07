@@ -2,9 +2,11 @@
 // 📂 plugins/propietario-listanegra.js
 // ============================================================
 // 🤖 WHATSAPP-BOT — BLACKLIST ULTRA VISUAL
+// 🎭 REACTION FIX
 //
 // ✅ Expulsión directa como el comando .k
-// ✅ Nuevo diseño de mensajes
+// ✅ Diseño ULTRA VISUAL
+// ✅ Reacciones en todos los comandos
 // ✅ Menciones reales
 // ✅ Compatibilidad PN / LID
 // ✅ Expulsión global
@@ -25,6 +27,7 @@ const FILE = path.resolve('./database/blacklist.json')
 
 const INTERVALO = 1800
 const AVISOS = true
+const REACCIONES = true
 const PAUSA_429 = 15 * 60 * 1000
 const SEP = '━━━━━━━━━━━━━━━━━━'
 
@@ -239,6 +242,7 @@ function protegido(conn, meta, p, a) {
     }
 
     if (!member && !comparable(a, linked)) {
+
       throw Error(
         'No pude descartar un owner protegido por PN/LID'
       )
@@ -445,6 +449,45 @@ async function enviar(
     }
 
     return false
+  }
+}
+
+// ============================================================
+// 🎭 SISTEMA DE REACCIONES
+//
+// .ln   → 🚫
+// .unln → 🕊️
+// .vln  → 📋
+// .clrn → 🧹
+//
+// Una sola reacción por comando.
+// Respeta la protección contra error 429.
+// ============================================================
+
+async function reaccionar(conn, m, emoji) {
+
+  if (
+    !REACCIONES ||
+    paused() ||
+    !m?.key?.id
+  ) return
+
+  try {
+
+    await api(() =>
+      conn.sendMessage(m.chat, {
+        react: {
+          text: emoji,
+          key: m.key
+        }
+      })
+    )
+
+  } catch (e) {
+
+    if (rate(e)) pause()
+
+    // Un fallo de reacción no invalida la operación.
   }
 }
 
@@ -735,6 +778,21 @@ const handler = async (
   const reply = (s, a) =>
     enviar(conn, m.chat, s, a)
 
+  // ==========================================================
+  // 🎭 CONFIRMACIÓN CON REACCIÓN
+  // ==========================================================
+
+  const confirmar = async (s, a, emoji) => {
+
+    const ok = await reply(s, a)
+
+    if (ok) {
+      await reaccionar(conn, m, emoji)
+    }
+
+    return ok
+  }
+
   try {
 
     const db = readDB()
@@ -761,7 +819,7 @@ const handler = async (
         )
       }
 
-      return await reply(
+      return await confirmar(
 
         entries.length
 
@@ -801,7 +859,9 @@ ${SEP}
 
             ),
 
-        entries.map(([j]) => j)
+        entries.map(([j]) => j),
+
+        '📋'
       )
     }
 
@@ -817,7 +877,7 @@ ${SEP}
 
       saveDB(db)
 
-      return await reply(
+      return await confirmar(
 
         panel(
           '🧹',
@@ -830,7 +890,11 @@ ${SEP}
 
 💾 Base de datos actualizada.`
 
-        )
+        ),
+
+        [],
+
+        '🧹'
       )
     }
 
@@ -924,7 +988,7 @@ ${SEP}
 
       const j = refs[0]
 
-      return await reply(
+      return await confirmar(
 
         panel(
           '🕊️',
@@ -939,7 +1003,9 @@ Ya puede permanecer en los grupos del bot.`
 
         ),
 
-        [j]
+        [j],
+
+        '🕊️'
       )
     }
 
@@ -1094,7 +1160,14 @@ Ya puede permanecer en los grupos del bot.`
       )
     }
 
-    // Sin mensajes adicionales de registro.
+    // ========================================================
+    // 🚫 REACCIÓN AL COMANDO ORIGINAL
+    //
+    // Confirma el registro en la lista negra.
+    // No se envían mensajes adicionales.
+    // ========================================================
+
+    await reaccionar(conn, m, '🚫')
 
   } catch (e) {
 

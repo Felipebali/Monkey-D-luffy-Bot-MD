@@ -1,346 +1,391 @@
 
 // 📂 plugins/propietario-kick.js
-// 🤖 WHATSAPP-BOT — OWNER KICK
-// 👑 Exclusivo para ROOT OWNERS
-// ✅ No requiere que el owner sea administrador
-// ✅ Compatible con PN/LID
-// ✅ Sin spam
+// 🤖 WHATSAPP-BOT — OWNER KICK V2.1
+// 🔇 SILENT MODE
+// 🔤 ko / KO sin prefijo
+// 👑 Exclusivo para global.owner
+// 🛡️ Compatible con PN/LID
+// 🚫 Sin reacciones ni avisos de expulsión
 
-function normalize(value, domain = 's.whatsapp.net') {
-  let jid = String(value ?? '')
+function normalizar(v, dominio = 's.whatsapp.net') {
+  let j = String(v ?? '')
     .trim()
     .toLowerCase()
     .replace(/:\d+@/g, '@')
     .replace(/@c\.us$/, '@s.whatsapp.net')
 
-  if (/^\+?\d+$/.test(jid)) {
-    jid = jid.replace(/^\+/, '') + '@' + domain
+  if (/^\+?\d+$/.test(j)) {
+    j = j.replace(/^\+/, '') + '@' + dominio
   }
 
-  return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
-    ? jid
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(j)
+    ? j
     : ''
 }
 
-const ids = (...values) => [
-  ...new Set(
-    values.flat(Infinity)
-      .map(v => normalize(v))
-      .filter(Boolean)
-  )
-]
+const ids = (...v) => [...new Set(
+  v.flat(Infinity)
+    .map(x => normalizar(x))
+    .filter(Boolean)
+)]
 
 const pids = p => ids(
   p?.id,
   p?.jid,
-  normalize(p?.lid, 'lid'),
+  normalizar(p?.lid, 'lid'),
   p?.phoneNumber,
   p?.pn
 )
 
-const same = (a, b) =>
+const iguales = (a, b) =>
   a.some(j => b.includes(j))
 
-const valid = a =>
+const validos = a =>
   a.length > 0 &&
   a.filter(j => j.endsWith('@lid')).length <= 1 &&
   a.filter(j => j.endsWith('@s.whatsapp.net')).length <= 1
 
-const comparable = (a, b) =>
+const comparables = (a, b) =>
   a.some(j =>
     b.some(k => j.split('@')[1] === k.split('@')[1])
   )
 
-function buscarParticipante(participants, refs) {
-  const encontrados = participants.filter(
-    p => same(pids(p), refs)
+// ============================================================
+// 👑 OBTENER ROOT OWNERS REALES
+// ============================================================
+
+function getOwners() {
+  const raw = Array.isArray(global.owner)
+    ? global.owner
+    : global.owner
+      ? [global.owner]
+      : []
+
+  return raw.map(o => {
+    const v = Array.isArray(o) ? o[0] : o
+
+    return v && typeof v === 'object'
+      ? ids(pids(v), v.number, v.numero)
+      : ids(v)
+  })
+}
+
+// ============================================================
+// 👤 BUSCAR PARTICIPANTE PN/LID
+// ============================================================
+
+function miembro(meta, refs) {
+
+  if (!Array.isArray(meta?.participants)) {
+    throw Error('Participantes no disponibles')
+  }
+
+  const encontrados = meta.participants.filter(
+    p => iguales(pids(p), refs)
   )
 
   if (
     encontrados.length > 1 ||
     (
       encontrados.length &&
-      !valid(ids(refs, pids(encontrados[0])))
+      !validos(ids(refs, pids(encontrados[0])))
     )
   ) {
-    throw new Error('Identidad contradictoria')
+    throw Error('Identidad contradictoria')
   }
 
   return encontrados[0] || null
 }
 
-const handler = async (m, { conn }) => {
+const esAdmin = p =>
+  p?.admin === 'admin' ||
+  p?.admin === 'superadmin' ||
+  p?.isAdmin === true ||
+  p?.isSuperAdmin === true
 
-  if (!m.isGroup) return
+// ============================================================
+// 🔤 ACTIVADOR SIN PREFIJO
+// ============================================================
 
-  // 🎯 DETECTAR USUARIO
+const patron = /^\s*ko(?:\s+@\S+)?\s*$/i
 
-  const menciones = ids(m.mentionedJid || [])
+// ============================================================
+// 👑 HANDLER PRINCIPAL
+// ============================================================
 
-  if (menciones.length > 1) {
-    return m.reply(
-      '⚠️ Mencioná a un solo usuario.'
-    )
-  }
-
-  const user = normalize(
-    menciones[0] ||
-    m.quoted?.key?.participant ||
-    m.quoted?.sender
-  )
-
-  if (!user) {
-    return m.reply(
-      '📌 Mencioná o citá al usuario que querés expulsar.'
-    )
-  }
+const handler = async (
+  m,
+  { conn, groupMetadata } = {}
+) => {
 
   if (
-    !menciones.length &&
-    m.quoted?.chat &&
-    m.quoted.chat !== m.chat
-  ) {
-    return m.reply(
-      '⚠️ Citá un mensaje de este grupo.'
-    )
-  }
+    !conn ||
+    !m.isGroup ||
+    !m.chat?.endsWith('@g.us')
+  ) return
+
+  const texto = String(m.text || '').trim()
+
+  if (!patron.test(texto)) return
+
+  // 🔐 Obtener propietarios autorizados.
+
+  const owners = getOwners()
+
+  if (
+    !owners.length ||
+    owners.some(a => !validos(a))
+  ) return
+
+  const actorIds = ids(
+    m.sender,
+    m.senderAlt,
+    m.key?.participant,
+    m.key?.participantAlt
+  )
+
+  if (!validos(actorIds)) return
+
+  let autorizado = false
 
   try {
 
-    // 📋 INFORMACIÓN DEL GRUPO
+    let meta = groupMetadata?.participants
+      ? groupMetadata
+      : await conn.groupMetadata(m.chat)
 
-    const metadata = await conn.groupMetadata(m.chat)
+    let actor = miembro(meta, actorIds)
 
-    const participants = metadata.participants
-
-    if (!Array.isArray(participants)) {
-      return m.reply(
-        '❌ No se pudieron obtener los participantes.'
-      )
-    }
-
-    // 👑 IDENTIFICAR OWNERS
-
-    const rawOwners = Array.isArray(global.owner)
-      ? global.owner
-      : global.owner
-        ? [global.owner]
-        : []
-
-    const owners = rawOwners.map(o => {
-
-      const v = Array.isArray(o) ? o[0] : o
-
-      return v && typeof v === 'object'
-        ? ids(pids(v), v.number, v.numero)
-        : ids(v)
-    })
+    // 🔐 SOLO GLOBAL.OWNER
+    // Ignorar a administradores y usuarios no autorizados.
 
     if (
-      !owners.length ||
-      owners.some(a => !valid(a))
-    ) {
-      return m.reply(
-        '⚠️ No se pudieron verificar los owners protegidos.'
+      !actor ||
+      !owners.some(a =>
+        iguales(a, ids(actorIds, pids(actor)))
       )
+    ) return
+
+    autorizado = true
+
+    // Verificar información actualizada.
+
+    if (meta === groupMetadata) {
+
+      meta = await conn.groupMetadata(m.chat)
+
+      actor = miembro(meta, actorIds)
+
+      if (
+        !actor ||
+        !owners.some(a =>
+          iguales(a, ids(actorIds, pids(actor)))
+        )
+      ) return
     }
 
+    // ========================================================
     // 🤖 VERIFICAR ADMINISTRADOR DEL BOT
+    // ========================================================
 
     const botIds = ids(
       pids(conn.user),
       pids(conn.authState?.creds?.me)
     )
 
-    if (!valid(botIds)) {
+    if (
+      !validos(botIds) ||
+      !esAdmin(miembro(meta, botIds))
+    ) {
       return m.reply(
-        '⚠️ No se pudo verificar la identidad del bot.'
+        '❌ Necesito ser administrador.'
       )
     }
 
-    const bot = buscarParticipante(
-      participants,
-      botIds
-    )
+    // ========================================================
+    // 🎯 DETECTAR USUARIO
+    // ========================================================
 
-    const botAdmin =
-      bot?.admin === 'admin' ||
-      bot?.admin === 'superadmin' ||
-      bot?.isAdmin === true ||
-      bot?.isSuperAdmin === true
+    let refs
 
-    if (!botAdmin) {
-      return m.reply(
-        '❌ Necesito ser administrador del grupo.'
+    if (/^ko\s+@/i.test(texto)) {
+
+      // Mediante mención.
+
+      refs = ids(m.mentionedJid || [])
+
+    } else {
+
+      // Mediante mensaje citado.
+
+      const q = m.quoted
+
+      if (!q) {
+        return m.reply(
+          '📌 Citá o mencioná al usuario.'
+        )
+      }
+
+      if (
+        [q.chat, q.key?.remoteJid]
+          .filter(Boolean)
+          .some(j => j !== m.chat)
+      ) {
+        return m.reply(
+          '⚠️ Citá un mensaje de este grupo.'
+        )
+      }
+
+      refs = ids(
+        q.key?.participant,
+        q.sender
       )
     }
 
-    // 👤 IDENTIFICAR OBJETIVO
+    if (!validos(refs)) {
+      return m.reply(
+        '⚠️ Seleccioná un solo usuario.'
+      )
+    }
 
-    const target = buscarParticipante(
-      participants,
-      [user]
-    )
+    const target = miembro(meta, refs)
 
     if (!target) {
       return m.reply(
-        '⚠️ El usuario no está en el grupo o no pude verificar su identidad.'
+        '⚠️ Usuario no encontrado.'
       )
     }
 
-    const targetIds = pids(target)
+    const targetIds = ids(
+      refs,
+      pids(target)
+    )
 
-    if (!valid(targetIds)) {
-      return m.reply(
-        '⚠️ Identidad del usuario no verificada.'
-      )
-    }
-
-    // 🛡️ PROTEGER AL CREADOR DEL GRUPO
+    // ========================================================
+    // 🛡️ PROTEGER CREADOR, BOT Y OWNERS
+    // ========================================================
 
     if (
       target.admin === 'superadmin' ||
       target.isSuperAdmin === true
     ) {
       return m.reply(
-        '👑 No se puede expulsar al creador del grupo.'
+        '🛡️ Usuario protegido.'
       )
     }
-
-    // 🛡️ PROTEGER OWNERS, BOT Y CREADOR
 
     const protegidos = [
       ...owners,
       botIds,
-      ids(metadata.owner, metadata.ownerPn),
-      ids(
-        m.sender,
-        m.senderAlt,
-        m.key?.participant,
-        m.key?.participantAlt
-      )
+      ids(actorIds, pids(actor)),
+      ids(meta.owner, meta.ownerPn)
     ].filter(a => a.length)
 
-    for (const refs of protegidos) {
+    for (const a of protegidos) {
 
-      const protegido = buscarParticipante(
-        participants,
-        refs
-      )
+      const p = miembro(meta, a)
 
-      const aliases = ids(
-        refs,
-        pids(protegido)
+      const alias = ids(
+        a,
+        pids(p)
       )
 
       if (
-        protegido === target ||
-        same(targetIds, aliases)
+        p === target ||
+        iguales(targetIds, alias)
       ) {
         return m.reply(
-          '🛡️ No podés expulsar a un usuario protegido.'
+          '🛡️ Usuario protegido.'
         )
       }
 
-      // Evitar expulsiones por confusión entre PN y LID.
+      // Evitar confusiones entre PN y LID.
 
       if (
-        !protegido &&
-        !comparable(targetIds, aliases)
+        !p &&
+        !comparables(targetIds, alias)
       ) {
         return m.reply(
-          '⚠️ No pude descartar que sea un usuario protegido.'
+          '⚠️ No pude verificar los usuarios protegidos.'
         )
       }
     }
 
-    // 🔪 EXPULSAR USUARIO
+    // ========================================================
+    // 🔇 EXPULSIÓN SILENCIOSA
+    // ========================================================
 
     const jid = target.id || target.jid
 
-    if (!normalize(jid)) {
+    if (!normalizar(jid)) {
       return m.reply(
-        '❌ Identificador no disponible.'
+        '⚠️ Identidad no disponible.'
       )
     }
 
-    const result = await conn.groupParticipantsUpdate(
+    const resultado = await conn.groupParticipantsUpdate(
       m.chat,
       [jid],
       'remove'
     )
 
-    const status = Array.isArray(result)
-      ? result[0]?.status
-      : result?.status
-
-    // Verificar respuesta de WhatsApp.
+    const estado = Array.isArray(resultado)
+      ? resultado[0]?.status
+      : resultado?.status
 
     if (
-      status != null &&
-      Number(status) !== 200
+      estado != null &&
+      Number(estado) !== 200
     ) {
       return m.reply(
         '❌ WhatsApp rechazó la expulsión.'
       )
     }
 
-    // Si no devuelve estado, verificar nuevamente.
+    // Confirmar si WhatsApp no devuelve estado.
 
-    if (status == null) {
+    if (estado == null) {
 
       const fresh = await conn.groupMetadata(m.chat)
 
       if (
-        !Array.isArray(fresh.participants) ||
-        buscarParticipante(
-          fresh.participants,
-          targetIds
-        ) ||
+        miembro(fresh, targetIds) ||
         fresh.participants.some(
-          p => !comparable(targetIds, pids(p))
+          p => !comparables(targetIds, pids(p))
         )
       ) {
         return m.reply(
-          '⚠️ No se pudo confirmar la expulsión.'
+          '⚠️ Expulsión sin confirmar.'
         )
       }
     }
 
-    // 🎭 ÚNICAMENTE REACCIÓN
+    // ========================================================
+    // 🔇 FINALIZAR SILENCIOSAMENTE
+    //
+    // Sin reacciones.
+    // Sin mensajes de éxito.
+    // Sin mensajes privados.
+    // ========================================================
 
-    try {
+    return
 
-      if (typeof m.react === 'function') {
+  } catch {
 
-        await m.react('🔪')
-
-      } else if (m.key?.id) {
-
-        await conn.sendMessage(m.chat, {
-          react: {
-            text: '🔪',
-            key: m.key
-          }
-        })
-      }
-
-    } catch {}
-
-    // Sin mensaje adicional.
-
-  } catch (err) {
-
-    return m.reply(
-      '❌ No se pudo expulsar al usuario.'
-    )
+    if (autorizado) {
+      return m.reply(
+        '❌ No se pudo expulsar al usuario.'
+      )
+    }
   }
 }
 
-handler.help = ['ko']
-handler.tags = ['owner']
-handler.command = ['ko', 'kowner', 'kickowner']
-handler.rowner = true
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
+
+handler.customPrefix = patron
+handler.command = new RegExp()
 handler.group = true
 
 export default handler

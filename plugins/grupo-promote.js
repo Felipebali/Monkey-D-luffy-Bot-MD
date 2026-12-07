@@ -1,25 +1,31 @@
+
 /**
  * 📂 plugins/grupo-promote.js
- * 👑 WHATSAPP-BOT — PROMOTE V2
+ * 👑 WHATSAPP-BOT — PROMOTE V2.1
  *
- * Permisos + Historial + PN/LID
- * Sin duplicación de avisos con evento.js
+ * ✅ Menciones reales PN/LID
+ * ✅ Mención del usuario promovido
+ * ✅ Mención de quien lo promovió
+ * ✅ Historial de administradores
+ * ✅ Sin duplicación de avisos con evento.js
+ * 🚫 Sin privados
  */
 
 const REGISTRO = Symbol.for('whatsapp-bot.adminActions')
 
 // ============================================================
-// NORMALIZAR IDENTIDADES
+// 🆔 NORMALIZAR IDENTIDADES
 // ============================================================
 
-function normalizeJid(value) {
+function normalizeJid(value, domain = 's.whatsapp.net') {
+
     let jid = String(value || '')
         .trim()
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?\d+$/.test(jid)) {
-        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+        jid = jid.replace(/\D/g, '') + '@' + domain
     }
 
     return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
@@ -28,10 +34,28 @@ function normalizeJid(value) {
 }
 
 // ============================================================
-// OBTENER IDENTIDADES PN / LID
+// 👤 IDENTIDADES DEL PARTICIPANTE
+// ============================================================
+
+function participantIds(p) {
+
+    return [...new Set([
+
+        normalizeJid(p?.id),
+        normalizeJid(p?.jid),
+        normalizeJid(p?.lid, 'lid'),
+        normalizeJid(p?.phoneNumber),
+        normalizeJid(p?.pn)
+
+    ].filter(Boolean))]
+}
+
+// ============================================================
+// 🔄 OBTENER IDENTIDADES PN / LID
 // ============================================================
 
 async function obtenerIdentidades(conn, valores) {
+
     const ids = new Set(
         valores.map(normalizeJid).filter(Boolean)
     )
@@ -42,13 +66,16 @@ async function obtenerIdentidades(conn, valores) {
     if (!mapping) return [...ids]
 
     for (const jid of [...ids]) {
+
         try {
+
             let resultado = null
 
             if (
                 jid.endsWith('@lid') &&
                 typeof mapping.getPNForLID === 'function'
             ) {
+
                 resultado = await mapping.getPNForLID(jid)
             }
 
@@ -56,6 +83,7 @@ async function obtenerIdentidades(conn, valores) {
                 jid.endsWith('@s.whatsapp.net') &&
                 typeof mapping.getLIDForPN === 'function'
             ) {
+
                 resultado = await mapping.getLIDForPN(jid)
 
                 if (/^\d+$/.test(String(resultado))) {
@@ -69,17 +97,69 @@ async function obtenerIdentidades(conn, valores) {
                 ids.add(normalizado)
             }
 
-        } catch (error) {}
+        } catch {}
     }
 
     return [...ids]
 }
 
 // ============================================================
-// REGISTRAR ACCIÓN TEMPORAL
+// 📢 OBTENER MENCIÓN REAL
+// ============================================================
+
+function obtenerMencion(participant, fallback, metadata) {
+
+    const ids = participantIds(participant)
+
+    const modo = metadata?.addressingMode
+
+    // Priorizar el identificador utilizado por el grupo.
+
+    if (modo === 'lid') {
+
+        const lid = ids.find(
+            j => j.endsWith('@lid')
+        )
+
+        if (lid) return lid
+    }
+
+    if (modo === 'pn') {
+
+        const pn = ids.find(
+            j => j.endsWith('@s.whatsapp.net')
+        )
+
+        if (pn) return pn
+    }
+
+    return (
+
+        normalizeJid(participant?.id) ||
+
+        normalizeJid(participant?.jid) ||
+
+        normalizeJid(participant?.lid, 'lid') ||
+
+        normalizeJid(fallback)
+    )
+}
+
+function etiqueta(jid) {
+
+    const id = normalizeJid(jid)
+
+    return id
+        ? '@' + id.split('@')[0]
+        : 'Usuario'
+}
+
+// ============================================================
+// 🛡️ REGISTRAR ACCIÓN TEMPORAL
 // ============================================================
 
 function registrarAccion(conn, grupo, ids) {
+
     if (!(global[REGISTRO] instanceof Map)) {
         global[REGISTRO] = new Map()
     }
@@ -87,6 +167,7 @@ function registrarAccion(conn, grupo, ids) {
     const acciones = global[REGISTRO]
 
     for (const [clave, accion] of acciones) {
+
         if (accion.vence <= Date.now()) {
             acciones.delete(clave)
         }
@@ -109,17 +190,20 @@ function registrarAccion(conn, grupo, ids) {
     timer.unref()
 
     return function cancelar() {
+
         clearTimeout(timer)
         acciones.delete(clave)
     }
 }
 
 // ============================================================
-// HISTORIAL
+// 📜 HISTORIAL
 // ============================================================
 
 function registrarHistorial(m, user, isOwner) {
+
     try {
+
         if (!global.db || !global.db.data) return
 
         if (!global.db.data.chats) {
@@ -139,23 +223,30 @@ function registrarHistorial(m, user, isOwner) {
         }
 
         chat.adminHistory.push({
+
             fecha: new Date().toLocaleString('es-UY', {
                 timeZone: 'America/Montevideo',
                 hour12: false
             }),
+
             actor: m.sender,
+
             target: user,
+
             action: 'promovió a admin (por comando)',
-            rango: isOwner ? '👑 DUEÑO' : '🛡️ ADMIN'
+
+            rango: isOwner
+                ? '👑 DUEÑO'
+                : '🛡️ ADMIN'
         })
 
         chat.adminHistory = chat.adminHistory.slice(-20)
 
-    } catch (error) {}
+    } catch {}
 }
 
 // ============================================================
-// HANDLER PRINCIPAL
+// 🚀 HANDLER PRINCIPAL
 // ============================================================
 
 const handler = async (
@@ -173,34 +264,48 @@ const handler = async (
 
     const owner = Boolean(isOwner || isROwner)
 
-    // Validar permisos.
+    // ========================================================
+    // 👑 VALIDAR PERMISOS
+    // ========================================================
 
     if (!isAdmin && !owner) {
+
         return m.reply(
             '❌ Solo los administradores o propietarios pueden usar este comando.'
         )
     }
 
     if (!isBotAdmin) {
+
         return m.reply(
             '❌ Necesito ser administrador para promover usuarios.'
         )
     }
 
-    // Identificar usuario.
+    // ========================================================
+    // 🎯 IDENTIFICAR USUARIO
+    // ========================================================
 
     const user = normalizeJid(
-        (m.mentionedJid && m.mentionedJid[0]) ||
-        (m.quoted && m.quoted.sender)
+
+        m.mentionedJid?.[0] ||
+
+        m.msg?.contextInfo?.participant ||
+
+        m.quoted?.key?.participant ||
+
+        m.quoted?.sender
     )
 
     if (!user) {
+
         return m.reply(
             '⚠️ Mencioná o respondé al usuario que querés promover.'
         )
     }
 
     try {
+
         const metadata = await conn.groupMetadata(m.chat)
 
         const participants = metadata.participants || []
@@ -210,53 +315,113 @@ const handler = async (
             [user]
         )
 
-        const participant = participants.find(p => {
-            const ids = [
-                p.id,
-                p.jid,
-                p.lid,
-                p.phoneNumber,
-                p.pn
-            ].map(normalizeJid).filter(Boolean)
+        // ====================================================
+        // 🔎 BUSCAR PARTICIPANTE REAL
+        // ====================================================
 
-            return ids.some(id =>
+        const encontrados = participants.filter(p =>
+
+            participantIds(p).some(id =>
                 identidades.includes(id)
             )
-        })
+        )
 
-        if (!participant) {
+        if (encontrados.length !== 1) {
+
             return m.reply(
-                '❌ No encontré al usuario en el grupo.'
+                '❌ No pude identificar correctamente al usuario en el grupo.'
             )
         }
 
+        const participant = encontrados[0]
+
         if (participant.admin) {
+
             return m.reply(
                 'ℹ️ Este usuario ya es administrador.'
             )
         }
 
         const target =
+
             normalizeJid(participant.id) ||
+
             normalizeJid(participant.jid) ||
-            normalizeJid(participant.lid) ||
+
+            normalizeJid(participant.lid, 'lid') ||
+
             user
 
         const ids = await obtenerIdentidades(
+
             conn,
+
             [
                 user,
                 target,
-                participant.id,
-                participant.jid,
-                participant.lid,
-                participant.phoneNumber,
-                participant.pn
+                ...participantIds(participant)
             ]
         )
 
-        // Registrar antes de promover.
-        // evento.js ignorará esta acción.
+        // ====================================================
+        // 📢 MENCIÓN DEL USUARIO PROMOVIDO
+        // ====================================================
+
+        const mencionado = obtenerMencion(
+
+            participant,
+
+            target,
+
+            metadata
+        )
+
+        // ====================================================
+        // 👑 MENCIÓN DE QUIEN EJECUTÓ EL COMANDO
+        // ====================================================
+
+        const actorIds = [
+
+            m.participant,
+
+            m.key?.participant,
+
+            m.key?.participantAlt,
+
+            m.sender,
+
+            m.senderAlt
+
+        ].map(normalizeJid).filter(Boolean)
+
+        const actores = participants.filter(p =>
+
+            participantIds(p).some(id =>
+                actorIds.includes(id)
+            )
+        )
+
+        const actor = actores.length === 1
+
+            ? obtenerMencion(
+                actores[0],
+                m.sender,
+                metadata
+            )
+
+            : actores.length === 0
+
+                ? normalizeJid(
+                    m.participant ||
+                    m.key?.participant ||
+                    m.sender
+                )
+
+                : ''
+
+        // ====================================================
+        // 🛡️ EVITAR DUPLICACIÓN CON EVENTO.JS
+        // ====================================================
 
         const cancelar = registrarAccion(
             conn,
@@ -264,30 +429,55 @@ const handler = async (
             ids
         )
 
+        // ====================================================
+        // 👑 PROMOVER USUARIO
+        // ====================================================
+
         try {
+
             const resultado = await conn.groupParticipantsUpdate(
+
                 m.chat,
+
                 [target],
+
                 'promote'
             )
 
+            const estados = Array.isArray(resultado)
+
+                ? resultado
+
+                : resultado
+                    ? [resultado]
+                    : []
+
             if (
-                Array.isArray(resultado) &&
-                resultado.some(item =>
+
+                estados.some(item =>
+
                     item &&
+
                     item.status !== undefined &&
+
                     String(item.status) !== '200'
                 )
+
             ) {
+
                 throw new Error('Promoción rechazada')
             }
 
         } catch (error) {
+
             cancelar()
+
             throw error
         }
 
-        // Guardar historial.
+        // ====================================================
+        // 📜 GUARDAR HISTORIAL
+        // ====================================================
 
         registrarHistorial(
             m,
@@ -295,40 +485,63 @@ const handler = async (
             owner
         )
 
-        // Obtener nombre.
+        // ====================================================
+        // 🎨 AVISO ULTRA VISUAL
+        // ====================================================
 
-        let nombre = 'Usuario'
+        const texto =
+
+`╭━━〔 👑 *ADMINISTRACIÓN* 〕━━╮
+
+✨ *NUEVO ADMINISTRADOR*
+
+👤 *Usuario:* ${etiqueta(mencionado)}
+🛡️ *Promovido por:* ${actor ? etiqueta(actor) : 'Administrador'}
+
+📊 *Rango anterior:* Participante
+👑 *Nuevo rango:* Administrador
+🟢 *Estado:* Promovido
+
+✅ El usuario ahora tiene permisos de administrador.
+
+╰━━━━━━━━━━━━━━━━╯
+      ⚙️ *WHATSAPP-BOT*`
+
+        // ====================================================
+        // 📢 ENVIAR CON AMBAS MENCIONES REALES
+        // ====================================================
 
         try {
-            nombre = await conn.getName(target) || nombre
-        } catch (error) {}
 
-        const mencion = '@' + target.split('@')[0]
+            await conn.sendMessage(
 
-        const texto = [
-            '╭━━━〔 👑 〕━━━╮',
-            '   *NUEVO ADMINISTRADOR*',
-            '╰━━━━━━━━━━━━━━╯',
-            '',
-            `👤 *Usuario:* ${nombre}`,
-            `📌 *Mención:* ${mencion}`,
-            `🛡️ *Promovido por:* ${m.pushName || 'Administrador'}`,
-            '',
-            '✅ Usuario promovido correctamente.'
-        ].join('\n')
+                m.chat,
 
-        return await conn.sendMessage(
-            m.chat,
-            {
-                text: texto,
-                mentions: [target]
-            },
-            {
-                quoted: m
-            }
-        )
+                {
+
+                    text: texto,
+
+                    mentions: [...new Set([
+
+                        mencionado,
+
+                        actor
+
+                    ].filter(Boolean))]
+                },
+
+                { quoted: m }
+            )
+
+        } catch (error) {
+
+            console.warn(
+                '[PROMOTE] Usuario promovido, pero no se pudo enviar el aviso.'
+            )
+        }
 
     } catch (error) {
+
         return m.reply(
             '❌ No se pudo completar la promoción. Verificá los permisos y el estado del usuario.'
         )
@@ -336,19 +549,27 @@ const handler = async (
 }
 
 // ============================================================
-// CONFIGURACIÓN
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 handler.help = ['p']
+
 handler.tags = ['group']
+
 handler.command = ['p']
 
 handler.group = true
+
 handler.admin = false
+
 handler.botAdmin = true
+
 handler.owner = false
+
 handler.rowner = false
+
 handler.limit = false
+
 handler.register = false
 
 export default handler

@@ -1,7 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V3.6 MINIMAL
-// ✅ Bloqueo aunque el usuario haya salido del grupo
-// ✅ Expulsión global
+// 🤖 WHATSAPP-BOT — BLACKLIST V3.5 MINIMAL
 // ✅ Motivo en todas las expulsiones
 // ✅ Diseño unificado
 // ✅ Avisos sin mostrar al owner
@@ -101,71 +99,6 @@ const comparable = (a, b) =>
     b.some(k => j.split('@')[1] === k.split('@')[1])
   )
 
-// ============================================================
-// 🔄 RESOLVER PN/LID AUNQUE EL USUARIO HAYA SALIDO
-// ============================================================
-
-async function ampliarIds(conn, refs) {
-  let a = ids(refs)
-
-  if (!valid(a)) {
-    throw Error('Identidad ambigua')
-  }
-
-  if (a.length > 1) return a
-
-  const lid = a[0].endsWith('@lid')
-
-  const dominio = lid
-    ? 's.whatsapp.net'
-    : 'lid'
-
-  const metodo = lid
-    ? 'getPNForLID'
-    : 'getLIDForPN'
-
-  const mapa = conn.signalRepository?.lidMapping
-
-  if (typeof mapa?.[metodo] !== 'function') {
-    return a
-  }
-
-  let timer, alt
-
-  try {
-    alt = await Promise.race([
-      Promise.resolve().then(
-        () => mapa[metodo](a[0])
-      ),
-
-      new Promise(r => {
-        timer = setTimeout(() => r(null), 1500)
-      })
-    ])
-
-  } catch (e) {
-    if (rate(e)) {
-      pause()
-      throw e
-    }
-
-  } finally {
-    clearTimeout(timer)
-  }
-
-  const j = normalize(alt, dominio)
-
-  if (j.endsWith('@' + dominio)) {
-    a = ids(a, j)
-  }
-
-  if (!valid(a)) {
-    throw Error('Identidad ambigua')
-  }
-
-  return a
-}
-
 const rids = (j, d) => ids(
   j,
   normalize(d?.lid, 'lid'),
@@ -190,6 +123,9 @@ const motivo = t =>
 
 const panel = (titulo, cuerpo) =>
   `🤖 *WHATSAPP-BOT*\n${titulo}\n\n${cuerpo}`
+
+// Mismo aviso para todos los grupos.
+// Siempre muestra el motivo original del bloqueo.
 
 function avisoExpulsion(
   jid,
@@ -267,8 +203,7 @@ function persona(meta, refs) {
 // 🛡️ PROTEGER OWNERS, BOT Y CREADOR
 // ============================================================
 
-async function protegido(conn, meta, p, a) {
-
+function protegido(conn, meta, p, a) {
   const raw = Array.isArray(global.owner)
     ? global.owner
     : global.owner
@@ -283,20 +218,15 @@ async function protegido(conn, meta, p, a) {
       : ids(v)
   })
 
-  // Si no se pueden verificar los propietarios,
-  // cancelar la operación por seguridad.
-
   if (
     !owners.length ||
     owners.some(x => !valid(x)) ||
     !valid(pids(conn.user))
   ) return true
 
-  // Proteger al creador del grupo.
-
   if (
-    p?.admin === 'superadmin' ||
-    p?.isSuperAdmin === true
+    p.admin === 'superadmin' ||
+    p.isSuperAdmin === true
   ) return true
 
   const refs = [
@@ -306,30 +236,14 @@ async function protegido(conn, meta, p, a) {
   ].filter(x => x.length)
 
   for (const r of refs) {
-
     const member = persona(meta, r)
+    const linked = ids(r, pids(member))
 
-    let linked = ids(r, pids(member))
-
-    if (!valid(linked)) {
-      throw Error('Identidad protegida ambigua')
-    }
-
-    // Resolver PN/LID cuando sea necesario,
-    // incluso si el propietario no está en el grupo.
-
-    if (!comparable(a, linked)) {
-      linked = await ampliarIds(conn, linked)
-    }
-
-    if (
-      (p && member === p) ||
-      same(a, linked)
-    ) {
+    if (member === p || same(a, linked)) {
       return true
     }
 
-    if (!comparable(a, linked)) {
+    if (!member && !comparable(a, linked)) {
       throw Error(
         'No pude descartar un owner protegido por PN/LID'
       )
@@ -385,23 +299,19 @@ const lista = d =>
 
 function buscar(d, refs) {
   let a = ids(refs)
-
   const hits = []
 
   for (let changed = true; changed;) {
     changed = false
 
     for (const [j, v] of lista(d)) {
-
       if (
         hits.some(([k]) => k === j) ||
         !same(a, rids(j, v))
       ) continue
 
       a = ids(a, rids(j, v))
-
       hits.push([j, v])
-
       changed = true
     }
   }
@@ -446,9 +356,7 @@ function pause() {
 }
 
 async function api(fn) {
-  if (paused()) {
-    throw Error('PAUSA_429')
-  }
+  if (paused()) throw Error('PAUSA_429')
 
   await sleep(
     Math.max(
@@ -457,17 +365,13 @@ async function api(fn) {
     )
   )
 
-  if (paused()) {
-    throw Error('PAUSA_429')
-  }
+  if (paused()) throw Error('PAUSA_429')
 
   try {
     return await fn()
-
   } catch (e) {
     if (rate(e)) pause()
     throw e
-
   } finally {
     mem.ultima = Date.now()
   }
@@ -491,7 +395,6 @@ async function enviar(
     await api(() =>
       conn.sendMessage(
         chat,
-
         a.length
           ? { text, mentions: a }
           : { text }
@@ -513,17 +416,13 @@ async function enviar(
 }
 
 async function reaccionar(conn, m, emoji) {
-  if (!REACCIONES || !emoji || paused()) {
-    return
-  }
+  if (!REACCIONES || !emoji || paused()) return
 
   try {
     if (typeof m.react === 'function') {
-
       await api(() => m.react(emoji))
 
     } else if (m.key?.id) {
-
       await api(() =>
         conn.sendMessage(m.chat, {
           react: {
@@ -535,15 +434,11 @@ async function reaccionar(conn, m, emoji) {
     }
 
   } catch (e) {
-    if (rate(e)) {
-      pause()
-
-    } else {
-      console.warn(
-        '[BLACKLIST] Reacción:',
-        e?.message
-      )
-    }
+    if (rate(e)) pause()
+    else console.warn(
+      '[BLACKLIST] Reacción:',
+      e?.message
+    )
   }
 }
 
@@ -555,15 +450,10 @@ function permitir(map, key, ms) {
   const now = Date.now()
 
   for (const [k, v] of map) {
-    if (v <= now) {
-      map.delete(k)
-    }
+    if (v <= now) map.delete(k)
   }
 
-  if (
-    map.has(key) ||
-    map.size >= 2000
-  ) {
+  if (map.has(key) || map.size >= 2000) {
     return false
   }
 
@@ -577,7 +467,6 @@ function permitir(map, key, ms) {
 // ============================================================
 
 async function denegar(conn, m) {
-
   if (
     mem.busy ||
     paused() ||
@@ -590,21 +479,18 @@ async function denegar(conn, m) {
     await enviar(
       conn,
       m.chat,
-
       '🔒 *Comando exclusivo de los owners de WHATSAPP-BOT.*'
     )
-
   } finally {
     mem.busy = false
   }
 }
 
 // ============================================================
-// 🎯 SELECCIONAR USUARIO — PRESENTE O AUSENTE
+// 🎯 SELECCIONAR USUARIO
 // ============================================================
 
 function seleccionar(m, cmd) {
-
   const contexts = [
     m.msg?.contextInfo,
     m.contextInfo,
@@ -622,28 +508,15 @@ function seleccionar(m, cmd) {
     contexts.flatMap(c => c.mentionedJid || [])
   )
 
-  // Para liberar, la mención tiene prioridad.
-
-  if (
-    cmd === 'unln' &&
-    menc.length
-  ) {
+  if (cmd === 'unln' && menc.length) {
     return menc
   }
 
-  // Para bloquear, la cita tiene prioridad.
-  // Funciona aunque el autor haya salido del grupo.
-
   if (q || ctx) {
-
     if (
       [
         ctx?.remoteJid,
-
-        grupo(q?.chat)
-          ? q.chat
-          : null,
-
+        q?.chat,
         q?.key?.remoteJid
       ]
         .filter(Boolean)
@@ -662,26 +535,18 @@ function seleccionar(m, cmd) {
       throw Error('Cita contradictoria')
     }
 
-    // Recuperar los identificadores del mensaje antiguo.
-
-    const a = ids(
-      ctx?.participant,
-      ctx?.participantAlt,
-      q?.key?.participant,
-      q?.key?.participantAlt,
-      q?.sender,
-      q?.senderAlt,
-      q?.participant,
-      q?.participantAlt
+    const j = normalize(
+      ctx?.participant ||
+      q?.key?.participant ||
+      q?.sender ||
+      q?.participant
     )
 
-    if (!valid(a)) {
-      throw Error(
-        'No pude identificar al autor citado con seguridad'
-      )
+    if (!j) {
+      throw Error('No pude identificar al autor citado')
     }
 
-    return a
+    return [j]
   }
 
   return menc
@@ -701,33 +566,23 @@ async function kickUser(
   if (paused()) return false
 
   try {
-
     meta = meta || await api(
       () => conn.groupMetadata(chat)
     )
 
-    const ampliados = await ampliarIds(
-      conn,
-      refs
-    )
-
-    const p = persona(meta, ampliados)
-
-    // Si no está en este grupo, continuar sin expulsar.
+    const p = persona(meta, refs)
 
     if (!p) return false
 
-    const a = ids(ampliados, pids(p))
+    const a = ids(refs, pids(p))
 
-    // ========================================================
-    // 🛡️ PROTEGER PROPIETARIOS
-    // ========================================================
+    // Proteger propietarios.
 
-    if (await protegido(conn, meta, p, a)) {
+    if (protegido(conn, meta, p, a)) {
       throw Error('Usuario protegido')
     }
 
-    // Verificar que el bot sea administrador.
+    // Verificar administrador del bot.
 
     const bot = persona(
       meta,
@@ -756,13 +611,10 @@ async function kickUser(
     if (!registro) return false
 
     // ========================================================
-    // 🚫 EXPULSAR
+    // EXPULSAR
     // ========================================================
 
     const result = await api(() => {
-
-      // Comprobar nuevamente que sigue bloqueado.
-
       if (!buscar(readDB(), a).hits.length) {
         throw Error('Usuario liberado')
       }
@@ -787,23 +639,18 @@ async function kickUser(
       status != null &&
       Number(status) !== 200
     ) {
-      throw Error(
-        'Expulsión rechazada: ' + status
-      )
+      throw Error('Expulsión rechazada: ' + status)
     }
 
-    // Confirmar la expulsión si WhatsApp
-    // no devuelve un estado.
+    // Confirmar si WhatsApp no devuelve estado.
 
     if (status == null) {
-
       const fresh = await api(
         () => conn.groupMetadata(chat)
       )
 
       if (
         persona(fresh, a) ||
-
         fresh.participants.some(
           p => !comparable(a, pids(p))
         )
@@ -813,15 +660,10 @@ async function kickUser(
     }
 
     // ========================================================
-    // 📢 AVISO UNIFICADO CON MOTIVO
+    // AVISO UNIFICADO CON MOTIVO
     // ========================================================
 
-    if (
-      avisar &&
-      AVISOS &&
-      !paused()
-    ) {
-
+    if (avisar && AVISOS && !paused()) {
       await enviar(
         conn,
         chat,
@@ -838,14 +680,10 @@ async function kickUser(
     return true
 
   } catch (e) {
-
     if (rate(e)) pause()
 
     if (!paused()) {
-      console.warn(
-        '[BLACKLIST]',
-        e.message
-      )
+      console.warn('[BLACKLIST]', e.message)
     }
 
     return false
@@ -866,8 +704,6 @@ const handler = async (
   } = {}
 ) => {
 
-  // Exclusivamente grupos.
-
   if (
     !conn ||
     !m.isGroup ||
@@ -878,9 +714,7 @@ const handler = async (
     .toLowerCase()
     .replace(/^\./, '')
 
-  if (
-    !['ln', 'unln', 'vln', 'clrn'].includes(cmd)
-  ) {
+  if (!['ln', 'unln', 'vln', 'clrn'].includes(cmd)) {
     return
   }
 
@@ -909,9 +743,7 @@ const handler = async (
     if (paused()) return
 
     const db = readDB()
-
     const list = lista(db)
-
     const input = String(text).trim()
 
     // ========================================================
@@ -919,16 +751,13 @@ const handler = async (
     // ========================================================
 
     if (cmd === 'vln') {
-
       const entries = list.map(([j, d]) => [
         normalize(j) || rids(j, d)[0],
         d
       ])
 
       if (entries.some(([j]) => !j)) {
-        throw Error(
-          'Registro inválido en blacklist.json'
-        )
+        throw Error('Registro inválido en blacklist.json')
       }
 
       const cuerpo = entries.length
@@ -948,11 +777,7 @@ const handler = async (
         : '✅ No hay usuarios bloqueados.'
 
       return await reply(
-        panel(
-          '📋 *LISTA NEGRA*',
-          cuerpo
-        ),
-
+        panel('📋 *LISTA NEGRA*', cuerpo),
         entries.map(([j]) => j)
       )
     }
@@ -986,13 +811,13 @@ const handler = async (
 
     let refs
 
+    // El número tiene prioridad.
     // .unln 1, .unln 2, .unln 3...
 
     if (
       cmd === 'unln' &&
       /^\d+$/.test(input)
     ) {
-
       const n = Number(input)
 
       const item =
@@ -1009,7 +834,6 @@ const handler = async (
       refs = rids(...item)
 
     } else {
-
       refs = seleccionar(m, cmd)
     }
 
@@ -1027,26 +851,7 @@ const handler = async (
 
       let f = buscar(db, refs)
 
-      // Resolver PN/LID incluso si ya salió del grupo.
-
-      if (
-        !f.hits.length &&
-        !paused()
-      ) {
-
-        refs = await ampliarIds(
-          conn,
-          refs
-        )
-
-        f = buscar(db, refs)
-      }
-
-      if (
-        !f.hits.length &&
-        !paused()
-      ) {
-
+      if (!f.hits.length && !paused()) {
         const meta = await api(
           () => conn.groupMetadata(m.chat)
         )
@@ -1054,7 +859,6 @@ const handler = async (
         const p = persona(meta, refs)
 
         if (p) {
-
           f = buscar(
             db,
             ids(refs, pids(p))
@@ -1063,7 +867,6 @@ const handler = async (
       }
 
       if (!f.hits.length) {
-
         return await reply(
           'ℹ️ El usuario no está en la lista negra.'
         )
@@ -1072,7 +875,6 @@ const handler = async (
       const now = Date.now()
 
       for (const [j, d] of f.hits) {
-
         db[j] = {
           ...d,
           banned: false,
@@ -1100,114 +902,63 @@ const handler = async (
     }
 
     // ========================================================
-    // 🚫 .LN — BLOQUEAR PRESENTES O AUSENTES
+    // 🚫 .LN — BLOQUEAR Y EXPULSAR
     // ========================================================
 
     const meta = await api(
       () => conn.groupMetadata(m.chat)
     )
 
-    // Recuperar el PN/LID del mensaje citado.
-    // Ya no es obligatorio que esté en el grupo.
+    const p = persona(meta, refs)
 
-    let a = await ampliarIds(
-      conn,
-      refs
-    )
-
-    let p = persona(meta, a)
+    if (
+      !p ||
+      !refs.every(j => pids(p).includes(j))
+    ) {
+      return await reply(
+        '⚠️ Usuario no encontrado en el grupo.'
+      )
+    }
 
     const old = buscar(
       db,
-      ids(a, pids(p))
+      ids(refs, pids(p))
     )
 
-    a = await ampliarIds(
-      conn,
-      old.a
-    )
+    const a = old.a
 
-    p = persona(meta, a)
-
-    a = ids(a, pids(p))
-
-    if (!valid(a)) {
-      throw Error('Identidad contradictoria')
-    }
-
-    // Recuperar registros relacionados.
-
-    const f = buscar(db, a)
-
-    a = f.a
-
-    p = persona(meta, a)
-
-    a = ids(a, pids(p))
-
-    if (!valid(a)) {
-      throw Error('Identidad contradictoria')
-    }
-
-    // ========================================================
-    // 👑 IDENTIFICAR AL OWNER
-    // ========================================================
-
-    const actor = await ampliarIds(
-      conn,
-
-      ids(
-        m.sender,
-        m.senderAlt,
-        m.key?.participant,
-        m.key?.participantAlt
-      )
+    const actor = ids(
+      m.sender,
+      m.senderAlt,
+      m.key?.participant,
+      m.key?.participantAlt
     )
 
     const actorP = persona(meta, actor)
 
-    const actorIds = ids(
-      actor,
-      pids(actorP)
-    )
-
-    // ========================================================
-    // 🛡️ PROTECCIONES
-    // ========================================================
+    // Proteger owners y evitar autoexpulsiones.
 
     if (
       !actorP ||
-      (p && actorP === p) ||
-      !comparable(a, actorIds) ||
-      same(a, actorIds) ||
-
-      await protegido(
-        conn,
-        meta,
-        p,
-        a
-      )
+      actorP === p ||
+      same(a, ids(actor, pids(actorP))) ||
+      protegido(conn, meta, p, a)
     ) {
-
       return await reply(
-        '⛔ Usuario protegido, identidad sin verificar o intento de autoexpulsión.'
+        '⛔ Usuario protegido o intento de autoexpulsión.'
       )
     }
 
-    // Usar el identificador existente cuando sea posible.
-    // Si ya salió, utilizar el identificador de la cita.
-
     const j =
-      f.hits[0]?.[0] ||
-      normalize(p?.id || p?.jid) ||
-      a[0]
+      old.hits[0]?.[0] ||
+      normalize(p.id || p.jid)
 
     if (!j) {
       throw Error('JID no disponible')
     }
 
     // ========================================================
-    // 💾 GUARDAR BLOQUEO ANTES DE EXPULSAR
+    // 💾 GUARDAR BLOQUEO Y MOTIVO
     // ========================================================
 
     db[j] = {
@@ -1220,77 +971,48 @@ const handler = async (
       ),
 
       // Owner guardado internamente.
-      // Nunca aparece en los avisos.
+      // No aparece en los avisos.
 
       addedBy: m.sender,
-
       addedAt: Date.now(),
-
       aliases: a
     }
 
-    // Evitar registros duplicados PN/LID.
-
-    for (const [k] of f.hits) {
-
+    for (const [k] of old.hits) {
       if (k !== j) {
         db[k].banned = false
       }
     }
 
-    if (paused()) return
-
     saveDB(db)
 
     // ========================================================
-    // 🚫 EXPULSAR DEL GRUPO ACTUAL SI ESTÁ PRESENTE
+    // 🚫 EXPULSAR DEL GRUPO ACTUAL
     // ========================================================
 
-    const expulsado = p
+    const expulsado = await kickUser(
+      conn,
+      m.chat,
+      a,
+      meta,
+      false
+    )
 
-      ? await kickUser(
-          conn,
-          m.chat,
-          a,
-          meta,
-          false
-        )
+    const mention = normalize(
+      p.id || p.jid
+    )
 
-      : false
+    // Un único aviso en el grupo original.
 
-    const mention =
-      normalize(p?.id || p?.jid) ||
-      j
-
-    // ========================================================
-    // 📢 AVISO DEL GRUPO ORIGINAL
-    // ========================================================
-
-    if (
-      AVISOS &&
-      !paused()
-    ) {
+    if (AVISOS && !paused()) {
 
       await reply(
 
-        p
-
-          ? avisoExpulsion(
-              mention,
-              db[j],
-              expulsado
-            )
-
-          : panel(
-              '🚫 *LISTA NEGRA*',
-
-`👤 Usuario: ${tag(mention)}
-📝 Motivo: ${motivo(db[j].reason)}
-
-ℹ️ Usuario no localizado en este grupo.
-🔒 Bloqueo global registrado.`
-
-            ),
+        avisoExpulsion(
+          mention,
+          db[j],
+          expulsado
+        ),
 
         [mention]
       )
@@ -1309,10 +1031,9 @@ const handler = async (
       )
 
       for (
-        const g
-        of Object.keys(groups || {})
+        const [g, info]
+        of Object.entries(groups || {})
       ) {
-
         if (paused()) break
 
         if (
@@ -1320,10 +1041,16 @@ const handler = async (
           g === m.chat
         ) continue
 
-        // Consultar información actualizada.
-        // No depender de participantes almacenados en caché.
-        // Funciona aunque el usuario haya salido
-        // del grupo donde se ejecutó .ln.
+        if (
+          Array.isArray(info?.participants) &&
+          info.participants.length &&
+          !info.participants.some(
+            p => same(pids(p), a)
+          )
+        ) continue
+
+        // Cada expulsión confirmada tendrá
+        // su aviso con el motivo original.
 
         await kickUser(
           conn,
@@ -1335,7 +1062,6 @@ const handler = async (
       }
 
     } catch (e) {
-
       if (rate(e)) pause()
 
       console.warn(
@@ -1345,15 +1071,10 @@ const handler = async (
     }
 
   } catch (e) {
-
     if (rate(e)) pause()
 
     if (!paused()) {
-
-      console.warn(
-        '[BLACKLIST]',
-        e.message
-      )
+      console.warn('[BLACKLIST]', e.message)
 
       await reply(
         '⚠️ Operación no completada: ' +
@@ -1362,7 +1083,6 @@ const handler = async (
     }
 
   } finally {
-
     mem.busy = false
   }
 }
@@ -1385,44 +1105,14 @@ async function auto(conn, m, refs) {
 
   try {
 
-    const db = readDB()
-
-    let f = buscar(db, refs)
-
-    // ========================================================
-    // 🔄 RESOLVER PN/LID DEL USUARIO BLOQUEADO
-    // ========================================================
-
-    if (
-      !f.hits.length &&
-
-      lista(db).some(([j, d]) =>
-        !comparable(refs, rids(j, d))
-      )
-    ) {
-
-      refs = await ampliarIds(
-        conn,
-        refs
-      )
-
-      f = buscar(db, refs)
-    }
-
-    // Si no está en la lista negra, no hacer nada.
+    const f = buscar(readDB(), refs)
 
     if (!f.hits.length) return
-
-    // ========================================================
-    // 🔕 EVITAR REPETIR EXPULSIONES
-    // ========================================================
 
     if (
       !permitir(
         mem.auto,
-
         m.chat + ':' + f.hits[0][0],
-
         60000
       )
     ) return
@@ -1431,16 +1121,13 @@ async function auto(conn, m, refs) {
       () => conn.groupMetadata(m.chat)
     )
 
-    const p = persona(meta, f.a)
+    const p = persona(meta, refs)
 
     if (
       !p ||
-      !valid(ids(refs, f.a, pids(p)))
+      !refs.every(j => pids(p).includes(j)) ||
+      persona(meta, f.a) !== p
     ) return
-
-    // ========================================================
-    // 🚫 EXPULSIÓN AUTOMÁTICA
-    // ========================================================
 
     const ok = await kickUser(
       conn,
@@ -1458,17 +1145,13 @@ async function auto(conn, m, refs) {
       ok &&
       AVISOS &&
       !paused() &&
-
       permitir(
         mem.avisosAuto,
         m.chat,
         ANTISPAM
       )
     ) {
-
-      const j = normalize(
-        p.id || p.jid
-      )
+      const j = normalize(p.id || p.jid)
 
       await enviar(
         conn,
@@ -1484,11 +1167,9 @@ async function auto(conn, m, refs) {
     }
 
   } catch (e) {
-
     if (rate(e)) pause()
 
   } finally {
-
     mem.busy = false
   }
 }
@@ -1533,10 +1214,7 @@ handler.before = async function (
     ![27, 31].includes(m.messageStubType)
   ) return false
 
-  for (
-    const u
-    of m.messageStubParameters || []
-  ) {
+  for (const u of m.messageStubParameters || []) {
 
     if (paused()) break
 
@@ -1545,9 +1223,7 @@ handler.before = async function (
       m,
 
       typeof u === 'string'
-
         ? ids(u)
-
         : pids(u)
     )
   }
@@ -1559,8 +1235,7 @@ handler.before = async function (
 // ⚙️ CONFIGURACIÓN FINAL
 // ============================================================
 
-handler.command =
-  /^(ln|unln|vln|clrn)$/i
+handler.command = /^(ln|unln|vln|clrn)$/i
 
 handler.help = [
   'ln @usuario [motivo]',

@@ -1,15 +1,11 @@
+
 // 📂 plugins/parejas.js
-// 💞 PAREJAS ULTRA V2
-// 🛡️ Romantic Protection Edition
-// WHATSAPP-BOT ❤️
+// 💞 PAREJAS ULTRA V2.2 — WHATSAPP-BOT
+// Node.js 24 · PN/LID · Menciones y citas
 
-import fs from 'fs'
-import path from 'path'
-import { randomInt } from 'crypto'
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomInt } from 'node:crypto'
 
 const CONFIG = {
   diasMatrimonio: 3,
@@ -21,40 +17,35 @@ const CONFIG = {
 
 const TRES_DIAS = CONFIG.diasMatrimonio * 86400000
 
-const dir = './database'
-const file = path.join(dir, 'parejas.json')
+const file = path.join('./database', 'parejas.json')
 
-if (!fs.existsSync(dir)) {
-  fs.mkdirSync(dir, { recursive: true })
-}
+fs.mkdirSync(path.dirname(file), { recursive: true })
 
 if (!fs.existsSync(file)) {
-  fs.writeFileSync(file, JSON.stringify({}, null, 2))
+  fs.writeFileSync(file, '{}')
 }
 
 // ============================================================
 // 💾 BASE DE DATOS
 // ============================================================
 
-const loadDB = () => {
-  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+function loadDB() {
+  const db = JSON.parse(fs.readFileSync(file, 'utf8'))
 
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new Error('Base de datos de parejas inválida')
+  if (!db || typeof db !== 'object' || Array.isArray(db)) {
+    throw Error('Base de datos inválida')
   }
 
-  return data
+  return db
 }
 
-const saveDB = data => {
-  const temporal = file + '.tmp'
-
+function saveDB(db) {
   fs.writeFileSync(
-    temporal,
-    JSON.stringify(data, null, 2)
+    file + '.tmp',
+    JSON.stringify(db, null, 2)
   )
 
-  fs.renameSync(temporal, file)
+  fs.renameSync(file + '.tmp', file)
 }
 
 const nuevoUsuario = () => ({
@@ -72,178 +63,286 @@ const nuevoUsuario = () => ({
 })
 
 // ============================================================
-// 🔧 IDENTIFICACIÓN PN Y LID
+// 🆔 IDENTIDADES PN/LID
 // ============================================================
 
-const normalizarJid = jid =>
-  String(jid || '')
+function normalizarId(valor, dominio = 's.whatsapp.net') {
+  let j = String(valor || '')
     .trim()
     .toLowerCase()
-    .replace(/:\d+@/, '@')
+    .replace(/:\d+@/g, '@')
     .replace(/@c\.us$/, '@s.whatsapp.net')
 
-const jidValido = jid =>
-  /^\d+@(s\.whatsapp\.net|lid)$/.test(
-    normalizarJid(jid)
+  if (/^\+?\d+$/.test(j)) {
+    j = j.replace(/^\+/, '') + '@' + dominio
+  }
+
+  return /^\d+@(s\.whatsapp\.net|lid)$/.test(j)
+    ? j
+    : ''
+}
+
+const idsUnicos = (...v) => [...new Set(
+  v.flat(Infinity)
+    .map(x => normalizarId(x))
+    .filter(Boolean)
+)]
+
+const mismoJid = (a, b) => Boolean(
+  normalizarId(a) &&
+  normalizarId(a) === normalizarId(b)
+)
+
+const idsParticipante = p => idsUnicos(
+  p?.id,
+  p?.jid,
+  normalizarId(p?.lid, 'lid'),
+  p?.phoneNumber,
+  p?.pn
+)
+
+function comprobar(ids) {
+
+  if (
+    ids.filter(j => j.endsWith('@lid')).length > 1 ||
+    ids.filter(j => j.endsWith('@s.whatsapp.net')).length > 1
+  ) {
+    throw Error('Identidades contradictorias')
+  }
+
+  return ids
+}
+
+function buscarParticipante(miembros, ids) {
+
+  const encontrados = miembros.filter(p =>
+    idsParticipante(p).some(j => ids.includes(j))
   )
 
-const mismoJid = (a, b) => {
-  if (!a || !b) return false
+  if (encontrados.length > 1) {
+    throw Error('Identidad ambigua')
+  }
 
-  return normalizarJid(a) === normalizarJid(b)
+  return encontrados[0]
 }
 
-const tag = id =>
-  '@' + normalizarJid(id).split('@')[0]
+async function conTimeout(fn, ms = 1500) {
 
-const buscarUsuario = (db, jid) => {
-  if (!jid) return null
-
-  if (Object.hasOwn(db, jid)) return jid
-
-  return Object.keys(db).find(
-    id => mismoJid(id, jid)
-  ) || null
-}
-
-const conTimeout = async (promesa, ms = 1500) => {
   let timer
 
   try {
+
     return await Promise.race([
-      promesa,
+      Promise.resolve().then(fn),
+
       new Promise(resolve => {
         timer = setTimeout(() => resolve(null), ms)
       })
     ])
+
   } finally {
+
     clearTimeout(timer)
   }
 }
 
-async function obtenerIdentidades(conn, jid) {
-  const id = normalizarJid(jid)
-  const ids = new Set()
+// ============================================================
+// 👤 DETECTAR USUARIO COMO EN MUTE
+// ============================================================
 
-  if (!jidValido(id)) return []
+function obtenerObjetivo(m) {
 
-  ids.add(id)
+  const ctxs = [
+    m.msg?.contextInfo,
+    m.message?.extendedTextMessage?.contextInfo,
+    m.contextInfo
+  ].filter(Boolean)
 
-  try {
-    const mapping =
-      conn.signalRepository &&
-      conn.signalRepository.lidMapping
+  // La mención tiene prioridad sobre la cita.
 
-    if (!mapping) return [...ids]
+  const mencion = idsUnicos(
+    m.mentionedJid || [],
+    ctxs.flatMap(c => c.mentionedJid || [])
+  )[0]
 
-    if (
-      id.endsWith('@lid') &&
-      typeof mapping.getPNForLID === 'function'
-    ) {
-      let pn = await conTimeout(
-        Promise.resolve(mapping.getPNForLID(id))
-      )
+  if (mencion) return [mencion]
 
-      if (pn) {
-        pn = String(pn)
+  const q = m.quoted
 
-        if (!pn.includes('@')) {
-          pn += '@s.whatsapp.net'
-        }
+  const ctx = ctxs.find(
+    c => c.stanzaId || c.quotedMessage
+  )
 
-        if (jidValido(pn)) {
-          ids.add(normalizarJid(pn))
-        }
+  if (!q && !ctx) return []
+
+  if (
+    [
+      q?.chat,
+      q?.key?.remoteJid,
+      ctx?.remoteJid
+    ]
+      .filter(Boolean)
+      .some(j => j !== m.chat)
+  ) {
+    throw Error('Cita de otro grupo')
+  }
+
+  const qid = q?.key?.id || q?.id
+
+  if (ctx?.stanzaId && qid && ctx.stanzaId !== qid) {
+    throw Error('Cita contradictoria')
+  }
+
+  return comprobar(idsUnicos(
+    q?.sender,
+    q?.senderAlt,
+    q?.key?.participant,
+    q?.key?.participantAlt,
+    ctx?.participant,
+    ctx?.participantAlt
+  ))
+}
+
+// ============================================================
+// 🔄 VINCULAR NÚMERO Y LID
+// ============================================================
+
+async function resolverParticipante(conn, miembros, refs) {
+
+  let ids = comprobar(idsUnicos(refs))
+
+  if (!ids.length) {
+    return { ids, jid: null }
+  }
+
+  let p = buscarParticipante(miembros, ids)
+
+  ids = comprobar(
+    idsUnicos(ids, idsParticipante(p))
+  )
+
+  if (ids.length === 1) {
+
+    const mapping = conn.signalRepository?.lidMapping
+
+    const lid = ids[0].endsWith('@lid')
+
+    const metodo = lid
+      ? 'getPNForLID'
+      : 'getLIDForPN'
+
+    const dominio = lid
+      ? 's.whatsapp.net'
+      : 'lid'
+
+    let alt = ''
+
+    try {
+
+      if (typeof mapping?.[metodo] === 'function') {
+
+        alt = normalizarId(
+          await conTimeout(
+            () => mapping[metodo](ids[0])
+          ),
+          dominio
+        )
       }
-    }
 
-    if (
-      id.endsWith('@s.whatsapp.net') &&
-      typeof mapping.getLIDForPN === 'function'
-    ) {
-      let lid = await conTimeout(
-        Promise.resolve(mapping.getLIDForPN(id))
-      )
+    } catch {}
 
-      if (lid) {
-        lid = String(lid)
-
-        if (!lid.includes('@')) {
-          lid += '@lid'
-        }
-
-        if (jidValido(lid)) {
-          ids.add(normalizarJid(lid))
-        }
-      }
-    }
-  } catch (error) {
-    if (CONFIG.debug) {
-      console.log('[PAREJAS] Error de identidad:', error.message)
+    if (alt.endsWith('@' + dominio)) {
+      ids = comprobar(idsUnicos(ids, alt))
     }
   }
 
-  return [...ids]
-}
+  p = buscarParticipante(miembros, ids) || p
 
-const getOwnersJid = () => {
-  return (global.owner || [])
-    .map(owner => {
-      if (Array.isArray(owner)) owner = owner[0]
-
-      if (typeof owner !== 'string') return null
-
-      if (jidValido(owner)) {
-        return normalizarJid(owner)
-      }
-
-      const numero = owner.replace(/\D/g, '')
-
-      return numero
-        ? `${numero}@s.whatsapp.net`
-        : null
-    })
-    .filter(Boolean)
-}
-
-// ============================================================
-// 🎨 UTILIDADES GENERALES
-// ============================================================
-
-const elegir = lista => lista[randomInt(lista.length)]
-
-const tiempo = ms => {
-  ms = Math.max(0, Number(ms) || 0)
-
-  const dias = Math.floor(ms / 86400000)
-  const horas = Math.floor((ms % 86400000) / 3600000)
-  const minutos = Math.floor((ms % 3600000) / 60000)
-
-  return `${dias} día(s), ${horas} hora(s) y ${minutos} minuto(s)`
-}
-
-const box = (titulo, texto) => `
-╭━━━〔 ${titulo} 〕━━━⬣
-
-${texto}
-
-╰━━━━━━━━━━━━━━━━⬣
-       💜 WHATSAPP-BOT`
-
-const estaCasado = usuario =>
-  Boolean(
-    usuario &&
-    (
-      usuario.matrimonioFecha ||
-      usuario.estado === 'casados'
-    )
+  ids = comprobar(
+    idsUnicos(ids, idsParticipante(p))
   )
 
-const limpiarPropuestas = usuario => {
-  usuario.propuesta = null
-  usuario.propuestaFecha = null
-  usuario.propuestaMatrimonio = null
-  usuario.propuestaMatrimonioFecha = null
+  return {
+    ids,
+    jid: normalizarId(p?.id || p?.jid) || ids[0]
+  }
+}
+
+function buscarUsuario(db, jid) {
+
+  if (!normalizarId(jid)) return null
+
+  return Object.hasOwn(db, jid)
+    ? jid
+    : Object.keys(db).find(
+        k => mismoJid(k, jid)
+      ) || null
+}
+
+function resolverClave(db, identidad) {
+
+  const encontrados = Object.keys(db).filter(
+    k => identidad.ids.some(j => mismoJid(j, k))
+  )
+
+  if (encontrados.length > 1) {
+    throw Error('Identidades duplicadas')
+  }
+
+  return encontrados[0] || identidad.jid
+}
+
+// ============================================================
+// 👑 OWNERS
+// ============================================================
+
+const ownersJid = () => idsUnicos(
+
+  (
+    Array.isArray(global.owner)
+      ? global.owner
+      : [global.owner]
+  ).map(o => Array.isArray(o) ? o[0] : o)
+
+)
+
+// ============================================================
+// 💗 UTILIDADES Y DISEÑO
+// ============================================================
+
+const elegir = a => a[randomInt(a.length)]
+
+const box = (titulo, texto) =>
+  `*${titulo}*\n\n${texto}`
+
+const tag = j =>
+  '@' + normalizarId(j).split('@')[0]
+
+function tiempo(ms) {
+
+  ms = Math.max(0, Number(ms) || 0)
+
+  const d = Math.floor(ms / 86400000)
+  const h = Math.floor(ms / 3600000) % 24
+  const m = Math.floor(ms / 60000) % 60
+
+  return `${d}d, ${h}h y ${m}min`
+}
+
+const estaCasado = u => Boolean(
+  u &&
+  (
+    u.matrimonioFecha ||
+    u.estado === 'casados'
+  )
+)
+
+function limpiarPropuestas(u) {
+
+  u.propuesta = null
+  u.propuestaFecha = null
+  u.propuestaMatrimonio = null
+  u.propuestaMatrimonioFecha = null
 }
 
 // ============================================================
@@ -251,556 +350,505 @@ const limpiarPropuestas = usuario => {
 // ============================================================
 
 const ACCIONES = {
+
   pareja: {
     emoji: '💌',
-    intento: 'proponerle noviazgo a'
+    intento: 'pedirle noviazgo a'
   },
 
   amor: {
     emoji: '❤️',
     intento: 'declararle su amor a',
-    detalle: 'Declaración de amor 💌',
+    frase: 'le abrió su corazón a',
     puntos: 10
   },
 
   besar: {
     emoji: '😘',
     intento: 'besar a',
-    detalle: 'Beso lleno de amor 😘',
+    frase: 'le dio un beso lleno de cariño a',
     puntos: 5
   },
 
   abrazar: {
     emoji: '🫂',
     intento: 'abrazar a',
-    detalle: 'Abrazo lleno de cariño 🫂',
+    frase: 'abrazó fuerte a',
     puntos: 3
   },
 
   flores: {
     emoji: '💐',
     intento: 'regalarle flores a',
-    detalle: 'Hermoso ramo de flores 💐',
+    frase: 'le regaló un hermoso ramo de flores a',
     puntos: 15
   },
 
   regalo: {
     emoji: '🎁',
     intento: 'darle un regalo a',
-    detalle: 'Regalo especial 🎁',
+    frase: 'sorprendió con un regalo a',
     puntos: 20
   },
 
   cita: {
     emoji: '🌹',
-    intento: 'invitar a una cita a',
-    detalle: 'Cita romántica 🌹',
+    intento: 'invitar a salir a',
+    frase: 'invitó a una cita romántica a',
     puntos: 25
   }
 }
 
 // ============================================================
-// 🚨 TÍTULOS DE ALERTAS PARA NOVIOS
+// 💌 FRASES ROMÁNTICAS
 // ============================================================
+
+const FRASES_AMOR = [
+
+  'Qué lindo tener a alguien con quien compartir estos momentos. 💗',
+
+  'Los pequeños detalles hacen la diferencia.',
+
+  'Que nunca les falten abrazos ni motivos para sonreír.',
+
+  'Un poquito más de amor para esta linda pareja.',
+
+  'Ojalá sigan eligiéndose todos los días.',
+
+  'Hay momentos que se quedan para siempre. 🤍'
+
+]
 
 const TITULOS_NOVIOS = [
-  '🚨 ¡CUPIDO INFILTRADO!',
-  '👀 ¡ACÁ ESTÁ PASANDO ALGO!',
-  '🚔 ¡POLICÍA DEL AMOR!',
-  '🚩 ¡ALERTA ROMÁNTICA!',
-  '😳 ¡TE DESCUBRIERON!',
-  '🍿 ¡SE ARMÓ LA NOVELA!',
-  '🕵️ ¡CUPIDO DETECTÓ ALGO!',
-  '📢 ¡ATENCIÓN, PAREJITA!',
-  '😂 ¡CUPIDO NO PERDONA!',
-  '🚨 ¡OPERACIÓN CORAZÓN!',
-  '📡 ¡RADAR ROMÁNTICO ACTIVADO!',
-  '☕ ¡LLEGÓ EL CHISME!',
-  '🔐 ¡CORAZÓN PROTEGIDO!',
-  '💘 ¡CUPIDO INTERCEPTÓ EL INTENTO!',
-  '🎬 ¡NUEVO CAPÍTULO DE LA NOVELA!'
-]
 
-// ============================================================
-// 💍 TÍTULOS DE ALERTAS PARA CASADOS
-// ============================================================
+  '👀 ¡Atención, parejita!',
+
+  '💘 Cupido tiene algo que contar',
+
+  '💞 Corazones ocupados'
+
+]
 
 const TITULOS_CASADOS = [
-  '💍 ¡MATRIMONIO PROTEGIDO!',
-  '🚨 ¡ALERTA MATRIMONIAL!',
-  '👀 ¡ATENCIÓN, MATRIMONIO!',
-  '🚔 ¡POLICÍA DEL MATRIMONIO!',
-  '💒 ¡OPERACIÓN ANILLO!',
-  '🔐 ¡ANILLO BAJO PROTECCIÓN!',
-  '🍿 ¡NOVELA MATRIMONIAL!',
-  '🕵️ ¡CUPIDO PROTEGE EL MATRIMONIO!',
-  '📢 ¡ALERTA PARA LOS CASADOS!',
-  '💍 ¡EL ANILLO SIGUE PUESTO!',
-  '🛡️ ¡ESCUDO MATRIMONIAL ACTIVADO!',
-  '🚨 ¡INTENTO ROMÁNTICO BLOQUEADO!',
-  '💒 ¡MATRIMONIO BAJO VIGILANCIA!',
-  '😂 ¡CUPIDO REVISÓ EL REGISTRO!',
-  '📡 ¡RADAR MATRIMONIAL ACTIVADO!'
+
+  '💍 ¡Atención, matrimonio!',
+
+  '👀 Cupido vio algo',
+
+  '💒 Un corazón comprometido'
+
 ]
 
-// ============================================================
-// 😂 FRASES ALEATORIAS
-// ============================================================
-
 const FRASES_ALERTA = [
-  'Cupido lo vio todo. 👀',
-  'Acá no se nos escapa nada. 😂',
-  'El FBI del amor está trabajando. 🕵️',
-  'La novela de hoy acaba de comenzar. 🍿',
-  'Cupido tiene las cámaras prendidas. 📸',
-  'Intento romántico interceptado. 🚔',
-  'El radar del amor nunca descansa. 📡',
-  'Cupido llegó justo a tiempo. 🏹',
-  'El corazón tiene sistema de seguridad. 🔐',
-  'Se activó la alarma del amor. 🚨',
-  'El chisme llegó automáticamente. ☕',
-  'Cupido informa, ustedes deciden. 😂',
-  'El departamento del amor sigue vigilando.',
-  'Cupido no se toma vacaciones. 🤣',
-  'El sistema romántico funciona las 24 horas.',
-  'Alguien que prepare los pochoclos. 🍿',
-  'Cupido tiene acceso al registro de parejas.',
-  'El intento quedó bloqueado por el sistema.',
-  'La próxima vez revisá el estado civil. 😂',
-  'Hasta el WiFi se enteró. 📡',
-  'El corazón tiene contraseña. 🔒',
-  'Cupido estaba tomando mate y vio todo. 🧉',
-  'El sistema no reconoce ese permiso. 😂',
-  'Error 403: corazón ocupado. 🚫',
-  'Acceso romántico denegado. 🔐',
-  'Cupido activó el modo seguridad.',
-  'Este corazón tiene propietario en el juego.',
-  'El registro romántico está actualizado.',
-  'La seguridad del amor no descansa.',
-  'Tranquilos, solamente fue un comando. 🤭'
+
+  'Cupido se metió en el medio. 🤭',
+
+  'Parece que ese corazón ya tiene compañía.',
+
+  'El amor tiene sus vueltas.'
+
 ]
 
 const FRASES_CASADOS = [
-  'El anillo tiene protección incluida. 💍',
-  'Cupido revisó el certificado matrimonial.',
-  'El matrimonio sigue intacto. 💒',
-  'Error 403: matrimonio registrado.',
-  'El anillo activó su sistema de seguridad.',
-  'Cupido protege los votos matrimoniales.',
-  'El registro civil del bot no duerme.',
-  'Ese corazón ya tiene matrimonio registrado.',
-  'El anillo tiene alarma incorporada. 😂',
-  'La seguridad matrimonial llegó a tiempo.',
-  'Cupido no permite ese movimiento.',
-  'El matrimonio tiene antivirus romántico.',
-  'La luna de miel sigue protegida. 🌙',
-  'El radar detectó un anillo. 💍',
-  'Tranquilos, el matrimonio virtual sigue igual.'
-]
 
-const FRASES_AMOR = [
-  '¡Sigan creando recuerdos bonitos! 🌷',
-  'Que nunca les falten motivos para sonreír.',
-  'Cupido está orgulloso de ustedes. 💘',
-  'Un detalle pequeño puede alegrar el día.',
-  'El amor se construye con pequeños detalles.',
-  'Otra página bonita de su historia. 📖',
-  '¡Qué linda parejita! 🥹',
-  'El cariño siempre suma. ❤️',
-  'Que sigan compartiendo momentos especiales.',
-  'Cupido les manda sus mejores deseos. 🏹',
-  'Los pequeños detalles hacen grandes historias.',
-  'El amor también se demuestra con acciones.',
-  'Una sonrisa vale más que mil palabras.',
-  '¡Otro recuerdo para guardar! 💞',
-  'Que nunca falten las risas entre ustedes.'
+  'Ese anillo sigue puesto. 💍',
+
+  'Hay promesas que siguen en pie.',
+
+  'Cupido se acordó de la boda.'
+
 ]
 
 // ============================================================
 // 🔔 AVISO AUTOMÁTICO DE MATRIMONIO
 // ============================================================
 
-const NOTIFIER_KEY = Symbol.for(
+const KEY = Symbol.for(
   'whatsapp-bot.parejas.notifier.v2'
 )
 
-if (!globalThis[NOTIFIER_KEY]) {
-  globalThis[NOTIFIER_KEY] = {
+const notifier = globalThis[KEY] ||
+  (globalThis[KEY] = {
     conn: null,
     timer: null,
     revisando: false
-  }
-}
-
-const notifier = globalThis[NOTIFIER_KEY]
+  })
 
 function registerMarriageNotifier(conn) {
+
   if (!conn) return
 
   notifier.conn = conn
 
   if (notifier.timer) return
 
-  const revisarAvisos = async () => {
-    if (notifier.revisando) return
+  const revisar = async () => {
 
-    const conexion = notifier.conn
+    const c = notifier.conn
 
-    if (!conexion || !conexion.ws) return
-    if (conexion.ws.isOpen !== true) return
+    if (
+      notifier.revisando ||
+      c?.ws?.isOpen !== true
+    ) return
 
     notifier.revisando = true
 
     try {
+
       const db = loadDB()
-      const ahora = Date.now()
-      const procesadas = new Set()
 
-      for (const id of Object.keys(db)) {
-        const usuario = db[id]
+      const vistas = new Set()
 
-        if (!usuario || !usuario.pareja) continue
-        if (!usuario.relacionFecha) continue
-        if (estaCasado(usuario)) continue
-
-        const idPareja = buscarUsuario(
-          db,
-          usuario.pareja
-        )
-
-        if (!idPareja || mismoJid(id, idPareja)) {
-          continue
-        }
-
-        const pareja = db[idPareja]
-
-        if (!pareja || !pareja.pareja) continue
-        if (estaCasado(pareja)) continue
-
-        const reciproca = buscarUsuario(
-          db,
-          pareja.pareja
-        )
-
-        if (!reciproca || !mismoJid(reciproca, id)) {
-          continue
-        }
-
-        const llave = [id, idPareja]
-          .map(normalizarJid)
-          .sort()
-          .join('|')
-
-        if (procesadas.has(llave)) continue
-
-        procesadas.add(llave)
-
-        const fecha = Number(usuario.relacionFecha)
-
-        if (!Number.isFinite(fecha) || fecha <= 0) {
-          continue
-        }
-
-        if (ahora - fecha < TRES_DIAS) continue
+      for (const [id, u] of Object.entries(db)) {
 
         if (
-          usuario.avisoCasarseEnviado &&
-          usuario.avisoCasarseEnviadoEn
+          !u?.pareja ||
+          !u.relacionFecha ||
+          estaCasado(u)
+        ) continue
+
+        const otro = buscarUsuario(db, u.pareja)
+
+        const b = db[otro]
+
+        if (
+          !otro ||
+          mismoJid(id, otro) ||
+          !b ||
+          estaCasado(b) ||
+          !mismoJid(b.pareja, id)
+        ) continue
+
+        const llave = [id, otro].sort().join('|')
+
+        if (vistas.has(llave)) continue
+
+        vistas.add(llave)
+
+        const fecha = Number(u.relacionFecha)
+
+        if (
+          !Number.isFinite(fecha) ||
+          fecha <= 0 ||
+          Date.now() - fecha < TRES_DIAS
         ) continue
 
         if (
-          pareja.avisoCasarseEnviado &&
-          pareja.avisoCasarseEnviadoEn
+          (
+            u.avisoCasarseEnviado &&
+            u.avisoCasarseEnviadoEn
+          ) ||
+          (
+            b.avisoCasarseEnviado &&
+            b.avisoCasarseEnviadoEn
+          )
         ) continue
 
         const grupo =
-          usuario.grupoRelacion ||
-          pareja.grupoRelacion
+          u.grupoRelacion || b.grupoRelacion
 
         if (
-          typeof grupo !== 'string' ||
-          !grupo.endsWith('@g.us')
+          !String(grupo || '').endsWith('@g.us')
         ) continue
 
         try {
-          // Verificar nuevamente antes de enviar.
+
           const actual = loadDB()
 
-          const a = actual[id]
-          const b = actual[idPareja]
-
-          if (!a || !b) continue
-          if (!mismoJid(a.pareja, idPareja)) continue
-          if (!mismoJid(b.pareja, id)) continue
-          if (estaCasado(a) || estaCasado(b)) continue
-
-          if (Number(a.relacionFecha) !== fecha) {
-            continue
-          }
+          const vigente = (a, b) =>
+            a &&
+            b &&
+            mismoJid(a.pareja, otro) &&
+            mismoJid(b.pareja, id) &&
+            Number(a.relacionFecha) === fecha &&
+            !estaCasado(a) &&
+            !estaCasado(b)
 
           if (
-            a.avisoCasarseEnviado &&
-            a.avisoCasarseEnviadoEn
+            !vigente(actual[id], actual[otro]) ||
+            (
+              actual[id].avisoCasarseEnviado &&
+              actual[id].avisoCasarseEnviadoEn
+            ) ||
+            (
+              actual[otro].avisoCasarseEnviado &&
+              actual[otro].avisoCasarseEnviadoEn
+            )
           ) continue
 
-          if (
-            b.avisoCasarseEnviado &&
-            b.avisoCasarseEnviadoEn
-          ) continue
+          await c.sendMessage(grupo, {
 
-          await conexion.sendMessage(grupo, {
             text: box(
-              '💍 ¡YA PUEDEN CASARSE!',
-              `💞 ${tag(id)} ❤️ ${tag(idPareja)}
+              '💍 ¡Ya pueden casarse!',
 
-🎉 ¡Ya cumplieron ${CONFIG.diasMatrimonio} días de noviazgo!
+`${tag(id)} ❤️ ${tag(otro)}
 
-💐 Ahora pueden dar el siguiente paso.
+¡Ya llevan ${CONFIG.diasMatrimonio} días de novios! Si quieren dar el siguiente paso, llegó el momento. 🥹
 
-💍 *.casarse* — Proponer matrimonio
+💐 *.casarse* — Proponer matrimonio
 ❤️ *.si* — Aceptar
-🥺 *.no* — Rechazar
+🤍 *.no* — Rechazar`
 
-¡Que decidan los dos corazones!`
             ),
-            mentions: [id, idPareja]
+
+            mentions: idsUnicos(id, otro)
           })
 
-          const actualizada = loadDB()
+          const nuevo = loadDB()
 
-          const nuevoA = actualizada[id]
-          const nuevoB = actualizada[idPareja]
+          if (vigente(nuevo[id], nuevo[otro])) {
 
-          if (
-            nuevoA &&
-            nuevoB &&
-            mismoJid(nuevoA.pareja, idPareja) &&
-            mismoJid(nuevoB.pareja, id) &&
-            Number(nuevoA.relacionFecha) === fecha &&
-            !estaCasado(nuevoA) &&
-            !estaCasado(nuevoB)
-          ) {
-            const fechaAviso = Date.now()
+            for (const k of [id, otro]) {
 
-            nuevoA.avisoCasarseEnviado = true
-            nuevoB.avisoCasarseEnviado = true
+              nuevo[k].avisoCasarseEnviado = true
 
-            nuevoA.avisoCasarseEnviadoEn = fechaAviso
-            nuevoB.avisoCasarseEnviadoEn = fechaAviso
+              nuevo[k].avisoCasarseEnviadoEn =
+                Date.now()
+            }
 
-            saveDB(actualizada)
+            saveDB(nuevo)
           }
-        } catch (error) {
+
+        } catch (e) {
+
           if (CONFIG.debug) {
-            console.log(
-              '[PAREJAS] Aviso pendiente:',
-              error.message
-            )
+            console.warn('[PAREJAS]', e.message)
           }
         }
       }
-    } catch (error) {
-      console.error(
-        '[PAREJAS] Error revisando avisos:',
-        error.message
-      )
+
+    } catch (e) {
+
+      if (CONFIG.debug) {
+        console.warn('[PAREJAS]', e.message)
+      }
+
     } finally {
+
       notifier.revisando = false
     }
   }
 
   notifier.timer = setInterval(
-    revisarAvisos,
+    revisar,
     CONFIG.intervaloAviso
   )
 
-  if (typeof notifier.timer.unref === 'function') {
-    notifier.timer.unref()
-  }
+  notifier.timer.unref?.()
 
-  void revisarAvisos()
+  void revisar()
 }
 
 // ============================================================
 // 💞 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (
-  m,
-  { conn, command, isOwner, isROwner }
-) => {
+const handler = async (m, {
+
+  conn,
+  command,
+  isOwner,
+  isROwner,
+  participants,
+  groupMetadata,
+  usedPrefix = '.'
+
+} = {}) => {
+
   if (
-    !m.chat ||
-    !m.chat.endsWith('@g.us')
+    !conn ||
+    !String(m.chat || '').endsWith('@g.us')
   ) return
 
   registerMarriageNotifier(conn)
 
   command = String(command || '').toLowerCase()
 
-  const senderRaw = normalizarJid(m.sender)
+  const p = usedPrefix || '.'
 
-  if (!jidValido(senderRaw)) return
+  let miembros =
+    Array.isArray(participants) && participants.length
+      ? participants
+      : groupMetadata?.participants || []
 
-  const targetRaw =
-    m.mentionedJid && m.mentionedJid.length
-      ? normalizarJid(m.mentionedJid[0])
-      : m.quoted && m.quoted.sender
-        ? normalizarJid(m.quoted.sender)
-        : null
+  let s, t, db, sender, target
 
-  const [identidadesSender, identidadesTarget] =
-    await Promise.all([
-      obtenerIdentidades(conn, senderRaw),
-      obtenerIdentidades(conn, targetRaw)
-    ])
-
-  if (
-    m.key &&
-    jidValido(m.key.participantAlt)
-  ) {
-    identidadesSender.push(
-      normalizarJid(m.key.participantAlt)
-    )
-  }
-
-  let db
+  // ==========================================================
+  // 👤 DETECTAR EMISOR Y OBJETIVO
+  // ==========================================================
 
   try {
+
+    if (!Array.isArray(miembros) || !miembros.length) {
+
+      const meta = await conTimeout(
+        () => conn.groupMetadata(m.chat),
+        5000
+      ).catch(() => null)
+
+      miembros = Array.isArray(meta?.participants)
+        ? meta.participants
+        : []
+    }
+
+    ;[s, t] = await Promise.all([
+
+      resolverParticipante(
+        conn,
+        miembros,
+
+        idsUnicos(
+          m.sender,
+          m.senderAlt,
+          m.key?.participant,
+          m.key?.participantAlt
+        )
+      ),
+
+      resolverParticipante(
+        conn,
+        miembros,
+
+        ACCIONES[command]
+          ? obtenerObjetivo(m)
+          : []
+      )
+    ])
+
+    if (!s.jid) return
+
     db = loadDB()
-  } catch (error) {
-    console.error('[PAREJAS]', error.message)
+
+    sender = resolverClave(db, s)
+
+    target = resolverClave(db, t)
+
+  } catch (e) {
+
+    if (CONFIG.debug) {
+      console.warn('[PAREJAS]', e.message)
+    }
 
     return m.reply(
-      '⚠️ No se pudo leer la base de datos de parejas.'
+      '⚠️ No pude identificar correctamente a la persona. Probá mencionándola o citando su mensaje.'
     )
   }
 
   const ahora = Date.now()
 
-  const resolverIdentidades = (ids, fallback) => {
-    for (const id of ids) {
-      const encontrado = buscarUsuario(db, id)
-
-      if (encontrado) return encontrado
-    }
-
-    return fallback
-  }
-
-  const sender = resolverIdentidades(
-    identidadesSender,
-    senderRaw
-  )
-
-  const target = resolverIdentidades(
-    identidadesTarget,
-    targetRaw
-  )
-
-  const owners = getOwnersJid()
-
   const esOwner = Boolean(
     isOwner ||
     isROwner ||
-    identidadesSender.some(
-      id => owners.some(owner => mismoJid(owner, id))
+    s.ids.some(j => ownersJid().includes(j))
+  )
+
+  const sameUser = (a, b) => Boolean(
+
+    a && b &&
+
+    (
+      mismoJid(a, b) ||
+
+      [s.ids, t.ids].some(ids =>
+        ids.some(j => mismoJid(j, a)) &&
+        ids.some(j => mismoJid(j, b))
+      )
     )
   )
 
-  const sameUser = (a, b) => {
-    if (!a || !b) return false
+  const findUserId = j =>
 
-    if (mismoJid(a, b)) return true
-
-    const grupos = [
-      identidadesSender,
-      identidadesTarget
-    ]
-
-    return grupos.some(ids =>
-      ids.some(id => mismoJid(id, a)) &&
-      ids.some(id => mismoJid(id, b))
-    )
-  }
-
-  const findUserId = jid => {
-    if (!jid) return null
-
-    if (sameUser(jid, sender)) return sender
-
-    if (target && sameUser(jid, target)) {
-      return target
-    }
-
-    return buscarUsuario(db, jid) ||
-      normalizarJid(jid)
-  }
+    !j
+      ? null
+      : sameUser(j, sender)
+        ? sender
+        : target && sameUser(j, target)
+          ? target
+          : buscarUsuario(db, j) || normalizarId(j)
 
   const getUser = id => {
+
     if (!db[id]) {
       db[id] = nuevoUsuario()
     }
 
-    const usuario = db[id]
+    const u = db[id]
 
-    if (usuario.grupoRelacion === undefined) {
-      usuario.grupoRelacion = null
-    }
+    u.grupoRelacion ??= null
+    u.avisoCasarseEnviado ??= false
+    u.amor ??= 0
 
-    if (usuario.avisoCasarseEnviado === undefined) {
-      usuario.avisoCasarseEnviado = false
-    }
-
-    if (usuario.amor === undefined) {
-      usuario.amor = 0
-    }
-
-    return usuario
+    return u
   }
 
-  const responder = (titulo, texto, ids = []) => {
-    const mentions = [...new Set(
-      ids
-        .filter(jidValido)
-        .map(normalizarJid)
-    )]
+  // ==========================================================
+  // 📢 MENCIONES REALES
+  // ==========================================================
 
-    return conn.reply(
-      m.chat,
-      box(titulo, texto),
-      m,
-      { mentions }
+  const jidMencion = id => {
+
+    if (s.ids.some(j => mismoJid(j, id))) {
+      return s.jid
+    }
+
+    if (t.ids.some(j => mismoJid(j, id))) {
+      return t.jid
+    }
+
+    const persona = buscarParticipante(
+      miembros,
+      idsUnicos(id)
     )
+
+    return normalizarId(
+      persona?.id || persona?.jid
+    ) || normalizarId(id)
   }
 
+  const tag = j =>
+    '@' + jidMencion(j).split('@')[0]
+
+  const responder = (
+    titulo,
+    texto,
+    menciones = []
+  ) => conn.reply(
+
+    m.chat,
+
+    box(titulo, texto),
+
+    m,
+
+    {
+      mentions: idsUnicos(
+        menciones.map(jidMencion)
+      )
+    }
+  )
+
   // ==========================================================
-  // 💑 OBTENER RELACIÓN ACTIVA
+  // 💑 OBTENER RELACIÓN
   // ==========================================================
 
-  const obtenerRelacion = id => {
+  function obtenerRelacion(id) {
+
     const usuarioId = findUserId(id)
+
     const usuario = db[usuarioId]
 
-    if (!usuario || !usuario.pareja) {
-      return null
-    }
+    if (!usuario?.pareja) return null
 
     const parejaId = findUserId(usuario.pareja)
-
-    if (!parejaId || sameUser(usuarioId, parejaId)) {
-      return null
-    }
 
     const pareja = db[parejaId]
 
     if (
-      !pareja ||
-      !pareja.pareja ||
+      !parejaId ||
+      sameUser(usuarioId, parejaId) ||
+      !pareja?.pareja ||
       !sameUser(pareja.pareja, usuarioId)
-    ) {
-      return null
-    }
+    ) return null
 
     const casados =
       estaCasado(usuario) ||
@@ -812,158 +860,120 @@ const handler = async (
       usuario,
       pareja,
       casados,
+
       estado: casados
-        ? '💍 Matrimonio'
-        : '💑 Noviazgo'
+        ? '💍 Casados'
+        : '💑 Novios'
     }
   }
 
-  // ==========================================================
-  // 📍 REGISTRAR GRUPO DE RELACIONES ANTIGUAS
-  // ==========================================================
+  const actual = obtenerRelacion(sender)
 
-  const relacionActual = obtenerRelacion(sender)
+  // Conservar las relaciones antiguas.
 
   if (
-    relacionActual &&
-    !relacionActual.usuario.grupoRelacion
+    actual &&
+    !actual.usuario.grupoRelacion
   ) {
-    relacionActual.usuario.grupoRelacion = m.chat
-    relacionActual.pareja.grupoRelacion = m.chat
+
+    actual.usuario.grupoRelacion =
+      actual.pareja.grupoRelacion = m.chat
 
     saveDB(db)
   }
 
   // ==========================================================
-  // 🚨 SISTEMA DE PROTECCIÓN ROMÁNTICA
+  // 🛡️ PROTECCIÓN ROMÁNTICA
   // ==========================================================
 
-  const verificarAlerta = async () => {
-    if (!CONFIG.alertasRomanticas) return false
+  if (ACCIONES[command]) {
 
-    const accion = ACCIONES[command]
+    if (!target) {
 
-    if (!accion || !target) return false
-    if (sameUser(sender, target)) return false
-
-    const relacionSender = obtenerRelacion(sender)
-    const relacionTarget = obtenerRelacion(target)
-
-    const senderOcupado = Boolean(
-      relacionSender &&
-      !sameUser(relacionSender.parejaId, target)
-    )
-
-    const targetOcupado = Boolean(
-      relacionTarget &&
-      !sameUser(relacionTarget.parejaId, sender)
-    )
-
-    if (!senderOcupado && !targetOcupado) {
-      return false
-    }
-
-    const hayMatrimonio = Boolean(
-      (senderOcupado && relacionSender.casados) ||
-      (targetOcupado && relacionTarget.casados)
-    )
-
-    const titulos = hayMatrimonio
-      ? TITULOS_CASADOS
-      : TITULOS_NOVIOS
-
-    const titulo = elegir(titulos)
-
-    const menciones = [sender, target]
-    const avisos = []
-
-    // Avisar a la pareja de la persona objetivo.
-
-    if (targetOcupado) {
-      const parejaObjetivo = relacionTarget.parejaId
-
-      menciones.push(parejaObjetivo)
-
-      const vinculo = relacionTarget.casados
-        ? 'la persona con quien estás casado/a'
-        : 'tu pareja'
-
-      avisos.push(
-        `👀 *¡ATENCIÓN, ${tag(parejaObjetivo)}!*
-
-${accion.emoji} ${tag(sender)} intentó ${accion.intento} ${tag(target)}, ${vinculo} en el bot.
-
-${relacionTarget.estado}: ${tag(target)} ❤️ ${tag(parejaObjetivo)}`
+      return m.reply(
+        `💌 Mencioná a una persona o respondé a su mensaje con *${p}${command}*.`
       )
     }
 
-    // Avisar a la pareja de quien ejecutó el comando.
+    if (sameUser(sender, target)) {
 
-    if (senderOcupado) {
-      const parejaSender = relacionSender.parejaId
-
-      menciones.push(parejaSender)
-
-      const vinculo = relacionSender.casados
-        ? 'La persona con quien estás casado/a'
-        : 'Tu pareja'
-
-      avisos.push(
-        `👀 *¡ATENCIÓN, ${tag(parejaSender)}!*
-
-${accion.emoji} ${vinculo}, ${tag(sender)}, intentó ${accion.intento} ${tag(target)}.
-
-${relacionSender.estado}: ${tag(sender)} ❤️ ${tag(parejaSender)}`
+      return m.reply(
+        '😂 Para esta acción necesitás otra persona.'
       )
     }
 
-    avisos.push(
-      `📋 Comando utilizado: *.${command}*`
-    )
+    const a = obtenerRelacion(sender)
 
-    avisos.push(
-      '🛡️ *ACCIÓN ROMÁNTICA BLOQUEADA*'
-    )
+    const b = obtenerRelacion(target)
 
-    avisos.push(
-      hayMatrimonio
-        ? '💍 El matrimonio registrado sigue intacto.'
-        : '💞 Las relaciones registradas siguen intactas.'
-    )
+    const ocupadoA =
+      a && !sameUser(a.parejaId, target)
 
-    avisos.push(
-      '🎮 Este aviso corresponde únicamente a una acción del juego.'
-    )
+    const ocupadoB =
+      b && !sameUser(b.parejaId, sender)
 
-    if (CONFIG.frasesAleatorias) {
-      const frases = hayMatrimonio
-        ? [...FRASES_ALERTA, ...FRASES_CASADOS]
-        : FRASES_ALERTA
+    if (
+      CONFIG.alertasRomanticas &&
+      (ocupadoA || ocupadoB)
+    ) {
 
-      avisos.push(`_${elegir(frases)}_`)
+      const casados = Boolean(
+        (ocupadoA && a.casados) ||
+        (ocupadoB && b.casados)
+      )
+
+      const accion = ACCIONES[command]
+
+      const avisos = []
+
+      const menciones = [sender, target]
+
+      if (ocupadoB) {
+
+        avisos.push(
+          `${tag(b.parejaId)}, ${tag(sender)} intentó ${accion.intento} ${tag(target)}, ${b.casados ? 'la persona con la que te casaste' : 'tu pareja'}.`
+        )
+
+        menciones.push(b.parejaId)
+      }
+
+      if (ocupadoA) {
+
+        avisos.push(
+          `${tag(a.parejaId)}, tu pareja ${tag(sender)} intentó ${accion.intento} ${tag(target)}.`
+        )
+
+        menciones.push(a.parejaId)
+      }
+
+      avisos.push(
+        '💞 La acción no se realizó. Recuerden que esto es solo un juego.'
+      )
+
+      if (CONFIG.frasesAleatorias) {
+
+        avisos.push(
+          `_${elegir(
+            casados
+              ? FRASES_CASADOS
+              : FRASES_ALERTA
+          )}_`
+        )
+      }
+
+      return responder(
+
+        elegir(
+          casados
+            ? TITULOS_CASADOS
+            : TITULOS_NOVIOS
+        ),
+
+        avisos.join('\n\n'),
+
+        menciones
+      )
     }
-
-    await responder(
-      titulo,
-      avisos.join('\n\n'),
-      menciones
-    )
-
-    return true
-  }
-
-  // ==========================================================
-  // 🔍 VERIFICACIÓN ANTES DE CUALQUIER ACCIÓN
-  // ==========================================================
-
-  if (
-    ACCIONES[command] &&
-    target &&
-    jidValido(target)
-  ) {
-    const bloqueado = await verificarAlerta()
-
-    if (bloqueado) return
   }
 
   // ==========================================================
@@ -971,162 +981,152 @@ ${relacionSender.estado}: ${tag(sender)} ❤️ ${tag(parejaSender)}`
   // ==========================================================
 
   if (command === 'pareja') {
-    if (!target || !jidValido(target)) {
-      return m.reply(
-        '💌 Menciona a una persona o responde a uno de sus mensajes para proponerle noviazgo.'
-      )
-    }
 
-    if (sameUser(sender, target)) {
-      return m.reply(
-        '😂 El amor propio es importante, pero necesitas otra persona.'
-      )
-    }
+    const u = getUser(sender)
 
-    const user = getUser(sender)
-    const tu = getUser(target)
+    const v = getUser(target)
 
-    if (user.pareja) {
+    if (u.pareja) {
+
       return responder(
-        '💞 TU CORAZÓN YA TIENE DUEÑO',
-        `${tag(sender)} ❤️ ${tag(user.pareja)}
-
-Ya tienes una relación registrada.`,
-        [sender, user.pareja]
+        '💞 Ya tenés pareja',
+        `${tag(sender)} ❤️ ${tag(u.pareja)}`,
+        [sender, u.pareja]
       )
     }
 
-    if (tu.pareja) {
+    if (v.pareja) {
+
       return responder(
-        '💞 CORAZÓN OCUPADO',
-        `${tag(target)} ❤️ ${tag(tu.pareja)}
-
-Esa persona ya tiene una relación registrada.`,
-        [sender, target, tu.pareja]
+        '💞 Ese corazón ya está ocupado',
+        `${tag(target)} ❤️ ${tag(v.pareja)}`,
+        [target, v.pareja]
       )
     }
 
-    tu.propuesta = sender
-    tu.propuestaFecha = ahora
+    v.propuesta = sender
+
+    v.propuestaFecha = ahora
 
     saveDB(db)
 
     return responder(
-      '💌 UNA PREGUNTA DEL CORAZÓN',
-      `💐 Para: ${tag(target)}
 
-${tag(sender)} quiere comenzar una historia de amor contigo. 💗
+      '💌 Una pregunta especial',
 
-💕 ¿Le das una oportunidad?
+`${tag(target)}, ${tag(sender)} quiere saber si te animás a empezar una linda historia juntos. 🥹
 
-💖 *.aceptar* — Aceptar
-🥺 *.rechazar* — Rechazar`,
+¿Querés ser su pareja?
+
+💗 *${p}aceptar* — Sí, quiero
+🤍 *${p}rechazar* — No, gracias`,
+
       [sender, target]
     )
   }
 
   // ==========================================================
-  // 💖 ACEPTAR NOVIAZGO
+  // 💖 ACEPTAR O RECHAZAR NOVIAZGO
   // ==========================================================
 
-  if (command === 'aceptar') {
-    const user = getUser(sender)
+  if (
+    command === 'aceptar' ||
+    command === 'rechazar'
+  ) {
 
-    if (!user.propuesta) {
+    const u = getUser(sender)
+
+    if (!u.propuesta) {
+
       return m.reply(
-        '💌 No tienes propuestas de noviazgo pendientes.'
+        '💌 No tenés propuestas pendientes.'
       )
     }
 
-    const proposer = findUserId(user.propuesta)
+    const otro = findUserId(u.propuesta)
 
-    if (!proposer || sameUser(sender, proposer)) {
-      return m.reply('⚠️ Propuesta inválida.')
+    if (!otro || sameUser(sender, otro)) {
+
+      return m.reply(
+        '⚠️ Esa propuesta ya no es válida.'
+      )
     }
 
-    const proposerUser = getUser(proposer)
+    if (command === 'rechazar') {
 
-    if (user.pareja || proposerUser.pareja) {
-      user.propuesta = null
-      user.propuestaFecha = null
+      u.propuesta = null
+
+      u.propuestaFecha = null
+
+      saveDB(db)
+
+      return responder(
+
+        '🤍 Una respuesta sincera',
+
+`${tag(sender)} decidió no aceptar la propuesta de ${tag(otro)}.
+
+No siempre sentimos lo mismo, y está bien.`,
+
+        [sender, otro]
+      )
+    }
+
+    const v = getUser(otro)
+
+    if (u.pareja || v.pareja) {
+
+      u.propuesta = null
+
+      u.propuestaFecha = null
 
       saveDB(db)
 
       return m.reply(
-        '💔 Uno de los dos ya tiene pareja registrada.'
+        '💔 Uno de los dos ya tiene pareja.'
       )
     }
 
-    user.pareja = proposer
-    proposerUser.pareja = sender
+    for (const [a, b] of [
+      [u, otro],
+      [v, sender]
+    ]) {
 
-    user.estado = 'novios'
-    proposerUser.estado = 'novios'
+      Object.assign(a, {
 
-    user.relacionFecha = ahora
-    proposerUser.relacionFecha = ahora
+        pareja: b,
 
-    user.matrimonioFecha = null
-    proposerUser.matrimonioFecha = null
+        estado: 'novios',
 
-    user.grupoRelacion = m.chat
-    proposerUser.grupoRelacion = m.chat
+        relacionFecha: ahora,
 
-    user.avisoCasarseEnviado = false
-    proposerUser.avisoCasarseEnviado = false
+        matrimonioFecha: null,
 
-    delete user.avisoCasarseEnviadoEn
-    delete proposerUser.avisoCasarseEnviadoEn
+        grupoRelacion: m.chat,
 
-    user.amor = 0
-    proposerUser.amor = 0
+        avisoCasarseEnviado: false,
 
-    limpiarPropuestas(user)
-    limpiarPropuestas(proposerUser)
+        amor: 0
+      })
+
+      delete a.avisoCasarseEnviadoEn
+
+      limpiarPropuestas(a)
+    }
 
     saveDB(db)
 
     return responder(
-      '💞 ¡NACIÓ UNA HISTORIA DE AMOR!',
-      `💖 ${tag(sender)} ❤️ ${tag(proposer)}
 
-🎉 ¡Oficialmente son novios!
+      '💞 ¡Ahora son novios!',
 
-🛡️ Protección romántica activada.
+`${tag(sender)} ❤️ ${tag(otro)}
 
-💍 Después de ${CONFIG.diasMatrimonio} días podrán casarse.
+¡Que este sea el comienzo de muchos momentos lindos juntos! 🥹
 
-¡Que nunca falten los momentos bonitos!`,
-      [sender, proposer]
-    )
-  }
+💍 En ${CONFIG.diasMatrimonio} días podrán casarse.`,
 
-  // ==========================================================
-  // 💔 RECHAZAR NOVIAZGO
-  // ==========================================================
-
-  if (command === 'rechazar') {
-    const user = getUser(sender)
-
-    if (!user.propuesta) {
-      return m.reply(
-        '💌 No tienes propuestas pendientes.'
-      )
-    }
-
-    const proposer = findUserId(user.propuesta)
-
-    user.propuesta = null
-    user.propuestaFecha = null
-
-    saveDB(db)
-
-    return responder(
-      '💌 UNA RESPUESTA DEL CORAZÓN',
-      `${tag(sender)} decidió no aceptar la propuesta de ${tag(proposer)}.
-
-A veces los corazones sienten distinto, y está bien. 🤍`,
-      [sender, proposer]
+      [sender, otro]
     )
   }
 
@@ -1135,54 +1135,52 @@ A veces los corazones sienten distinto, y está bien. 🤍`,
   // ==========================================================
 
   if (command === 'relacion') {
-    const relacion = obtenerRelacion(sender)
 
-    if (!relacion) {
+    if (!actual) {
+
       return m.reply(
-        '💔 No tienes una pareja registrada.'
+        '💔 Todavía no tenés pareja.'
       )
     }
 
-    const user = relacion.usuario
-    const pareja = relacion.parejaId
+    const u = actual.usuario
 
-    const juntos = user.relacionFecha
-      ? tiempo(ahora - Number(user.relacionFecha))
-      : 'Desconocido'
+    let texto = `${tag(sender)} ❤️ ${tag(actual.parejaId)}
 
-    const matrimonio = user.matrimonioFecha
-      ? tiempo(ahora - Number(user.matrimonioFecha))
-      : 'Desconocido'
+${actual.estado}
+⏳ Juntos: ${u.relacionFecha
+  ? tiempo(ahora - Number(u.relacionFecha))
+  : 'Desconocido'}
+❤️ Puntos de amor: ${Number(u.amor || 0)}
+🛡️ Protección de pareja: ${CONFIG.alertasRomanticas
+  ? 'Activa'
+  : 'Inactiva'}`
 
-    let texto = `💖 ${tag(sender)} ❤️ ${tag(pareja)}
+    if (actual.casados) {
 
-📋 Estado: ${relacion.casados ? '💍 Casados' : '💑 Novios'}
+      texto += `\n💍 Casados desde hace: ${
+        u.matrimonioFecha
+          ? tiempo(ahora - Number(u.matrimonioFecha))
+          : 'Desconocido'
+      }`
 
-⏳ Tiempo juntos: ${juntos}
+    } else if (u.relacionFecha) {
 
-❤️ Amor acumulado: ${Number(user.amor || 0)}
+      const resta =
+        TRES_DIAS -
+        (ahora - Number(u.relacionFecha))
 
-🛡️ Protección romántica: ${
-      CONFIG.alertasRomanticas
-        ? 'Activada'
-        : 'Desactivada'
-    }`
+      texto += resta <= 0 || esOwner
 
-    if (relacion.casados) {
-      texto += `\n\n💍 Tiempo de matrimonio: ${matrimonio}`
-    } else if (user.relacionFecha) {
-      const restante = TRES_DIAS -
-        (ahora - Number(user.relacionFecha))
-
-      texto += restante <= 0 || esOwner
         ? '\n\n💒 ¡Ya pueden casarse!'
-        : `\n\n💍 Tiempo para casarse: ${tiempo(restante)}`
+
+        : `\n💍 Para casarse faltan: ${tiempo(resta)}`
     }
 
     return responder(
-      '💖 SU PEQUEÑA HISTORIA',
+      '💗 Su historia de amor',
       texto,
-      [sender, pareja]
+      [sender, actual.parejaId]
     )
   }
 
@@ -1191,159 +1189,152 @@ A veces los corazones sienten distinto, y está bien. 🤍`,
   // ==========================================================
 
   if (command === 'casarse') {
-    const relacion = obtenerRelacion(sender)
 
-    if (!relacion) {
+    if (!actual) {
+
       return m.reply(
-        '💔 Primero necesitas una pareja registrada.'
+        '💔 Primero necesitás tener pareja.'
       )
     }
 
-    if (relacion.casados) {
+    if (actual.casados) {
+
       return m.reply(
-        '💍 ¡Ya estás casado/a con tu pareja!'
+        '💍 ¡Ya están casados!'
       )
     }
 
-    const user = relacion.usuario
+    const fecha = Number(
+      actual.usuario.relacionFecha
+    )
 
-    if (!user.relacionFecha) {
+    if (!Number.isFinite(fecha) || fecha <= 0) {
+
       return m.reply(
-        '⚠️ No se encuentra la fecha del noviazgo.'
+        '⚠️ No pude encontrar la fecha del noviazgo.'
       )
     }
 
-    const tiempoRelacion =
-      ahora - Number(user.relacionFecha)
+    const resta =
+      TRES_DIAS - (ahora - fecha)
 
-    if (!esOwner && tiempoRelacion < TRES_DIAS) {
+    if (!esOwner && resta > 0) {
+
       return responder(
-        '⏳ TODAVÍA FALTA UN POQUITO',
-        `💑 Tiempo juntos: ${tiempo(tiempoRelacion)}
 
-💍 Deben cumplir ${CONFIG.diasMatrimonio} días de noviazgo.
+        '⏳ Todavía falta un poquito',
 
-⏳ Tiempo restante: ${tiempo(
-          TRES_DIAS - tiempoRelacion
-        )}`,
-        [sender, relacion.parejaId]
+`Disfruten del noviazgo. 💞
+
+💍 Para casarse faltan: ${tiempo(resta)}`,
+
+        [sender, actual.parejaId]
       )
     }
 
-    const idPareja = relacion.parejaId
-    const pareja = relacion.pareja
+    actual.pareja.propuestaMatrimonio =
+      sender
 
-    pareja.propuestaMatrimonio = sender
-    pareja.propuestaMatrimonioFecha = ahora
+    actual.pareja.propuestaMatrimonioFecha =
+      ahora
 
     saveDB(db)
 
     return responder(
-      '💒 ¿QUIERES CASARTE CONMIGO?',
-      `💐 Para: ${tag(idPareja)}
 
-💍 ${tag(sender)} quiere dar el siguiente paso contigo.
+      '💍 ¿Querés casarte conmigo?',
 
-❤️ ¿Aceptas casarte?
+`${tag(actual.parejaId)}, ${tag(sender)} quiere dar el siguiente paso a tu lado. 💐
 
-💍 *.si* — Aceptar
-🥺 *.no* — Rechazar`,
-      [sender, idPareja]
+❤️ *${p}si* — Sí, acepto
+🤍 *${p}no* — Todavía no`,
+
+      [sender, actual.parejaId]
     )
   }
 
   // ==========================================================
-  // 💍 ACEPTAR MATRIMONIO
+  // 💒 ACEPTAR O RECHAZAR MATRIMONIO
   // ==========================================================
 
-  if (command === 'si') {
-    const user = getUser(sender)
+  if (
+    command === 'si' ||
+    command === 'no'
+  ) {
 
-    if (!user.propuestaMatrimonio) {
+    const u = getUser(sender)
+
+    if (!u.propuestaMatrimonio) {
+
       return m.reply(
-        '💍 No tienes propuestas de matrimonio pendientes.'
+        '💍 No tenés propuestas de matrimonio pendientes.'
       )
     }
 
-    const proposer = findUserId(
-      user.propuestaMatrimonio
+    const otro = findUserId(
+      u.propuestaMatrimonio
     )
 
-    const relacion = obtenerRelacion(sender)
+    if (command === 'no') {
+
+      u.propuestaMatrimonio = null
+
+      u.propuestaMatrimonioFecha = null
+
+      saveDB(db)
+
+      return responder(
+
+        '🤍 Todo a su tiempo',
+
+`${tag(sender)} prefiere esperar un poco más antes de casarse con ${tag(otro)}.
+
+💞 Siguen siendo novios.`,
+
+        [sender, otro]
+      )
+    }
 
     if (
-      !relacion ||
-      relacion.casados ||
-      !sameUser(relacion.parejaId, proposer)
+      !actual ||
+      actual.casados ||
+      !sameUser(actual.parejaId, otro)
     ) {
-      user.propuestaMatrimonio = null
-      user.propuestaMatrimonioFecha = null
+
+      u.propuestaMatrimonio = null
+
+      u.propuestaMatrimonioFecha = null
 
       saveDB(db)
 
       return m.reply(
-        '⚠️ Esta propuesta de matrimonio ya no es válida.'
+        '⚠️ Esa propuesta ya no es válida.'
       )
     }
 
-    const proposerUser = relacion.pareja
+    for (const a of [
+      u,
+      actual.pareja
+    ]) {
 
-    user.estado = 'casados'
-    proposerUser.estado = 'casados'
+      a.estado = 'casados'
 
-    user.matrimonioFecha = ahora
-    proposerUser.matrimonioFecha = ahora
+      a.matrimonioFecha = ahora
 
-    limpiarPropuestas(user)
-    limpiarPropuestas(proposerUser)
+      limpiarPropuestas(a)
+    }
 
     saveDB(db)
 
     return responder(
-      '💍 ¡DIJERON QUE SÍ!',
-      `💖 ${tag(sender)} 💍 ${tag(proposer)}
 
-🎉 ¡OFICIALMENTE CASADOS!
+      '💒 ¡Que vivan los recién casados!',
 
-💒 Comienza una nueva etapa de su historia.
+`${tag(sender)} 💍 ${tag(otro)}
 
-🛡️ Protección matrimonial activada.
+Hoy comienza una nueva etapa de su historia. Que nunca les falten amor, risas y ganas de seguir juntos. 🥹💐`,
 
-🚨 Si alguien intenta realizar una acción romántica con alguno de ustedes, el sistema enviará una alerta en el grupo.
-
-¡Felicidades a los recién casados! 🥹💐`,
-      [sender, proposer]
-    )
-  }
-
-  // ==========================================================
-  // 💔 RECHAZAR MATRIMONIO
-  // ==========================================================
-
-  if (command === 'no') {
-    const user = getUser(sender)
-
-    if (!user.propuestaMatrimonio) {
-      return m.reply(
-        '💍 No tienes propuestas de matrimonio pendientes.'
-      )
-    }
-
-    const proposer = findUserId(
-      user.propuestaMatrimonio
-    )
-
-    user.propuestaMatrimonio = null
-    user.propuestaMatrimonioFecha = null
-
-    saveDB(db)
-
-    return responder(
-      '💌 UNA RESPUESTA SINCERA',
-      `${tag(sender)} decidió no aceptar la propuesta de matrimonio de ${tag(proposer)}.
-
-💞 La relación continúa como noviazgo.`,
-      [sender, proposer]
+      [sender, otro]
     )
   }
 
@@ -1352,39 +1343,36 @@ A veces los corazones sienten distinto, y está bien. 🤍`,
   // ==========================================================
 
   if (command === 'terminar') {
-    const relacion = obtenerRelacion(sender)
 
-    if (!relacion) {
+    if (!actual) {
+
       return m.reply(
-        '💔 No tienes pareja registrada.'
+        '💔 No tenés pareja.'
       )
     }
 
-    if (relacion.casados) {
+    if (actual.casados) {
+
       return m.reply(
-        '💍 Primero debes utilizar *.divorciar*.'
+        `💍 Primero usá *${p}divorciar*.`
       )
     }
-
-    const exId = relacion.parejaId
 
     db[sender] = nuevoUsuario()
-    db[exId] = nuevoUsuario()
+
+    db[actual.parejaId] = nuevoUsuario()
 
     saveDB(db)
 
     return responder(
-      '💔 UNA HISTORIA LLEGA A SU FIN',
-      `${tag(sender)} 💔 ${tag(exId)}
 
-La relación ha terminado.
+      '💔 Una historia llega a su fin',
 
-📋 Ambos vuelven a estar solteros.
+`${tag(sender)} y ${tag(actual.parejaId)} han terminado su noviazgo.
 
-🛡️ Protección romántica desactivada.
+🤍 Ahora ambos están solteros.`,
 
-🤍 Cada historia merece respeto.`,
-      [sender, exId]
+      [sender, actual.parejaId]
     )
   }
 
@@ -1393,41 +1381,39 @@ La relación ha terminado.
   // ==========================================================
 
   if (command === 'divorciar') {
-    const relacion = obtenerRelacion(sender)
 
-    if (!relacion || !relacion.casados) {
+    if (!actual?.casados) {
+
       return m.reply(
-        '💍 No tienes un matrimonio registrado.'
+        '💍 No estás casado/a.'
       )
     }
 
-    const user = relacion.usuario
-    const pareja = relacion.pareja
-    const idPareja = relacion.parejaId
+    for (const a of [
+      actual.usuario,
+      actual.pareja
+    ]) {
 
-    user.matrimonioFecha = null
-    pareja.matrimonioFecha = null
+      a.matrimonioFecha = null
 
-    user.estado = 'novios'
-    pareja.estado = 'novios'
+      a.estado = 'novios'
 
-    limpiarPropuestas(user)
-    limpiarPropuestas(pareja)
+      limpiarPropuestas(a)
+    }
 
     saveDB(db)
 
     return responder(
-      '💔 UN NUEVO CAPÍTULO',
-      `${tag(sender)} 💔 ${tag(idPareja)}
 
-💍 El matrimonio ha terminado.
+      '💔 Un nuevo capítulo',
 
-💑 Todavía figuran como novios.
+`${tag(sender)} y ${tag(actual.parejaId)} ya no están casados.
 
-🛡️ La protección de noviazgo continúa activa.
+💑 Todavía siguen como novios.
 
-Para finalizar completamente la relación utiliza *.terminar*.`,
-      [sender, idPareja]
+Para terminar el noviazgo, usá *${p}terminar*.`,
+
+      [sender, actual.parejaId]
     )
   }
 
@@ -1435,181 +1421,143 @@ Para finalizar completamente la relación utiliza *.terminar*.`,
   // 💕 ACCIONES ROMÁNTICAS
   // ==========================================================
 
-  if (
-    [
-      'amor',
-      'besar',
-      'abrazar',
-      'flores',
-      'regalo',
-      'cita'
-    ].includes(command)
-  ) {
-    if (!target || !jidValido(target)) {
-      return m.reply(
-        `💌 Menciona a una persona o responde a su mensaje.
-
-Acción: *.${command}*`
-      )
-    }
-
-    if (sameUser(sender, target)) {
-      return m.reply(
-        '😂 Para esta acción necesitas otra persona.'
-      )
-    }
-
-    const relacion = obtenerRelacion(sender)
+  if (ACCIONES[command]) {
 
     if (
-      !relacion ||
-      !sameUser(relacion.parejaId, target)
+      !actual ||
+      !sameUser(actual.parejaId, target)
     ) {
+
       return m.reply(
-        `💞 Para usar *.${command}*, primero deben figurar como pareja.`
+        `💞 Para usar *${p}${command}*, primero tienen que ser pareja.`
       )
     }
 
-    const user = relacion.usuario
-    const targetUser = relacion.pareja
-
     const accion = ACCIONES[command]
-    const suma = accion.puntos
 
-    user.amor = Number(user.amor || 0) + suma
+    for (const a of [
+      actual.usuario,
+      actual.pareja
+    ]) {
 
-    targetUser.amor =
-      Number(targetUser.amor || 0) + suma
+      a.amor =
+        Number(a.amor || 0) +
+        accion.puntos
+    }
 
     saveDB(db)
 
-    const titulo = relacion.casados
-      ? '💍 AMOR MATRIMONIAL'
-      : '💖 UN MOMENTITO DE AMOR'
-
-    const simbolo = relacion.casados
-      ? '💍'
-      : '💞'
-
     return responder(
-      titulo,
-      `${tag(sender)} ${simbolo} ${tag(target)}
 
-${accion.emoji} Acción: ${accion.detalle}
+      `${accion.emoji} Un momento para los dos`,
 
-📋 Estado: ${relacion.estado}
+`${tag(sender)} ${accion.frase} ${tag(target)}.
 
-❤️ Amor ganado: +${suma}
+❤️ +${accion.puntos} puntos de amor
+💗 Total: ${actual.usuario.amor}${
+  CONFIG.frasesAleatorias
+    ? `\n\n_${elegir(FRASES_AMOR)}_`
+    : ''
+}`,
 
-💗 Amor acumulado: ${user.amor}
-
-_${elegir(FRASES_AMOR)}_`,
       [sender, target]
     )
   }
 
   // ==========================================================
-  // 👑 LISTA DE PAREJAS — SOLO OWNER
+  // 👑 LISTA Y REINICIO — SOLO OWNERS
   // ==========================================================
 
-  if (command === 'listapareja') {
+  if (
+    command === 'listapareja' ||
+    command === 'clearship'
+  ) {
+
     if (!esOwner) {
+
       return m.reply(
-        '🔒 Este comando es exclusivo del owner.'
+        '🔒 Este comando es exclusivo de los owners.'
       )
     }
 
-    const procesadas = new Set()
+    if (command === 'clearship') {
+
+      for (const id of Object.keys(db)) {
+
+        db[id] = nuevoUsuario()
+      }
+
+      saveDB(db)
+
+      return responder(
+
+        '🧹 Un nuevo comienzo',
+
+        'Todas las parejas y matrimonios fueron reiniciados.'
+      )
+    }
+
+    const vistas = new Set()
+
     const menciones = []
 
+    const filas = []
+
     let novios = 0
+
     let casados = 0
-    let texto = ''
 
     for (const id of Object.keys(db)) {
-      const relacion = obtenerRelacion(id)
 
-      if (!relacion) continue
+      const r = obtenerRelacion(id)
+
+      if (!r) continue
 
       const llave = [
-        relacion.usuarioId,
-        relacion.parejaId
-      ].map(normalizarJid).sort().join('|')
+        r.usuarioId,
+        r.parejaId
+      ].sort().join('|')
 
-      if (procesadas.has(llave)) continue
+      if (vistas.has(llave)) continue
 
-      procesadas.add(llave)
+      vistas.add(llave)
 
-      if (relacion.casados) {
+      if (r.casados) {
         casados++
       } else {
         novios++
       }
 
-      const user = relacion.usuario
-      const idPareja = relacion.parejaId
+      menciones.push(
+        r.usuarioId,
+        r.parejaId
+      )
 
-      const juntos = user.relacionFecha
-        ? tiempo(ahora - Number(user.relacionFecha))
-        : 'Desconocido'
+      filas.push(
 
-      texto += `╭─────────────⬣
-${tag(id)} ❤️ ${tag(idPareja)}
+`${filas.length + 1}. ${tag(r.usuarioId)} ❤️ ${tag(r.parejaId)}
+${r.estado} · ❤️ ${Number(r.usuario.amor || 0)} puntos
+⏳ ${r.usuario.relacionFecha
+  ? tiempo(ahora - Number(r.usuario.relacionFecha))
+  : 'Desconocido'}
+🛡️ Protección: ${CONFIG.alertasRomanticas
+  ? 'Activa'
+  : 'Inactiva'}`
 
-📋 Estado: ${relacion.estado}
-⏳ Juntos: ${juntos}
-❤️ Amor: ${Number(user.amor || 0)}
-🛡️ Protección: ${
-        CONFIG.alertasRomanticas ? 'Activa' : 'Inactiva'
-      }
-╰─────────────⬣
-
-`
-
-      menciones.push(id, idPareja)
-    }
-
-    if (!texto) {
-      texto = '🥺 Todavía no hay parejas registradas.'
-    }
-
-    const resumen = `📊 *REGISTRO ROMÁNTICO*
-
-💑 Noviazgos: ${novios}
-💍 Matrimonios: ${casados}
-💞 Total de parejas: ${novios + casados}
-
-${texto.trim()}`
-
-    return responder(
-      '💞 EL RINCÓN DE LAS PAREJITAS',
-      resumen,
-      menciones
-    )
-  }
-
-  // ==========================================================
-  // 🧹 REINICIAR PAREJAS — SOLO OWNER
-  // ==========================================================
-
-  if (command === 'clearship') {
-    if (!esOwner) {
-      return m.reply(
-        '🔒 Este comando es exclusivo del owner.'
       )
     }
 
-    for (const id of Object.keys(db)) {
-      db[id] = nuevoUsuario()
-    }
-
-    saveDB(db)
-
     return responder(
-      '🧹 REGISTRO REINICIADO',
-      `Todas las relaciones y matrimonios fueron reiniciados.
 
-💌 Cupido tiene la libreta en blanco.`
+      '💞 Parejitas',
+
+`💑 Novios: ${novios}
+💍 Casados: ${casados}
+💗 Total: ${novios + casados}
+
+${filas.join('\n\n') || 'Todavía no hay parejas.'}`,
+
+      menciones
     )
   }
 
@@ -1618,73 +1566,68 @@ ${texto.trim()}`
   // ==========================================================
 
   if (command === 'menuparejas') {
-    let texto = `💌 *NOVIAZGO*
 
-.pareja @usuario
-.aceptar
-.rechazar
-.relacion
-.terminar
+    let texto = `💌 *Noviazgo*
 
-💍 *MATRIMONIO*
+${p}pareja @usuario
+${p}aceptar
+${p}rechazar
+${p}relacion
+${p}terminar
 
-.casarse
-.si
-.no
-.divorciar
+💍 *Matrimonio*
 
-💕 *ACCIONES ROMÁNTICAS*
+${p}casarse
+${p}si
+${p}no
+${p}divorciar
 
-.amor @usuario
-.besar @usuario
-.abrazar @usuario
-.flores @usuario
-.regalo @usuario
-.cita @usuario
+💕 *Detalles de amor*
 
-🛡️ *PROTECCIÓN ROMÁNTICA*
+${[
+  'amor',
+  'besar',
+  'abrazar',
+  'flores',
+  'regalo',
+  'cita'
+].map(c => `${p}${c} @usuario`).join('\n')}
 
-💑 Protección de novios
-💍 Protección de matrimonios
-🚨 Alertas automáticas
-👥 Menciones a los involucrados
-
-También puedes utilizar las acciones respondiendo al mensaje de una persona.`
+Podés mencionar a alguien o responder a su mensaje.`
 
     if (esOwner) {
+
       texto += `
 
-👑 *COMANDOS OWNER*
+👑 *Owners*
 
-.listapareja
-.clearship`
+${p}listapareja
+${p}clearship`
     }
 
     return responder(
-      '💞 PAREJAS ULTRA V2',
+      '💞 El rincón del amor',
       texto
     )
   }
 }
 
 // ============================================================
-// 🔄 INICIAR AVISOS AL RECIBIR MENSAJES
+// 🔔 INICIAR AVISOS AUTOMÁTICOS
 // ============================================================
 
 handler.before = async function (m, extra = {}) {
-  if (!m.chat || !m.chat.endsWith('@g.us')) {
-    return
-  }
 
-  const conn = extra.conn || this
+  if (String(m.chat || '').endsWith('@g.us')) {
 
-  if (conn) {
-    registerMarriageNotifier(conn)
+    registerMarriageNotifier(
+      extra.conn || this
+    )
   }
 }
 
 // ============================================================
-// 📋 COMANDOS Y PERMISOS
+// ⚙️ CONFIGURACIÓN FINAL
 // ============================================================
 
 handler.help = [
@@ -1710,15 +1653,9 @@ handler.help = [
 
 handler.tags = ['fun']
 
-handler.command = /^(pareja|aceptar|rechazar|terminar|casarse|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
+handler.command =
+  /^(pareja|aceptar|rechazar|terminar|casarse|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
 
 handler.group = true
-handler.private = false
-handler.owner = false
-handler.rowner = false
-handler.admin = false
-handler.botAdmin = false
-handler.register = false
-handler.limit = false
 
 export default handler

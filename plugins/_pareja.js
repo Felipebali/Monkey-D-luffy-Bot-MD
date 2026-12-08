@@ -1,11 +1,18 @@
 
-// 📂 plugins/parejas.js
-// 💞 PAREJAS ULTRA V2.2 — WHATSAPP-BOT
-// Node.js 24 · PN/LID · Menciones y citas
+// 📂 plugins/_pareja.js
+// 💞 PAREJAS ULTRA V2.3 — ROMANTIC EDITION
+// 🤖 WHATSAPP-BOT
+// ✅ Node.js 24
+// ✅ PN/LID — Menciones y citas
+// ✅ Sin operadores de asignación modernos
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomInt } from 'node:crypto'
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
 
 const CONFIG = {
   diasMatrimonio: 3,
@@ -17,9 +24,14 @@ const CONFIG = {
 
 const TRES_DIAS = CONFIG.diasMatrimonio * 86400000
 
-const file = path.join('./database', 'parejas.json')
+const file = path.join(
+  './database',
+  'parejas.json'
+)
 
-fs.mkdirSync(path.dirname(file), { recursive: true })
+fs.mkdirSync(path.dirname(file), {
+  recursive: true
+})
 
 if (!fs.existsSync(file)) {
   fs.writeFileSync(file, '{}')
@@ -30,9 +42,15 @@ if (!fs.existsSync(file)) {
 // ============================================================
 
 function loadDB() {
-  const db = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const db = JSON.parse(
+    fs.readFileSync(file, 'utf8')
+  )
 
-  if (!db || typeof db !== 'object' || Array.isArray(db)) {
+  if (
+    !db ||
+    typeof db !== 'object' ||
+    Array.isArray(db)
+  ) {
     throw Error('Base de datos inválida')
   }
 
@@ -66,7 +84,10 @@ const nuevoUsuario = () => ({
 // 🆔 IDENTIDADES PN/LID
 // ============================================================
 
-function normalizarId(valor, dominio = 's.whatsapp.net') {
+function normalizarId(
+  valor,
+  dominio = 's.whatsapp.net'
+) {
   let j = String(valor || '')
     .trim()
     .toLowerCase()
@@ -102,7 +123,6 @@ const idsParticipante = p => idsUnicos(
 )
 
 function comprobar(ids) {
-
   if (
     ids.filter(j => j.endsWith('@lid')).length > 1 ||
     ids.filter(j => j.endsWith('@s.whatsapp.net')).length > 1
@@ -114,9 +134,10 @@ function comprobar(ids) {
 }
 
 function buscarParticipante(miembros, ids) {
-
   const encontrados = miembros.filter(p =>
-    idsParticipante(p).some(j => ids.includes(j))
+    idsParticipante(p).some(j =>
+      ids.includes(j)
+    )
   )
 
   if (encontrados.length > 1) {
@@ -127,21 +148,21 @@ function buscarParticipante(miembros, ids) {
 }
 
 async function conTimeout(fn, ms = 1500) {
-
   let timer
 
   try {
-
     return await Promise.race([
       Promise.resolve().then(fn),
 
       new Promise(resolve => {
-        timer = setTimeout(() => resolve(null), ms)
+        timer = setTimeout(
+          () => resolve(null),
+          ms
+        )
       })
     ])
 
   } finally {
-
     clearTimeout(timer)
   }
 }
@@ -151,14 +172,13 @@ async function conTimeout(fn, ms = 1500) {
 // ============================================================
 
 function obtenerObjetivo(m) {
-
   const ctxs = [
     m.msg?.contextInfo,
     m.message?.extendedTextMessage?.contextInfo,
     m.contextInfo
   ].filter(Boolean)
 
-  // La mención tiene prioridad sobre la cita.
+  // Prioridad de la mención.
 
   const mencion = idsUnicos(
     m.mentionedJid || [],
@@ -166,6 +186,8 @@ function obtenerObjetivo(m) {
   )[0]
 
   if (mencion) return [mencion]
+
+  // Si no hay mención, utilizar la cita.
 
   const q = m.quoted
 
@@ -189,7 +211,11 @@ function obtenerObjetivo(m) {
 
   const qid = q?.key?.id || q?.id
 
-  if (ctx?.stanzaId && qid && ctx.stanzaId !== qid) {
+  if (
+    ctx?.stanzaId &&
+    qid &&
+    ctx.stanzaId !== qid
+  ) {
     throw Error('Cita contradictoria')
   }
 
@@ -204,15 +230,21 @@ function obtenerObjetivo(m) {
 }
 
 // ============================================================
-// 🔄 VINCULAR NÚMERO Y LID
+// 🔄 VINCULAR PN Y LID
 // ============================================================
 
-async function resolverParticipante(conn, miembros, refs) {
-
+async function resolverParticipante(
+  conn,
+  miembros,
+  refs
+) {
   let ids = comprobar(idsUnicos(refs))
 
   if (!ids.length) {
-    return { ids, jid: null }
+    return {
+      ids,
+      jid: null
+    }
   }
 
   let p = buscarParticipante(miembros, ids)
@@ -222,8 +254,8 @@ async function resolverParticipante(conn, miembros, refs) {
   )
 
   if (ids.length === 1) {
-
-    const mapping = conn.signalRepository?.lidMapping
+    const mapping =
+      conn.signalRepository?.lidMapping
 
     const lid = ids[0].endsWith('@lid')
 
@@ -238,9 +270,7 @@ async function resolverParticipante(conn, miembros, refs) {
     let alt = ''
 
     try {
-
       if (typeof mapping?.[metodo] === 'function') {
-
         alt = normalizarId(
           await conTimeout(
             () => mapping[metodo](ids[0])
@@ -252,7 +282,9 @@ async function resolverParticipante(conn, miembros, refs) {
     } catch {}
 
     if (alt.endsWith('@' + dominio)) {
-      ids = comprobar(idsUnicos(ids, alt))
+      ids = comprobar(
+        idsUnicos(ids, alt)
+      )
     }
   }
 
@@ -269,7 +301,6 @@ async function resolverParticipante(conn, miembros, refs) {
 }
 
 function buscarUsuario(db, jid) {
-
   if (!normalizarId(jid)) return null
 
   return Object.hasOwn(db, jid)
@@ -280,9 +311,10 @@ function buscarUsuario(db, jid) {
 }
 
 function resolverClave(db, identidad) {
-
   const encontrados = Object.keys(db).filter(
-    k => identidad.ids.some(j => mismoJid(j, k))
+    k => identidad.ids.some(
+      j => mismoJid(j, k)
+    )
   )
 
   if (encontrados.length > 1) {
@@ -297,20 +329,19 @@ function resolverClave(db, identidad) {
 // ============================================================
 
 const ownersJid = () => idsUnicos(
-
   (
     Array.isArray(global.owner)
       ? global.owner
       : [global.owner]
   ).map(o => Array.isArray(o) ? o[0] : o)
-
 )
 
 // ============================================================
-// 💗 UTILIDADES Y DISEÑO
+// 💗 UTILIDADES
 // ============================================================
 
-const elegir = a => a[randomInt(a.length)]
+const elegir = a =>
+  a[randomInt(a.length)]
 
 const box = (titulo, texto) =>
   `*${titulo}*\n\n${texto}`
@@ -319,7 +350,6 @@ const tag = j =>
   '@' + normalizarId(j).split('@')[0]
 
 function tiempo(ms) {
-
   ms = Math.max(0, Number(ms) || 0)
 
   const d = Math.floor(ms / 86400000)
@@ -338,7 +368,6 @@ const estaCasado = u => Boolean(
 )
 
 function limpiarPropuestas(u) {
-
   u.propuesta = null
   u.propuestaFecha = null
   u.propuestaMatrimonio = null
@@ -404,59 +433,36 @@ const ACCIONES = {
 // ============================================================
 
 const FRASES_AMOR = [
-
   'Qué lindo tener a alguien con quien compartir estos momentos. 💗',
-
   'Los pequeños detalles hacen la diferencia.',
-
   'Que nunca les falten abrazos ni motivos para sonreír.',
-
   'Un poquito más de amor para esta linda pareja.',
-
   'Ojalá sigan eligiéndose todos los días.',
-
   'Hay momentos que se quedan para siempre. 🤍'
-
 ]
 
 const TITULOS_NOVIOS = [
-
   '👀 ¡Atención, parejita!',
-
   '💘 Cupido tiene algo que contar',
-
   '💞 Corazones ocupados'
-
 ]
 
 const TITULOS_CASADOS = [
-
   '💍 ¡Atención, matrimonio!',
-
   '👀 Cupido vio algo',
-
   '💒 Un corazón comprometido'
-
 ]
 
 const FRASES_ALERTA = [
-
   'Cupido se metió en el medio. 🤭',
-
   'Parece que ese corazón ya tiene compañía.',
-
   'El amor tiene sus vueltas.'
-
 ]
 
 const FRASES_CASADOS = [
-
   'Ese anillo sigue puesto. 💍',
-
   'Hay promesas que siguen en pie.',
-
   'Cupido se acordó de la boda.'
-
 ]
 
 // ============================================================
@@ -475,7 +481,6 @@ const notifier = globalThis[KEY] ||
   })
 
 function registerMarriageNotifier(conn) {
-
   if (!conn) return
 
   notifier.conn = conn
@@ -483,7 +488,6 @@ function registerMarriageNotifier(conn) {
   if (notifier.timer) return
 
   const revisar = async () => {
-
     const c = notifier.conn
 
     if (
@@ -494,9 +498,7 @@ function registerMarriageNotifier(conn) {
     notifier.revisando = true
 
     try {
-
       const db = loadDB()
-
       const vistas = new Set()
 
       for (const [id, u] of Object.entries(db)) {
@@ -508,7 +510,6 @@ function registerMarriageNotifier(conn) {
         ) continue
 
         const otro = buscarUsuario(db, u.pareja)
-
         const b = db[otro]
 
         if (
@@ -519,7 +520,9 @@ function registerMarriageNotifier(conn) {
           !mismoJid(b.pareja, id)
         ) continue
 
-        const llave = [id, otro].sort().join('|')
+        const llave = [id, otro]
+          .sort()
+          .join('|')
 
         if (vistas.has(llave)) continue
 
@@ -545,14 +548,14 @@ function registerMarriageNotifier(conn) {
         ) continue
 
         const grupo =
-          u.grupoRelacion || b.grupoRelacion
+          u.grupoRelacion ||
+          b.grupoRelacion
 
         if (
           !String(grupo || '').endsWith('@g.us')
         ) continue
 
         try {
-
           const actual = loadDB()
 
           const vigente = (a, b) =>
@@ -599,7 +602,6 @@ function registerMarriageNotifier(conn) {
           if (vigente(nuevo[id], nuevo[otro])) {
 
             for (const k of [id, otro]) {
-
               nuevo[k].avisoCasarseEnviado = true
 
               nuevo[k].avisoCasarseEnviadoEn =
@@ -610,21 +612,21 @@ function registerMarriageNotifier(conn) {
           }
 
         } catch (e) {
-
           if (CONFIG.debug) {
-            console.warn('[PAREJAS]', e.message)
+            console.warn(
+              '[PAREJAS]',
+              e.message
+            )
           }
         }
       }
 
     } catch (e) {
-
       if (CONFIG.debug) {
         console.warn('[PAREJAS]', e.message)
       }
 
     } finally {
-
       notifier.revisando = false
     }
   }
@@ -662,25 +664,31 @@ const handler = async (m, {
 
   registerMarriageNotifier(conn)
 
-  command = String(command || '').toLowerCase()
+  command = String(command || '')
+    .toLowerCase()
 
   const p = usedPrefix || '.'
 
   let miembros =
-    Array.isArray(participants) && participants.length
+    Array.isArray(participants) &&
+    participants.length
+
       ? participants
+
       : groupMetadata?.participants || []
 
   let s, t, db, sender, target
 
   // ==========================================================
-  // 👤 DETECTAR EMISOR Y OBJETIVO
+  // 👤 IDENTIFICAR EMISOR Y OBJETIVO
   // ==========================================================
 
   try {
 
-    if (!Array.isArray(miembros) || !miembros.length) {
-
+    if (
+      !Array.isArray(miembros) ||
+      !miembros.length
+    ) {
       const meta = await conTimeout(
         () => conn.groupMetadata(m.chat),
         5000
@@ -720,11 +728,9 @@ const handler = async (m, {
     db = loadDB()
 
     sender = resolverClave(db, s)
-
     target = resolverClave(db, t)
 
   } catch (e) {
-
     if (CONFIG.debug) {
       console.warn('[PAREJAS]', e.message)
     }
@@ -743,9 +749,8 @@ const handler = async (m, {
   )
 
   const sameUser = (a, b) => Boolean(
-
-    a && b &&
-
+    a &&
+    b &&
     (
       mismoJid(a, b) ||
 
@@ -756,15 +761,25 @@ const handler = async (m, {
     )
   )
 
-  const findUserId = j =>
+  const findUserId = j => {
 
-    !j
-      ? null
-      : sameUser(j, sender)
-        ? sender
-        : target && sameUser(j, target)
-          ? target
-          : buscarUsuario(db, j) || normalizarId(j)
+    if (!j) return null
+
+    if (sameUser(j, sender)) {
+      return sender
+    }
+
+    if (target && sameUser(j, target)) {
+      return target
+    }
+
+    return buscarUsuario(db, j) ||
+      normalizarId(j)
+  }
+
+  // ==========================================================
+  // 💾 OBTENER USUARIO — SINTAXIS CORREGIDA
+  // ==========================================================
 
   const getUser = id => {
 
@@ -774,9 +789,17 @@ const handler = async (m, {
 
     const u = db[id]
 
-    u.grupoRelacion ??= null
-    u.avisoCasarseEnviado ??= false
-    u.amor ??= 0
+    if (u.grupoRelacion == null) {
+      u.grupoRelacion = null
+    }
+
+    if (u.avisoCasarseEnviado == null) {
+      u.avisoCasarseEnviado = false
+    }
+
+    if (u.amor == null) {
+      u.amor = 0
+    }
 
     return u
   }
@@ -828,7 +851,7 @@ const handler = async (m, {
   )
 
   // ==========================================================
-  // 💑 OBTENER RELACIÓN
+  // 💑 OBTENER RELACIÓN ACTIVA
   // ==========================================================
 
   function obtenerRelacion(id) {
@@ -839,7 +862,9 @@ const handler = async (m, {
 
     if (!usuario?.pareja) return null
 
-    const parejaId = findUserId(usuario.pareja)
+    const parejaId = findUserId(
+      usuario.pareja
+    )
 
     const pareja = db[parejaId]
 
@@ -875,9 +900,8 @@ const handler = async (m, {
     actual &&
     !actual.usuario.grupoRelacion
   ) {
-
-    actual.usuario.grupoRelacion =
-      actual.pareja.grupoRelacion = m.chat
+    actual.usuario.grupoRelacion = m.chat
+    actual.pareja.grupoRelacion = m.chat
 
     saveDB(db)
   }
@@ -889,28 +913,27 @@ const handler = async (m, {
   if (ACCIONES[command]) {
 
     if (!target) {
-
       return m.reply(
         `💌 Mencioná a una persona o respondé a su mensaje con *${p}${command}*.`
       )
     }
 
     if (sameUser(sender, target)) {
-
       return m.reply(
         '😂 Para esta acción necesitás otra persona.'
       )
     }
 
     const a = obtenerRelacion(sender)
-
     const b = obtenerRelacion(target)
 
     const ocupadoA =
-      a && !sameUser(a.parejaId, target)
+      a &&
+      !sameUser(a.parejaId, target)
 
     const ocupadoB =
-      b && !sameUser(b.parejaId, sender)
+      b &&
+      !sameUser(b.parejaId, sender)
 
     if (
       CONFIG.alertasRomanticas &&
@@ -926,21 +949,28 @@ const handler = async (m, {
 
       const avisos = []
 
-      const menciones = [sender, target]
+      const menciones = [
+        sender,
+        target
+      ]
 
       if (ocupadoB) {
-
         avisos.push(
-          `${tag(b.parejaId)}, ${tag(sender)} intentó ${accion.intento} ${tag(target)}, ${b.casados ? 'la persona con la que te casaste' : 'tu pareja'}.`
+
+`${tag(b.parejaId)}, ${tag(sender)} intentó ${accion.intento} ${tag(target)}, ${b.casados
+  ? 'la persona con la que te casaste'
+  : 'tu pareja'}.`
+
         )
 
         menciones.push(b.parejaId)
       }
 
       if (ocupadoA) {
-
         avisos.push(
-          `${tag(a.parejaId)}, tu pareja ${tag(sender)} intentó ${accion.intento} ${tag(target)}.`
+
+`${tag(a.parejaId)}, tu pareja ${tag(sender)} intentó ${accion.intento} ${tag(target)}.`
+
         )
 
         menciones.push(a.parejaId)
@@ -983,7 +1013,6 @@ const handler = async (m, {
   if (command === 'pareja') {
 
     const u = getUser(sender)
-
     const v = getUser(target)
 
     if (u.pareja) {
@@ -1005,7 +1034,6 @@ const handler = async (m, {
     }
 
     v.propuesta = sender
-
     v.propuestaFecha = ahora
 
     saveDB(db)
@@ -1037,7 +1065,6 @@ const handler = async (m, {
     const u = getUser(sender)
 
     if (!u.propuesta) {
-
       return m.reply(
         '💌 No tenés propuestas pendientes.'
       )
@@ -1045,8 +1072,10 @@ const handler = async (m, {
 
     const otro = findUserId(u.propuesta)
 
-    if (!otro || sameUser(sender, otro)) {
-
+    if (
+      !otro ||
+      sameUser(sender, otro)
+    ) {
       return m.reply(
         '⚠️ Esa propuesta ya no es válida.'
       )
@@ -1055,7 +1084,6 @@ const handler = async (m, {
     if (command === 'rechazar') {
 
       u.propuesta = null
-
       u.propuestaFecha = null
 
       saveDB(db)
@@ -1077,7 +1105,6 @@ No siempre sentimos lo mismo, y está bien.`,
     if (u.pareja || v.pareja) {
 
       u.propuesta = null
-
       u.propuestaFecha = null
 
       saveDB(db)
@@ -1093,19 +1120,12 @@ No siempre sentimos lo mismo, y está bien.`,
     ]) {
 
       Object.assign(a, {
-
         pareja: b,
-
         estado: 'novios',
-
         relacionFecha: ahora,
-
         matrimonioFecha: null,
-
         grupoRelacion: m.chat,
-
         avisoCasarseEnviado: false,
-
         amor: 0
       })
 
@@ -1137,7 +1157,6 @@ No siempre sentimos lo mismo, y está bien.`,
   if (command === 'relacion') {
 
     if (!actual) {
-
       return m.reply(
         '💔 Todavía no tenés pareja.'
       )
@@ -1148,17 +1167,20 @@ No siempre sentimos lo mismo, y está bien.`,
     let texto = `${tag(sender)} ❤️ ${tag(actual.parejaId)}
 
 ${actual.estado}
+
 ⏳ Juntos: ${u.relacionFecha
   ? tiempo(ahora - Number(u.relacionFecha))
   : 'Desconocido'}
+
 ❤️ Puntos de amor: ${Number(u.amor || 0)}
+
 🛡️ Protección de pareja: ${CONFIG.alertasRomanticas
   ? 'Activa'
   : 'Inactiva'}`
 
     if (actual.casados) {
 
-      texto += `\n💍 Casados desde hace: ${
+      texto += `\n\n💍 Casados desde hace: ${
         u.matrimonioFecha
           ? tiempo(ahora - Number(u.matrimonioFecha))
           : 'Desconocido'
@@ -1174,7 +1196,7 @@ ${actual.estado}
 
         ? '\n\n💒 ¡Ya pueden casarse!'
 
-        : `\n💍 Para casarse faltan: ${tiempo(resta)}`
+        : `\n\n💍 Para casarse faltan: ${tiempo(resta)}`
     }
 
     return responder(
@@ -1191,14 +1213,12 @@ ${actual.estado}
   if (command === 'casarse') {
 
     if (!actual) {
-
       return m.reply(
         '💔 Primero necesitás tener pareja.'
       )
     }
 
     if (actual.casados) {
-
       return m.reply(
         '💍 ¡Ya están casados!'
       )
@@ -1208,8 +1228,10 @@ ${actual.estado}
       actual.usuario.relacionFecha
     )
 
-    if (!Number.isFinite(fecha) || fecha <= 0) {
-
+    if (
+      !Number.isFinite(fecha) ||
+      fecha <= 0
+    ) {
       return m.reply(
         '⚠️ No pude encontrar la fecha del noviazgo.'
       )
@@ -1265,7 +1287,6 @@ ${actual.estado}
     const u = getUser(sender)
 
     if (!u.propuestaMatrimonio) {
-
       return m.reply(
         '💍 No tenés propuestas de matrimonio pendientes.'
       )
@@ -1278,7 +1299,6 @@ ${actual.estado}
     if (command === 'no') {
 
       u.propuestaMatrimonio = null
-
       u.propuestaMatrimonioFecha = null
 
       saveDB(db)
@@ -1302,7 +1322,6 @@ ${actual.estado}
     ) {
 
       u.propuestaMatrimonio = null
-
       u.propuestaMatrimonioFecha = null
 
       saveDB(db)
@@ -1318,7 +1337,6 @@ ${actual.estado}
     ]) {
 
       a.estado = 'casados'
-
       a.matrimonioFecha = ahora
 
       limpiarPropuestas(a)
@@ -1345,14 +1363,12 @@ Hoy comienza una nueva etapa de su historia. Que nunca les falten amor, risas y 
   if (command === 'terminar') {
 
     if (!actual) {
-
       return m.reply(
         '💔 No tenés pareja.'
       )
     }
 
     if (actual.casados) {
-
       return m.reply(
         `💍 Primero usá *${p}divorciar*.`
       )
@@ -1383,7 +1399,6 @@ Hoy comienza una nueva etapa de su historia. Que nunca les falten amor, risas y 
   if (command === 'divorciar') {
 
     if (!actual?.casados) {
-
       return m.reply(
         '💍 No estás casado/a.'
       )
@@ -1395,7 +1410,6 @@ Hoy comienza una nueva etapa de su historia. Que nunca les falten amor, risas y 
     ]) {
 
       a.matrimonioFecha = null
-
       a.estado = 'novios'
 
       limpiarPropuestas(a)
@@ -1474,16 +1488,16 @@ Para terminar el noviazgo, usá *${p}terminar*.`,
   ) {
 
     if (!esOwner) {
-
       return m.reply(
         '🔒 Este comando es exclusivo de los owners.'
       )
     }
 
+    // Reiniciar todas las relaciones.
+
     if (command === 'clearship') {
 
       for (const id of Object.keys(db)) {
-
         db[id] = nuevoUsuario()
       }
 
@@ -1498,13 +1512,10 @@ Para terminar el noviazgo, usá *${p}terminar*.`,
     }
 
     const vistas = new Set()
-
     const menciones = []
-
     const filas = []
 
     let novios = 0
-
     let casados = 0
 
     for (const id of Object.keys(db)) {
@@ -1535,9 +1546,10 @@ Para terminar el noviazgo, usá *${p}terminar*.`,
 
       filas.push(
 
-`${filas.length + 1}. ${tag(r.usuarioId)} ❤️ ${tag(r.parejaId)}
-${r.estado} · ❤️ ${Number(r.usuario.amor || 0)} puntos
-⏳ ${r.usuario.relacionFecha
+`*${filas.length + 1}.* ${tag(r.usuarioId)} ❤️ ${tag(r.parejaId)}
+${r.estado}
+❤️ Amor: ${Number(r.usuario.amor || 0)} puntos
+⏳ Juntos: ${r.usuario.relacionFecha
   ? tiempo(ahora - Number(r.usuario.relacionFecha))
   : 'Desconocido'}
 🛡️ Protección: ${CONFIG.alertasRomanticas
@@ -1567,7 +1579,7 @@ ${filas.join('\n\n') || 'Todavía no hay parejas.'}`,
 
   if (command === 'menuparejas') {
 
-    let texto = `💌 *Noviazgo*
+    let texto = `💌 *NOVIAZGO*
 
 ${p}pareja @usuario
 ${p}aceptar
@@ -1575,31 +1587,29 @@ ${p}rechazar
 ${p}relacion
 ${p}terminar
 
-💍 *Matrimonio*
+💍 *MATRIMONIO*
 
 ${p}casarse
 ${p}si
 ${p}no
 ${p}divorciar
 
-💕 *Detalles de amor*
+💕 *DETALLES DE AMOR*
 
-${[
-  'amor',
-  'besar',
-  'abrazar',
-  'flores',
-  'regalo',
-  'cita'
-].map(c => `${p}${c} @usuario`).join('\n')}
+${p}amor @usuario
+${p}besar @usuario
+${p}abrazar @usuario
+${p}flores @usuario
+${p}regalo @usuario
+${p}cita @usuario
 
-Podés mencionar a alguien o responder a su mensaje.`
+💡 Podés mencionar a alguien o responder a su mensaje.`
 
     if (esOwner) {
 
       texto += `
 
-👑 *Owners*
+👑 *OWNERS*
 
 ${p}listapareja
 ${p}clearship`
@@ -1618,8 +1628,9 @@ ${p}clearship`
 
 handler.before = async function (m, extra = {}) {
 
-  if (String(m.chat || '').endsWith('@g.us')) {
-
+  if (
+    String(m.chat || '').endsWith('@g.us')
+  ) {
     registerMarriageNotifier(
       extra.conn || this
     )

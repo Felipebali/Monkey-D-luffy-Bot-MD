@@ -1,9 +1,8 @@
 // 📂 plugins/_pareja.js
-// 💞 PAREJAS ULTRA V2.6 — HISTORIAS DE CUPIDO
+// 💞 PAREJAS ULTRA V2.7 — HISTORIAS DE CUPIDO
 // 🤖 WHATSAPP-BOT
 // Node.js 24 · PN/LID · Menciones y citas
 // Recordatorios diarios: 12:00 y 20:00 Uruguay
-// 👑 Nuevo comando exclusivo: .casarlos
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -99,6 +98,7 @@ const mismoJid = (a, b) => Boolean(
 )
 
 const idsParticipante = p => idsUnicos(
+  typeof p === 'string' ? p : null,
   p?.id,
   p?.jid,
   normalizarId(p?.lid, 'lid'),
@@ -251,7 +251,7 @@ async function resolverParticipante(conn, miembros, refs) {
 
   return {
     ids,
-    jid: normalizarId(p?.id || p?.jid) || ids[0]
+    jid: normalizarId(typeof p === 'string' ? p : p?.id || p?.jid) || ids[0]
   }
 }
 
@@ -284,7 +284,13 @@ const ownersJid = () => idsUnicos(
     Array.isArray(global.owner)
       ? global.owner
       : [global.owner]
-  ).map(o => Array.isArray(o) ? o[0] : o)
+  ).map(o => {
+    const valor = Array.isArray(o) ? o[0] : o
+    const texto = String(valor || '').trim()
+    return /^\+?[\d\s()-]+$/.test(texto)
+      ? texto.replace(/\D/g, '')
+      : valor
+  })
 )
 
 // ============================================================
@@ -889,6 +895,7 @@ function turnoPendiente(a, b, ahora, fecha) {
   }
 
   // El primer aviso puede salir al cumplir 72 horas.
+  // Los siguientes comienzan a las 12:00.
 
   if (
     inicialEnviado &&
@@ -938,7 +945,9 @@ function registerMarriageNotifier(conn) {
       // Limpiar controles temporales vencidos.
 
       for (const mapa of [intentos, ultimoGrupo]) {
+
         for (const [k, v] of mapa) {
+
           if (v <= inicio) {
             mapa.delete(k)
           }
@@ -969,6 +978,8 @@ function registerMarriageNotifier(conn) {
 
         const fecha = Number(u.relacionFecha)
 
+        // Deben haber transcurrido 72 horas.
+
         if (
           !Number.isFinite(fecha) ||
           fecha <= 0 ||
@@ -979,6 +990,8 @@ function registerMarriageNotifier(conn) {
           [id, otro].sort().join('|') +
           ':' + fecha
 
+        // Evitar revisar dos veces la misma pareja.
+
         if (vistas.has(llave)) continue
 
         vistas.add(llave)
@@ -986,6 +999,8 @@ function registerMarriageNotifier(conn) {
         const grupo =
           u.grupoRelacion ||
           b.grupoRelacion
+
+        // Exclusivamente grupos.
 
         if (
           !String(grupo || '').endsWith('@g.us')
@@ -997,6 +1012,8 @@ function registerMarriageNotifier(conn) {
           Date.now() < (intentos.get(llave) || 0) ||
           Date.now() < (ultimoGrupo.get(grupo) || 0)
         ) continue
+
+        // Comprobar que la relación sigue vigente.
 
         const vigente = (a, b) =>
           a &&
@@ -1012,9 +1029,12 @@ function registerMarriageNotifier(conn) {
 
           const actual = loadDB()
 
-          if (!vigente(actual[id], actual[otro])) {
-            continue
-          }
+          if (
+            !vigente(
+              actual[id],
+              actual[otro]
+            )
+          ) continue
 
           const pendiente = turnoPendiente(
             actual[id],
@@ -1045,6 +1065,9 @@ function registerMarriageNotifier(conn) {
 
           const enviadoEn = Date.now()
 
+          // Cinco minutos antes de reintentar.
+          // Quince segundos entre avisos del grupo.
+
           intentos.set(
             llave,
             enviadoEn + CONFIG.reintentoAviso
@@ -1055,7 +1078,9 @@ function registerMarriageNotifier(conn) {
             enviadoEn + CONFIG.intervaloAviso
           )
 
-          // Enviar únicamente al grupo.
+          // ==================================================
+          // 💌 ENVIAR RECORDATORIO
+          // ==================================================
 
           await c.sendMessage(grupo, {
 
@@ -1073,11 +1098,17 @@ function registerMarriageNotifier(conn) {
             mentions: idsUnicos(id, otro)
           })
 
-          // Guardar sin sobrescribir cambios recientes.
+          // Guardar el aviso sin sobrescribir
+          // cambios realizados durante el envío.
 
           const nuevo = loadDB()
 
-          if (vigente(nuevo[id], nuevo[otro])) {
+          if (
+            vigente(
+              nuevo[id],
+              nuevo[otro]
+            )
+          ) {
 
             hechos.add(turno)
 
@@ -1133,310 +1164,122 @@ function registerMarriageNotifier(conn) {
 // ============================================================
 
 async function casarParejaOwner(m, conn, miembros, s, p) {
-
-  // Verificación estricta de global.owner.
-  // Administradores y usuarios comunes no tienen acceso.
-
-  if (!s.ids.some(j => ownersJid().includes(j))) {
-    return
-  }
+  // Solo los propietarios configurados en global.owner.
+  if (!s.ids.some(j => ownersJid().includes(j))) return
 
   const responder = (titulo, texto, mentions = []) =>
-    conn.sendMessage(m.chat, {
-      text: box(titulo, texto),
-      mentions
-    })
+    conn.sendMessage(m.chat, { text: box(titulo, texto), mentions })
 
   try {
-
     const ctxs = [
       m.msg?.contextInfo,
       m.message?.extendedTextMessage?.contextInfo,
       m.contextInfo
     ].filter(Boolean)
 
-    const menciones = idsUnicos(
-      m.mentionedJid || [],
-      ctxs.flatMap(c => c.mentionedJid || [])
-    )
+    // Preferir las menciones originales del mensaje: el serializador
+    // puede devolver el mismo usuario en formato PN y LID.
+    const originales = idsUnicos(ctxs.flatMap(c => c.mentionedJid || []))
+    const menciones = originales.length
+      ? originales
+      : idsUnicos(m.mentionedJid || [])
 
     let refs
 
-    // ========================================================
-    // 👥 CASAR MEDIANTE UNA O DOS MENCIONES
-    // ========================================================
-
     if (menciones.length) {
-
       if (menciones.length > 2) {
-
-        return responder(
-          '💍 Elegí una pareja',
-          `Usá *${p}casarlos @usuario1 @usuario2*.`
-        )
+        return responder('💍 Elegí una pareja', `Usá *${p}casarlos @usuario1 @usuario2*.`)
       }
-
       refs = menciones.map(j => [j])
-
     } else {
-
-      // ======================================================
-      // 💬 CASAR MEDIANTE UN MENSAJE CITADO
-      // ======================================================
-
       const q = m.quoted
-
-      const ctx = ctxs.find(
-        c => c.stanzaId || c.quotedMessage
-      )
-
+      const ctx = ctxs.find(c => c.stanzaId || c.quotedMessage)
       const qid = q?.key?.id || q?.id
 
       if (!q && !ctx) {
-
-        return responder(
-          '💍 Elegí una pareja',
-
-`Usá *${p}casarlos @usuario1 @usuario2*, mencioná a uno de los novios o citá su mensaje.`
-
-        )
+        return responder('💍 Elegí una pareja',
+          `Usá *${p}casarlos @usuario1 @usuario2*, mencioná a uno de los novios o citá su mensaje.`)
       }
 
-      if (
-        [
-          q?.chat,
-          q?.key?.remoteJid,
-          ctx?.remoteJid
-        ]
-          .filter(j =>
-            typeof j === 'string' &&
-            j.endsWith('@g.us')
-          )
-          .some(j => j !== m.chat) ||
-
-        (
-          qid &&
-          ctx?.stanzaId &&
-          qid !== ctx.stanzaId
-        )
-      ) {
-
-        return responder(
-          '⚠️ Cita inválida',
-          'Citá un mensaje de este grupo.'
-        )
+      if ([q?.chat, q?.key?.remoteJid, ctx?.remoteJid]
+        .filter(j => typeof j === 'string' && j.endsWith('@g.us'))
+        .some(j => j !== m.chat) ||
+        (qid && ctx?.stanzaId && qid !== ctx.stanzaId)) {
+        return responder('⚠️ Cita inválida', 'Citá un mensaje de este grupo.')
       }
 
       refs = [comprobar(idsUnicos(
-        q?.sender,
-        q?.senderAlt,
-        q?.key?.participant,
-        q?.key?.participantAlt,
-        ctx?.participant,
-        ctx?.participantAlt
+        q?.sender, q?.senderAlt, q?.key?.participant,
+        q?.key?.participantAlt, ctx?.participant, ctx?.participantAlt
       ))]
     }
 
-    // ========================================================
-    // 🛡️ VERIFICAR PARTICIPANTES
-    // ========================================================
-
-    if (
-      !Array.isArray(miembros) ||
-      !miembros.length
-    ) {
-
-      return responder(
-        '⚠️ No pude verificar el grupo',
-        'Intentá nuevamente.'
-      )
+    if (!Array.isArray(miembros) || !miembros.length) {
+      return responder('⚠️ No pude verificar el grupo', 'Intentá nuevamente.')
     }
 
-    const a = await resolverParticipante(
-      conn,
-      miembros,
-      refs[0]
-    )
-
-    if (!a.jid) {
-
-      return responder(
-        '⚠️ Usuario no identificado',
-        'Mencioná a uno de los novios.'
-      )
-    }
+    const a = await resolverParticipante(conn, miembros, refs[0])
+    if (!a.jid) return responder('⚠️ Usuario no identificado', 'Mencioná a uno de los novios.')
 
     let b
-
     if (refs.length === 2) {
-
-      b = await resolverParticipante(
-        conn,
-        miembros,
-        refs[1]
-      )
-
+      b = await resolverParticipante(conn, miembros, refs[1])
     } else {
-
-      // Detectar automáticamente la pareja registrada.
-
       const previo = loadDB()
-
       const clave = resolverClave(previo, a)
-
       const pareja = previo[clave]?.pareja
-
-      if (!pareja) {
-
-        return responder(
-          '💔 Sin pareja',
-          'Esa persona no tiene pareja registrada.'
-        )
-      }
-
-      b = await resolverParticipante(
-        conn,
-        miembros,
-        [pareja]
-      )
+      if (!pareja) return responder('💔 Sin pareja', 'Esa persona no tiene pareja registrada.')
+      b = await resolverParticipante(conn, miembros, [pareja])
     }
 
-    // Evitar casar a una persona consigo misma.
-
-    if (
-      !b.jid ||
-      a.ids.some(j => b.ids.includes(j))
-    ) {
-
-      return responder(
-        '⚠️ Pareja inválida',
-        'Elegí dos personas distintas.'
-      )
+    if (!b.jid || a.ids.some(j => b.ids.includes(j))) {
+      return responder('⚠️ Pareja inválida', 'Elegí dos personas distintas.')
     }
 
-    const pa = buscarParticipante(
-      miembros,
-      a.ids
-    )
-
-    const pb = buscarParticipante(
-      miembros,
-      b.ids
-    )
-
+    const pa = buscarParticipante(miembros, a.ids)
+    const pb = buscarParticipante(miembros, b.ids)
     if (!pa || !pb || pa === pb) {
-
-      return responder(
-        '⚠️ Pareja no disponible',
-        'Ambos novios deben estar en este grupo.'
-      )
+      return responder('⚠️ No pude verificar a ambos novios', 'WhatsApp no confirmó sus identificadores en la lista del grupo. Probá mencionar a ambos directamente. No se modificó la pareja.')
     }
 
-    // ========================================================
-    // 🔐 SEGUNDA VERIFICACIÓN DE OWNER
-    // ========================================================
-
-    if (!s.ids.some(j => ownersJid().includes(j))) {
-      return
-    }
-
-    // Leer los datos después de las consultas asíncronas.
-
+    // Leer de nuevo tras las consultas asíncronas para no perder cambios.
+    if (!s.ids.some(j => ownersJid().includes(j))) return
     const db = loadDB()
-
     const ka = resolverClave(db, a)
     const kb = resolverClave(db, b)
-
     const ua = db[ka]
     const ub = db[kb]
 
-    // ========================================================
-    // 💑 COMPROBAR QUE REALMENTE SON NOVIOS
-    // ========================================================
-
-    if (
-      !ua ||
-      !ub ||
-      ka === kb ||
-
-      !b.ids.some(j =>
-        mismoJid(j, ua.pareja)
-      ) ||
-
-      !a.ids.some(j =>
-        mismoJid(j, ub.pareja)
-      )
-    ) {
-
-      return responder(
-        '💔 No son pareja',
-        'Solo se puede casar a dos personas que ya son novios entre sí.'
-      )
+    if (!ua || !ub || ka === kb ||
+      !b.ids.some(j => mismoJid(j, ua.pareja)) ||
+      !a.ids.some(j => mismoJid(j, ub.pareja))) {
+      return responder('💔 No son pareja', 'Solo se puede casar a dos personas que ya son novios entre sí.')
     }
 
-    if (
-      estaCasado(ua) ||
-      estaCasado(ub)
-    ) {
-
-      return responder(
-        '💍 Ya están casados',
-        'Esta pareja ya tiene un matrimonio registrado.'
-      )
+    if (estaCasado(ua) || estaCasado(ub)) {
+      return responder('💍 Ya están casados', 'Esta pareja ya tiene un matrimonio registrado.')
     }
 
-    // ========================================================
-    // 💒 CELEBRAR MATRIMONIO
-    // ========================================================
-
+    // Preservar fechas de noviazgo, puntos y datos de avisos.
     const fecha = Date.now()
-
     for (const u of [ua, ub]) {
-
-      // Conserva la fecha original del noviazgo.
-      // Conserva todos los puntos de amor.
-      // Los avisos se detienen al estar casados.
-
       u.estado = 'casados'
-
       u.matrimonioFecha = fecha
-
       limpiarPropuestas(u)
     }
-
     saveDB(db)
 
-    return responder(
-
-      '💒 ¡TENEMOS BODA!',
-
-`${tag(a.jid)} 💍 ${tag(b.jid)}
-
-¡Cupido acaba de celebrar una boda!
-
-👑 Ceremonia realizada por: ${tag(s.jid)}
-
-❤️ Estado: *Casados*
-
-💐 ¡Que vivan los recién casados!`,
-
-      idsUnicos(
-        a.jid,
-        b.jid,
-        s.jid
-      )
-    )
-
+    return responder('💒 ¡TENEMOS BODA!',
+      `${tag(a.jid)} 💍 ${tag(b.jid)}\n\n¡Cupido acaba de celebrar una boda!\n\n👑 Ceremonia realizada por: ${tag(s.jid)}\n\n❤️ Estado: *Casados*\n\n💐 ¡Que vivan los recién casados!`,
+      idsUnicos(a.jid, b.jid, s.jid))
   } catch (e) {
-
-    if (CONFIG.debug) {
-      console.warn('[CASARLOS]', e.message)
-    }
-
-    return responder(
-      '⚠️ No pude celebrar la boda',
-      'Revisá las menciones o los registros de la pareja.'
-    )
+    if (CONFIG.debug) console.warn('[CASARLOS]', e.message)
+    const motivo = e?.message === 'Identidades duplicadas'
+      ? 'Hay registros PN/LID duplicados en la base de parejas. No se modificó ningún registro.'
+      : e?.message === 'Identidad ambigua' || e?.message === 'Identidades contradictorias'
+        ? 'WhatsApp devolvió identificadores contradictorios. Probá citar a uno de los novios o mencionarlos directamente.'
+        : 'Revisá las menciones o los registros de la pareja.'
+    return responder('⚠️ No pude celebrar la boda', motivo)
   }
 }
 
@@ -1445,6 +1288,7 @@ async function casarParejaOwner(m, conn, miembros, s, p) {
 // ============================================================
 
 const handler = async (m, {
+
   conn,
   command,
   isOwner,
@@ -1452,9 +1296,8 @@ const handler = async (m, {
   participants,
   groupMetadata,
   usedPrefix = '.'
-} = {}) => {
 
-  // Exclusivamente grupos.
+} = {}) => {
 
   if (
     !conn ||
@@ -1481,7 +1324,9 @@ const handler = async (m, {
 
   try {
 
+    // .casarlos necesita verificar miembros actuales, no solo la caché.
     if (
+      command === 'casarlos' ||
       !Array.isArray(miembros) ||
       !miembros.length
     ) {
@@ -1491,9 +1336,34 @@ const handler = async (m, {
         5000
       ).catch(() => null)
 
-      miembros = Array.isArray(meta?.participants)
-        ? meta.participants
-        : []
+      if (Array.isArray(meta?.participants) && meta.participants.length) {
+        const cache = Array.isArray(miembros) ? miembros : []
+        miembros = command === 'casarlos'
+          ? meta.participants.map(persona => {
+              // La lista nueva confirma quién pertenece al grupo.
+              // La caché solo ayuda a recuperar aliases PN/LID.
+              const actuales = idsParticipante(persona)
+              const coincidencias = cache.filter(c =>
+                idsParticipante(c).some(j => actuales.includes(j))
+              )
+              if (coincidencias.length !== 1) return persona
+              const aliases = idsUnicos(actuales, idsParticipante(coincidencias[0]))
+              try {
+                comprobar(aliases)
+              } catch {
+                return persona
+              }
+              return {
+                ...(typeof persona === 'object' && persona ? persona : {}),
+                id: normalizarId(typeof persona === 'string' ? persona : persona?.id || persona?.jid) || actuales[0],
+                lid: aliases.find(j => j.endsWith('@lid')),
+                phoneNumber: aliases.find(j => j.endsWith('@s.whatsapp.net'))
+              }
+            })
+          : meta.participants
+      } else if (!Array.isArray(miembros)) {
+        miembros = []
+      }
     }
 
     ;[s, t] = await Promise.all([
@@ -1520,10 +1390,20 @@ const handler = async (m, {
 
     if (!s.jid) return
 
+    // El owner no necesita un registro propio de pareja para casar a otros.
+    if (command === 'casarlos') {
+      if (!s.ids.some(j => ownersJid().includes(j))) {
+        if (isROwner === true || isOwner === true) {
+          return m.reply('🔐 No pude vincular tu identidad PN/LID con global.owner. Revisá la configuración de owners.')
+        }
+        return
+      }
+      return await casarParejaOwner(m, conn, miembros, s, p)
+    }
+
     db = loadDB()
 
     sender = resolverClave(db, s)
-
     target = resolverClave(db, t)
 
   } catch (e) {
@@ -1537,20 +1417,6 @@ const handler = async (m, {
     )
   }
 
-  // ==========================================================
-  // 👑 NUEVO COMANDO EXCLUSIVO DE OWNERS
-  // ==========================================================
-
-  if (command === 'casarlos') {
-
-    return casarParejaOwner(
-      m,
-      conn,
-      miembros,
-      s,
-      p
-    )
-  }
 
   const ahora = Date.now()
 
@@ -1949,6 +1815,7 @@ const handler = async (m, {
     }
 
     // Crear noviazgo recíproco.
+    // Reiniciar los avisos para esta nueva relación.
 
     for (const [a, b] of [
       [u, otro],
@@ -2490,9 +2357,6 @@ ${p}cita @usuario
 
 🎭 Historias de Cupido: juego de parejas.
 💡 Podés mencionar a alguien o responder a su mensaje.`
-
-    // Menú privado de funciones para owners,
-    // mostrado únicamente cuando lo solicita un owner.
 
     if (esOwner) {
 

@@ -7,7 +7,7 @@ import { randomInt } from 'node:crypto'
 const CONFIG = {
   inicial: 1000,
   jackpot: 5000,
-  cotizacion: 40,
+  cotizacion: 42,
   cooldown: 5000,
   premioEspera: 86400000
 }

@@ -1,8 +1,13 @@
 // 📂 plugins/casino-owner.js
-// 🎰 CASINO VIP V3 — DÓLARES Y PESOS
-// WHATSAPP-BOT · Node.js 24 · PN/LID
+// 🎰 CASINO VIP V3.1 — DÓLARES Y PESOS + MENCIONES
+// 🤖 WHATSAPP-BOT
+// Node.js 24 · PN/LID · Exclusivo de owners
 
 import { randomInt } from 'node:crypto'
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
 
 const CONFIG = {
   inicial: 1000,
@@ -157,6 +162,7 @@ async function identidadOwner(m, conn, participants) {
           Promise.resolve().then(
             () => mapping[metodo](a[0])
           ),
+
           new Promise(r => {
             timer = setTimeout(() => r(null), 1500)
           })
@@ -230,7 +236,8 @@ function cuenta(data, identidad) {
     throw Error('Cuenta inválida')
   }
 
-  // Dinero original, ahora expresado en USD virtuales.
+  // Dinero original expresado en USD virtuales.
+  // El saldo cero se conserva.
 
   if (u.money == null) {
     u.money = CONFIG.inicial
@@ -338,8 +345,10 @@ function blackjack() {
     gana: p <= 21 && (d > 21 || p > d),
     empate: p <= 21 && p === d,
     texto:
+
 `👤 Tu mano: ${mostrar(a)} (${p})
 🃏 Banca: ${mostrar(b)} (${d})`
+
   }
 }
 
@@ -356,6 +365,8 @@ const handler = async (m, {
   groupMetadata
 } = {}) => {
 
+  // Exclusivamente grupos.
+
   if (
     !conn ||
     !m.isGroup ||
@@ -370,7 +381,9 @@ const handler = async (m, {
     command = 'conversion'
   }
 
-  // 🔒 Verificación interna de owners.
+  // ==========================================================
+  // 🔐 VERIFICAR OWNER
+  // ==========================================================
 
   const identidad = await identidadOwner(
     m,
@@ -378,12 +391,50 @@ const handler = async (m, {
     participants || groupMetadata?.participants
   )
 
+  // Los usuarios comunes no reciben respuesta del plugin.
+
   if (!identidad) return
 
   const p = usedPrefix || '.'
 
-  const reply = text =>
-    conn.sendMessage(m.chat, { text })
+  // ==========================================================
+  // 👑 MENCIÓN REAL DEL OWNER QUE EJECUTÓ EL COMANDO
+  // ==========================================================
+
+  const miembros =
+    Array.isArray(participants) && participants.length
+      ? participants
+      : groupMetadata?.participants || []
+
+  const encontrados = miembros.filter(
+    participante =>
+      coincide(identidad.ids, pids(participante))
+  )
+
+  const participante =
+    encontrados.length === 1
+      ? encontrados[0]
+      : null
+
+  const ownerJid = ids(
+    participante?.id,
+    participante?.jid,
+    m.key?.participant,
+    m.sender,
+    identidad.clave
+  ).find(j => identidad.ids.includes(j))
+
+  if (!ownerJid) return
+
+  const ownerTag = '@' + ownerJid.split('@')[0]
+
+  // Todas las respuestas mencionan únicamente al owner
+  // que ejecutó el comando.
+
+  const reply = text => conn.sendMessage(m.chat, {
+    text: `👑 *Owner:* ${ownerTag}\n\n${text}`,
+    mentions: [ownerJid]
+  })
 
   try {
     const data = global.db?.data
@@ -408,6 +459,7 @@ const handler = async (m, {
       equivalente(u.money) + BigInt(stats.pesosUYU)
 
     const billetera = () =>
+
 `🇺🇸 Dólares: *${usd(u.money)}*
 🇺🇾 Pesos: *${uyu(stats.pesosUYU)}*
 
@@ -523,9 +575,11 @@ La conversión es únicamente virtual.`
 
       if (cantidad > u.money) {
         return reply(
+
 `❌ No tenés suficientes dólares.
 
 ${saldo()}`
+
         )
       }
 
@@ -636,12 +690,14 @@ ${billetera()}`
       (command === 'doble' && costo === 0)
     ) {
       return reply(
+
 `🥀 No tenés suficientes dólares.
 
 ${saldo()}
 
 🎁 ${p}premio
 🎲 ${p}dados`
+
       )
     }
 
@@ -661,9 +717,11 @@ ${saldo()}
       )
 
       return reply(
+
 `🎁 Ya retiraste tu premio.
 
 ⏳ Disponible en ${Math.floor(min / 60)}h ${min % 60}min.`
+
       )
     }
 
@@ -679,10 +737,18 @@ ${saldo()}
 
     switch (command) {
 
-      // 🍒 SLOT
+      // ======================================================
+      // 🍒 TRAGAMONEDAS
+      // ======================================================
 
       case 'slot': {
-        const e = ['🍒', '🍇', '🍉', '⭐', '💎']
+        const e = [
+          '🍒',
+          '🍇',
+          '🍉',
+          '⭐',
+          '💎'
+        ]
 
         const r = Array.from(
           { length: 3 },
@@ -698,16 +764,21 @@ ${saldo()}
         titulo = '🎰 TRAGAMONEDAS'
 
         detalle =
+
 `╭──────────────╮
    ${r.join(' │ ')}
 ╰──────────────╯`
 
-        resultado = gana ? 'ganadas' : 'perdidas'
+        resultado = gana
+          ? 'ganadas'
+          : 'perdidas'
 
         break
       }
 
+      // ======================================================
       // 🎡 RULETA
+      // ======================================================
 
       case 'ruleta': {
         const gana = randomInt(2) === 0
@@ -720,12 +791,16 @@ ${saldo()}
           ? '🟢 ¡La fortuna está de tu lado!'
           : '🔴 La ruleta no te favoreció.'
 
-        resultado = gana ? 'ganadas' : 'perdidas'
+        resultado = gana
+          ? 'ganadas'
+          : 'perdidas'
 
         break
       }
 
+      // ======================================================
       // 🃏 BLACKJACK
+      // ======================================================
 
       case 'blackjack': {
         const r = blackjack()
@@ -749,7 +824,9 @@ ${saldo()}
         break
       }
 
+      // ======================================================
       // 💎 APOSTAR Y DOBLE
+      // ======================================================
 
       case 'apostar':
       case 'doble': {
@@ -763,12 +840,16 @@ ${saldo()}
 
         detalle = `💵 En juego: ${usd(costo)}`
 
-        resultado = gana ? 'ganadas' : 'perdidas'
+        resultado = gana
+          ? 'ganadas'
+          : 'perdidas'
 
         break
       }
 
+      // ======================================================
       // 🪙 CARA O CRUZ
+      // ======================================================
 
       case 'coinflip': {
         titulo = '🪙 CARA O CRUZ'
@@ -780,12 +861,21 @@ ${saldo()}
         break
       }
 
+      // ======================================================
       // 🎲 DADOS
+      // ======================================================
 
       case 'dados': {
         const d = randomInt(1, 7)
 
-        const caras = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅']
+        const caras = [
+          '⚀',
+          '⚁',
+          '⚂',
+          '⚃',
+          '⚄',
+          '⚅'
+        ]
 
         delta = d * 20
 
@@ -798,7 +888,9 @@ ${saldo()}
         break
       }
 
+      // ======================================================
       // 🎁 PREMIO DIARIO
+      // ======================================================
 
       case 'premio': {
         delta = randomInt(100, 600)
@@ -810,7 +902,9 @@ ${saldo()}
         break
       }
 
+      // ======================================================
       // 🏆 JACKPOT GLOBAL
+      // ======================================================
 
       case 'jackpot': {
         const gana = randomInt(5) === 0
@@ -829,7 +923,9 @@ ${saldo()}
           ? '🎊 ¡Te llevaste el premio mayor!'
           : `🥀 Esta vez no salió.\n🏆 Pozo: ${usd(pozo)}`
 
-        resultado = gana ? 'ganadas' : 'perdidas'
+        resultado = gana
+          ? 'ganadas'
+          : 'perdidas'
 
         break
       }
@@ -841,9 +937,11 @@ ${saldo()}
 
     const nuevo = u.money + delta
 
-    const ganado = stats.ganado + Math.max(0, delta)
+    const ganado =
+      stats.ganado + Math.max(0, delta)
 
-    const perdido = stats.perdido + Math.max(0, -delta)
+    const perdido =
+      stats.perdido + Math.max(0, -delta)
 
     if (![
       nuevo,
@@ -867,6 +965,7 @@ ${saldo()}
     data.jackpot = pozo
 
     stats.ganado = ganado
+
     stats.perdido = perdido
 
     if (resultado) {
@@ -879,6 +978,8 @@ ${saldo()}
     }
 
     usos.set(identidad.clave, ahora)
+
+    // Limpiar cooldowns vencidos.
 
     for (const [k, v] of usos) {
       if (ahora - v >= CONFIG.cooldown) {

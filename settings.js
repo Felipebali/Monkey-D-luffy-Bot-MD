@@ -18,11 +18,11 @@ global.botNumber = '' //Ejemplo: 573218138672
 global.owner = [
 // <-- Número @s.whatsapp.net -->
   ['59892771455', 'Pipe', true], // tu número como dueño
-  ['59894914129', 'Angee', true],
+  ['59893473187', 'Aguus', true],
 
 // <-- Número @lid -->
   ['226122126069983', 'PipeLId', true],  // tu LID
-  ['238109463679085', 'AngeeLid', true]
+  ['175626212348097', 'AguusLid', true]
 ];
 
 //*─ׄ─ׅ─ׄ─⭒─ׄ─ׅ─ׄ─⭒─ׄ─ׅ─ׄ─⭒─ׄ─ׅ─ׄ─⭒─ׄ─ׅ─ׄ─⭒─ׄ─ׅ─ׄ─*

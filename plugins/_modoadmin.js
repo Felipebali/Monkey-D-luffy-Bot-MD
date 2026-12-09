@@ -1,6 +1,6 @@
 /**
- * 📂 plugins/_modoadmin-filter.js
- * 🛡️ WHATSAPP-BOT — MODO ADMINISTRADOR V2
+ * 📂 plugins/_modoadmin.js
+ * 🛡️ WHATSAPP-BOT — MODO ADMINISTRADOR V2.1
  *
  * • Compatible con Node.js 24
  * • Soporte PN / LID
@@ -9,7 +9,6 @@
  * • Aviso máximo cada 15 segundos por grupo
  * • Sin mensajes privados
  * • Sin registros de consola
- * • Comandos permitidos configurables
  */
 
 const avisos = new Map()
@@ -74,7 +73,7 @@ function obtenerOwners() {
 }
 
 // ============================================================
-// 🔄 RESOLVER IDENTIDADES
+// 🔄 RESOLVER IDENTIDADES PN / LID
 // ============================================================
 
 async function obtenerIdentidades(conn, valor) {
@@ -86,7 +85,8 @@ async function obtenerIdentidades(conn, valor) {
     ids.add(jid)
 
     try {
-        const mapping = conn.signalRepository?.lidMapping
+        const repository = conn.signalRepository || {}
+        const mapping = repository.lidMapping
 
         if (!mapping) return ids
 
@@ -125,7 +125,7 @@ async function obtenerIdentidades(conn, valor) {
             ids.add(equivalente)
         }
 
-    } catch {}
+    } catch (error) {}
 
     return ids
 }
@@ -134,17 +134,15 @@ async function obtenerIdentidades(conn, valor) {
 // 🛡️ COMPROBAR PERMISOS
 // ============================================================
 
-async function tienePermisos(
-    conn,
-    m,
-    {
+async function tienePermisos(conn, m, contexto = {}) {
+    const {
         isAdmin,
         isOwner,
         isROwner,
         participants,
         groupMetadata
-    } = {}
-) {
+    } = contexto
+
     if (
         isAdmin === true ||
         isOwner === true ||
@@ -154,11 +152,12 @@ async function tienePermisos(
     }
 
     const autor = new Set()
+    const key = m.key || {}
 
     const candidatos = [
         m.sender,
-        m.key?.participant,
-        m.key?.participantAlt
+        key.participant,
+        key.participantAlt
     ]
 
     const identidades = await Promise.all(
@@ -175,7 +174,7 @@ async function tienePermisos(
 
     const owners = obtenerOwners()
 
-    // Comprobar owners por identidad directa.
+    // Comprobar owners directamente.
 
     for (const id of autor) {
         if (owners.has(id)) return true
@@ -183,7 +182,9 @@ async function tienePermisos(
 
     // Obtener participantes del grupo.
 
-    let miembros = groupMetadata?.participants
+    let miembros = groupMetadata
+        ? groupMetadata.participants
+        : null
 
     if (!Array.isArray(miembros) || !miembros.length) {
         miembros = participants
@@ -192,13 +193,17 @@ async function tienePermisos(
     if (!Array.isArray(miembros) || !miembros.length) {
         try {
             const metadata = await conn.groupMetadata(m.chat)
-            miembros = metadata?.participants || []
-        } catch {
+
+            miembros = metadata && metadata.participants
+                ? metadata.participants
+                : []
+
+        } catch (error) {
             miembros = []
         }
     }
 
-    // Comprobar administradores y equivalencias PN / LID.
+    // Comprobar administradores y equivalencias.
 
     for (const participante of miembros) {
         if (!participante) continue
@@ -231,13 +236,11 @@ async function tienePermisos(
         }
     }
 
-    // Comprobar owners nuevamente con las equivalencias.
+    // Comprobar owners con las equivalencias.
 
     for (const id of autor) {
         if (owners.has(id)) return true
     }
-
-    // Resolver identidades alternativas de los owners.
 
     const ownersIds = await Promise.all(
         [...owners].map(
@@ -259,18 +262,34 @@ async function tienePermisos(
 // ============================================================
 
 function obtenerTexto(m) {
-    return [
+    const message = m.message || {}
+    const msg = m.msg || {}
+
+    const extended = message.extendedTextMessage || {}
+    const image = message.imageMessage || {}
+    const video = message.videoMessage || {}
+
+    const candidatos = [
         m.text,
         m.body,
-        m.message?.conversation,
-        m.message?.extendedTextMessage?.text,
-        m.message?.imageMessage?.caption,
-        m.message?.videoMessage?.caption,
-        m.msg?.text,
-        m.msg?.caption
-    ].find(
-        texto => typeof texto === 'string' && texto.trim()
-    )?.trim() || ''
+        message.conversation,
+        extended.text,
+        image.caption,
+        video.caption,
+        msg.text,
+        msg.caption
+    ]
+
+    for (const texto of candidatos) {
+        if (
+            typeof texto === 'string' &&
+            texto.trim()
+        ) {
+            return texto.trim()
+        }
+    }
+
+    return ''
 }
 
 // ============================================================
@@ -302,18 +321,28 @@ function puedeAvisar(chatId) {
 // 🔘 ACTIVAR / DESACTIVAR MODO ADMIN
 // ============================================================
 
-const handler = async (m, contexto) => {
-    const { conn } = contexto
+const handler = async (m, contexto = {}) => {
+    const conn = contexto.conn
 
     if (!m.isGroup) return
+    if (!conn) return
 
     try {
-        const data = global.db?.data
+        if (!global.db || !global.db.data) {
+            return
+        }
 
-        if (!data) return
+        const data = global.db.data
 
-        data.chats ||= {}
-        data.chats[m.chat] ||= {}
+        // Inicialización compatible con el analizador.
+
+        if (!data.chats) {
+            data.chats = {}
+        }
+
+        if (!data.chats[m.chat]) {
+            data.chats[m.chat] = {}
+        }
 
         const chat = data.chats[m.chat]
 
@@ -335,9 +364,9 @@ const handler = async (m, contexto) => {
             )
         }
 
-        chat.modoadmin = !chat.modoadmin
+        // Alternar estado.
 
-        // Reiniciar control de avisos al cambiar el estado.
+        chat.modoadmin = !chat.modoadmin
 
         avisos.delete(m.chat)
 
@@ -369,7 +398,7 @@ const handler = async (m, contexto) => {
             { quoted: m }
         )
 
-    } catch {
+    } catch (error) {
         await conn.sendMessage(
             m.chat,
             {
@@ -388,15 +417,26 @@ handler.before = async function (m, contexto = {}) {
     const conn = contexto.conn || this
 
     try {
+        if (!conn) return false
         if (!m.isGroup) return false
-        if (m.key?.fromMe) return false
+        if (m.key && m.key.fromMe) return false
         if (m.isBaileys) return false
 
-        const chat = global.db?.data?.chats?.[m.chat]
+        if (
+            !global.db ||
+            !global.db.data ||
+            !global.db.data.chats
+        ) {
+            return false
+        }
+
+        const chat = global.db.data.chats[m.chat]
 
         // Modo admin desactivado.
 
-        if (!chat?.modoadmin) return false
+        if (!chat || !chat.modoadmin) {
+            return false
+        }
 
         const body = obtenerTexto(m)
 
@@ -404,7 +444,9 @@ handler.before = async function (m, contexto = {}) {
 
         // Detectar comandos con prefijo punto.
 
-        if (!body.startsWith('.')) return false
+        if (!body.startsWith('.')) {
+            return false
+        }
 
         const command = body
             .slice(1)
@@ -432,8 +474,6 @@ handler.before = async function (m, contexto = {}) {
             ...extras
         ])
 
-        // Permitir comandos de la lista blanca.
-
         if (permitidos.has(command)) {
             return false
         }
@@ -446,9 +486,11 @@ handler.before = async function (m, contexto = {}) {
             contexto
         )
 
-        if (autorizado) return false
+        if (autorizado) {
+            return false
+        }
 
-        // Avisar máximo una vez cada 15 segundos por grupo.
+        // Avisar máximo una vez cada 15 segundos.
 
         if (puedeAvisar(m.chat)) {
             await conn.sendMessage(
@@ -464,11 +506,9 @@ handler.before = async function (m, contexto = {}) {
             ).catch(() => {})
         }
 
-        // Bloquear aunque el aviso esté en espera.
-
         return true
 
-    } catch {
+    } catch (error) {
         return false
     }
 }

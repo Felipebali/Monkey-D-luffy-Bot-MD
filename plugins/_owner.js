@@ -25,7 +25,6 @@ import {
 } from '@napi-rs/canvas'
 
 const require = createRequire(import.meta.url)
-
 const procesando = new Set()
 
 const CONFIG = {
@@ -44,15 +43,15 @@ try {
     if (GlobalFonts.registerFromPath(font, 'OwnerRoboto')) {
         FUENTE = 'OwnerRoboto'
     }
-} catch (error) {}
+} catch {}
 
 // ============================================================
 // PROPIETARIOS
 // ============================================================
 
 const PERFILES = {
-    angee: {
-        nombre: 'Angee',
+    aguus: {
+        nombre: 'Aguus',
         titulo: 'OWNER PRINCIPAL',
         cargo: 'Propietaria principal',
 
@@ -259,9 +258,7 @@ function normalizar(valor) {
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
     if (/^\+?[\d\s-]+$/.test(jid)) {
-        jid =
-            jid.replace(/\D/g, '') +
-            '@s.whatsapp.net'
+        jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
     }
 
     if (!/^\d+@(lid|s\.whatsapp\.net)$/.test(jid)) {
@@ -284,9 +281,7 @@ async function conTimeout(promesa, ms = 5000) {
 
             new Promise((resolve, reject) => {
                 timer = setTimeout(() => {
-                    reject(
-                        new Error('Tiempo de espera agotado')
-                    )
+                    reject(new Error('Tiempo de espera agotado'))
                 }, ms)
             })
         ])
@@ -308,9 +303,7 @@ function obtenerOwners() {
 
     return [
         ...new Set(
-            lista
-                .map(normalizar)
-                .filter(Boolean)
+            lista.map(normalizar).filter(Boolean)
         )
     ]
 }
@@ -321,7 +314,6 @@ function obtenerOwners() {
 
 async function obtenerIdentidades(conn, valor) {
     const ids = new Set()
-
     const jid = normalizar(valor)
 
     if (!jid) return ids
@@ -339,10 +331,9 @@ async function obtenerIdentidades(conn, valor) {
 
             if (id) ids.add(id)
         }
-    } catch (error) {}
+    } catch {}
 
     const repository = conn.signalRepository || {}
-
     const mapping = repository.lidMapping
 
     if (!mapping) return ids
@@ -387,7 +378,7 @@ async function obtenerIdentidades(conn, valor) {
 
         if (id) ids.add(id)
 
-    } catch (error) {}
+    } catch {}
 
     return ids
 }
@@ -411,12 +402,7 @@ async function comprobarOwner(
     isROwner,
     participantes
 ) {
-    // Permisos reconocidos por el handler general.
-
-    if (
-        isOwner === true ||
-        isROwner === true
-    ) {
+    if (isOwner === true || isROwner === true) {
         return true
     }
 
@@ -435,9 +421,7 @@ async function comprobarOwner(
     const autorIds = new Set()
 
     const identidades = await Promise.all(
-        candidatos.map(
-            id => obtenerIdentidades(conn, id)
-        )
+        candidatos.map(id => obtenerIdentidades(conn, id))
     )
 
     for (const conjunto of identidades) {
@@ -445,8 +429,6 @@ async function comprobarOwner(
             autorIds.add(id)
         }
     }
-
-    // Comprobar equivalencias presentes en metadata.
 
     for (const p of participantes || []) {
         if (!p) continue
@@ -458,9 +440,7 @@ async function comprobarOwner(
             p.phoneNumber,
             p.pn,
             p
-        ]
-            .map(normalizar)
-            .filter(Boolean)
+        ].map(normalizar).filter(Boolean)
 
         if (!ids.some(id => autorIds.has(id))) {
             continue
@@ -472,9 +452,7 @@ async function comprobarOwner(
     }
 
     const ownersIds = await Promise.all(
-        owners.map(
-            id => obtenerIdentidades(conn, id)
-        )
+        owners.map(id => obtenerIdentidades(conn, id))
     )
 
     return ownersIds.some(
@@ -519,7 +497,7 @@ async function obtenerParticipantes(
         ) {
             return metadata.participants
         }
-    } catch (error) {}
+    } catch {}
 
     return []
 }
@@ -533,10 +511,7 @@ async function obtenerJidMencion(
     owner,
     participantes
 ) {
-    const ids = await obtenerIdentidades(
-        conn,
-        owner
-    )
+    const ids = await obtenerIdentidades(conn, owner)
 
     for (const p of participantes || []) {
         if (!p) continue
@@ -548,9 +523,7 @@ async function obtenerJidMencion(
             p.phoneNumber,
             p.pn,
             p
-        ]
-            .map(normalizar)
-            .filter(Boolean)
+        ].map(normalizar).filter(Boolean)
 
         if (!identidades.some(id => ids.has(id))) {
             continue
@@ -576,9 +549,7 @@ async function obtenerFoto(conn, jid) {
     if (!jid) return null
 
     try {
-        if (
-            typeof conn.profilePictureUrl !== 'function'
-        ) {
+        if (typeof conn.profilePictureUrl !== 'function') {
             return null
         }
 
@@ -590,7 +561,6 @@ async function obtenerFoto(conn, jid) {
         if (!url) return null
 
         const parsed = new URL(url)
-
         const host = parsed.hostname.toLowerCase()
 
         if (
@@ -639,7 +609,7 @@ async function obtenerFoto(conn, jid) {
 
         return await loadImage(buffer)
 
-    } catch (error) {
+    } catch {
         return null
     }
 }
@@ -654,29 +624,10 @@ function rectangulo(ctx, x, y, w, h, r) {
     ctx.beginPath()
     ctx.moveTo(x + r, y)
 
-    ctx.arcTo(
-        x + w, y,
-        x + w, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x + w, y + h,
-        x, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x, y + h,
-        x, y,
-        r
-    )
-
-    ctx.arcTo(
-        x, y,
-        x + w, y,
-        r
-    )
+    ctx.arcTo(x + w, y, x + w, y + h, r)
+    ctx.arcTo(x + w, y + h, x, y + h, r)
+    ctx.arcTo(x, y + h, x, y, r)
+    ctx.arcTo(x, y, x + w, y, r)
 
     ctx.closePath()
 }
@@ -706,38 +657,25 @@ function texto(
         size > 16
     ) {
         size -= 2
-
         ctx.font = `bold ${size}px ${FUENTE}`
     }
 
     ctx.fillStyle = color
-
-    ctx.fillText(
-        contenido,
-        x,
-        y,
-        ancho
-    )
+    ctx.fillText(contenido, x, y, ancho)
 }
 
 // ============================================================
 // CORONA DORADA
 // ============================================================
 
-function dibujarCorona(
-    ctx,
-    x,
-    y,
-    escala = 1
-) {
+function dibujarCorona(ctx, x, y, escala = 1) {
     ctx.save()
 
     ctx.translate(x, y)
     ctx.scale(escala, escala)
 
     const dorado = ctx.createLinearGradient(
-        -50, -35,
-        50, 35
+        -50, -35, 50, 35
     )
 
     dorado.addColorStop(0, '#FFF1AC')
@@ -760,12 +698,7 @@ function dibujarCorona(
     ctx.fill()
     ctx.shadowBlur = 0
 
-    rectangulo(
-        ctx,
-        -45, 30,
-        90, 10,
-        4
-    )
+    rectangulo(ctx, -45, 30, 90, 10, 4)
 
     ctx.fillStyle = '#FFD166'
     ctx.fill()
@@ -778,15 +711,7 @@ function dibujarCorona(
 
     for (const joya of joyas) {
         ctx.beginPath()
-
-        ctx.arc(
-            joya[0],
-            joya[1],
-            5,
-            0,
-            Math.PI * 2
-        )
-
+        ctx.arc(joya[0], joya[1], 5, 0, Math.PI * 2)
         ctx.fillStyle = '#FFF8DC'
         ctx.fill()
     }
@@ -798,12 +723,7 @@ function dibujarCorona(
 // ESCUDO AZUL
 // ============================================================
 
-function dibujarEscudo(
-    ctx,
-    x,
-    y,
-    escala = 1
-) {
+function dibujarEscudo(ctx, x, y, escala = 1) {
     ctx.save()
 
     ctx.translate(x, y)
@@ -814,22 +734,14 @@ function dibujarEscudo(
     ctx.lineTo(40, -30)
     ctx.lineTo(40, 0)
 
-    ctx.quadraticCurveTo(
-        35, 35,
-        0, 50
-    )
-
-    ctx.quadraticCurveTo(
-        -35, 35,
-        -40, 0
-    )
+    ctx.quadraticCurveTo(35, 35, 0, 50)
+    ctx.quadraticCurveTo(-35, 35, -40, 0)
 
     ctx.lineTo(-40, -30)
     ctx.closePath()
 
     const azul = ctx.createLinearGradient(
-        -40, -45,
-        40, 50
+        -40, -45, 40, 50
     )
 
     azul.addColorStop(0, '#E0F2FE')
@@ -864,15 +776,8 @@ function dibujarEscudo(
 // DESTELLOS
 // ============================================================
 
-function dibujarDestello(
-    ctx,
-    x,
-    y,
-    size,
-    color
-) {
+function dibujarDestello(ctx, x, y, size, color) {
     ctx.save()
-
     ctx.translate(x, y)
 
     ctx.beginPath()
@@ -908,9 +813,7 @@ function particulas(
     ctx.save()
 
     for (let i = 0; i < cantidad; i++) {
-        ctx.globalAlpha =
-            0.1 + Math.random() * 0.3
-
+        ctx.globalAlpha = 0.1 + Math.random() * 0.3
         ctx.fillStyle = color
 
         ctx.beginPath()
@@ -933,22 +836,9 @@ function particulas(
 // AVATAR CIRCULAR
 // ============================================================
 
-function dibujarAvatar(
-    ctx,
-    foto,
-    perfil,
-    x,
-    y,
-    radio
-) {
+function dibujarAvatar(ctx, foto, perfil, x, y, radio) {
     ctx.beginPath()
-
-    ctx.arc(
-        x, y,
-        radio + 15,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(x, y, radio + 15, 0, Math.PI * 2)
 
     ctx.strokeStyle = perfil.principal + '35'
     ctx.lineWidth = 7
@@ -957,13 +847,7 @@ function dibujarAvatar(
     ctx.save()
 
     ctx.beginPath()
-
-    ctx.arc(
-        x, y,
-        radio,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(x, y, radio, 0, Math.PI * 2)
 
     ctx.fillStyle = perfil.oscuro
     ctx.fill()
@@ -1001,7 +885,8 @@ function dibujarAvatar(
         texto(
             ctx,
             perfil.inicial,
-            x, y,
+            x,
+            y,
             radio * 1.15,
             perfil.principal
         )
@@ -1010,13 +895,7 @@ function dibujarAvatar(
     ctx.restore()
 
     ctx.beginPath()
-
-    ctx.arc(
-        x, y,
-        radio + 5,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(x, y, radio + 5, 0, Math.PI * 2)
 
     ctx.strokeStyle = perfil.principal
     ctx.lineWidth = 5
@@ -1030,30 +909,19 @@ function dibujarAvatar(
 // TARJETA INDIVIDUAL OWNER
 // ============================================================
 
-function dibujarPerfil(
-    ctx,
-    perfil,
-    foto,
-    y
-) {
+function dibujarPerfil(ctx, perfil, foto, y) {
     const x = 45
     const w = 910
     const h = 340
 
     const fondo = ctx.createLinearGradient(
-        x, y,
-        x + w, y + h
+        x, y, x + w, y + h
     )
 
     fondo.addColorStop(0, perfil.fondo)
     fondo.addColorStop(1, perfil.oscuro)
 
-    rectangulo(
-        ctx,
-        x, y,
-        w, h,
-        28
-    )
+    rectangulo(ctx, x, y, w, h, 28)
 
     ctx.fillStyle = fondo
     ctx.fill()
@@ -1064,21 +932,12 @@ function dibujarPerfil(
 
     ctx.save()
 
-    rectangulo(
-        ctx,
-        x, y,
-        w, h,
-        28
-    )
-
+    rectangulo(ctx, x, y, w, h, 28)
     ctx.clip()
 
     particulas(
-        ctx,
-        x, y,
-        w, h,
-        perfil.principal,
-        85
+        ctx, x, y, w, h,
+        perfil.principal, 85
     )
 
     for (let i = 0; i < 12; i++) {
@@ -1096,35 +955,20 @@ function dibujarPerfil(
     ctx.restore()
 
     dibujarAvatar(
-        ctx,
-        foto,
-        perfil,
-        180,
-        y + 140,
-        95
+        ctx, foto, perfil,
+        180, y + 140, 95
     )
 
     if (perfil.simbolo === 'corona') {
-        dibujarCorona(
-            ctx,
-            180,
-            y + 40,
-            0.65
-        )
+        dibujarCorona(ctx, 180, y + 40, 0.65)
     } else {
-        dibujarEscudo(
-            ctx,
-            180,
-            y + 40,
-            0.55
-        )
+        dibujarEscudo(ctx, 180, y + 40, 0.55)
     }
 
     texto(
         ctx,
         perfil.titulo,
-        320,
-        y + 70,
+        320, y + 70,
         23,
         perfil.principal,
         590,
@@ -1134,8 +978,7 @@ function dibujarPerfil(
     texto(
         ctx,
         perfil.nombre,
-        320,
-        y + 135,
+        320, y + 135,
         65,
         '#FFFFFF',
         590,
@@ -1145,8 +988,7 @@ function dibujarPerfil(
     texto(
         ctx,
         perfil.cargo,
-        320,
-        y + 190,
+        320, y + 190,
         27,
         perfil.secundario,
         590,
@@ -1154,24 +996,12 @@ function dibujarPerfil(
     )
 
     const separador = ctx.createLinearGradient(
-        85, y + 255,
-        915, y + 255
+        85, y + 255, 915, y + 255
     )
 
-    separador.addColorStop(
-        0,
-        perfil.principal + '00'
-    )
-
-    separador.addColorStop(
-        0.5,
-        perfil.principal + '90'
-    )
-
-    separador.addColorStop(
-        1,
-        perfil.principal + '00'
-    )
+    separador.addColorStop(0, perfil.principal + '00')
+    separador.addColorStop(0.5, perfil.principal + '90')
+    separador.addColorStop(1, perfil.principal + '00')
 
     ctx.beginPath()
     ctx.moveTo(85, y + 255)
@@ -1197,29 +1027,13 @@ function dibujarPerfil(
 // ILUMINACIÓN
 // ============================================================
 
-function iluminar(
-    ctx,
-    x,
-    y,
-    radio,
-    color,
-    W,
-    H
-) {
+function iluminar(ctx, x, y, radio, color, W, H) {
     const brillo = ctx.createRadialGradient(
-        x, y, 0,
-        x, y, radio
+        x, y, 0, x, y, radio
     )
 
-    brillo.addColorStop(
-        0,
-        color + '30'
-    )
-
-    brillo.addColorStop(
-        1,
-        color + '00'
-    )
+    brillo.addColorStop(0, color + '30')
+    brillo.addColorStop(1, color + '00')
 
     ctx.fillStyle = brillo
     ctx.fillRect(0, 0, W, H)
@@ -1229,10 +1043,7 @@ function iluminar(
 // IMAGEN PREMIUM DE OWNERS
 // ============================================================
 
-async function crearImagenOwners(
-    fotoAngee,
-    fotoPipe
-) {
+async function crearImagenOwners(fotoAguus, fotoPipe) {
     const W = 1000
     const H = 1100
 
@@ -1240,8 +1051,7 @@ async function crearImagenOwners(
     const ctx = canvas.getContext('2d')
 
     const fondo = ctx.createLinearGradient(
-        0, 0,
-        W, H
+        0, 0, W, H
     )
 
     fondo.addColorStop(0, '#170F22')
@@ -1251,25 +1061,11 @@ async function crearImagenOwners(
     ctx.fillStyle = fondo
     ctx.fillRect(0, 0, W, H)
 
-    iluminar(
-        ctx,
-        100, 300,
-        550,
-        '#F472B6',
-        W, H
-    )
-
-    iluminar(
-        ctx,
-        900, 800,
-        550,
-        '#38BDF8',
-        W, H
-    )
+    iluminar(ctx, 100, 300, 550, '#F472B6', W, H)
+    iluminar(ctx, 900, 800, 550, '#38BDF8', W, H)
 
     const dorado = ctx.createLinearGradient(
-        0, 0,
-        W, H
+        0, 0, W, H
     )
 
     dorado.addColorStop(0, '#B8862B')
@@ -1278,52 +1074,22 @@ async function crearImagenOwners(
     dorado.addColorStop(0.75, '#FFD166')
     dorado.addColorStop(1, '#B8862B')
 
-    rectangulo(
-        ctx,
-        20, 20,
-        W - 40,
-        H - 40,
-        35
-    )
+    rectangulo(ctx, 20, 20, W - 40, H - 40, 35)
 
     ctx.strokeStyle = dorado
     ctx.lineWidth = 4
     ctx.stroke()
 
-    rectangulo(
-        ctx,
-        30, 30,
-        W - 60,
-        H - 60,
-        28
-    )
+    rectangulo(ctx, 30, 30, W - 60, H - 60, 28)
 
     ctx.strokeStyle = '#D9B86C30'
     ctx.lineWidth = 1
     ctx.stroke()
 
-    dibujarCorona(
-        ctx,
-        500,
-        75,
-        0.8
-    )
+    dibujarCorona(ctx, 500, 75, 0.8)
 
-    dibujarDestello(
-        ctx,
-        380,
-        75,
-        12,
-        '#FFD166'
-    )
-
-    dibujarDestello(
-        ctx,
-        620,
-        75,
-        12,
-        '#FFD166'
-    )
+    dibujarDestello(ctx, 380, 75, 12, '#FFD166')
+    dibujarDestello(ctx, 620, 75, 12, '#FFD166')
 
     texto(
         ctx,
@@ -1341,8 +1107,8 @@ async function crearImagenOwners(
 
     dibujarPerfil(
         ctx,
-        PERFILES.angee,
-        fotoAngee,
+        PERFILES.aguus,
+        fotoAguus,
         235
     )
 
@@ -1354,13 +1120,7 @@ async function crearImagenOwners(
     )
 
     ctx.beginPath()
-
-    ctx.arc(
-        340, 990,
-        7,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(340, 990, 7, 0, Math.PI * 2)
 
     ctx.fillStyle = '#4ADE80'
     ctx.shadowColor = '#4ADE80'
@@ -1384,9 +1144,7 @@ async function crearImagenOwners(
         '#D9B86C'
     )
 
-    return sharp(
-        canvas.toBuffer('image/png')
-    )
+    return sharp(canvas.toBuffer('image/png'))
         .jpeg({
             quality: 90,
             mozjpeg: true
@@ -1398,24 +1156,14 @@ async function crearImagenOwners(
 // CARITA TROLL VECTORIAL
 // ============================================================
 
-function dibujarCaraTroll(
-    ctx,
-    x,
-    y,
-    radio
-) {
+function dibujarCaraTroll(ctx, x, y, radio) {
     ctx.save()
 
     ctx.translate(x, y)
-
-    ctx.scale(
-        radio / 100,
-        radio / 100
-    )
+    ctx.scale(radio / 100, radio / 100)
 
     const cara = ctx.createRadialGradient(
-        -35, -40, 5,
-        0, 0, 110
+        -35, -40, 5, 0, 0, 110
     )
 
     cara.addColorStop(0, '#FFF1A8')
@@ -1423,13 +1171,7 @@ function dibujarCaraTroll(
     cara.addColorStop(1, '#F59E0B')
 
     ctx.beginPath()
-
-    ctx.arc(
-        0, 0,
-        100,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(0, 0, 100, 0, Math.PI * 2)
 
     ctx.shadowColor = '#F59E0B'
     ctx.shadowBlur = 20
@@ -1445,18 +1187,10 @@ function dibujarCaraTroll(
 
     ctx.beginPath()
     ctx.moveTo(-70, -25)
-
-    ctx.quadraticCurveTo(
-        -45, -50,
-        -20, -25
-    )
+    ctx.quadraticCurveTo(-45, -50, -20, -25)
 
     ctx.moveTo(20, -25)
-
-    ctx.quadraticCurveTo(
-        45, -50,
-        70, -25
-    )
+    ctx.quadraticCurveTo(45, -50, 70, -25)
 
     ctx.strokeStyle = '#472A14'
     ctx.lineWidth = 8
@@ -1467,13 +1201,9 @@ function dibujarCaraTroll(
 
     ctx.beginPath()
     ctx.moveTo(-65, 10)
-
-    ctx.quadraticCurveTo(
-        0, 110,
-        65, 10
-    )
-
+    ctx.quadraticCurveTo(0, 110, 65, 10)
     ctx.closePath()
+
     ctx.fillStyle = '#472A14'
     ctx.fill()
 
@@ -1494,10 +1224,7 @@ function dibujarCaraTroll(
     for (const lado of [-1, 1]) {
         ctx.beginPath()
 
-        ctx.moveTo(
-            lado * 77,
-            -12
-        )
+        ctx.moveTo(lado * 77, -12)
 
         ctx.quadraticCurveTo(
             lado * 115, 15,
@@ -1516,16 +1243,10 @@ function dibujarCaraTroll(
     // Corona torcida.
 
     ctx.save()
-
     ctx.translate(20, -100)
     ctx.rotate(0.25)
 
-    dibujarCorona(
-        ctx,
-        0,
-        0,
-        0.85
-    )
+    dibujarCorona(ctx, 0, 0, 0.85)
 
     ctx.restore()
     ctx.restore()
@@ -1535,55 +1256,29 @@ function dibujarCaraTroll(
 // CANDADO
 // ============================================================
 
-function dibujarCandado(
-    ctx,
-    x,
-    y,
-    color
-) {
+function dibujarCandado(ctx, x, y, color) {
     ctx.save()
-
     ctx.translate(x, y)
 
     ctx.beginPath()
-
-    ctx.arc(
-        0, -15,
-        28,
-        Math.PI,
-        0
-    )
+    ctx.arc(0, -15, 28, Math.PI, 0)
 
     ctx.strokeStyle = color
     ctx.lineWidth = 12
     ctx.stroke()
 
-    rectangulo(
-        ctx,
-        -43, -15,
-        86, 65,
-        12
-    )
+    rectangulo(ctx, -43, -15, 86, 65, 12)
 
     ctx.fillStyle = color
     ctx.fill()
 
     ctx.beginPath()
-
-    ctx.arc(
-        0, 7,
-        8,
-        0,
-        Math.PI * 2
-    )
+    ctx.arc(0, 7, 8, 0, Math.PI * 2)
 
     ctx.fillStyle = '#160B12'
     ctx.fill()
 
-    ctx.fillRect(
-        -4, 7,
-        8, 22
-    )
+    ctx.fillRect(-4, 7, 8, 22)
 
     ctx.restore()
 }
@@ -1592,10 +1287,7 @@ function dibujarCandado(
 // IMAGEN TROLL
 // ============================================================
 
-async function crearImagenTroll(
-    descanso,
-    tema
-) {
+async function crearImagenTroll(descanso, tema) {
     const W = 1000
     const H = 1000
 
@@ -1613,17 +1305,12 @@ async function crearImagenTroll(
     ctx.fillStyle = fondo
     ctx.fillRect(0, 0, W, H)
 
-    // Partículas luminosas.
-
     particulas(
         ctx,
-        0, 0,
-        W, H,
+        0, 0, W, H,
         tema.principal,
         180
     )
-
-    // Destellos.
 
     for (let i = 0; i < 22; i++) {
         ctx.globalAlpha = 0.18
@@ -1639,14 +1326,7 @@ async function crearImagenTroll(
 
     ctx.globalAlpha = 1
 
-    // Marco premium.
-
-    rectangulo(
-        ctx,
-        25, 25,
-        950, 950,
-        35
-    )
+    rectangulo(ctx, 25, 25, 950, 950, 35)
 
     ctx.strokeStyle = tema.principal
     ctx.lineWidth = 5
@@ -1655,18 +1335,11 @@ async function crearImagenTroll(
     ctx.stroke()
     ctx.shadowBlur = 0
 
-    rectangulo(
-        ctx,
-        38, 38,
-        924, 924,
-        28
-    )
+    rectangulo(ctx, 38, 38, 924, 924, 28)
 
     ctx.strokeStyle = tema.secundario + '30'
     ctx.lineWidth = 2
     ctx.stroke()
-
-    // Encabezado.
 
     texto(
         ctx,
@@ -1682,32 +1355,15 @@ async function crearImagenTroll(
         '#FFFFFF'
     )
 
-    // Carita troll con corona torcida.
-
-    dibujarCaraTroll(
-        ctx,
-        500,
-        435,
-        180
-    )
-
-    // Candado inferior.
+    dibujarCaraTroll(ctx, 500, 435, 180)
 
     dibujarCandado(
         ctx,
-        500,
-        655,
+        500, 655,
         tema.principal
     )
 
-    // Clasificación aleatoria.
-
-    rectangulo(
-        ctx,
-        65, 735,
-        870, 75,
-        20
-    )
+    rectangulo(ctx, 65, 735, 870, 75, 20)
 
     ctx.fillStyle = tema.principal + '25'
     ctx.fill()
@@ -1724,8 +1380,6 @@ async function crearImagenTroll(
         810
     )
 
-    // Frase del meme.
-
     texto(
         ctx,
         descanso.frase,
@@ -1733,8 +1387,6 @@ async function crearImagenTroll(
         '#FFFFFF',
         850
     )
-
-    // Pie de imagen.
 
     texto(
         ctx,
@@ -1750,9 +1402,7 @@ async function crearImagenTroll(
         '#CBD5E1'
     )
 
-    return sharp(
-        canvas.toBuffer('image/png')
-    )
+    return sharp(canvas.toBuffer('image/png'))
         .jpeg({
             quality: 90,
             mozjpeg: true
@@ -1780,8 +1430,6 @@ function seleccionarDescanso(chatId) {
     ultimosDescansos.delete(chatId)
     ultimosDescansos.set(chatId, indice)
 
-    // Limitar memoria utilizada.
-
     if (ultimosDescansos.size > 1000) {
         const primero =
             ultimosDescansos.keys().next().value
@@ -1796,11 +1444,7 @@ function seleccionarDescanso(chatId) {
 // RESPUESTA PARA USUARIOS SIN PERMISOS
 // ============================================================
 
-async function enviarDescanso(
-    conn,
-    m,
-    participantes
-) {
+async function enviarDescanso(conn, m, participantes) {
     const key = m.key || {}
 
     const autor =
@@ -1820,9 +1464,7 @@ async function enviarDescanso(
         ? '@' + jid.split('@')[0]
         : 'Usuario'
 
-    const descanso = seleccionarDescanso(
-        m.chat
-    )
+    const descanso = seleccionarDescanso(m.chat)
 
     const tema = TEMAS_TROLL[
         randomInt(TEMAS_TROLL.length)
@@ -1847,13 +1489,11 @@ async function enviarDescanso(
             descanso,
             tema
         )
-    } catch (error) {
+    } catch {
         imagen = null
     }
 
     const mentions = jid ? [jid] : []
-
-    // Si falla Canvas, enviar únicamente texto.
 
     if (!imagen) {
         await conn.sendMessage(
@@ -1869,8 +1509,6 @@ async function enviarDescanso(
 
         return
     }
-
-    // Imagen y mención en un solo mensaje.
 
     await conn.sendMessage(
         m.chat,
@@ -1911,18 +1549,14 @@ const handler = async (
 
     if (procesando.has(m.chat)) return
 
-    if (
-        procesando.size >= CONFIG.maxConcurrent
-    ) {
+    if (procesando.size >= CONFIG.maxConcurrent) {
         return
     }
 
     procesando.add(m.chat)
 
     try {
-        // ====================================================
-        // OBTENER PARTICIPANTES
-        // ====================================================
+        // Obtener participantes.
 
         const miembros = await obtenerParticipantes(
             conn,
@@ -1931,9 +1565,7 @@ const handler = async (
             groupMetadata
         )
 
-        // ====================================================
-        // COMPROBAR PERMISOS DE OWNER
-        // ====================================================
+        // Comprobar permisos.
 
         const autorizado = await comprobarOwner(
             conn,
@@ -1943,9 +1575,7 @@ const handler = async (
             miembros
         )
 
-        // ====================================================
-        // USUARIO O ADMIN SIN PERMISOS
-        // ====================================================
+        // Usuario o admin sin permisos.
 
         if (!autorizado) {
             await enviarDescanso(
@@ -1957,9 +1587,7 @@ const handler = async (
             return
         }
 
-        // ====================================================
-        // OBTENER PROPIETARIOS
-        // ====================================================
+        // Obtener propietarios.
 
         const owners = obtenerOwners()
 
@@ -1967,8 +1595,7 @@ const handler = async (
             await conn.sendMessage(
                 m.chat,
                 {
-                    text:
-                        '⚠️ Faltan propietarios en la configuración del bot.'
+                    text: '⚠️ Faltan propietarios en la configuración del bot.'
                 },
                 {
                     quoted: m
@@ -1978,22 +1605,20 @@ const handler = async (
             return
         }
 
-        // Orden original:
-        // Pipe primero, Angee segunda.
+        // Orden de global.owner:
+        // Pipe primero, Aguus segunda.
 
-        const [pipe, angee] = owners
+        const [pipe, aguus] = owners
 
-        // ====================================================
-        // RESOLVER MENCIONES PN / LID
-        // ====================================================
+        // Resolver menciones PN / LID.
 
         const [
-            jidAngee,
+            jidAguus,
             jidPipe
         ] = await Promise.all([
             obtenerJidMencion(
                 conn,
-                angee,
+                aguus,
                 miembros
             ),
 
@@ -2004,54 +1629,41 @@ const handler = async (
             )
         ])
 
-        if (!jidAngee || !jidPipe) return
+        if (!jidAguus || !jidPipe) return
 
-        if (jidAngee === jidPipe) return
+        if (jidAguus === jidPipe) return
 
-        // ====================================================
-        // FOTOS DE PERFIL
-        // ====================================================
+        // Obtener fotos de perfil.
 
         const [
-            fotoAngee,
+            fotoAguus,
             fotoPipe
         ] = await Promise.all([
-            obtenerFoto(
-                conn,
-                jidAngee
-            ),
-
-            obtenerFoto(
-                conn,
-                jidPipe
-            )
+            obtenerFoto(conn, jidAguus),
+            obtenerFoto(conn, jidPipe)
         ])
 
-        // ====================================================
-        // CREAR IMAGEN PREMIUM
-        // ====================================================
+        // Crear imagen premium.
 
         let imagen
 
         try {
             imagen = await crearImagenOwners(
-                fotoAngee,
+                fotoAguus,
                 fotoPipe
             )
 
-        } catch (error) {
+        } catch {
             imagen = await crearImagenOwners(
                 null,
                 null
             )
         }
 
-        // ====================================================
-        // MENCIONES REALES
-        // ====================================================
+        // Menciones reales.
 
-        const mentionAngee =
-            '@' + jidAngee.split('@')[0]
+        const mentionAguus =
+            '@' + jidAguus.split('@')[0]
 
         const mentionPipe =
             '@' + jidPipe.split('@')[0]
@@ -2059,7 +1671,7 @@ const handler = async (
         const caption = `
 ╭━━━〔 👑 *OWNERS* 〕━━━╮
 ┃
-┃ 👑 ${mentionAngee}
+┃ 👑 ${mentionAguus}
 ┃ └ Propietaria principal
 ┃
 ┃ 🛡️ ${mentionPipe}
@@ -2070,19 +1682,15 @@ const handler = async (
 ✨ _Royal Edition_
 `.trim()
 
-        // ====================================================
-        // ENVIAR IMAGEN DE OWNERS
-        // ====================================================
+        // Enviar imagen al grupo.
 
         await conn.sendMessage(
             m.chat,
             {
                 image: imagen,
-
                 caption,
-
                 mentions: [
-                    jidAngee,
+                    jidAguus,
                     jidPipe
                 ]
             },
@@ -2091,7 +1699,7 @@ const handler = async (
             }
         )
 
-    } catch (error) {
+    } catch {
         // Sin registros de consola.
         // Sin mensajes adicionales.
 
@@ -2107,26 +1715,11 @@ const handler = async (
 handler.command =
     /^(owner|owners|creador|dueños|duenos)$/i
 
-handler.help = [
-    'owner',
-    'owners'
-]
-
-handler.tags = [
-    'info'
-]
-
+handler.help = ['owner', 'owners']
+handler.tags = ['info']
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
-// IMPORTANTE:
-// Los permisos se comprueban dentro del plugin.
-// Así podemos enviar la imagen troll personalizada.
-
-handler.rowner = false
-handler.owner = false
+// Los permisos se comprueban dentro del plugin
+// para permitir la respuesta troll personalizada.
 
 export default handler

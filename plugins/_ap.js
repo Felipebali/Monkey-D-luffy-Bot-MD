@@ -1,264 +1,759 @@
 // 📂 plugins/aprobar.js
-// ✅ Aprueba todas las solicitudes pendientes
-// FelixCat_Bot 🐈
+// ✅ APROBAR ULTRA V2.0
+// 🤖 WHATSAPP-BOT
+// Node.js 24 · PN/LID
+
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
+
+const CONFIG = {
+    batchSize: 10,
+    pausaLotes: 1500,
+    pausaReintento: 2000,
+    maxReintentos: 2,
+    debug: false
+}
+
+// ============================================================
+// 🛡️ PROTECCIÓN CONTRA EJECUCIONES SIMULTÁNEAS
+// ============================================================
+
+const KEY = Symbol.for('whatsapp-bot.aprobar.activos')
+
+const activos = globalThis[KEY] ||= new Set()
+
+// ============================================================
+// ⏳ PAUSA
+// ============================================================
+
+const sleep = ms =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+// ============================================================
+// 🆔 NORMALIZAR IDENTIFICADORES PN/LID
+// ============================================================
+
+function normalizeJid(value, dominio = 's.whatsapp.net') {
+
+    let jid = String(value || '')
+        .trim()
+        .toLowerCase()
+        .replace(/:\d+@/g, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?[\d\s()-]+$/.test(jid)) {
+        jid = jid.replace(/\D/g, '') + '@' + dominio
+    }
+
+    return /^\d+@(s\.whatsapp\.net|lid)$/.test(jid)
+        ? jid
+        : ''
+}
+
+function uniqueIds(...values) {
+
+    return [...new Set(
+        values
+            .flat(Infinity)
+            .map(value => normalizeJid(value))
+            .filter(Boolean)
+    )]
+}
 
 // ============================================================
 // 👑 SISTEMA UNIVERSAL DE OWNERS
 // ============================================================
 
 function getOwners() {
-    return (global.owner || [])
-        .map(v => {
-            if (Array.isArray(v)) v = v[0]
 
-            if (
-                typeof v !== "string" &&
-                typeof v !== "number"
-            ) return null
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : [global.owner]
 
-            return String(v).replace(/[^0-9]/g, "")
-        })
-        .filter(Boolean)
-}
-
-function getOwnersJid() {
-    return getOwners().map(number => `${number}@s.whatsapp.net`)
+    return uniqueIds(
+        owners.map(owner =>
+            Array.isArray(owner)
+                ? owner[0]
+                : owner
+        )
+    )
 }
 
 // ============================================================
-// 🔧 NORMALIZAR JID
+// 👤 IDENTIFICAR REMITENTE
 // ============================================================
 
-function normalizeJid(jid) {
-    if (!jid) return ""
+async function getSenderIds(conn, m, participants = []) {
 
-    try {
-        return String(jid)
-            .replace(/:\d+(?=@)/, "")
-            .trim()
-    } catch {
-        return ""
-    }
-}
+    let ids = uniqueIds(
+        m.sender,
+        m.senderAlt,
+        m.key?.participant,
+        m.key?.participantAlt
+    )
 
-// ============================================================
-// 🚀 HANDLER
-// ============================================================
+    const miembros = Array.isArray(participants)
+        ? participants
+        : []
 
-let handler = async (m, { conn, isAdmin }) => {
+    const participante = miembros.find(user => {
 
-    // ========================================================
-    // 👥 SOLO GRUPOS
-    // ========================================================
+        const userIds = uniqueIds(
+            user?.id,
+            user?.jid,
+            user?.phoneNumber,
+            user?.pn,
+            normalizeJid(user?.lid, 'lid')
+        )
 
-    if (!m.isGroup) {
-        return conn.sendMessage(
-            m.chat,
-            {
-                text: "❌ Solo funciona en grupos."
-            },
-            { quoted: m }
+        return userIds.some(id => ids.includes(id))
+    })
+
+    if (participante) {
+
+        ids = uniqueIds(
+            ids,
+            participante.id,
+            participante.jid,
+            participante.phoneNumber,
+            participante.pn,
+            normalizeJid(participante.lid, 'lid')
         )
     }
 
-    // ========================================================
-    // 👑 COMPROBAR OWNER
-    // ========================================================
+    const mapping = conn.signalRepository?.lidMapping
 
-    const ownersJid = getOwnersJid()
-        .map(normalizeJid)
+    for (const jid of [...ids]) {
 
-    const sender = normalizeJid(
-        conn.decodeJid
-            ? conn.decodeJid(m.sender)
-            : m.sender
+        try {
+
+            if (
+                jid.endsWith('@lid') &&
+                typeof mapping?.getPNForLID === 'function'
+            ) {
+
+                const pn = await mapping.getPNForLID(jid)
+
+                ids = uniqueIds(
+                    ids,
+                    normalizeJid(pn)
+                )
+            }
+
+            if (
+                jid.endsWith('@s.whatsapp.net') &&
+                typeof mapping?.getLIDForPN === 'function'
+            ) {
+
+                const lid = await mapping.getLIDForPN(jid)
+
+                ids = uniqueIds(
+                    ids,
+                    normalizeJid(lid, 'lid')
+                )
+            }
+
+        } catch {
+            // Continuar con los identificadores disponibles.
+        }
+    }
+
+    return ids
+}
+
+// ============================================================
+// 🔐 COMPROBAR OWNER
+// ============================================================
+
+async function comprobarOwner(conn, m, participants) {
+
+    const owners = getOwners()
+
+    if (!owners.length) return false
+
+    const senderIds = await getSenderIds(
+        conn,
+        m,
+        participants
     )
 
-    const isOwner = ownersJid.includes(sender)
+    return senderIds.some(id => owners.includes(id))
+}
+
+// ============================================================
+// 📋 OBTENER SOLICITUDES PENDIENTES
+// ============================================================
+
+async function obtenerPendientes(conn, chat) {
+
+    const lista = await conn.groupRequestParticipantsList(chat)
+
+    if (!Array.isArray(lista)) {
+        throw new Error('Respuesta de solicitudes inválida')
+    }
+
+    return uniqueIds(
+        lista.map(user => {
+
+            if (typeof user === 'string') {
+                return user
+            }
+
+            return (
+                user?.jid ||
+                user?.id ||
+                user?.participant ||
+                normalizeJid(user?.lid, 'lid') ||
+                user?.phoneNumber
+            )
+        })
+    )
+}
+
+// ============================================================
+// 🔎 INTERPRETAR ESTADOS DE WHATSAPP
+// ============================================================
+
+function obtenerEstado(result) {
+
+    const status =
+        result?.status ??
+        result?.content?.attrs?.error ??
+        result?.error?.statusCode
+
+    if (status === undefined || status === null) {
+        return null
+    }
+
+    const numero = Number(status)
+
+    return Number.isFinite(numero)
+        ? numero
+        : null
+}
+
+function estadoExitoso(status) {
+
+    return (
+        status !== null &&
+        status >= 200 &&
+        status < 300
+    )
+}
+
+function estadoReintentable(status) {
+
+    return (
+        status === null ||
+        status === 408 ||
+        status === 429 ||
+        status === 500 ||
+        status === 502 ||
+        status === 503 ||
+        status === 504
+    )
+}
+
+// ============================================================
+// ⚡ PROCESAR LOTE
+// ============================================================
+
+async function aprobarLote(conn, chat, usuarios) {
+
+    const resultado = new Map()
+
+    try {
+
+        const respuesta =
+            await conn.groupRequestParticipantsUpdate(
+                chat,
+                usuarios,
+                'approve'
+            )
+
+        if (Array.isArray(respuesta)) {
+
+            for (const item of respuesta) {
+
+                const jid = normalizeJid(
+                    item?.jid ||
+                    item?.id ||
+                    item?.participant
+                )
+
+                if (!jid) continue
+
+                resultado.set(
+                    jid,
+                    obtenerEstado(item)
+                )
+            }
+        }
+
+    } catch (error) {
+
+        const status = Number(
+            error?.output?.statusCode ??
+            error?.statusCode ??
+            error?.data?.statusCode
+        )
+
+        for (const jid of usuarios) {
+
+            resultado.set(
+                jid,
+                Number.isFinite(status)
+                    ? status
+                    : null
+            )
+        }
+
+        if (CONFIG.debug) {
+            console.warn(
+                '[APROBAR]',
+                error?.message || error
+            )
+        }
+    }
+
+    return resultado
+}
+
+// ============================================================
+// 🔄 REINTENTOS CONTROLADOS
+// ============================================================
+
+async function aprobarIndividual(conn, chat, jid) {
+
+    for (
+        let intento = 0;
+        intento < CONFIG.maxReintentos;
+        intento++
+    ) {
+
+        await sleep(
+            CONFIG.pausaReintento * (intento + 1)
+        )
+
+        // Comprobar que todavía existe la solicitud.
+        try {
+
+            const pendientes = await obtenerPendientes(
+                conn,
+                chat
+            )
+
+            if (!pendientes.includes(jid)) {
+                return 'resuelto'
+            }
+
+        } catch {
+            // Continuar con el reintento.
+        }
+
+        const resultado = await aprobarLote(
+            conn,
+            chat,
+            [jid]
+        )
+
+        const status = resultado.get(jid) ?? null
+
+        if (estadoExitoso(status)) {
+            return 'aprobado'
+        }
+
+        if (!estadoReintentable(status)) {
+            return 'fallido'
+        }
+    }
+
+    return 'sinConfirmar'
+}
+
+// ============================================================
+// ⏱️ FORMATEAR TIEMPO
+// ============================================================
+
+function formatearTiempo(ms) {
+
+    const segundos = ms / 1000
+
+    if (segundos < 60) {
+        return `${segundos.toFixed(1)} segundos`
+    }
+
+    const minutos = Math.floor(segundos / 60)
+    const resto = Math.floor(segundos % 60)
+
+    return `${minutos}m ${resto}s`
+}
+
+// ============================================================
+// 🚀 HANDLER PRINCIPAL
+// ============================================================
+
+const handler = async (m, {
+
+    conn,
+    isAdmin,
+    isOwner,
+    isROwner,
+    participants,
+    groupMetadata
+
+} = {}) => {
+
+    // ========================================================
+    // 👥 EXCLUSIVAMENTE GRUPOS
+    // ========================================================
+
+    if (
+        !conn ||
+        !String(m.chat || '').endsWith('@g.us')
+    ) return
+
+    const responder = text =>
+        conn.sendMessage(
+            m.chat,
+            { text },
+            { quoted: m }
+        )
+
+    const reaccionar = async emoji => {
+
+        try {
+
+            if (typeof m.react === 'function') {
+
+                await m.react(emoji)
+
+            } else if (m.key) {
+
+                await conn.sendMessage(m.chat, {
+                    react: {
+                        text: emoji,
+                        key: m.key
+                    }
+                })
+            }
+
+        } catch {
+            // Un fallo de reacción no detiene el comando.
+        }
+    }
 
     // ========================================================
     // 🔐 ADMIN U OWNER
     // ========================================================
 
-    if (!isAdmin && !isOwner) {
-        return conn.sendMessage(
-            m.chat,
-            {
-                text: "⛔ Solo admins u owners pueden usar este comando."
-            },
-            { quoted: m }
+    let autorizado = Boolean(
+        isAdmin ||
+        isOwner ||
+        isROwner
+    )
+
+    if (!autorizado) {
+
+        autorizado = await comprobarOwner(
+            conn,
+            m,
+            participants ||
+            groupMetadata?.participants ||
+            []
+        )
+    }
+
+    if (!autorizado) {
+
+        return responder(
+            '⛔ Solo admins u owners pueden usar este comando.'
         )
     }
 
     // ========================================================
-    // 🔎 OBTENER SOLICITUDES
+    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
+
+    if (activos.has(m.chat)) {
+
+        return reaccionar('⏳')
+    }
+
+    activos.add(m.chat)
+
+    const inicio = Date.now()
 
     try {
 
-        const pendingList =
-            await conn.groupRequestParticipantsList(m.chat)
-
         // ====================================================
-        // 📭 SIN SOLICITUDES
+        // 📋 OBTENER SOLICITUDES
         // ====================================================
 
-        if (
-            !Array.isArray(pendingList) ||
-            pendingList.length === 0
-        ) {
-            return conn.sendMessage(
-                m.chat,
-                {
-                    text: "📋 No hay solicitudes pendientes."
-                },
-                { quoted: m }
+        const usuarios = await obtenerPendientes(
+            conn,
+            m.chat
+        )
+
+        if (!usuarios.length) {
+
+            await reaccionar('📋')
+
+            return responder(
+                '📋 No hay solicitudes pendientes.'
             )
         }
 
-        // ====================================================
-        // 👥 OBTENER JIDS
-        // ====================================================
-
-        const users = pendingList
-            .map(user => user?.jid)
-            .filter(Boolean)
-            .map(normalizeJid)
-            .filter(Boolean)
-
-        if (!users.length) {
-            return conn.sendMessage(
-                m.chat,
-                {
-                    text: "❌ No pude obtener los usuarios."
-                },
-                { quoted: m }
-            )
-        }
+        await reaccionar('⏳')
 
         // ====================================================
-        // ⚡ APROBAR
+        // 📊 CONTADORES
         // ====================================================
 
-        let aprobados = 0
-        let fallidos = 0
+        const aprobados = new Set()
+        const resueltos = new Set()
+        const fallidos = new Set()
+        const sinConfirmar = new Set()
 
-        const batchSize = 10
+        // ====================================================
+        // ⚡ APROBAR POR LOTES
+        // ====================================================
 
         for (
             let i = 0;
-            i < users.length;
-            i += batchSize
+            i < usuarios.length;
+            i += CONFIG.batchSize
         ) {
 
-            const batch = users.slice(
+            const lote = usuarios.slice(
                 i,
-                i + batchSize
+                i + CONFIG.batchSize
             )
 
-            try {
+            const resultados = await aprobarLote(
+                conn,
+                m.chat,
+                lote
+            )
 
-                await conn.groupRequestParticipantsUpdate(
-                    m.chat,
-                    batch,
-                    "approve"
-                )
+            for (const jid of lote) {
 
-                aprobados += batch.length
+                const status =
+                    resultados.get(jid) ?? null
 
-            } catch (error) {
+                // ============================================
+                // ✅ APROBACIÓN CONFIRMADA
+                // ============================================
 
-                console.error(
-                    "❌ Error aprobando lote:",
-                    error
-                )
+                if (estadoExitoso(status)) {
 
-                // Intentar individualmente
-                for (const jid of batch) {
+                    aprobados.add(jid)
 
-                    try {
-
-                        await conn.groupRequestParticipantsUpdate(
-                            m.chat,
-                            [jid],
-                            "approve"
-                        )
-
-                        aprobados++
-
-                    } catch (individualError) {
-
-                        console.error(
-                            `❌ No se pudo aprobar ${jid}:`,
-                            individualError
-                        )
-
-                        fallidos++
-                    }
+                    continue
                 }
+
+                // ============================================
+                // ❌ ERROR NO REINTENTABLE
+                // ============================================
+
+                if (!estadoReintentable(status)) {
+
+                    fallidos.add(jid)
+
+                    continue
+                }
+
+                // ============================================
+                // 🔄 REINTENTAR INDIVIDUALMENTE
+                // ============================================
+
+                const resultado =
+                    await aprobarIndividual(
+                        conn,
+                        m.chat,
+                        jid
+                    )
+
+                switch (resultado) {
+
+                    case 'aprobado':
+
+                        aprobados.add(jid)
+                        break
+
+                    case 'resuelto':
+
+                        resueltos.add(jid)
+                        break
+
+                    case 'fallido':
+
+                        fallidos.add(jid)
+                        break
+
+                    default:
+
+                        sinConfirmar.add(jid)
+                        break
+                }
+            }
+
+            // ================================================
+            // ⏳ PAUSA ENTRE LOTES
+            // ================================================
+
+            if (
+                i + CONFIG.batchSize <
+                usuarios.length
+            ) {
+
+                await sleep(CONFIG.pausaLotes)
             }
         }
 
         // ====================================================
-        // ✅ RESULTADO
+        // 🔎 VERIFICACIÓN FINAL
         // ====================================================
 
-        await m.react(
-            aprobados > 0
-                ? "✅"
-                : "❌"
-        )
+        let pendientesFinales = null
 
-        let resultado =
-            `✅ *APROBACIÓN COMPLETADA*\n` +
-            `👥 ${aprobados} aprobados`
+        try {
 
-        if (fallidos > 0) {
-            resultado += `\n❌ ${fallidos} fallidos`
+            const pendientes =
+                await obtenerPendientes(
+                    conn,
+                    m.chat
+                )
+
+            const pendientesSet = new Set(pendientes)
+
+            pendientesFinales = pendientes.length
+
+            for (const jid of usuarios) {
+
+                if (aprobados.has(jid)) continue
+
+                if (!pendientesSet.has(jid)) {
+
+                    fallidos.delete(jid)
+                    sinConfirmar.delete(jid)
+
+                    resueltos.add(jid)
+
+                } else {
+
+                    resueltos.delete(jid)
+                    sinConfirmar.delete(jid)
+
+                    fallidos.add(jid)
+                }
+            }
+
+        } catch (error) {
+
+            if (CONFIG.debug) {
+
+                console.warn(
+                    '[APROBAR] Verificación final:',
+                    error?.message || error
+                )
+            }
         }
 
-        return conn.sendMessage(
-            m.chat,
-            {
-                text: resultado
-            },
-            { quoted: m }
+        // ====================================================
+        // 📊 RESULTADO FINAL
+        // ====================================================
+
+        const duracion = formatearTiempo(
+            Date.now() - inicio
         )
 
-    } catch (err) {
+        let resultado = `
+╭━━━〔 ✅ SOLICITUDES 〕━━━╮
 
-        console.error(
-            "❌ Error general en aprobar:",
-            err
+📋 *Solicitudes:* ${usuarios.length}
+✅ *Aprobadas:* ${aprobados.size}`
+
+        if (resueltos.size > 0) {
+
+            resultado +=
+                `\n🔄 *Ya no pendientes:* ${resueltos.size}`
+        }
+
+        if (fallidos.size > 0) {
+
+            resultado +=
+                `\n❌ *Fallidas:* ${fallidos.size}`
+        }
+
+        if (sinConfirmar.size > 0) {
+
+            resultado +=
+                `\n⚠️ *Sin confirmar:* ${sinConfirmar.size}`
+        }
+
+        resultado +=
+            `\n⏳ *Pendientes:* ${
+                pendientesFinales === null
+                    ? 'Sin verificar'
+                    : pendientesFinales
+            }`
+
+        resultado +=
+            `\n⚡ *Tiempo:* ${duracion}`
+
+        resultado += `
+
+╰━━━━━━━━━━━━━━━━━━╯
+
+🤖 *WHATSAPP-BOT*`
+
+        // ====================================================
+        // 💬 ENVIAR RESULTADO
+        // ====================================================
+
+        await reaccionar(
+            fallidos.size || sinConfirmar.size
+                ? '⚠️'
+                : aprobados.size || resueltos.size
+                    ? '✅'
+                    : '❌'
         )
 
-        await m.react("❌")
+        return await responder(resultado.trim())
 
-        return conn.sendMessage(
-            m.chat,
-            {
-                text: "⚠️ No se pudieron aprobar las solicitudes."
-            },
-            { quoted: m }
+    } catch (error) {
+
+        if (CONFIG.debug) {
+
+            console.error(
+                '[APROBAR]',
+                error?.message || error
+            )
+        }
+
+        await reaccionar('❌')
+
+        return responder(
+            '⚠️ No se pudieron completar las aprobaciones. Revisá los permisos del bot e intentá nuevamente.'
         )
+
+    } finally {
+
+        // Liberar el grupo incluso si ocurre un error.
+
+        activos.delete(m.chat)
     }
 }
 
 // ============================================================
-// 📌 CONFIGURACIÓN
+// 📌 CONFIGURACIÓN DEL COMANDO
 // ============================================================
 
-handler.help = [
-    "ap"
-]
-
-handler.tags = [
-    "group"
-]
-
-handler.command = [
-    "ap"
-]
+handler.help = ['ap']
+handler.tags = ['group']
+handler.command = ['ap']
 
 handler.group = true
 handler.botAdmin = true

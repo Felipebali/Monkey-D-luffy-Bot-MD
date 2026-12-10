@@ -1,12 +1,12 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.2
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.3
 // Node.js 24 — PN/LID
 
 import fs from 'node:fs'
 import path from 'node:path'
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN DE GRUPOS AUTORIZADOS
+// ⚙️ GRUPOS AUTORIZADOS
 // ============================================================
 
 const GRUPOS_AUTORIZADOS = new Set([
@@ -467,7 +467,11 @@ function seleccionar(m, cmd, input, list) {
 
     if (!item) throw Error('Consultá .vln')
 
-    return { refs: rids(...item), reason: '' }
+    return {
+      refs: rids(...item),
+      reason: '',
+      tipo: 'indice'
+    }
   }
 
   const first = input.split(/\s+/)[0] || ''
@@ -489,6 +493,8 @@ function seleccionar(m, cmd, input, list) {
 
   const q = m.quoted
 
+  // Número o JID directo: informe completo.
+
   if (
     /^\+?[1-9]\d{6,14}$/.test(first) ||
     /^\d+@(lid|s\.whatsapp\.net|c\.us)$/i.test(first)
@@ -499,16 +505,22 @@ function seleccionar(m, cmd, input, list) {
 
     return {
       refs: ids(first),
-      reason: input.slice(first.length).trim()
+      reason: input.slice(first.length).trim(),
+      tipo: 'numero'
     }
   }
+
+  // Mención: informe simplificado.
 
   if (menc.length) {
     return {
       refs: menc,
-      reason: input.replace(/@\S+/g, '').trim()
+      reason: input.replace(/@\S+/g, '').trim(),
+      tipo: 'mencion'
     }
   }
+
+  // Mensaje citado: informe simplificado.
 
   if (q || ctx) {
     const chats = [
@@ -535,18 +547,29 @@ function seleccionar(m, cmd, input, list) {
         q?.key?.participant,
         q?.key?.participantAlt
       ),
-      reason: input
+      reason: input,
+      tipo: 'cita'
     }
   }
 
-  return { refs: [], reason: input }
+  return {
+    refs: [],
+    reason: input,
+    tipo: 'desconocido'
+  }
 }
 
 // ============================================================
 // 🚫 EXPULSIÓN VERIFICADA
 // ============================================================
 
-async function kickUser(conn, chat, refs, meta) {
+async function kickUser(
+  conn,
+  chat,
+  refs,
+  meta,
+  avisar = true
+) {
   if (!autorizado(chat) || paused()) {
     return 'omitido'
   }
@@ -634,7 +657,10 @@ async function kickUser(conn, chat, refs, meta) {
       }
     }
 
+    // Evitar mensajes duplicados en el grupo de origen.
+
     if (
+      avisar &&
       !paused() &&
       permitir(mem.avisos, chat, ANTISPAM)
     ) {
@@ -667,7 +693,7 @@ async function kickUser(conn, chat, refs, meta) {
 // 🌐 REVISIÓN DE GRUPOS AUTORIZADOS
 // ============================================================
 
-async function revisarGrupos(conn, refs) {
+async function revisarGrupos(conn, refs, origen) {
   const resultado = {
     revisados: 0,
     encontrados: 0,
@@ -675,7 +701,8 @@ async function revisarGrupos(conn, refs) {
     sinAdmin: 0,
     fallos: 0,
     protegidos: 0,
-    incompleto: false
+    incompleto: false,
+    estadoOrigen: 'ausente'
   }
 
   let identidad = await resolver(conn, refs)
@@ -721,8 +748,13 @@ async function revisarGrupos(conn, refs) {
 
     } catch (error) {
       if (rate(error)) pause()
+
       resultado.fallos++
       resultado.incompleto = true
+
+      if (chat === origen) {
+        resultado.estadoOrigen = 'fallo'
+      }
     }
   }
 
@@ -747,22 +779,35 @@ async function revisarGrupos(conn, refs) {
         conn,
         chat,
         identidad,
-        meta
+        meta,
+        chat !== origen
       )
+
+      if (chat === origen) {
+        resultado.estadoOrigen = estado
+      }
 
       if (estado === 'expulsado') {
         resultado.expulsados++
+
       } else if (estado === 'sin_admin') {
         resultado.sinAdmin++
+
       } else if (estado === 'protegido') {
         resultado.protegidos++
+
       } else {
         resultado.fallos++
       }
 
     } catch (error) {
       if (rate(error)) pause()
+
       resultado.fallos++
+
+      if (chat === origen) {
+        resultado.estadoOrigen = 'fallo'
+      }
     }
   }
 
@@ -797,6 +842,7 @@ const handler = async (
       if (permitir(mem.avisos, m.chat, ANTISPAM)) {
         await reply('🔒 *Comando exclusivo de owners.*')
       }
+
       return
     }
 
@@ -819,7 +865,9 @@ const handler = async (
 
     if (paused()) return
 
-    // 📋 .VLN
+    // ========================================================
+    // 📋 .VLN — VER LISTA NEGRA
+    // ========================================================
 
     if (cmd === 'vln') {
       const cuerpo = list.length
@@ -838,7 +886,9 @@ const handler = async (
       )
     }
 
-    // 🧹 .CLRN
+    // ========================================================
+    // 🧹 .CLRN — LIMPIAR LISTA NEGRA
+    // ========================================================
 
     if (cmd === 'clrn') {
       for (const [, data] of list) {
@@ -857,7 +907,12 @@ const handler = async (
       )
     }
 
-    const selected = seleccionar(m, cmd, input, list)
+    const selected = seleccionar(
+      m,
+      cmd,
+      input,
+      list
+    )
 
     if (!valid(selected.refs)) {
       return await reply(
@@ -865,7 +920,10 @@ const handler = async (
       )
     }
 
-    let refs = await resolver(conn, selected.refs)
+    let refs = await resolver(
+      conn,
+      selected.refs
+    )
 
     const meta = await api(
       () => conn.groupMetadata(m.chat)
@@ -882,7 +940,9 @@ const handler = async (
 
     const found = buscar(db, refs)
 
-    // 🕊️ .UNLN
+    // ========================================================
+    // 🕊️ .UNLN — RETIRAR BLOQUEO
+    // ========================================================
 
     if (cmd === 'unln') {
       if (!found.hits.length) {
@@ -912,7 +972,9 @@ const handler = async (
       )
     }
 
-    // 🚫 .LN
+    // ========================================================
+    // 🚫 .LN — AGREGAR A LISTA NEGRA
+    // ========================================================
 
     const actor = await resolver(
       conn,
@@ -931,7 +993,9 @@ const handler = async (
       same(found.a, ids(actor, pids(actorP))) ||
       await protegido(conn, meta, p, found.a)
     ) {
-      return await reply('⛔ Usuario protegido.')
+      return await reply(
+        '⛔ Usuario protegido.'
+      )
     }
 
     const jid =
@@ -951,18 +1015,27 @@ const handler = async (
     }
 
     for (const [key] of found.hits) {
-      if (key !== jid) db[key].banned = false
+      if (key !== jid) {
+        db[key].banned = false
+      }
     }
 
     saveDB(db)
 
     const resultado = await revisarGrupos(
       conn,
-      found.a
+      found.a,
+      m.chat
     )
 
-    if (!paused()) {
-      await reply(
+    if (paused()) return
+
+    // ========================================================
+    // 📊 INFORME COMPLETO POR NÚMERO O JID
+    // ========================================================
+
+    if (selected.tipo === 'numero') {
+      return await reply(
         panel(
           '🚫 *LISTA NEGRA*',
 
@@ -987,6 +1060,45 @@ ${resultado.revisados === 0
         [jid]
       )
     }
+
+    // ========================================================
+    // 💬 AVISO CORTO POR MENCIÓN O CITA
+    // ========================================================
+
+    let estado = '🔒 Bloqueo registrado correctamente.'
+
+    if (resultado.estadoOrigen === 'expulsado') {
+      estado = '🔒 Expulsado por bloqueo global.'
+
+    } else if (resultado.estadoOrigen === 'sin_admin') {
+      estado = '⚠️ Bloqueo registrado. El bot no es administrador.'
+
+    } else if (resultado.estadoOrigen === 'protegido') {
+      estado = '🛡️ Bloqueo registrado. Usuario protegido en este grupo.'
+
+    } else if (
+      resultado.estadoOrigen === 'fallo' ||
+      resultado.incompleto
+    ) {
+      estado = '⚠️ Bloqueo registrado. Expulsión sin confirmar.'
+
+    } else if (resultado.expulsados > 0) {
+      estado = '🔒 Bloqueado y expulsado de otros grupos autorizados.'
+    }
+
+    const mencionado = p?.id || p?.jid || jid
+
+    return await reply(
+      panel(
+        '🚫 *LISTA NEGRA*',
+
+`👤 Usuario: ${tag(mencionado)}
+📝 Motivo: ${motivo(db[jid].reason)}
+
+${estado}`
+      ),
+      [mencionado]
+    )
 
   } catch (error) {
     if (rate(error)) pause()
@@ -1025,8 +1137,15 @@ async function auto(conn, m, refs) {
 
     if (!lista(db).length) return
 
-    const resolved = await resolver(conn, refs)
-    const found = buscar(db, resolved)
+    const resolved = await resolver(
+      conn,
+      refs
+    )
+
+    const found = buscar(
+      db,
+      resolved
+    )
 
     if (!found.hits.length) return
 
@@ -1044,7 +1163,8 @@ async function auto(conn, m, refs) {
       conn,
       m.chat,
       found.a,
-      meta
+      meta,
+      true
     )
 
   } catch (error) {

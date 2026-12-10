@@ -1,4 +1,3 @@
-,
 // 📂 plugins/propietario-listanegra.js
 // 🤖 WHATSAPP-BOT — BLACKLIST V4.3
 // Node.js 24 — PN/LID

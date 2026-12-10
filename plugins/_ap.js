@@ -1,5 +1,5 @@
-// 📂 plugins/aprobar.js
-// ✅ APROBAR ULTRA V2.0
+// 📂 plugins/_ap.js
+// ✅ APROBAR ULTRA V2.1 — FIX
 // 🤖 WHATSAPP-BOT
 // Node.js 24 · PN/LID
 
@@ -21,7 +21,11 @@ const CONFIG = {
 
 const KEY = Symbol.for('whatsapp-bot.aprobar.activos')
 
-const activos = globalThis[KEY] ||= new Set()
+if (!globalThis[KEY]) {
+    globalThis[KEY] = new Set()
+}
+
+const activos = globalThis[KEY]
 
 // ============================================================
 // ⏳ PAUSA
@@ -100,6 +104,7 @@ async function getSenderIds(conn, m, participants = []) {
     const participante = miembros.find(user => {
 
         const userIds = uniqueIds(
+            typeof user === 'string' ? user : null,
             user?.id,
             user?.jid,
             user?.phoneNumber,
@@ -217,10 +222,15 @@ async function obtenerPendientes(conn, chat) {
 
 function obtenerEstado(result) {
 
-    const status =
-        result?.status ??
-        result?.content?.attrs?.error ??
-        result?.error?.statusCode
+    let status = result?.status
+
+    if (status === undefined || status === null) {
+        status = result?.content?.attrs?.error
+    }
+
+    if (status === undefined || status === null) {
+        status = result?.error?.statusCode
+    }
 
     if (status === undefined || status === null) {
         return null
@@ -294,8 +304,8 @@ async function aprobarLote(conn, chat, usuarios) {
     } catch (error) {
 
         const status = Number(
-            error?.output?.statusCode ??
-            error?.statusCode ??
+            error?.output?.statusCode ||
+            error?.statusCode ||
             error?.data?.statusCode
         )
 
@@ -310,6 +320,7 @@ async function aprobarLote(conn, chat, usuarios) {
         }
 
         if (CONFIG.debug) {
+
             console.warn(
                 '[APROBAR]',
                 error?.message || error
@@ -336,7 +347,6 @@ async function aprobarIndividual(conn, chat, jid) {
             CONFIG.pausaReintento * (intento + 1)
         )
 
-        // Comprobar que todavía existe la solicitud.
         try {
 
             const pendientes = await obtenerPendientes(
@@ -358,7 +368,9 @@ async function aprobarIndividual(conn, chat, jid) {
             [jid]
         )
 
-        const status = resultado.get(jid) ?? null
+        const status = resultado.has(jid)
+            ? resultado.get(jid)
+            : null
 
         if (estadoExitoso(status)) {
             return 'aprobado'
@@ -539,8 +551,9 @@ const handler = async (m, {
 
             for (const jid of lote) {
 
-                const status =
-                    resultados.get(jid) ?? null
+                const status = resultados.has(jid)
+                    ? resultados.get(jid)
+                    : null
 
                 // ============================================
                 // ✅ APROBACIÓN CONFIRMADA
@@ -740,8 +753,6 @@ const handler = async (m, {
         )
 
     } finally {
-
-        // Liberar el grupo incluso si ocurre un error.
 
         activos.delete(m.chat)
     }

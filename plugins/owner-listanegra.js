@@ -1,3 +1,4 @@
+,
 // 📂 plugins/propietario-listanegra.js
 // 🤖 WHATSAPP-BOT — BLACKLIST V4.3
 // Node.js 24 — PN/LID
@@ -14,7 +15,8 @@ const GRUPOS_AUTORIZADOS = new Set([
   '120363407332966093@g.us',
   '120363411879032168@g.us',
   '120363412111933069@g.us',
-  '120363413008834967@g.us'
+  '120363413008834967@g.us',
+  '120363412762075984@g.us'
 ])
 
 const FILE = path.resolve('./database/blacklist.json')

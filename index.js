@@ -1,1768 +1,515 @@
 process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = '1'
-
 import './settings.js'
 import { setupMaster, fork } from 'cluster'
 import { watchFile, unwatchFile } from 'fs'
 import cfonts from 'cfonts'
-import { createRequire } from 'module'
-import { fileURLToPath, pathToFileURL } from 'url'
-import { platform } from 'process'
+import {createRequire} from 'module'
+import {fileURLToPath, pathToFileURL} from 'url'
+import {platform} from 'process'
 import * as ws from 'ws'
-import fs, {
-    readdirSync,
-    statSync,
-    unlinkSync,
-    existsSync,
-    mkdirSync,
-    readFileSync,
-    rmSync,
-    watch
-} from 'fs'
-
-import yargs from 'yargs'
-import { spawn } from 'child_process'
+import fs, {readdirSync, statSync, unlinkSync, existsSync, mkdirSync, readFileSync, rmSync, watch} from 'fs'
+import yargs from 'yargs';
+import {spawn} from 'child_process'
 import lodash from 'lodash'
-import { checkCodesEndpoint } from './lib/apiChecker.js'
+// import { LuffyJadiBot } from './plugins/jadibot-serbot.js';
+import { checkCodesEndpoint } from './lib/apiChecker.js';
 import chalk from 'chalk'
-import { tmpdir } from 'os'
-import { format } from 'util'
+import syntaxerror from 'syntax-error'
+import {tmpdir} from 'os'
+import {format} from 'util'
 import boxen from 'boxen'
 import P from 'pino'
 import pino from 'pino'
 import Pino from 'pino'
 import path, { join, dirname } from 'path'
-import { Boom } from '@hapi/boom'
-
-import {
-    makeWASocket,
-    protoType,
-    serialize
-} from './lib/simple.js'
-
-import { Low, JSONFile } from 'lowdb'
-import { mongoDB, mongoDBV2 } from './lib/mongoDB.js'
+import {Boom} from '@hapi/boom'
+import {makeWASocket, protoType, serialize} from './lib/simple.js'
+import {Low, JSONFile} from 'lowdb'
+import {mongoDB, mongoDBV2} from './lib/mongoDB.js'
 import store from './lib/store.js'
-
-const { proto } = (
-    await import('@whiskeysockets/baileys')
-).default
-
+const {proto} = (await import('@whiskeysockets/baileys')).default
 import pkg from 'google-libphonenumber'
-
 const { PhoneNumberUtil } = pkg
 const phoneUtil = PhoneNumberUtil.getInstance()
-
-const {
-    DisconnectReason,
-    useMultiFileAuthState,
-    MessageRetryMap,
-    fetchLatestBaileysVersion,
-    makeCacheableSignalKeyStore,
-    jidNormalizedUser
-} = await import('@whiskeysockets/baileys')
-
+const {DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, jidNormalizedUser} = await import('@whiskeysockets/baileys')
 import readline, { createInterface } from 'readline'
 import NodeCache from 'node-cache'
+const {CONNECTING} = ws
+const {chain} = lodash
+const PORT = process.env.PORT || process.env.SERVER_PORT || 3000
 
-const { CONNECTING } = ws
-const { chain } = lodash
-
-const PORT =
-    process.env.PORT ||
-    process.env.SERVER_PORT ||
-    3000
 
 let { say } = cfonts
 
-// ============================================================
-// 🎨 PRESENTACIÓN DEL BOT
-// ============================================================
 
-cfonts.say(
-    '☠ ＭＯＮＫＥＹ Ｄ ＬＵＦＦＹ - ＭＤ 🏴‍☠',
-    {
-        font: 'chrome',
-        align: 'center',
-        gradient: ['#d4af37', '#00ff7f'],
-        transition: true,
-        env: 'node'
-    }
-)
+process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = '1'
 
-cfonts.say('Developed By: ɴ͡ᴇ͜ɴᴇ❀᭄☂', {
-    font: 'console',
-    align: 'center',
-    colors: [
-        'yellowBright',
-        'redBright',
-        'greenBright'
-    ]
+
+
+
+cfonts.say('☠ ＭＯＮＫＥＹ Ｄ ＬＵＦＦＹ - ＭＤ 🏴‍☠', { 
+  font: 'chrome',
+  align: 'center',
+  gradient: ['#d4af37', '#ff0000', '#00ff7f'], 
+  transition: true,
+  env: 'node'
 })
 
-console.log(
-    chalk.magentaBright(
-        '☠ ＭＯＮＫＥＹ Ｄ ＬＵＦＦＹ - ＭＤ 🏴‍☠'
-    )
-)
+cfonts.say('Developed By: ɴ͡ᴇ͜ɴᴇ❀᭄☂', {
+  font: 'console',
+  align: 'center',
+  colors: ['yellowBright', 'redBright', 'greenBright']
+})
+
+
+console.log(chalk.magentaBright('☠ ＭＯＮＫＥＹ Ｄ ＬＵＦＦＹ - ＭＤ 🏴‍☠'))
+
 
 protoType()
 serialize()
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN GLOBAL
-// ============================================================
-
-global.__filename = function filename(
-    pathURL = import.meta.url,
-    rmPrefix = platform !== 'win32'
-) {
-    return rmPrefix
-        ? /file:\/\/\//.test(pathURL)
-            ? fileURLToPath(pathURL)
-            : pathURL
-        : pathToFileURL(pathURL).toString()
+global.__filename = function filename(pathURL = import.meta.url, rmPrefix = platform !== 'win32') {
+return rmPrefix ? /file:\/\/\//.test(pathURL) ? fileURLToPath(pathURL) : pathURL : pathToFileURL(pathURL).toString();
+}; global.__dirname = function dirname(pathURL) {
+return path.dirname(global.__filename(pathURL, true))
+}; global.__require = function require(dir = import.meta.url) {
+return createRequire(dir)
 }
 
-global.__dirname = function dirname(pathURL) {
-    return path.dirname(
-        global.__filename(pathURL, true)
-    )
-}
+global.API = (name, path = '/', query = {}, apikeyqueryname) => (name in global.APIs ? global.APIs[name] : name) + path + (query || apikeyqueryname ? '?' + new URLSearchParams(Object.entries({...query, ...(apikeyqueryname ? {[apikeyqueryname]: global.APIKeys[name in global.APIs ? global.APIs[name] : name]} : {})})) : '');
 
-global.__require = function require(
-    dir = import.meta.url
-) {
-    return createRequire(dir)
-}
+global.timestamp = {start: new Date}
 
-global.API = (
-    name,
-    path = '/',
-    query = {},
-    apikeyqueryname
-) => (
-    name in global.APIs
-        ? global.APIs[name]
-        : name
-) + path + (
-    query || apikeyqueryname
-        ? '?' + new URLSearchParams(
-            Object.entries({
-                ...query,
-                ...(
-                    apikeyqueryname
-                        ? {
-                            [apikeyqueryname]:
-                                global.APIKeys[
-                                    name in global.APIs
-                                        ? global.APIs[name]
-                                        : name
-                                ]
-                        }
-                        : {}
-                )
-            })
-        )
-        : ''
-)
+const __dirname = global.__dirname(import.meta.url)
 
-global.timestamp = {
-    start: new Date()
-}
-
-const __dirname = global.__dirname(
-    import.meta.url
-)
-
-global.opts = new Object(
-    yargs(process.argv.slice(2))
-        .exitProcess(false)
-        .parse()
-)
-
+global.opts = new Object(yargs(process.argv.slice(2)).exitProcess(false).parse())
 global.prefix = new RegExp('^[#/!.]')
+// global.opts['db'] = process.env['db']
 
-// ============================================================
-// 💾 BASE DE DATOS
-// ============================================================
+global.db = new Low(/https?:\/\//.test(opts['db'] || '') ? new cloudDBAdapter(opts['db']) : new JSONFile('./src/database/database.json'))
 
-global.db = new Low(
-    /https?:\/\//.test(opts['db'] || '')
-        ? new cloudDBAdapter(opts['db'])
-        : new JSONFile(
-            './src/database/database.json'
-        )
-)
-
-global.DATABASE = global.db
-
+global.DATABASE = global.db 
 global.loadDatabase = async function loadDatabase() {
-    if (global.db.READ) {
-        return new Promise(resolve => {
-            const intervalo = setInterval(async () => {
-                if (!global.db.READ) {
-                    clearInterval(intervalo)
-
-                    resolve(
-                        global.db.data == null
-                            ? global.loadDatabase()
-                            : global.db.data
-                    )
-                }
-            }, 1000)
-        })
-    }
-
-    if (global.db.data !== null) return
-
-    global.db.READ = true
-
-    await global.db.read().catch(console.error)
-
-    global.db.READ = null
-
-    global.db.data = {
-        users: {},
-        chats: {},
-        stats: {},
-        msgs: {},
-        sticker: {},
-        settings: {},
-        ...(global.db.data || {})
-    }
-
-    global.db.chain = chain(global.db.data)
+if (global.db.READ) {
+return new Promise((resolve) => setInterval(async function() {
+if (!global.db.READ) {
+clearInterval(this)
+resolve(global.db.data == null ? global.loadDatabase() : global.db.data);
+}}, 1 * 1000))
 }
-
+if (global.db.data !== null) return
+global.db.READ = true
+await global.db.read().catch(console.error)
+global.db.READ = null
+global.db.data = {
+users: {},
+chats: {},
+stats: {},
+msgs: {},
+sticker: {},
+settings: {},
+...(global.db.data || {}),
+}
+global.db.chain = chain(global.db.data)
+}
 loadDatabase()
 
-// ============================================================
-// 🔐 SESIÓN DE WHATSAPP
-// ============================================================
-
-const {
-    state,
-    saveState,
-    saveCreds
-} = await useMultiFileAuthState(
-    global.LuffySessions
-)
-
-const msgRetryCounterMap = (
-    MessageRetryMap
-) => {}
-
+const {state, saveState, saveCreds} = await useMultiFileAuthState(global.LuffySessions) // Cambiado de global.Rubysessions
+const msgRetryCounterMap = (MessageRetryMap) => { };
 const msgRetryCounterCache = new NodeCache()
-
-const { version } =
-    await fetchLatestBaileysVersion()
-
+const {version} = await fetchLatestBaileysVersion();
 let phoneNumber = global.botNumber
 
-const methodCodeQR =
-    process.argv.includes('qr')
-
-const methodCode =
-    !!phoneNumber ||
-    process.argv.includes('code')
-
-const MethodMobile =
-    process.argv.includes('mobile')
-
+const methodCodeQR = process.argv.includes("qr")
+const methodCode = !!phoneNumber || process.argv.includes("code")
+const MethodMobile = process.argv.includes("mobile")
 const colores = chalk.bgMagenta.white
 const opcionQR = chalk.bold.green
 const opcionTexto = chalk.bold.cyan
-
-const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout
-})
-
-const question = texto =>
-    new Promise(resolver =>
-        rl.question(texto, resolver)
-    )
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+const question = (texto) => new Promise((resolver) => rl.question(texto, resolver))
 
 let opcion
-
 if (methodCodeQR) {
-    opcion = '1'
+opcion = '1'
 }
+if (!methodCodeQR && !methodCode && !fs.existsSync(`./${LuffySessions}/creds.json`)) { // Cambiado de Rubysessions
+do {
+opcion = await question(colores('⌨ Seleccione una opción:\n') + opcionQR('1. Con código QR\n') + opcionTexto('2. Con código de texto de 8 dígitos\n--> '))
 
-if (
-    !methodCodeQR &&
-    !methodCode &&
-    !fs.existsSync(
-        `./${LuffySessions}/creds.json`
-    )
-) {
-    do {
-        opcion = await question(
-            colores(
-                '⌨ Seleccione una opción:\n'
-            ) +
-            opcionQR(
-                '1. Con código QR\n'
-            ) +
-            opcionTexto(
-                '2. Con código de texto de 8 dígitos\n--> '
-            )
-        )
+if (!/^[1-2]$/.test(opcion)) {
+console.log(chalk.bold.redBright(`✦ No se permiten numeros que no sean 1 o 2, tampoco letras o símbolos especiales.`))
+}} while (opcion !== '1' && opcion !== '2' || fs.existsSync(`./${LuffySessions}/creds.json`)) // Cambiado de Rubysessions
+} 
 
-        if (!/^[1-2]$/.test(opcion)) {
-            console.log(
-                chalk.bold.redBright(
-                    '✦ No se permiten numeros que no sean 1 o 2, tampoco letras o símbolos especiales.'
-                )
-            )
-        }
-
-    } while (
-        opcion !== '1' &&
-        opcion !== '2' ||
-        fs.existsSync(
-            `./${LuffySessions}/creds.json`
-        )
-    )
-}
-
-console.info = () => {}
-console.debug = () => {}
-
-// ============================================================
-// 📡 CONFIGURACIÓN DE CONEXIÓN
-// ============================================================
+console.info = () => {} 
+console.debug = () => {} 
 
 const connectionOptions = {
-    logger: pino({
-        level: 'silent'
-    }),
-
-    printQRInTerminal:
-        opcion == '1'
-            ? true
-            : methodCodeQR
-                ? true
-                : false,
-
-    mobile: MethodMobile,
-
-    browser:
-        opcion == '1'
-            ? [
-                `${nameqr}`,
-                'Edge',
-                '20.0.04'
-            ]
-            : methodCodeQR
-                ? [
-                    `${nameqr}`,
-                    'Edge',
-                    '20.0.04'
-                ]
-                : [
-                    'Ubuntu',
-                    'Edge',
-                    '110.0.1587.56'
-                ],
-
-    auth: {
-        creds: state.creds,
-
-        keys: makeCacheableSignalKeyStore(
-            state.keys,
-
-            Pino({
-                level: 'fatal'
-            }).child({
-                level: 'fatal'
-            })
-        )
-    },
-
-    markOnlineOnConnect: true,
-
-    generateHighQualityLinkPreview: true,
-
-    getMessage: async clave => {
-        const jid = jidNormalizedUser(
-            clave.remoteJid
-        )
-
-        const msg = await store.loadMessage(
-            jid,
-            clave.id
-        )
-
-        return msg?.message || ''
-    },
-
-    msgRetryCounterCache,
-
-    msgRetryCounterMap,
-
-    defaultQueryTimeoutMs: undefined,
-
-    version
+logger: pino({ level: 'silent' }),
+printQRInTerminal: opcion == '1' ? true : methodCodeQR ? true : false,
+mobile: MethodMobile, 
+browser: opcion == '1' ? [`${nameqr}`, 'Edge', '20.0.04'] : methodCodeQR ? [`${nameqr}`, 'Edge', '20.0.04'] : ['Ubuntu', 'Edge', '110.0.1587.56'],
+auth: {
+creds: state.creds,
+keys: makeCacheableSignalKeyStore(state.keys, Pino({ level: "fatal" }).child({ level: "fatal" })),
+},
+markOnlineOnConnect: true, 
+generateHighQualityLinkPreview: true, 
+getMessage: async (clave) => {
+let jid = jidNormalizedUser(clave.remoteJid)
+let msg = await store.loadMessage(jid, clave.id)
+return msg?.message || ""
+},
+msgRetryCounterCache,
+msgRetryCounterMap,
+defaultQueryTimeoutMs: undefined,
+version,
 }
 
-global.conn = makeWASocket(
-    connectionOptions
-)
+global.conn = makeWASocket(connectionOptions);
 
-// ============================================================
-// 🔑 VINCULACIÓN MEDIANTE CÓDIGO
-// ============================================================
-
-if (
-    !fs.existsSync(
-        `./${LuffySessions}/creds.json`
-    )
-) {
-    if (opcion === '2' || methodCode) {
-        opcion = '2'
-
-        if (!conn.authState.creds.registered) {
-            let addNumber
-
-            if (!!phoneNumber) {
-                addNumber = phoneNumber.replace(
-                    /[^0-9]/g,
-                    ''
-                )
-
-            } else {
-                do {
-                    phoneNumber = await question(
-                        chalk.bgBlack(
-                            chalk.bold.greenBright(
-                                `✦ Por favor, Ingrese el número de WhatsApp.\n${chalk.bold.yellowBright(
-                                    '✏ Ejemplo: 57321×××××××'
-                                )}\n${chalk.bold.magentaBright(
-                                    '---> '
-                                )}`
-                            )
-                        )
-                    )
-
-                    phoneNumber =
-                        phoneNumber.replace(/\D/g, '')
-
-                    if (!phoneNumber.startsWith('+')) {
-                        phoneNumber = `+${phoneNumber}`
-                    }
-
-                } while (
-                    !await isValidPhoneNumber(phoneNumber)
-                )
-
-                rl.close()
-
-                addNumber = phoneNumber.replace(
-                    /\D/g,
-                    ''
-                )
-
-                setTimeout(async () => {
-                    let codeBot =
-                        await conn.requestPairingCode(
-                            addNumber
-                        )
-
-                    codeBot =
-                        codeBot?.match(/.{1,4}/g)
-                            ?.join('-') ||
-                        codeBot
-
-                    console.log(
-                        chalk.bold.white(
-                            chalk.bgMagenta(
-                                '✧ CÓDIGO DE VINCULACIÓN ✧'
-                            )
-                        ),
-
-                        chalk.bold.white(
-                            chalk.white(codeBot)
-                        )
-                    )
-
-                }, 3000)
-            }
-        }
-    }
+if (!fs.existsSync(`./${LuffySessions}/creds.json`)) { // Cambiado de Rubysessions
+if (opcion === '2' || methodCode) {
+opcion = '2'
+if (!conn.authState.creds.registered) {
+let addNumber
+if (!!phoneNumber) {
+addNumber = phoneNumber.replace(/[^0-9]/g, '')
+} else {
+do {
+phoneNumber = await question(chalk.bgBlack(chalk.bold.greenBright(`✦ Por favor, Ingrese el número de WhatsApp.\n${chalk.bold.yellowBright(`✏  Ejemplo: 57321×××××××`)}\n${chalk.bold.magentaBright('---> ')}`)))
+phoneNumber = phoneNumber.replace(/\D/g,'')
+if (!phoneNumber.startsWith('+')) {
+phoneNumber = `+${phoneNumber}`
+}
+} while (!await isValidPhoneNumber(phoneNumber))
+rl.close()
+addNumber = phoneNumber.replace(/\D/g, '')
+setTimeout(async () => {
+let codeBot = await conn.requestPairingCode(addNumber)
+codeBot = codeBot?.match(/.{1,4}/g)?.join("-") || codeBot
+console.log(chalk.bold.white(chalk.bgMagenta(`✧ CÓDIGO DE VINCULACIÓN ✧`)), chalk.bold.white(chalk.white(codeBot)))
+}, 3000)
+}}}
 }
 
-conn.isInit = false
-conn.well = false
-
-// ============================================================
-// 💾 GUARDADO AUTOMÁTICO
-// ============================================================
+conn.isInit = false;
+conn.well = false;
+//conn.logger.info(`✦  H E C H O\n`)
 
 if (!opts['test']) {
-    if (global.db) {
-        setInterval(async () => {
-            try {
-                if (global.db.data) {
-                    await global.db.write()
-                }
-
-                if (
-                    opts['autocleartmp'] &&
-                    (global.support || {}).find
-                ) {
-                    const carpetas = [
-                        tmpdir(),
-                        'tmp',
-                        `${global.jadi || 'LuffyJadiBots'}`
-                    ]
-
-                    carpetas.forEach(filename => {
-                        const proceso = spawn(
-                            'find',
-                            [
-                                filename,
-                                '-amin',
-                                '3',
-                                '-type',
-                                'f',
-                                '-delete'
-                            ]
-                        )
-
-                        proceso.on('error', error => {
-                            console.error(
-                                '[TMP]',
-                                error.message
-                            )
-                        })
-                    })
-                }
-
-            } catch (error) {
-                console.error(
-                    '[DATABASE]',
-                    error.message
-                )
-            }
-
-        }, 30000)
-    }
+if (global.db) setInterval(async () => {
+if (global.db.data) await global.db.write()
+if (opts['autocleartmp'] && (global.support || {}).find) (tmp = [os.tmpdir(), 'tmp', `${jadi}`], tmp.forEach((filename) => cp.spawn('find', [filename, '-amin', '3', '-type', 'f', '-delete'])));
+}, 30 * 1000);
 }
 
-// ============================================================
-// 📡 ESTADO DE CONEXIÓN
-// ============================================================
+// if (opts['server']) (await import('./server.js')).default(global.conn, PORT);
 
 async function connectionUpdate(update) {
-    const {
-        connection,
-        lastDisconnect,
-        isNewLogin
-    } = update
-
-    if (connection) {
-        global.stopped = connection
-    }
-
-    if (isNewLogin) {
-        conn.isInit = true
-    }
-
-    const code =
-        lastDisconnect?.error?.output?.statusCode ||
-        lastDisconnect?.error?.output?.payload?.statusCode
-
-    if (
-        code &&
-        code !== DisconnectReason.loggedOut &&
-        conn?.ws?.socket == null
-    ) {
-        await global.reloadHandler(true)
-            .catch(console.error)
-
-        global.timestamp.connect = new Date()
-    }
-
-    if (global.db.data == null) {
-        loadDatabase()
-    }
-
-    if (
-        update.qr != 0 &&
-        update.qr != undefined ||
-        methodCodeQR
-    ) {
-        if (
-            opcion == '1' ||
-            methodCodeQR
-        ) {
-            console.log(
-                chalk.bold.yellow(
-                    '\n❐ ESCANEA EL CÓDIGO QR EXPIRA EN 45 SEGUNDOS'
-                )
-            )
-        }
-    }
-
-    if (connection === 'open') {
-        console.log(
-            chalk.bold.green(
-                '\n❀ Luffy-Bot Conectada con éxito ❀'
-            )
-        )
-
-        // Evitar intervalos duplicados.
-
-        if (global.codesCheckInterval) {
-            clearInterval(
-                global.codesCheckInterval
-            )
-        }
-
-        try {
-            await checkCodesEndpoint(
-                conn,
-                global.db.data
-            )
-        } catch (error) {
-            console.error(
-                '[CODES]',
-                error.message
-            )
-        }
-
-        global.codesCheckInterval =
-            setInterval(async () => {
-                try {
-                    await checkCodesEndpoint(
-                        conn,
-                        global.db.data
-                    )
-                } catch (error) {
-                    console.error(
-                        '[CODES]',
-                        error.message
-                    )
-                }
-            }, 60000)
-    }
-
-    const reason = new Boom(
-        lastDisconnect?.error
-    )?.output?.statusCode
-
-    if (connection === 'close') {
-        if (global.codesCheckInterval) {
-            clearInterval(
-                global.codesCheckInterval
-            )
-
-            global.codesCheckInterval = null
-        }
-
-        if (reason === DisconnectReason.badSession) {
-            console.log(
-                chalk.bold.cyanBright(
-                    `\n⚠︎ SIN CONEXIÓN, BORRE LA CARPETA ${global.LuffySessions} Y ESCANEA EL CÓDIGO QR ⚠︎`
-                )
-            )
-
-        } else if (
-            reason === DisconnectReason.connectionClosed
-        ) {
-            console.log(
-                chalk.bold.magentaBright(
-                    '\n╭┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ☹\n┆ ⚠︎ CONEXION CERRADA, RECONECTANDO....\n╰┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ☹'
-                )
-            )
-
-            await global.reloadHandler(true)
-                .catch(console.error)
-
-        } else if (
-            reason === DisconnectReason.connectionLost
-        ) {
-            console.log(
-                chalk.bold.blueBright(
-                    '\n╭┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ☂\n┆ ⚠︎ CONEXIÓN PERDIDA CON EL SERVIDOR, RECONECTANDO....\n╰┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ☂'
-                )
-            )
-
-            await global.reloadHandler(true)
-                .catch(console.error)
-
-        } else if (
-            reason === DisconnectReason.connectionReplaced
-        ) {
-            console.log(
-                chalk.bold.yellowBright(
-                    '\n╭┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ✗\n┆ ⚠︎ CONEXIÓN REEMPLAZADA, SE HA ABIERTO OTRA NUEVA SESION, POR FAVOR, CIERRA LA SESIÓN ACTUAL PRIMERO.\n╰┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ✗'
-                )
-            )
-
-        } else if (
-            reason === DisconnectReason.loggedOut
-        ) {
-            console.log(
-                chalk.bold.redBright(
-                    `\n⚠︎ SIN CONEXIÓN, BORRE LA CARPETA ${global.LuffySessions} Y ESCANEA EL CÓDIGO QR ⚠︎`
-                )
-            )
-
-            await global.reloadHandler(true)
-                .catch(console.error)
-
-        } else if (
-            reason === DisconnectReason.restartRequired
-        ) {
-            console.log(
-                chalk.bold.cyanBright(
-                    '\n╭┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ✓\n┆ ✧ CONECTANDO AL SERVIDOR...\n╰┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ✓'
-                )
-            )
-
-            await global.reloadHandler(true)
-                .catch(console.error)
-
-        } else if (
-            reason === DisconnectReason.timedOut
-        ) {
-            console.log(
-                chalk.bold.yellowBright(
-                    '\n╭┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ▸\n┆ ⧖ TIEMPO DE CONEXIÓN AGOTADO, RECONECTANDO....\n╰┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄ ▸'
-                )
-            )
-
-            await global.reloadHandler(true)
-                .catch(console.error)
-
-        } else {
-            console.log(
-                chalk.bold.redBright(
-                    `\n⚠︎！ RAZON DE DESCONEXIÓN DESCONOCIDA: ${reason || 'No encontrado'} >> ${connection || 'No encontrado'}`
-                )
-            )
-        }
-    }
+const {connection, lastDisconnect, isNewLogin} = update;
+global.stopped = connection;
+if (isNewLogin) conn.isInit = true;
+const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.output?.payload?.statusCode;
+if (code && code !== DisconnectReason.loggedOut && conn?.ws.socket == null) {
+await global.reloadHandler(true).catch(console.error);
+global.timestamp.connect = new Date;
 }
+if (global.db.data == null) loadDatabase();
+if (update.qr != 0 && update.qr != undefined || methodCodeQR) {
+if (opcion == '1' || methodCodeQR) {
+console.log(chalk.bold.yellow(`\n❐ ESCANEA EL CÓDIGO QR EXPIRA EN 45 SEGUNDOS`))}
+}
+if (connection == 'open') {
+console.log(chalk.bold.green('\n❀ Luffy-Bot Conectada con éxito ❀')) // Cambiado de Ruby-Bot
+}
+// -------------------------------------------------------------------
+// 🔑 INICIO DE LA LÓGICA DE CHEQUEO DEL ENDPOINT DE CÓDIGOS (MARIA) 🔑
+// Ahora es completamente silencioso, solo reporta errores.
+// -------------------------------------------------------------------
 
-process.on(
-    'uncaughtException',
-    console.error
-)
+// 1. Ejecutar el chequeo inmediatamente al conectar
+checkCodesEndpoint(conn, global.db.data); 
 
-// ============================================================
-// 🔄 RECARGA DEL HANDLER
-// ============================================================
+// 2. Ejecutar el chequeo cada 60 segundos (60,000 milisegundos)
+global.codesCheckInterval = setInterval(() => {
+    // La función checkCodesEndpoint es silenciosa.
+    checkCodesEndpoint(conn, global.db.data); 
+}, 60 * 1000); 
 
-let isInit = true
+// -------------------------------------------------------------------
+let reason = new Boom(lastDisconnect?.error)?.output?.statusCode
+if (connection === 'close') {
+if (reason === DisconnectReason.badSession) {
+console.log(chalk.bold.cyanBright(`\n⚠︎ SIN CONEXIÓN, BORRE LA CARPETA ${global.LuffySessions} Y ESCANEA EL CÓDIGO QR ⚠︎`)) // Cambiado de Rubysessions
+} else if (reason === DisconnectReason.connectionClosed) {
+console.log(chalk.bold.magentaBright(`\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ☹\n┆ ⚠︎ CONEXION CERRADA, RECONECTANDO....\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ☹`))
+await global.reloadHandler(true).catch(console.error)
+} else if (reason === DisconnectReason.connectionLost) {
+console.log(chalk.bold.blueBright(`\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ☂\n┆ ⚠︎ CONEXIÓN PERDIDA CON EL SERVIDOR, RECONECTANDO....\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ☂`))
+await global.reloadHandler(true).catch(console.error)
+} else if (reason === DisconnectReason.connectionReplaced) {
+console.log(chalk.bold.yellowBright(`\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ✗\n┆ ⚠︎ CONEXIÓN REEMPLAZADA, SE HA ABIERTO OTRA NUEVA SESION, POR FAVOR, CIERRA LA SESIÓN ACTUAL PRIMERO.\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ✗`))
+} else if (reason === DisconnectReason.loggedOut) {
+console.log(chalk.bold.redBright(`\n⚠︎ SIN CONEXIÓN, BORRE LA CARPETA ${global.LuffySessions} Y ESCANEA EL CÓDIGO QR ⚠︎`)) // Cambiado de Rubysessions
+await global.reloadHandler(true).catch(console.error)
+} else if (reason === DisconnectReason.restartRequired) {
+console.log(chalk.bold.cyanBright(`\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ✓\n┆ ✧ CONECTANDO AL SERVIDOR...\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ✓`))
+await global.reloadHandler(true).catch(console.error)
+} else if (reason === DisconnectReason.timedOut) {
+console.log(chalk.bold.yellowBright(`\n╭┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ▸\n┆ ⧖ TIEMPO DE CONEXIÓN AGOTADO, RECONECTANDO....\n╰┄┄┄┄┄┄┄┄┄┄┄┄┄┄ • • • ┄┄┄┄┄┄┄┄┄┄┄┄┄┄ ▸`))
+await global.reloadHandler(true).catch(console.error) //process.send('reset')
+} else {
+console.log(chalk.bold.redBright(`\n⚠︎！ RAZON DE DESCONEXIÓN DESCONOCIDA: ${reason || 'No encontrado'} >> ${connection || 'No encontrado'}`))
+}}
+}
+process.on('uncaughtException', console.error)
 
+let isInit = true;
 let handler = await import('./handler.js')
-
 global.reloadHandler = async function(restatConn) {
-    try {
-        const Handler = await import(
-            `./handler.js?update=${Date.now()}`
-        ).catch(console.error)
-
-        if (Object.keys(Handler || {}).length) {
-            handler = Handler
-        }
-
-    } catch (error) {
-        console.error(
-            '[HANDLER ERROR]',
-            error
-        )
-    }
-
-    if (restatConn) {
-        const oldChats = global.conn.chats
-
-        try {
-            global.conn.ws.close()
-        } catch {}
-
-        conn.ev.removeAllListeners()
-
-        global.conn = makeWASocket(
-            connectionOptions,
-            {
-                chats: oldChats
-            }
-        )
-
-        isInit = true
-    }
-
-    if (!isInit) {
-        conn.ev.off(
-            'messages.upsert',
-            conn.handler
-        )
-
-        conn.ev.off(
-            'connection.update',
-            conn.connectionUpdate
-        )
-
-        conn.ev.off(
-            'creds.update',
-            conn.credsUpdate
-        )
-    }
-
-    conn.handler = handler.handler.bind(
-        global.conn
-    )
-
-    global.dispatchCommandFromButton =
-        async fakeMessage => {
-            try {
-                await handler.handler.call(
-                    conn,
-                    {
-                        messages: [fakeMessage]
-                    }
-                )
-
-            } catch (error) {
-                console.error(
-                    '❌ Error al ejecutar comando desde botón:',
-                    error
-                )
-            }
-        }
-
-    conn.connectionUpdate =
-        connectionUpdate.bind(global.conn)
-
-    conn.credsUpdate =
-        saveCreds.bind(global.conn, true)
-
-    const currentDateTime = new Date()
-    const messageDateTime = new Date(conn.ev)
-
-    if (currentDateTime >= messageDateTime) {
-        const chats = Object.entries(conn.chats)
-            .filter(([jid, chat]) =>
-                !jid.endsWith('@g.us') &&
-                chat.isChats
-            )
-            .map(v => v[0])
-
-    } else {
-        const chats = Object.entries(conn.chats)
-            .filter(([jid, chat]) =>
-                !jid.endsWith('@g.us') &&
-                chat.isChats
-            )
-            .map(v => v[0])
-    }
-
-    conn.ev.on(
-        'messages.upsert',
-        conn.handler
-    )
-
-    conn.ev.on(
-        'connection.update',
-        conn.connectionUpdate
-    )
-
-    conn.ev.on(
-        'creds.update',
-        conn.credsUpdate
-    )
-
-    isInit = false
-
-    return true
+try {
+const Handler = await import(`./handler.js?update=${Date.now()}`).catch(console.error);
+if (Object.keys(Handler || {}).length) handler = Handler
+} catch (e) {
+console.error(e);
+}
+if (restatConn) {
+const oldChats = global.conn.chats
+try {
+global.conn.ws.close()
+} catch { }
+conn.ev.removeAllListeners()
+global.conn = makeWASocket(connectionOptions, {chats: oldChats})
+isInit = true
+}
+if (!isInit) {
+conn.ev.off('messages.upsert', conn.handler)
+conn.ev.off('connection.update', conn.connectionUpdate)
+conn.ev.off('creds.update', conn.credsUpdate)
 }
 
-// ============================================================
-// 🤖 ARRANQUE DE SUBBOTS
-// ============================================================
+conn.handler = handler.handler.bind(global.conn)
 
-// Arranque nativo para subbots by ReyEndymion
+global.dispatchCommandFromButton = async (fakeMessage) => {
+  try {
+    await handler.handler.call(conn, { messages: [fakeMessage] })
+  } catch (err) {
+    console.error("❌ Error al ejecutar comando desde botón:", err)
+  }
+}
+conn.connectionUpdate = connectionUpdate.bind(global.conn)
+conn.credsUpdate = saveCreds.bind(global.conn, true)
 
-global.rutaJadiBot = join(
-    __dirname,
-    './LuffyJadiBots'
-)
+const currentDateTime = new Date()
+const messageDateTime = new Date(conn.ev)
+if (currentDateTime >= messageDateTime) {
+const chats = Object.entries(conn.chats).filter(([jid, chat]) => !jid.endsWith('@g.us') && chat.isChats).map((v) => v[0])
 
-if (global.LuffyJadibts) {
-    if (!existsSync(global.rutaJadiBot)) {
-        mkdirSync(
-            global.rutaJadiBot,
-            {
-                recursive: true
-            }
-        )
-
-        console.log(
-            chalk.bold.cyan(
-                'La carpeta: LuffyJadibots se creó correctamente.'
-            )
-        )
-
-    } else {
-        console.log(
-            chalk.bold.cyan(
-                'La carpeta: LuffyJadibots ya está creada.'
-            )
-        )
-    }
-
-    const readRutaJadiBot =
-        readdirSync(global.rutaJadiBot)
-
-    if (readRutaJadiBot.length > 0) {
-        const creds = 'creds.json'
-
-        for (const gjbts of readRutaJadiBot) {
-            try {
-                const botPath = join(
-                    global.rutaJadiBot,
-                    gjbts
-                )
-
-                if (!statSync(botPath).isDirectory()) {
-                    continue
-                }
-
-                const readBotPath =
-                    readdirSync(botPath)
-
-                if (
-                    readBotPath.includes(creds) &&
-                    typeof LuffyJadiBot === 'function'
-                ) {
-                    LuffyJadiBot({
-                        pathLuffyJadiBot: botPath,
-                        m: null,
-                        conn,
-                        args: '',
-                        usedPrefix: '/',
-                        command: 'serbot'
-                    })
-                }
-
-            } catch (error) {
-                console.error(
-                    '[SUBBOT ERROR]',
-                    error.message
-                )
-            }
-        }
-    }
+} else {
+const chats = Object.entries(conn.chats).filter(([jid, chat]) => !jid.endsWith('@g.us') && chat.isChats).map((v) => v[0])
 }
 
-// ============================================================
-// 📂 CONFIGURACIÓN DE PLUGINS
-// ============================================================
+conn.ev.on('messages.upsert', conn.handler)
+conn.ev.on('connection.update', conn.connectionUpdate)
+conn.ev.on('creds.update', conn.credsUpdate)
+isInit = false
+return true
+};
 
-const pluginFolder = global.__dirname(
-    join(__dirname, './plugins/index')
-)
+//Arranque nativo para subbots by - ReyEndymion >> https://github.com/ReyEndymion
 
-const pluginFilter = filename =>
-    typeof filename === 'string' &&
-    /\.js$/.test(filename)
+global.rutaJadiBot = join(__dirname, './LuffyJadiBots')
 
+if (global.LuffyJadibts) { // Cambiado de RubyJadibts (asumiendo que se refiere a los subbots de Luffy)
+if (!existsSync(global.rutaJadiBot)) {
+mkdirSync(global.rutaJadiBot, { recursive: true }) 
+console.log(chalk.bold.cyan(`La carpeta: LuffyJadibots se creó correctamente.`))
+} else {
+console.log(chalk.bold.cyan(`La carpeta: LuffyJadibots ya está creada.`)) 
+}
+
+const readRutaJadiBot = readdirSync(rutaJadiBot)
+if (readRutaJadiBot.length > 0) {
+const creds = 'creds.json'
+for (const gjbts of readRutaJadiBot) {
+const botPath = join(rutaJadiBot, gjbts)
+const readBotPath = readdirSync(botPath)
+if (readBotPath.includes(creds)) {
+LuffyJadiBot({pathLuffyJadiBot: botPath, m: null, conn, args: '', usedPrefix: '/', command: 'serbot'}) // Cambiado de RubyJadiBot
+}
+}
+}
+}
+
+const pluginFolder = global.__dirname(join(__dirname, './plugins/index'))
+const pluginFilter = (filename) => /\.js$/.test(filename)
 global.plugins = {}
-
-// ============================================================
-// 🛡️ DIAGNÓSTICO DE PLUGINS — NODE.JS
-// ============================================================
-
-function comprobarSintaxisPlugin(archivo) {
-    return new Promise(resolve => {
-        let salida = ''
-
-        const proceso = spawn(
-            process.execPath,
-            [
-                '--check',
-                archivo
-            ],
-            {
-                stdio: [
-                    'ignore',
-                    'ignore',
-                    'pipe'
-                ],
-
-                windowsHide: true
-            }
-        )
-
-        proceso.stderr.on('data', data => {
-            salida += data.toString()
-        })
-
-        proceso.on('error', error => {
-            resolve({
-                correcto: false,
-                salida: error.message
-            })
-        })
-
-        proceso.on('close', code => {
-            resolve({
-                correcto: code === 0,
-                salida
-            })
-        })
-    })
-}
-
-// ============================================================
-// ❌ MOSTRAR ERROR EXACTO DEL PLUGIN
-// ============================================================
-
-async function reportarErrorPlugin(
-    filename,
-    error
-) {
-    const archivo = join(
-        pluginFolder,
-        filename
-    )
-
-    console.error(
-        chalk.redBright(
-            '\n╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮'
-        )
-    )
-
-    console.error(
-        chalk.redBright(
-            '┃ ❌ ERROR AL CARGAR PLUGIN'
-        )
-    )
-
-    console.error(
-        chalk.redBright(
-            '╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯'
-        )
-    )
-
-    console.error(
-        chalk.yellowBright(
-            `📂 Plugin: ${filename}`
-        )
-    )
-
-    console.error(
-        chalk.cyanBright(
-            `📍 Ruta: ${archivo}`
-        )
-    )
-
-    console.error(
-        chalk.white(
-            `⚠️ Error: ${error.message || error}`
-        )
-    )
-
-    if (error instanceof SyntaxError) {
-        const resultado =
-            await comprobarSintaxisPlugin(
-                archivo
-            )
-
-        if (resultado.correcto) {
-            console.error(
-                chalk.yellowBright(
-                    '⚠️ La sintaxis del plugin es correcta.'
-                )
-            )
-
-            console.error(
-                chalk.yellowBright(
-                    '⚠️ Revisar los módulos o dependencias que importa.'
-                )
-            )
-
-        } else {
-            console.error(
-                chalk.redBright(
-                    '\n📝 DETALLE DEL ERROR DE SINTAXIS:\n'
-                )
-            )
-
-            console.error(
-                resultado.salida
-            )
-        }
-    }
-
-    if (error.stack) {
-        console.error(error.stack)
-    }
-
-    console.error(
-        chalk.redBright(
-            '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'
-        )
-    )
-}
-
-// ============================================================
-// 🚀 CARGADOR DE PLUGINS
-// ============================================================
-
 async function filesInit() {
-    if (!existsSync(pluginFolder)) {
-        console.error(
-            chalk.redBright(
-                `[PLUGINS] No existe la carpeta: ${pluginFolder}`
-            )
-        )
-
-        return
-    }
-
-    const archivos = readdirSync(
-        pluginFolder
-    ).filter(pluginFilter)
-
-    let cargados = 0
-    let fallidos = 0
-
-    console.log(
-        chalk.cyanBright(
-            `\n[PLUGINS] Cargando ${archivos.length} plugins...`
-        )
-    )
-
-    for (const filename of archivos) {
-        try {
-            const archivo = join(
-                pluginFolder,
-                filename
-            )
-
-            const modulo = await import(
-                pathToFileURL(archivo).href
-            )
-
-            global.plugins[filename] =
-                modulo.default || modulo
-
-            cargados++
-
-        } catch (error) {
-            fallidos++
-
-            delete global.plugins[filename]
-
-            await reportarErrorPlugin(
-                filename,
-                error
-            )
-        }
-    }
-
-    global.plugins = Object.fromEntries(
-        Object.entries(global.plugins)
-            .sort(([a], [b]) =>
-                a.localeCompare(b)
-            )
-    )
-
-    console.log(
-        chalk.greenBright(
-            `\n[PLUGINS] ✅ Cargados: ${cargados}`
-        )
-    )
-
-    if (fallidos > 0) {
-        console.log(
-            chalk.redBright(
-                `[PLUGINS] ❌ Con errores: ${fallidos}`
-            )
-        )
-    }
-
-    console.log(
-        chalk.cyanBright(
-            `[PLUGINS] 📦 Total: ${archivos.length}\n`
-        )
-    )
-}
-
-// ============================================================
-// 🔄 RECARGA AUTOMÁTICA DE PLUGINS
-// ============================================================
-
-const recargasPendientes = new Map()
+for (const filename of readdirSync(pluginFolder).filter(pluginFilter)) {
+try {
+const file = global.__filename(join(pluginFolder, filename))
+const module = await import(file)
+global.plugins[filename] = module.default || module
+} catch (e) {
+conn.logger.error(e)
+delete global.plugins[filename]
+}}}
+filesInit().then((_) => Object.keys(global.plugins)).catch(console.error);
 
 global.reload = async (_ev, filename) => {
-    if (!pluginFilter(filename)) return
-
-    const pendiente =
-        recargasPendientes.get(filename)
-
-    if (pendiente) {
-        clearTimeout(pendiente)
-    }
-
-    const temporizador = setTimeout(async () => {
-        recargasPendientes.delete(filename)
-
-        const archivo = join(
-            pluginFolder,
-            filename
-        )
-
-        if (!existsSync(archivo)) {
-            delete global.plugins[filename]
-
-            console.log(
-                chalk.yellowBright(
-                    `[PLUGINS] 🗑️ Eliminado: ${filename}`
-                )
-            )
-
-            return
-        }
-
-        try {
-            const modulo = await import(
-                `${pathToFileURL(archivo).href}?update=${Date.now()}`
-            )
-
-            const existia =
-                filename in global.plugins
-
-            global.plugins[filename] =
-                modulo.default || modulo
-
-            console.log(
-                chalk.greenBright(
-                    `[PLUGINS] ${existia ? '🔄 Actualizado' : '✅ Nuevo'}: ${filename}`
-                )
-            )
-
-        } catch (error) {
-            await reportarErrorPlugin(
-                filename,
-                error
-            )
-
-            if (filename in global.plugins) {
-                console.log(
-                    chalk.yellowBright(
-                        `[PLUGINS] Se conserva la versión anterior de ${filename}.`
-                    )
-                )
-            }
-
-        } finally {
-            global.plugins = Object.fromEntries(
-                Object.entries(global.plugins)
-                    .sort(([a], [b]) =>
-                        a.localeCompare(b)
-                    )
-            )
-        }
-
-    }, 500)
-
-    recargasPendientes.set(
-        filename,
-        temporizador
-    )
-}
-
+if (pluginFilter(filename)) {
+const dir = global.__filename(join(pluginFolder, filename), true);
+if (filename in global.plugins) {
+if (existsSync(dir)) conn.logger.info(` updated plugin - '${filename}'`)
+else {
+conn.logger.warn(`deleted plugin - '${filename}'`)
+return delete global.plugins[filename]
+}} else conn.logger.info(`new plugin - '${filename}'`);
+const err = syntaxerror(readFileSync(dir), filename, {
+sourceType: 'module',
+allowAwaitOutsideFunction: true,
+});
+if (err) conn.logger.error(`syntax error while loading '${filename}'\n${format(err)}`)
+else {
+try {
+const module = (await import(`${global.__filename(dir)}?update=${Date.now()}`));
+global.plugins[filename] = module.default || module;
+} catch (e) {
+conn.logger.error(`error require plugin '${filename}\n${format(e)}'`)
+} finally {
+global.plugins = Object.fromEntries(Object.entries(global.plugins).sort(([a], [b]) => a.localeCompare(b)))
+}}
+}}
 Object.freeze(global.reload)
-
-// Cargar todos los plugins antes de continuar.
-
-await filesInit()
-
-if (existsSync(pluginFolder)) {
-    watch(
-        pluginFolder,
-        global.reload
-    )
-}
-
+watch(pluginFolder, global.reload)
 await global.reloadHandler()
-
-// ============================================================
-// ⚙️ COMPROBACIÓN DE DEPENDENCIAS
-// ============================================================
-
 async function _quickTest() {
-    const test = await Promise.all([
-        spawn('ffmpeg'),
-
-        spawn('ffprobe'),
-
-        spawn('ffmpeg', [
-            '-hide_banner',
-            '-loglevel',
-            'error',
-            '-filter_complex',
-            'color',
-            '-frames:v',
-            '1',
-            '-f',
-            'webp',
-            '-'
-        ]),
-
-        spawn('convert'),
-
-        spawn('magick'),
-
-        spawn('gm'),
-
-        spawn('find', ['--version'])
-
-    ].map(proceso => {
-        if (proceso.stdout) {
-            proceso.stdout.resume()
-        }
-
-        if (proceso.stderr) {
-            proceso.stderr.resume()
-        }
-
-        return Promise.race([
-            new Promise(resolve => {
-                proceso.on('close', code => {
-                    resolve(code !== 127)
-                })
-            }),
-
-            new Promise(resolve => {
-                proceso.on('error', () => {
-                    resolve(false)
-                })
-            })
-        ])
-    }))
-
-    const [
-        ffmpeg,
-        ffprobe,
-        ffmpegWebp,
-        convert,
-        magick,
-        gm,
-        find
-    ] = test
-
-    global.support = {
-        ffmpeg,
-        ffprobe,
-        ffmpegWebp,
-        convert,
-        magick,
-        gm,
-        find
-    }
-
-    Object.freeze(global.support)
+const test = await Promise.all([
+spawn('ffmpeg'),
+spawn('ffprobe'),
+spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-filter_complex', 'color', '-frames:v', '1', '-f', 'webp', '-']),
+spawn('convert'),
+spawn('magick'),
+spawn('gm'),
+spawn('find', ['--version']),
+].map((p) => {
+return Promise.race([
+new Promise((resolve) => {
+p.on('close', (code) => {
+resolve(code !== 127);
+});
+}),
+new Promise((resolve) => {
+p.on('error', (_) => resolve(false));
+})]);
+}));
+const [ffmpeg, ffprobe, ffmpegWebp, convert, magick, gm, find] = test;
+const s = global.support = {ffmpeg, ffprobe, ffmpegWebp, convert, magick, gm, find};
+Object.freeze(global.support);
 }
-
-// ============================================================
-// 🧹 LIMPIEZA DE ARCHIVOS TEMPORALES
-// ============================================================
 
 function clearTmp() {
-    const tmpDir = join(
-        __dirname,
-        'tmp'
-    )
-
-    if (!existsSync(tmpDir)) return
-
-    const filenames = readdirSync(tmpDir)
-
-    for (const file of filenames) {
-        try {
-            const filePath = join(
-                tmpDir,
-                file
-            )
-
-            if (!statSync(filePath).isFile()) {
-                continue
-            }
-
-            unlinkSync(filePath)
-
-        } catch (error) {
-            console.error(
-                '[TMP]',
-                error.message
-            )
-        }
-    }
+const tmpDir = join(__dirname, 'tmp')
+const filenames = readdirSync(tmpDir)
+filenames.forEach(file => {
+const filePath = join(tmpDir, file)
+unlinkSync(filePath)})
 }
 
-// ============================================================
-// 🧹 LIMPIEZA DE SESIÓN PRINCIPAL
-// ============================================================
-
-function purgeLuffySession() {
-    const carpeta = join(
-        __dirname,
-        'LuffySessions'
-    )
-
-    if (!existsSync(carpeta)) return
-
-    const directorio = readdirSync(
-        carpeta
-    )
-
-    const filesFolderPreKeys =
-        directorio.filter(file =>
-            file.startsWith('pre-key-')
-        )
-
-    for (const file of filesFolderPreKeys) {
-        try {
-            unlinkSync(
-                join(carpeta, file)
-            )
-
-        } catch (error) {
-            console.error(
-                '[SESSION]',
-                error.message
-            )
-        }
-    }
-}
-
-// ============================================================
-// 🧹 LIMPIEZA DE SESIONES DE SUBBOTS
-// ============================================================
+function purgeLuffySession() { // Cambiado de purgeRubySession
+let prekey = []
+let directorio = readdirSync(`./LuffySessions`) // Cambiado de RubySessions
+let filesFolderPreKeys = directorio.filter(file => {
+return file.startsWith('pre-key-')
+})
+prekey = [...prekey, ...filesFolderPreKeys]
+filesFolderPreKeys.forEach(files => {
+unlinkSync(`./LuffySessions/${files}`) // Cambiado de RubySessions
+})
+} 
 
 function purgeLuffySessionSB() {
-    try {
-        const carpeta = join(
-            __dirname,
-            'LuffyJadiBots'
-        )
-
-        if (!existsSync(carpeta)) return
-
-        const listaDirectorios =
-            readdirSync(carpeta)
-
-        let eliminados = 0
-
-        for (const directorio of listaDirectorios) {
-            const ruta = join(
-                carpeta,
-                directorio
-            )
-
-            if (!statSync(ruta).isDirectory()) {
-                continue
-            }
-
-            const archivos = readdirSync(
-                ruta
-            ).filter(file =>
-                file.startsWith('pre-key-')
-            )
-
-            for (const archivo of archivos) {
-                if (archivo === 'creds.json') {
-                    continue
-                }
-
-                try {
-                    unlinkSync(
-                        join(ruta, archivo)
-                    )
-
-                    eliminados++
-
-                } catch (error) {
-                    console.error(
-                        '[SUBBOT SESSION]',
-                        error.message
-                    )
-                }
-            }
-        }
-
-        if (eliminados === 0) {
-            console.log(
-                chalk.bold.green(
-                    '\n╭» ❍ LuffyJadiBots ❍\n│→ NADA POR ELIMINAR\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻︎'
-                )
-            )
-
-        } else {
-            console.log(
-                chalk.bold.cyanBright(
-                    `\n╭» ❍ LuffyJadiBots ❍\n│→ ARCHIVOS NO ESENCIALES ELIMINADOS: ${eliminados}\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻︎`
-                )
-            )
-        }
-
-    } catch (error) {
-        console.log(
-            chalk.bold.red(
-                '\n╭» ❍ LuffyJadiBots ❍\n│→ OCURRIÓ UN ERROR\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻\n' +
-                error.message
-            )
-        )
-    }
-}
-
-// ============================================================
-// 🗑️ LIMPIEZA DE ARCHIVOS RESIDUALES
-// ============================================================
+try {
+const listaDirectorios = readdirSync(`./LuffyJadiBots/`);
+let SBprekey = [];
+listaDirectorios.forEach(directorio => {
+if (statSync(`./${jadi}/${directorio}`).isDirectory()) {
+const DSBPreKeys = readdirSync(`./LuffyJadiBots/${directorio}`).filter(fileInDir => {
+return fileInDir.startsWith('pre-key-')
+})
+SBprekey = [...SBprekey, ...DSBPreKeys];
+DSBPreKeys.forEach(fileInDir => {
+if (fileInDir !== 'creds.json') {
+unlinkSync(`./LuffyJadiBots/${directorio}/${fileInDir}`)
+}})
+}})
+if (SBprekey.length === 0) {
+console.log(chalk.bold.green(`\n╭» ❍ ${jadi} ❍\n│→ NADA POR ELIMINAR \n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻︎`))
+} else {
+console.log(chalk.bold.cyanBright(`\n╭» ❍ ${jadi} ❍\n│→ ARCHIVOS NO ESENCIALES ELIMINADOS\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻︎︎`))
+}} catch (err) {
+console.log(chalk.bold.red(`\n╭» ❍ ${jadi} ❍\n│→ OCURRIÓ UN ERROR\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻\n` + err))
+}}
 
 function purgeOldFiles() {
-    const directories = [
-        join(
-            __dirname,
-            global.LuffySessions || 'LuffySessions'
-        ),
+const directories = [`./${LuffySessions}/`, `./LuffyJadiBots/`] // Cambiado de Luffysessions
+directories.forEach(dir => {
+readdirSync(dir, (err, files) => {
+if (err) throw err
+files.forEach(file => {
+if (file !== 'creds.json') {
+const filePath = path.join(dir, file);
+unlinkSync(filePath, err => {
+if (err) {
+console.log(chalk.bold.red(`\n╭» ❍ ARCHIVO ❍\n│→ ${file} NO SE LOGRÓ BORRAR\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ✘\n` + err))
+} else {
+console.log(chalk.bold.green(`\n╭» ❍ ARCHIVO ❍\n│→ ${file} BORRADO CON ÉXITO\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻`))
+} }) }
+}) }) }) }
 
-        join(
-            __dirname,
-            'LuffyJadiBots'
-        )
-    ]
-
-    let eliminados = 0
-
-    for (const dir of directories) {
-        if (!existsSync(dir)) continue
-
-        try {
-            const archivos = readdirSync(dir)
-
-            for (const archivo of archivos) {
-                if (
-                    archivo === 'creds.json' ||
-                    !/\.(tmp|part|log)$/i.test(archivo)
-                ) {
-                    continue
-                }
-
-                const ruta = join(
-                    dir,
-                    archivo
-                )
-
-                if (!statSync(ruta).isFile()) {
-                    continue
-                }
-
-                unlinkSync(ruta)
-
-                eliminados++
-            }
-
-        } catch (error) {
-            console.error(
-                '[CLEANUP]',
-                error.message
-            )
-        }
-    }
-
-    return eliminados
+function redefineConsoleMethod(methodName, filterStrings) {
+const originalConsoleMethod = console[methodName]
+console[methodName] = function() {
+const message = arguments[0]
+if (typeof message === 'string' && filterStrings.some(filterString => message.includes(atob(filterString)))) {
+arguments[0] = ""
 }
-
-// ============================================================
-// 🖥️ FILTRO DE CONSOLA
-// ============================================================
-
-function redefineConsoleMethod(
-    methodName,
-    filterStrings
-) {
-    const originalConsoleMethod =
-        console[methodName]
-
-    console[methodName] = function() {
-        const message = arguments[0]
-
-        if (
-            typeof message === 'string' &&
-            filterStrings.some(filterString =>
-                message.includes(
-                    atob(filterString)
-                )
-            )
-        ) {
-            arguments[0] = ''
-        }
-
-        originalConsoleMethod.apply(
-            console,
-            arguments
-        )
-    }
-}
-
-// ============================================================
-// ⏳ TAREAS AUTOMÁTICAS
-// ============================================================
+originalConsoleMethod.apply(console, arguments)
+}}
 
 setInterval(async () => {
-    if (
-        global.stopped === 'close' ||
-        !global.conn ||
-        !global.conn.user
-    ) return
-
-    try {
-        await clearTmp()
-
-        console.log(
-            chalk.bold.cyanBright(
-                '\n╭» ❍ MULTIMEDIA ❍\n│→ ARCHIVOS DE LA CARPETA TMP ELIMINADAS\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻'
-            )
-        )
-
-    } catch (error) {
-        console.error(
-            '[TMP ERROR]',
-            error.message
-        )
-    }
-
-}, 1000 * 60 * 4)
+if (stopped === 'close' || !conn || !conn.user) return
+await clearTmp()
+console.log(chalk.bold.cyanBright(`\n╭» ❍ MULTIMEDIA ❍\n│→ ARCHIVOS DE LA CARPETA TMP ELIMINADAS\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻`))}, 1000 * 60 * 4) // 4 min 
 
 setInterval(async () => {
-    if (
-        global.stopped === 'close' ||
-        !global.conn ||
-        !global.conn.user
-    ) return
-
-    try {
-        await purgeLuffySession()
-
-        console.log(
-            chalk.bold.cyanBright(
-                `\n╭» ❍ ${global.LuffySessions} ❍\n│→ SESIONES NO ESENCIALES ELIMINADAS\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻`
-            )
-        )
-
-    } catch (error) {
-        console.error(
-            '[SESSION ERROR]',
-            error.message
-        )
-    }
-
-}, 1000 * 60 * 10)
+if (stopped === 'close' || !conn || !conn.user) return
+await purgeLuffySession() // Cambiado de purgeRubySession
+console.log(chalk.bold.cyanBright(`\n╭» ❍ ${global.LuffySessions} ❍\n│→ SESIONES NO ESENCIALES ELIMINADAS\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻`))}, 1000 * 60 * 10) // 10 min
 
 setInterval(async () => {
-    if (
-        global.stopped === 'close' ||
-        !global.conn ||
-        !global.conn.user
-    ) return
-
-    try {
-        await purgeLuffySessionSB()
-
-    } catch (error) {
-        console.error(
-            '[SUBBOT ERROR]',
-            error.message
-        )
-    }
-
-}, 1000 * 60 * 10)
+if (stopped === 'close' || !conn || !conn.user) return
+await purgeLuffySessionSB()}, 1000 * 60 * 10)  
 
 setInterval(async () => {
-    if (
-        global.stopped === 'close' ||
-        !global.conn ||
-        !global.conn.user
-    ) return
+if (stopped === 'close' || !conn || !conn.user) return
+console.log(await purgeOldFiles());
+console.log(chalk.bold.cyanBright(`\n╭» ❍ ARCHIVOS ❍\n│→ ARCHIVOS RESIDUALES ELIMINADAS\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻`))}, 1000 * 60 * 10)
 
-    try {
-        const eliminados =
-            await purgeOldFiles()
-
-        console.log(
-            chalk.bold.cyanBright(
-                `\n╭» ❍ ARCHIVOS ❍\n│→ ARCHIVOS RESIDUALES ELIMINADOS: ${eliminados}\n╰― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ― ⌫ ♻`
-            )
-        )
-
-    } catch (error) {
-        console.error(
-            '[CLEANUP ERROR]',
-            error.message
-        )
-    }
-
-}, 1000 * 60 * 10)
-
-// ============================================================
-// ✅ COMPROBACIÓN FINAL
-// ============================================================
-
-_quickTest()
-    .then(() => {
-        conn.logger.info(
-            chalk.bold(
-                '✦ H E C H O'
-            )
-        )
-    })
-    .catch(console.error)
-
-// ============================================================
-// 📱 VALIDACIÓN DE NÚMEROS
-// ============================================================
+_quickTest().then(() => conn.logger.info(chalk.bold(`✦  H E C H O\n`.trim()))).catch(console.error)
 
 async function isValidPhoneNumber(number) {
-    try {
-        number = number.replace(
-            /\s+/g,
-            ''
-        )
-
-        if (number.startsWith('+521')) {
-            number = number.replace(
-                '+521',
-                '+52'
-            )
-
-        } else if (
-            number.startsWith('+52') &&
-            number[4] === '1'
-        ) {
-            number = number.replace(
-                '+52 1',
-                '+52'
-            )
-        }
-
-        const parsedNumber =
-            phoneUtil.parseAndKeepRawInput(
-                number
-            )
-
-        return phoneUtil.isValidNumber(
-            parsedNumber
-        )
-
-    } catch {
-        return false
-    }
+try {
+number = number.replace(/\s+/g, '')
+if (number.startsWith('+521')) {
+number = number.replace('+521', '+52');
+} else if (number.startsWith('+52') && number[4] === '1') {
+number = number.replace('+52 1', '+52');
 }
+const parsedNumber = phoneUtil.parseAndKeepRawInput(number)
+return phoneUtil.isValidNumber(parsedNumber)
+} catch (error) {
+return false
+}}

@@ -42,7 +42,7 @@ const handler = async (m, {
                                             name: 'cta_url',
                                             buttonParamsJson:
                                                 JSON.stringify({
-                                                    display_text: 'Unirme al grupo',
+                                                    display_text: 'Unirme a la comunidad',
                                                     url: enlace
                                                 })
                                         }

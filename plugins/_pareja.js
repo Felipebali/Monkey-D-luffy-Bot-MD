@@ -1406,6 +1406,20 @@ const handler = async (m, {
     sender = resolverClave(db, s)
     target = resolverClave(db, t)
 
+    // Resolver automáticamente la pareja guardada, sin menciones ni citas.
+    if (command === 'terminar' || command === 'divorciar') {
+      const parejaGuardada = db[sender]?.pareja
+      if (parejaGuardada) {
+        t = await resolverParticipante(conn, miembros, [parejaGuardada])
+        db = loadDB()
+        sender = resolverClave(db, s)
+        target = resolverClave(db, t)
+        if (db[sender]?.pareja !== parejaGuardada) {
+          return m.reply('⚠️ La relación cambió. Volvé a ejecutar el comando.')
+        }
+      }
+    }
+
   } catch (e) {
 
     if (CONFIG.debug) {
@@ -1413,7 +1427,9 @@ const handler = async (m, {
     }
 
     return m.reply(
-      '⚠️ No pude identificar correctamente a la persona. Probá mencionándola o citando su mensaje.'
+      ['terminar', 'divorciar'].includes(command)
+        ? '⚠️ No pude verificar los identificadores de tu relación registrada.'
+        : '⚠️ No pude identificar correctamente a la persona. Probá mencionándola o citando su mensaje.'
     )
   }
 

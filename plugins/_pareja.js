@@ -300,7 +300,7 @@ const ownersJid = () => idsUnicos(
 const box = (titulo, texto) =>
   `*${titulo}*\n\n${texto}`
 
-const tag = j =>
+const tagGlobal = j =>
   '@' + normalizarId(j).split('@')[0]
 
 function tiempo(ms) {
@@ -1059,8 +1059,8 @@ function registerMarriageNotifier(conn) {
 
             `${grupo}:aviso:${inicial ? 'inicial' : turno}`,
 
-            tag(id),
-            tag(otro)
+            tagGlobal(id),
+            tagGlobal(otro)
           )
 
           const enviadoEn = Date.now()
@@ -1270,7 +1270,7 @@ async function casarParejaOwner(m, conn, miembros, s, p) {
     saveDB(db)
 
     return responder('💒 ¡TENEMOS BODA!',
-      `${tag(a.jid)} 💍 ${tag(b.jid)}\n\n¡Cupido acaba de celebrar una boda!\n\n👑 Ceremonia realizada por: ${tag(s.jid)}\n\n❤️ Estado: *Casados*\n\n💐 ¡Que vivan los recién casados!`,
+      `${tagGlobal(a.jid)} 💍 ${tagGlobal(b.jid)}\n\n¡Cupido acaba de celebrar una boda!\n\n👑 Ceremonia realizada por: ${tagGlobal(s.jid)}\n\n❤️ Estado: *Casados*\n\n💐 ¡Que vivan los recién casados!`,
       idsUnicos(a.jid, b.jid, s.jid))
   } catch (e) {
     if (CONFIG.debug) console.warn('[CASARLOS]', e.message)
@@ -1357,7 +1357,7 @@ const handler = async (m, {
         }
       }
       saveDB(actual)
-      const h = escena(HISTORIAS[command], `${m.chat}:${command}`, tag(a), tag(b))
+      const h = escena(HISTORIAS[command], `${m.chat}:${command}`, tagGlobal(a), tagGlobal(b))
       return conn.sendMessage(m.chat, {
         text: box(h.titulo, h.cuerpo + (command === 'divorciar' ? `\n\nPara terminar el noviazgo, usá *${p}terminar*.` : '')),
         mentions: idsUnicos(a, b)

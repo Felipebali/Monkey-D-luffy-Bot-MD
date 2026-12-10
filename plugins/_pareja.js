@@ -1316,6 +1316,58 @@ const handler = async (m, {
       ? participants
       : groupMetadata?.participants || []
 
+  // Rupturas: usar la relación persistida, sin depender del objetivo del mensaje.
+  if (command === 'terminar' || command === 'divorciar') {
+    try {
+      const refs = idsUnicos(m.sender, m.senderAlt, m.key?.participant, m.key?.participantAlt)
+      const ids = new Set(refs)
+      for (const ref of refs) {
+        try {
+          const identidad = await resolverParticipante(conn, Array.isArray(miembros) ? miembros : [], [ref])
+          for (const id of identidad.ids) ids.add(id)
+        } catch {}
+      }
+      const datos = loadDB()
+      const claves = Object.keys(datos).filter(k => [...ids].some(j => mismoJid(j, k)))
+      const activas = claves.filter(k => datos[k]?.pareja)
+      if (activas.length !== 1) return m.reply(activas.length ? '⚠️ Hay relaciones duplicadas. No se modificó ningún registro.' : '💔 No tenés pareja.')
+      const a = activas[0]
+      const referencia = datos[a].pareja
+      const aliases = new Set(idsUnicos(referencia))
+      try {
+        const identidad = await resolverParticipante(conn, Array.isArray(miembros) ? miembros : [], [referencia])
+        for (const id of identidad.ids) aliases.add(id)
+      } catch {}
+      const actual = loadDB()
+      if (actual[a]?.pareja !== referencia) return m.reply('⚠️ La relación cambió. Volvé a ejecutar el comando.')
+      const candidatos = Object.keys(actual).filter(k => k !== a && [...aliases].some(j => mismoJid(j, k)) && [...ids].some(j => mismoJid(j, actual[k]?.pareja)))
+      if (candidatos.length !== 1) return m.reply('⚠️ La relación guardada no es recíproca o está duplicada. No se modificó ningún registro.')
+      const b = candidatos[0]
+      const casados = estaCasado(actual[a]) || estaCasado(actual[b])
+      if (command === 'terminar' && casados) return m.reply(`💍 Primero usá *${p}divorciar*.`)
+      if (command === 'divorciar' && !casados) return m.reply('💍 No estás casado/a.')
+      if (command === 'terminar') {
+        actual[a] = nuevoUsuario()
+        actual[b] = nuevoUsuario()
+      } else {
+        for (const u of [actual[a], actual[b]]) {
+          u.matrimonioFecha = null
+          u.estado = 'novios'
+          limpiarPropuestas(u)
+        }
+      }
+      saveDB(actual)
+      const h = escena(HISTORIAS[command], `${m.chat}:${command}`, tag(a), tag(b))
+      return conn.sendMessage(m.chat, {
+        text: box(h.titulo, h.cuerpo + (command === 'divorciar' ? `\n\nPara terminar el noviazgo, usá *${p}terminar*.` : '')),
+        mentions: idsUnicos(a, b)
+      })
+    } catch (e) {
+      console.warn('[PAREJAS]', command, e.message)
+      return m.reply('⚠️ No pude procesar la relación. Revisá la consola del bot.')
+    }
+  }
+
   let s, t, db, sender, target
 
   // ==========================================================

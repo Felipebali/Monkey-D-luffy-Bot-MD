@@ -1,6 +1,7 @@
 // 📂 plugins/owner-reacciones.js
-// 🤖 WHATSAPP-BOT — OWNER REACTIONS V1.2
-// 👑 PERSONAL EDITION — Node.js 24 — PN/LID
+// 🤖 WHATSAPP-BOT — OWNER REACTIONS V1.3
+// 🛡️ ANTI-CONFLICT EDITION
+// Node.js 24 — GLOBAL OWNER — PN/LID
 
 import { randomInt } from 'node:crypto'
 
@@ -12,6 +13,25 @@ const CONFIG = {
   activo: true,
 
   intervalo: 1500,
+
+  ignorarComandos: true,
+
+  prefijos: [
+    '.', '#', '!', '/', '$',
+    '%', '&', '*', '+', '-',
+    '?', '~', '=', '>', '<',
+    ':', ';'
+  ],
+
+  // Protección adicional para comandos de expulsión.
+
+  comandosProtegidos: [
+    'k',
+    'kick',
+    'echar',
+    'hechar',
+    'sacar'
+  ],
 
   // 👑 OWNER 1 — EMOJIS MASCULINOS
 
@@ -115,6 +135,276 @@ function identidades(...values) {
   )]
 }
 
+function identidadValida(refs) {
+  return (
+    refs.length > 0 &&
+    refs.filter(jid =>
+      jid.endsWith('@lid')
+    ).length <= 1 &&
+    refs.filter(jid =>
+      jid.endsWith('@s.whatsapp.net')
+    ).length <= 1
+  )
+}
+
+// ============================================================
+// 📝 OBTENER TEXTO DEL MENSAJE
+// ============================================================
+
+function obtenerTexto(m) {
+  const posibles = [
+    m.text,
+    m.body,
+    m.msg?.text,
+    m.msg?.caption,
+    m.message?.conversation,
+    m.message?.extendedTextMessage?.text,
+    m.message?.imageMessage?.caption,
+    m.message?.videoMessage?.caption,
+    m.message?.documentMessage?.caption,
+    m.message?.buttonsResponseMessage?.selectedButtonId,
+    m.message?.listResponseMessage?.singleSelectReply?.selectedRowId,
+    m.message?.templateButtonReplyMessage?.selectedId
+  ]
+
+  for (const value of posibles) {
+    if (
+      typeof value === 'string' &&
+      value.trim()
+    ) {
+      return value.trim()
+    }
+  }
+
+  return ''
+}
+
+// ============================================================
+// 🛡️ COMPROBAR REGEX SIN ALTERAR EL PLUGIN
+// ============================================================
+
+function probarRegex(regex, texto) {
+  try {
+    const flags = regex.flags.replace(/[gy]/g, '')
+
+    const copia = new RegExp(
+      regex.source,
+      flags
+    )
+
+    return copia.test(texto)
+
+  } catch {
+    return false
+  }
+}
+
+// ============================================================
+// 🔍 DETECTAR COMANDOS REGISTRADOS
+// ============================================================
+
+function coincideComando(registro, comando) {
+  if (!registro || !comando) return false
+
+  if (registro instanceof RegExp) {
+    return probarRegex(registro, comando)
+  }
+
+  if (Array.isArray(registro)) {
+    return registro.some(item =>
+      coincideComando(item, comando)
+    )
+  }
+
+  if (typeof registro === 'string') {
+    return (
+      registro.toLowerCase() ===
+      comando.toLowerCase()
+    )
+  }
+
+  return false
+}
+
+// ============================================================
+// ⚙️ DETECTAR PREFIJOS PERSONALIZADOS
+// ============================================================
+
+function quitarPrefijo(texto, prefijo) {
+  if (typeof prefijo === 'string') {
+    if (
+      prefijo.length &&
+      texto.startsWith(prefijo)
+    ) {
+      return texto.slice(prefijo.length).trim()
+    }
+
+    return null
+  }
+
+  if (prefijo instanceof RegExp) {
+    try {
+      const flags = prefijo.flags.replace(/[gy]/g, '')
+
+      const regex = new RegExp(
+        prefijo.source,
+        flags
+      )
+
+      const match = regex.exec(texto)
+
+      if (
+        match &&
+        match.index === 0 &&
+        match[0].length
+      ) {
+        return texto.slice(match[0].length).trim()
+      }
+
+    } catch {}
+
+    return null
+  }
+
+  if (Array.isArray(prefijo)) {
+    for (const item of prefijo) {
+      const resultado = quitarPrefijo(
+        texto,
+        item
+      )
+
+      if (resultado !== null) {
+        return resultado
+      }
+    }
+  }
+
+  return null
+}
+
+// ============================================================
+// 🚫 SISTEMA ANTI-CONFLICTO
+// ============================================================
+
+function esComando(m, conn) {
+  if (!CONFIG.ignorarComandos) {
+    return false
+  }
+
+  if (
+    m.isCommand === true ||
+    m.isCmd === true
+  ) {
+    return true
+  }
+
+  // Ignorar respuestas interactivas del bot.
+
+  if (
+    m.mtype === 'buttonsResponseMessage' ||
+    m.mtype === 'listResponseMessage' ||
+    m.mtype === 'templateButtonReplyMessage' ||
+    m.mtype === 'interactiveResponseMessage' ||
+    m.message?.buttonsResponseMessage ||
+    m.message?.listResponseMessage ||
+    m.message?.templateButtonReplyMessage ||
+    m.message?.interactiveResponseMessage
+  ) {
+    return true
+  }
+
+  const texto = obtenerTexto(m)
+
+  if (!texto) return false
+
+  // Ignorar mensajes con prefijos habituales.
+  // Incluye comandos nuevos o no registrados.
+
+  if (
+    CONFIG.prefijos.some(prefijo =>
+      texto.startsWith(prefijo)
+    )
+  ) {
+    return true
+  }
+
+  // Detectar prefijos configurados en el bot.
+
+  const prefijos = [
+    global.prefix,
+    conn?.prefix
+  ]
+
+  for (const prefijo of prefijos) {
+    const resultado = quitarPrefijo(
+      texto,
+      prefijo
+    )
+
+    if (resultado !== null) {
+      return true
+    }
+  }
+
+  // Detectar comandos sin prefijo.
+
+  const primeraPalabra = texto
+    .split(/\s+/)[0]
+    .toLowerCase()
+
+  if (
+    CONFIG.comandosProtegidos.includes(
+      primeraPalabra
+    )
+  ) {
+    return true
+  }
+
+  const plugins = global.plugins || {}
+
+  for (const plugin of Object.values(plugins)) {
+    if (!plugin || plugin.disabled) continue
+
+    // Comandos con prefijos propios.
+
+    if (plugin.customPrefix) {
+      const resultado = quitarPrefijo(
+        texto,
+        plugin.customPrefix
+      )
+
+      if (resultado !== null) {
+        return true
+      }
+
+      // Algunos plugins utilizan customPrefix
+      // como activador directo.
+
+      if (
+        plugin.customPrefix instanceof RegExp &&
+        probarRegex(plugin.customPrefix, texto)
+      ) {
+        return true
+      }
+    }
+
+    if (!plugin.command) continue
+
+    // Compatible con strings, arrays y RegExp.
+
+    if (
+      coincideComando(
+        plugin.command,
+        primeraPalabra
+      )
+    ) {
+      return true
+    }
+  }
+
+  return false
+}
+
 // ============================================================
 // 👑 OBTENER OWNERS Y SUS POSICIONES
 // ============================================================
@@ -151,7 +441,9 @@ function obtenerOwners() {
       posicion: index + 1,
       refs
     }
-  }).filter(owner => owner.refs.length)
+  }).filter(owner =>
+    identidadValida(owner.refs)
+  )
 }
 
 // ============================================================
@@ -181,7 +473,9 @@ async function resolver(conn, refs) {
         ? mapping.getPNForLID
         : mapping.getLIDForPN
 
-      if (typeof method !== 'function') continue
+      if (typeof method !== 'function') {
+        continue
+      }
 
       const result = await Promise.race([
         Promise.resolve(
@@ -215,7 +509,11 @@ async function resolver(conn, refs) {
     }
   }
 
-  return identidades(encontrados)
+  const resultado = identidades(encontrados)
+
+  return identidadValida(resultado)
+    ? resultado
+    : []
 }
 
 // ============================================================
@@ -223,6 +521,8 @@ async function resolver(conn, refs) {
 // ============================================================
 
 async function identificarOwner(conn, autor) {
+  if (!identidadValida(autor)) return null
+
   const owners = obtenerOwners()
 
   if (!owners.length) return null
@@ -241,6 +541,10 @@ async function identificarOwner(conn, autor) {
     conn,
     autor
   )
+
+  if (!identidadValida(resueltos)) {
+    return null
+  }
 
   const encontrados = owners.filter(owner =>
     owner.refs.some(jid =>
@@ -363,21 +667,31 @@ handler.all = async function (m) {
     m.message?.reactionMessage ||
     m.mtype === 'protocolMessage' ||
     m.message?.protocolMessage
-  ) return
-
-  const autor = identidades(
-    m.sender,
-    m.senderPn,
-    normalizar(m.senderLid, 'lid'),
-    m.senderAlt,
-    m.key?.participant,
-    m.key?.participantAlt
-  )
-
-  if (!autor.length) return
+  ) {
+    return
+  }
 
   try {
-    // Identificar al owner automáticamente.
+    // 🛡️ No interferir con otros comandos.
+
+    if (esComando(m, conn)) {
+      return
+    }
+
+    const autor = identidades(
+      m.sender,
+      m.senderPn,
+      normalizar(m.senderLid, 'lid'),
+      m.senderAlt,
+      m.key?.participant,
+      m.key?.participantAlt
+    )
+
+    if (!identidadValida(autor)) {
+      return
+    }
+
+    // 👑 Identificar al owner automáticamente.
 
     const owner = await identificarOwner(
       conn,
@@ -398,15 +712,21 @@ handler.all = async function (m) {
     const key =
       m.chat + ':owner:' + posicion
 
-    if (mem.mensajes.has(mensajeID)) return
+    if (mem.mensajes.has(mensajeID)) {
+      return
+    }
 
-    if (mem.activos.has(key)) return
+    if (mem.activos.has(key)) {
+      return
+    }
 
     const ultima = mem.ultima.get(key) || 0
 
     if (
       Date.now() - ultima < CONFIG.intervalo
-    ) return
+    ) {
+      return
+    }
 
     mem.activos.add(key)
 
@@ -435,7 +755,7 @@ handler.all = async function (m) {
         }
       })
 
-      mem.emojis.set(key, emoji)
+      mem.emojis.set(m.chat + ':owner:' + posicion, emoji)
 
     } finally {
       mem.activos.delete(key)

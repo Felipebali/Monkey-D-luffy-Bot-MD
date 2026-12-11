@@ -1,29 +1,30 @@
 /**
  * ============================================================
- * WHATSAPP-BOT — OWNER WELCOME V2.0
- * CREATOR AUTHORITY EDITION
+ * WHATSAPP-BOT — OWNER WELCOME V3.0
+ * CREATOR PRESENCE EDITION
  * plugins/_owner-welcome.js
  * ============================================================
- * Detección mediante messageStubType.
- * Owners obtenidos desde global.owner.
- * Compatible con PN y LID.
+ * Bienvenida automática al ingresar.
+ * Saludo automático al hablar.
+ * Propietarios desde global.owner.
+ * Compatibilidad PN y LID.
  * 15 mensajes aleatorios.
  * Menciones reales.
- * Independiente de welcome.
- * Protección contra duplicados.
+ * Protección contra spam y duplicados.
  * Protección contra errores 429.
- * Sin consultas constantes de metadata.
- * Sin mensajes privados.
+ * Independiente de welcome y juegos.
+ * Exclusivamente grupos.
  * Compatible con Node.js 24.
  * ============================================================
  */
 
 const CONFIG = {
-    cooldown: 60000,
+    cooldownHablar: 24 * 60 * 60 * 1000,
+    cooldownIngreso: 60000,
     pausa429: 900000,
     timeoutLid: 1500,
-    maxMemoria: 2000,
     cooldownLog: 60000,
+    maxMemoria: 5000,
     debug: false
 }
 
@@ -32,15 +33,19 @@ const CONFIG = {
 // ============================================================
 
 const KEY = Symbol.for(
-    'whatsapp-bot.owner-welcome.v2'
+    'whatsapp-bot.owner-welcome.v3'
 )
 
 if (!globalThis[KEY]) {
     globalThis[KEY] = {
-        avisos: new Map(),
+        saludos: new Map(),
+        ingresos: new Map(),
         frases: new Map(),
+        pendientes: new Set(),
+        identidades: new Map(),
         pausaHasta: 0,
-        ultimoLog: 0
+        ultimoLog: 0,
+        conexiones: new WeakSet()
     }
 }
 
@@ -59,8 +64,23 @@ const cargarCache = import('../lib/group-cache.js')
     .catch(() => null)
 
 // ============================================================
-// 👤 NORMALIZAR JID
+// 🧹 UTILIDADES
 // ============================================================
+
+function debug(...args) {
+    if (CONFIG.debug) {
+        console.log('[OWNER WELCOME V3]', ...args)
+    }
+}
+
+function guardar(mapa, clave, valor) {
+    mapa.delete(clave)
+    mapa.set(clave, valor)
+
+    while (mapa.size > CONFIG.maxMemoria) {
+        mapa.delete(mapa.keys().next().value)
+    }
+}
 
 function normalizarJid(valor) {
     if (
@@ -70,8 +90,8 @@ function normalizarJid(valor) {
 
     let jid = String(valor).trim()
 
-    if (/^\+?\d+$/.test(jid)) {
-        jid = jid.replace(/^\+/, '') +
+    if (/^\+?[\d\s()-]+$/.test(jid)) {
+        jid = jid.replace(/\D/g, '') +
             '@s.whatsapp.net'
     }
 
@@ -85,7 +105,7 @@ function normalizarJid(valor) {
 }
 
 // ============================================================
-// 👑 OBTENER OWNERS
+// 👑 OBTENER PROPIETARIOS
 // ============================================================
 
 function obtenerOwners() {
@@ -138,20 +158,34 @@ function obtenerOwners() {
 function obtenerIdentidades(valor) {
     if (!valor) return []
 
-    if (typeof valor === 'string') {
+    if (
+        typeof valor === 'string' ||
+        typeof valor === 'number'
+    ) {
         const jid = normalizarJid(valor)
 
         if (jid) return [jid]
 
-        try {
-            const objeto = JSON.parse(valor)
+        if (typeof valor === 'string') {
+            try {
+                const objeto = JSON.parse(valor)
 
-            if (objeto && typeof objeto === 'object') {
-                return obtenerIdentidades(objeto)
-            }
-        } catch {}
+                if (
+                    objeto &&
+                    typeof objeto === 'object'
+                ) {
+                    return obtenerIdentidades(objeto)
+                }
+            } catch {}
+        }
 
         return []
+    }
+
+    if (Array.isArray(valor)) {
+        return [...new Set(
+            valor.flatMap(obtenerIdentidades)
+        )]
     }
 
     if (typeof valor === 'object') {
@@ -173,6 +207,44 @@ function obtenerIdentidades(valor) {
     }
 
     return []
+}
+
+// ============================================================
+// 👤 IDENTIDAD DEL REMITENTE
+// ============================================================
+
+function obtenerRemitente(m) {
+    return [...new Set(
+        [
+            m.sender,
+            m.key?.participant,
+            m.senderAlt,
+            m.senderPn,
+            m.senderLid,
+            m.key?.participantAlt,
+            m.key?.participantPn,
+            m.key?.participantLid
+        ]
+            .map(normalizarJid)
+            .filter(Boolean)
+    )]
+}
+
+// ============================================================
+// 🤖 IDENTIDAD DEL BOT
+// ============================================================
+
+function obtenerBotIds(conn) {
+    return [
+        conn.user?.id,
+        conn.user?.jid,
+        conn.user?.lid,
+        conn.user?.phoneNumber,
+        conn.authState?.creds?.me?.id,
+        conn.authState?.creds?.me?.lid
+    ]
+        .map(normalizarJid)
+        .filter(Boolean)
 }
 
 // ============================================================
@@ -207,6 +279,10 @@ function registrarError(error) {
         } catch {}
     }
 
+    if (error?.message === 'PAUSA_429') {
+        return
+    }
+
     if (
         ahora - memoria.ultimoLog <
         CONFIG.cooldownLog
@@ -215,7 +291,7 @@ function registrarError(error) {
     memoria.ultimoLog = ahora
 
     console.warn(
-        '[OWNER WELCOME V2]',
+        '[OWNER WELCOME V3]',
         String(error?.message || error)
             .slice(0, 200)
     )
@@ -234,7 +310,7 @@ function pausado() {
 }
 
 // ============================================================
-// 🔗 RESOLVER PN Y LID
+// 🔗 RESOLVER IDENTIDADES PN Y LID
 // ============================================================
 
 async function resolverIdentidades(conn, ids) {
@@ -250,10 +326,26 @@ async function resolverIdentidades(conn, ids) {
     for (const jid of ids) {
         if (pausado()) break
 
+        const anterior =
+            memoria.identidades.get(jid)
+
+        if (
+            anterior &&
+            Date.now() < anterior.expira
+        ) {
+            if (anterior.jid) {
+                resultado.add(anterior.jid)
+            }
+
+            continue
+        }
+
         let timer
 
         try {
-            const metodo = jid.endsWith('@lid')
+            const esLid = jid.endsWith('@lid')
+
+            const metodo = esLid
                 ? mapping.getPNForLID
                 : mapping.getLIDForPN
 
@@ -274,8 +366,29 @@ async function resolverIdentidades(conn, ids) {
                 })
             ])
 
-            const normalizado =
+            let normalizado =
                 normalizarJid(encontrado)
+
+            // No confundir números PN con LID.
+
+            if (
+                normalizado &&
+                normalizado.endsWith('@lid') === esLid
+            ) {
+                normalizado = ''
+            }
+
+            guardar(
+                memoria.identidades,
+                jid,
+                {
+                    jid: normalizado,
+                    expira: Date.now() +
+                        (normalizado
+                            ? 600000
+                            : 60000)
+                }
+            )
 
             if (normalizado) {
                 resultado.add(normalizado)
@@ -293,292 +406,23 @@ async function resolverIdentidades(conn, ids) {
 }
 
 // ============================================================
-// 🤖 IDENTIDAD DEL BOT
+// 👑 IDENTIFICAR OWNER
 // ============================================================
 
-function obtenerBotIds(conn) {
-    const user = conn.user || {}
-
-    return [
-        user.id,
-        user.jid,
-        user.lid,
-        user.phoneNumber,
-        conn.authState?.creds?.me?.id,
-        conn.authState?.creds?.me?.lid
-    ]
-        .map(normalizarJid)
-        .filter(Boolean)
-}
-
-// ============================================================
-// 🎲 MENSAJES DE BIENVENIDA
-// ============================================================
-
-const FRASES = [
-
-    {
-        titulo: '👑 CREADOR DETECTADO',
-        texto: `Mi creador se ha unido al grupo.
-
-⚠️ Cuidado, humanos.
-Pórtense bien, los estoy vigilando. 👀`
-    },
-
-    {
-        titulo: '🚨 ALERTA DE AUTORIDAD',
-        texto: `Mi creador acaba de llegar.
-
-Se terminó el recreo, muchachos.
-Ahora todos a portarse bien. 😈`
-    },
-
-    {
-        titulo: '🔥 PRESENCIA SUPREMA',
-        texto: `El responsable de mi existencia
-acaba de ingresar al grupo.
-
-⚠️ Mantengan el orden.
-Mi creador está presente.`
-    },
-
-    {
-        titulo: '💀 EL JEFE HA LLEGADO',
-        texto: `Silencio, humanos.
-
-Mi creador acaba de entrar.
-Después no digan que no les avisé. 👀`
-    },
-
-    {
-        titulo: '🔱 AUTORIDAD MÁXIMA',
-        texto: `Identidad reconocida.
-Mi creador se encuentra presente.
-
-Activen sus mejores modales.`
-    },
-
-    {
-        titulo: '😈 MODO CREADOR',
-        texto: `Mi creador se ha unido al grupo.
-
-Hasta yo tengo que comportarme
-cuando está presente. 🤖`
-    },
-
-    {
-        titulo: '⚡ ALERTA DEL SISTEMA',
-        texto: `Acabo de detectar a uno de mis creadores.
-
-⚠️ Compórtense como corresponde.
-No me hagan quedar mal. 😂`
-    },
-
-    {
-        titulo: '🐉 EL MAESTRO HA LLEGADO',
-        texto: `La persona que controla mi sistema
-acaba de ingresar al grupo.
-
-Humanos, quedan advertidos. 👀`
-    },
-
-    {
-        titulo: '🛡️ PROTOCOLO ACTIVADO',
-        texto: `Creador reconocido. ✅
-Identidad verificada. ✅
-
-Mi creador está en el grupo.
-Cuidado con las travesuras.`
-    },
-
-    {
-        titulo: '👑 EL REY ESTÁ PRESENTE',
-        texto: `Mi creador acaba de hacer su entrada.
-
-Que comience el espectáculo.
-Pero con respeto, por favor. 😎`
-    },
-
-    {
-        titulo: '🚨 NIVEL DE AUTORIDAD MÁXIMO',
-        texto: `Atención a todos los integrantes.
-
-Mi creador se ha unido al grupo.
-No quiero ver ningún desastre. 👀`
-    },
-
-    {
-        titulo: '🤖 CREADOR EN LÍNEA',
-        texto: `Mi creador ha llegado.
-
-Sean buenos, al menos mientras
-esté mirando. 😂`
-    },
-
-    {
-        titulo: '💎 INVITADO SUPREMO',
-        texto: `No acaba de entrar cualquier persona.
-
-Es uno de mis creadores.
-Bienvenido a nuestra comunidad.`
-    },
-
-    {
-        titulo: '🔥 EL PATRÓN ESTÁ AQUÍ',
-        texto: `Atención, humanos.
-
-Mi creador acaba de ingresar.
-Se recomienda mantener la calma. 😈`
-    },
-
-    {
-        titulo: '⚠️ PRESENCIA LEGENDARIA',
-        texto: `Mi creador se ha unido al grupo.
-
-El sistema reconoce su autoridad.
-Pórtense bien y disfruten. 👑`
-    }
-
-]
-
-// ============================================================
-// 🎲 EVITAR REPETIR MENSAJES
-// ============================================================
-
-function crearMensaje(chat, jid) {
-    const anterior = memoria.frases.get(chat)
-
-    const disponibles = FRASES
-        .map((frase, index) => ({
-            frase,
-            index
-        }))
-        .filter(item => item.index !== anterior)
-
-    const opciones = disponibles.length
-        ? disponibles
-        : FRASES.map((frase, index) => ({
-            frase,
-            index
-        }))
-
-    const elegido = opciones[
-        Math.floor(Math.random() * opciones.length)
-    ]
-
-    memoria.frases.delete(chat)
-
-    memoria.frases.set(
-        chat,
-        elegido.index
-    )
-
-    while (
-        memoria.frases.size >
-        CONFIG.maxMemoria
-    ) {
-        memoria.frases.delete(
-            memoria.frases.keys().next().value
-        )
-    }
-
-    const tag = '@' + jid.split('@')[0]
-
-    return `
-╭━━〔 ${elegido.frase.titulo} 〕━━╮
-┃
-┃ 👑 *Bienvenido, ${tag}*
-┃
-╰━━━━━━━━━━━━━━━━━━━━╯
-
-${elegido.frase.texto}
-
-━━━━━━━━━━━━━━━━━━━━━━
-🛡️ *Protocolo de creador activado.*
-━━━━━━━━━━━━━━━━━━━━━━
-
-> WHATSAPP-BOT • Owner Authority
-`.trim()
-}
-
-// ============================================================
-// 🚫 PROTECCIÓN CONTRA DUPLICADOS
-// ============================================================
-
-function reservarAviso(chat, identidades) {
-    const ahora = Date.now()
-
-    for (const [clave, tiempo] of memoria.avisos) {
-        if (ahora - tiempo >= CONFIG.cooldown) {
-            memoria.avisos.delete(clave)
-        }
-    }
-
-    const claves = identidades.map(
-        jid => `${chat}:${jid}`
-    )
-
-    if (
-        claves.some(clave =>
-            memoria.avisos.has(clave)
-        )
-    ) return false
-
-    for (const clave of claves) {
-        memoria.avisos.set(clave, ahora)
-    }
-
-    while (
-        memoria.avisos.size >
-        CONFIG.maxMemoria
-    ) {
-        memoria.avisos.delete(
-            memoria.avisos.keys().next().value
-        )
-    }
-
-    return true
-}
-
-// ============================================================
-// 📥 EXTRAER PARTICIPANTES DEL EVENTO
-// ============================================================
-
-function obtenerParticipantes(m) {
-    const parametros =
-        m.messageStubParameters ||
-        m.msg?.messageStubParameters ||
-        m.message?.messageStubParameters ||
-        []
-
-    if (!Array.isArray(parametros)) {
-        return []
-    }
-
-    return parametros
-        .map(obtenerIdentidades)
-        .filter(ids => ids.length > 0)
-}
-
-// ============================================================
-// 👑 IDENTIFICAR Y SALUDAR AL OWNER
-// ============================================================
-
-async function saludarOwner(
+async function identificarOwner(
     conn,
-    chat,
     ids,
     owners
 ) {
-    if (!ids.length || pausado()) return
+    if (!ids.length || !owners.size) {
+        return null
+    }
 
     let identidades = [...ids]
 
     let owner = identidades.find(
         jid => owners.has(jid)
     )
-
-    // Resolver PN/LID únicamente si es necesario.
 
     if (!owner) {
         identidades = await resolverIdentidades(
@@ -591,7 +435,7 @@ async function saludarOwner(
         )
     }
 
-    if (!owner || pausado()) return
+    if (!owner) return null
 
     const botIds = obtenerBotIds(conn)
 
@@ -599,45 +443,457 @@ async function saludarOwner(
         identidades.some(jid =>
             botIds.includes(jid)
         )
+    ) return null
+
+    return {
+        owner,
+        identidades: [...new Set([
+            owner,
+            ...identidades
+        ])],
+        mencion: ids[0]
+    }
+}
+
+// ============================================================
+// 🎲 MENSAJES ALEATORIOS
+// ============================================================
+
+const FRASES = [
+    {
+        titulo: '👑 CREADOR DETECTADO',
+        texto: `⚠️ ¡Cuidado, humanos!
+
+Pórtense bien, los estoy vigilando. 👀`
+    },
+    {
+        titulo: '🚨 ALERTA DE AUTORIDAD',
+        texto: `Se terminó el recreo, muchachos.
+
+Ahora todos a portarse bien. 😈`
+    },
+    {
+        titulo: '🔥 PRESENCIA SUPREMA',
+        texto: `El responsable de mi existencia está presente.
+
+⚠️ Mantengan el orden.`
+    },
+    {
+        titulo: '💀 EL JEFE HA LLEGADO',
+        texto: `Silencio, humanos.
+
+Después no digan que no les avisé. 👀`
+    },
+    {
+        titulo: '🔱 AUTORIDAD MÁXIMA',
+        texto: `Identidad reconocida correctamente.
+
+Activen sus mejores modales.`
+    },
+    {
+        titulo: '😈 MODO CREADOR',
+        texto: `Hasta yo tengo que comportarme cuando está presente. 🤖
+
+Imagínense ustedes.`
+    },
+    {
+        titulo: '⚡ ALERTA DEL SISTEMA',
+        texto: `Acabo de detectar a uno de mis creadores.
+
+No me hagan quedar mal. 😂`
+    },
+    {
+        titulo: '🐉 EL MAESTRO HA LLEGADO',
+        texto: `La persona que controla mi sistema está presente.
+
+Humanos, quedan advertidos. 👀`
+    },
+    {
+        titulo: '🛡️ PROTOCOLO ACTIVADO',
+        texto: `Creador reconocido. ✅
+Identidad verificada. ✅
+
+Cuidado con las travesuras.`
+    },
+    {
+        titulo: '👑 EL REY ESTÁ PRESENTE',
+        texto: `Que comience el espectáculo.
+
+Pero con respeto, por favor. 😎`
+    },
+    {
+        titulo: '🚨 AUTORIDAD DETECTADA',
+        texto: `Atención a todos los integrantes.
+
+No quiero ver ningún desastre. 👀`
+    },
+    {
+        titulo: '🤖 CREADOR EN LÍNEA',
+        texto: `Sean buenos, al menos mientras esté mirando. 😂
+
+Yo ya les avisé.`
+    },
+    {
+        titulo: '💎 INVITADO SUPREMO',
+        texto: `No es cualquier persona.
+
+Es uno de mis creadores.
+Máximo respeto.`
+    },
+    {
+        titulo: '🔥 EL PATRÓN ESTÁ AQUÍ',
+        texto: `Atención, humanos.
+
+Se recomienda mantener la calma. 😈`
+    },
+    {
+        titulo: '⚠️ PRESENCIA LEGENDARIA',
+        texto: `El sistema reconoce su autoridad.
+
+Pórtense bien y disfruten. 👑`
+    }
+]
+
+// ============================================================
+// 📋 CREAR MENSAJE
+// ============================================================
+
+function crearMensaje(chat, jid, tipo) {
+    const anterior = memoria.frases.get(chat)
+
+    const opciones = FRASES
+        .map((frase, index) => ({
+            frase,
+            index
+        }))
+        .filter(item => item.index !== anterior)
+
+    const elegido = opciones[
+        Math.floor(Math.random() * opciones.length)
+    ]
+
+    guardar(
+        memoria.frases,
+        chat,
+        elegido.index
+    )
+
+    const tag = '@' + jid.split('@')[0]
+
+    const presencia = tipo === 'ingreso'
+        ? 'Mi creador se ha unido al grupo.'
+        : 'Mi creador acaba de aparecer en el grupo.'
+
+    return `
+╭━━〔 ${elegido.frase.titulo} 〕━━╮
+┃
+┃ 👑 *${tag}*
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+🤖 *${presencia}*
+
+${elegido.frase.texto}
+
+━━━━━━━━━━━━━━━━━━━━━━
+🛡️ *Protocolo de creador activado.*
+━━━━━━━━━━━━━━━━━━━━━━
+
+> WHATSAPP-BOT • Owner Presence
+`.trim()
+}
+
+// ============================================================
+// 🚫 CONTROL ANTISPAM
+// ============================================================
+
+function obtenerClaves(chat, identidad) {
+    return identidad.identidades.map(
+        jid => `${chat}:${jid}`
+    )
+}
+
+function tieneCooldown(claves, tipo) {
+    const ahora = Date.now()
+
+    const mapa = tipo === 'ingreso'
+        ? memoria.ingresos
+        : memoria.saludos
+
+    const cooldown = tipo === 'ingreso'
+        ? CONFIG.cooldownIngreso
+        : CONFIG.cooldownHablar
+
+    return claves.some(clave => {
+        const ultimo = mapa.get(clave) || 0
+
+        return ahora - ultimo < cooldown
+    })
+}
+
+function registrarSaludo(claves, tipo) {
+    const ahora = Date.now()
+
+    for (const clave of claves) {
+        guardar(
+            memoria.saludos,
+            clave,
+            ahora
+        )
+
+        if (tipo === 'ingreso') {
+            guardar(
+                memoria.ingresos,
+                clave,
+                ahora
+            )
+        }
+    }
+}
+
+// ============================================================
+// 📤 ENVIAR BIENVENIDA
+// ============================================================
+
+async function saludar(
+    conn,
+    chat,
+    ids,
+    tipo
+) {
+    if (
+        !conn ||
+        !String(chat || '').endsWith('@g.us') ||
+        !ids.length
     ) return
 
+    await cargarCache
+
+    if (pausado()) return
+
+    const owners = obtenerOwners()
+
+    if (!owners.size) return
+
+    const identidad = await identificarOwner(
+        conn,
+        ids,
+        owners
+    )
+
+    if (!identidad || pausado()) return
+
+    const claves = obtenerClaves(
+        chat,
+        identidad
+    )
+
+    if (tieneCooldown(claves, tipo)) {
+        return
+    }
+
     if (
-        !reservarAviso(
-            chat,
-            [...new Set([
-                owner,
-                ...identidades
-            ])]
+        claves.some(clave =>
+            memoria.pendientes.has(clave)
         )
     ) return
 
-    const jidMencion = ids[0]
-
-    const mensaje = crearMensaje(
-        chat,
-        jidMencion
-    )
+    for (const clave of claves) {
+        memoria.pendientes.add(clave)
+    }
 
     try {
         if (pausado()) return
+
+        const mensaje = crearMensaje(
+            chat,
+            identidad.mencion,
+            tipo
+        )
 
         await conn.sendMessage(
             chat,
             {
                 text: mensaje,
-                mentions: [jidMencion]
+                mentions: [
+                    identidad.mencion
+                ]
             }
         )
 
-        if (CONFIG.debug) {
-            console.log(
-                '[OWNER WELCOME] Bienvenida enviada.'
-            )
-        }
+        // Registrar únicamente después
+        // de enviar correctamente.
+
+        registrarSaludo(claves, tipo)
+
+        debug(
+            'Saludo enviado:',
+            tipo,
+            '| Grupo:',
+            chat
+        )
 
     } catch (error) {
         registrarError(error)
+
+    } finally {
+        for (const clave of claves) {
+            memoria.pendientes.delete(clave)
+        }
     }
+}
+
+// ============================================================
+// 📥 DETECTAR INGRESOS POR EVENTOS
+// ============================================================
+
+async function detectarEvento(conn, evento) {
+    if (!evento) return
+
+    if (evento.action !== 'add') return
+
+    const chat = evento.id
+
+    if (
+        !String(chat || '').endsWith('@g.us')
+    ) return
+
+    const participantes =
+        Array.isArray(evento.participants)
+            ? evento.participants
+            : []
+
+    for (const participante of participantes) {
+        if (pausado()) break
+
+        const ids = obtenerIdentidades(
+            participante
+        )
+
+        if (!ids.length) continue
+
+        await saludar(
+            conn,
+            chat,
+            ids,
+            'ingreso'
+        )
+    }
+}
+
+// ============================================================
+// 🔌 REGISTRAR EVENTOS DE BAILEYS
+// ============================================================
+
+function inicializar(conn) {
+    if (
+        !conn ||
+        !conn.ev ||
+        typeof conn.ev.on !== 'function'
+    ) return
+
+    if (memoria.conexiones.has(conn)) {
+        return
+    }
+
+    const listener = evento => {
+        detectarEvento(
+            conn,
+            evento
+        ).catch(registrarError)
+    }
+
+    conn.ev.on(
+        'group-participants.update',
+        listener
+    )
+
+    memoria.conexiones.add(conn)
+
+    debug('Listener registrado correctamente.')
+}
+
+// ============================================================
+// 📥 DETECTAR INGRESOS POR MESSAGE STUB
+// ============================================================
+
+async function detectarStub(conn, m) {
+    const tipo = Number(
+        m.messageStubType ??
+        m.msg?.messageStubType
+    )
+
+    if (![27, 31].includes(tipo)) {
+        return
+    }
+
+    const parametros =
+        m.messageStubParameters ||
+        m.msg?.messageStubParameters ||
+        m.message?.messageStubParameters ||
+        []
+
+    if (!Array.isArray(parametros)) {
+        return
+    }
+
+    for (const participante of parametros) {
+        if (pausado()) break
+
+        const ids = obtenerIdentidades(
+            participante
+        )
+
+        if (!ids.length) continue
+
+        await saludar(
+            conn,
+            m.chat,
+            ids,
+            'ingreso'
+        )
+    }
+}
+
+// ============================================================
+// 💬 DETECTAR CUANDO UN OWNER HABLA
+// ============================================================
+
+async function detectarMensaje(conn, m) {
+    if (
+        m.fromMe ||
+        m.key?.fromMe ||
+        m.isBaileys
+    ) return
+
+    if (Number(m.messageStubType) > 0) {
+        return
+    }
+
+    if (!m.message && !m.text && !m.msg) {
+        return
+    }
+
+    const tipo = m.mtype || ''
+
+    if (
+        [
+            'protocolMessage',
+            'reactionMessage',
+            'senderKeyDistributionMessage'
+        ].includes(tipo)
+    ) return
+
+    const ids = obtenerRemitente(m)
+
+    if (!ids.length) return
+
+    await saludar(
+        conn,
+        m.chat,
+        ids,
+        'hablar'
+    )
 }
 
 // ============================================================
@@ -646,11 +902,6 @@ async function saludarOwner(
 
 const handler = async () => {}
 
-// ============================================================
-// 📥 DETECTAR INGRESOS
-// Mismo mecanismo utilizado por welcome.js.
-// ============================================================
-
 handler.before = async function (
     m,
     contexto = {}
@@ -658,60 +909,28 @@ handler.before = async function (
     try {
         const conn = contexto.conn || this
 
-        if (!conn || !m) return
-
-        if (!m.isGroup) return
-
         if (
-            typeof m.chat !== 'string' ||
-            !m.chat.endsWith('@g.us')
+            !conn ||
+            typeof conn.sendMessage !== 'function'
         ) return
 
-        // 27: Participante agregado.
-        // 31: Participante ingresó por invitación.
+        inicializar(conn)
 
-        const tipo = Number(
-            m.messageStubType
-        )
+        if (!m?.isGroup) return
 
-        if (![27, 31].includes(tipo)) {
-            return
-        }
-
-        await cargarCache
+        if (
+            !String(m.chat || '').endsWith('@g.us')
+        ) return
 
         if (pausado()) return
 
-        const owners = obtenerOwners()
+        // Detectar ingresos mediante stubs.
 
-        if (!owners.size) return
+        await detectarStub(conn, m)
 
-        const participantes =
-            obtenerParticipantes(m)
+        // Detectar cuando un owner escribe.
 
-        if (CONFIG.debug) {
-            console.log(
-                '[OWNER WELCOME] Evento:',
-                tipo,
-                '| Participantes:',
-                participantes.length,
-                '| Owners:',
-                owners.size
-            )
-        }
-
-        if (!participantes.length) return
-
-        for (const ids of participantes) {
-            if (pausado()) break
-
-            await saludarOwner(
-                conn,
-                m.chat,
-                ids,
-                owners
-            )
-        }
+        await detectarMensaje(conn, m)
 
     } catch (error) {
         registrarError(error)

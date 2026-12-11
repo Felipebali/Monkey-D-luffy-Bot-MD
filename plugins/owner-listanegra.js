@@ -1,6 +1,6 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.4
-// 🛡️ AUTO KICK FIX — Node.js 24 — PN/LID
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.3
+// Node.js 24 — PN/LID
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,7 +24,7 @@ const INTERVALO = 1800
 const ANTISPAM = 15000
 const PAUSA_429 = 15 * 60 * 1000
 
-const KEY = Symbol.for('whatsapp-bot.blacklist.v44')
+const KEY = Symbol.for('whatsapp-bot.blacklist.v42')
 
 if (!globalThis[KEY]) {
   globalThis[KEY] = {
@@ -32,10 +32,7 @@ if (!globalThis[KEY]) {
     pausa: 0,
     ultima: 0,
     avisos: new Map(),
-    intentos: new Map(),
-    cola: new Map(),
-    timer: null,
-    negativos: new Map()
+    intentos: new Map()
   }
 }
 
@@ -138,7 +135,6 @@ async function resolver(conn, refs) {
 
       const result = await Promise.race([
         Promise.resolve(method.call(mapping, jid)),
-
         new Promise(resolve => {
           timer = setTimeout(() => resolve(null), 1500)
         })
@@ -155,7 +151,6 @@ async function resolver(conn, refs) {
         pause()
         throw error
       }
-
     } finally {
       clearTimeout(timer)
     }
@@ -282,7 +277,6 @@ function readDB() {
 
   } catch (error) {
     if (error.code === 'ENOENT') return {}
-
     throw error
   }
 }
@@ -299,8 +293,6 @@ function saveDB(data) {
   )
 
   fs.renameSync(FILE + '.tmp', FILE)
-
-  mem.negativos.clear()
 }
 
 const lista = db =>
@@ -319,7 +311,6 @@ function rids(jid, data) {
 
 function buscar(db, refs) {
   let a = ids(refs)
-
   const hits = []
 
   for (let changed = true; changed;) {
@@ -332,9 +323,7 @@ function buscar(db, refs) {
       ) continue
 
       a = ids(a, rids(jid, data))
-
       hits.push([jid, data])
-
       changed = true
     }
   }
@@ -391,9 +380,7 @@ function pause() {
     Date.now() + PAUSA_429
   )
 
-  console.warn(
-    '[BLACKLIST] Operaciones pausadas por 429'
-  )
+  console.warn('[BLACKLIST] Operaciones pausadas por 429')
 }
 
 async function api(fn) {
@@ -408,12 +395,9 @@ async function api(fn) {
 
   try {
     return await fn()
-
   } catch (error) {
     if (rate(error)) pause()
-
     throw error
-
   } finally {
     mem.ultima = Date.now()
   }
@@ -442,12 +426,9 @@ function permitir(map, key, ms) {
     if (value <= now) map.delete(k)
   }
 
-  if (map.has(key) || map.size >= 2000) {
-    return false
-  }
+  if (map.has(key) || map.size >= 2000) return false
 
   map.set(key, now + ms)
-
   return true
 }
 
@@ -461,7 +442,6 @@ async function enviar(conn, chat, text, mentions = []) {
         mentions: ids(mentions)
       })
     )
-
   } catch (error) {
     if (rate(error)) pause()
   }
@@ -566,12 +546,9 @@ function seleccionar(m, cmd, input, list) {
         ctx?.participant,
         q?.sender,
         q?.senderAlt,
-        q?.senderPn,
-        normalize(q?.senderLid, 'lid'),
         q?.key?.participant,
         q?.key?.participantAlt
       ),
-
       reason: input,
       tipo: 'cita'
     }
@@ -605,7 +582,6 @@ async function kickUser(
     )
 
     const resolved = await resolver(conn, refs)
-
     const p = persona(meta, resolved)
 
     if (!p) return 'ausente'
@@ -626,14 +602,7 @@ async function kickUser(
 
     const bot = persona(meta, botRefs)
 
-    const botAdmin =
-      bot?.admin === 'admin' ||
-      bot?.admin === 'superadmin' ||
-      bot?.admin === true ||
-      bot?.isAdmin === true ||
-      bot?.isSuperAdmin === true
-
-    if (!botAdmin) {
+    if (!['admin', 'superadmin'].includes(bot?.admin)) {
       return 'sin_admin'
     }
 
@@ -668,16 +637,10 @@ async function kickUser(
 
     if (rate(status)) {
       pause()
-
       return 'fallo'
     }
 
     if (status != null && Number(status) !== 200) {
-      console.warn(
-        '[BLACKLIST] WhatsApp rechazó la expulsión:',
-        status
-      )
-
       return 'fallo'
     }
 
@@ -696,7 +659,7 @@ async function kickUser(
       }
     }
 
-    // Evitar mensajes duplicados.
+    // Evitar mensajes duplicados en el grupo de origen.
 
     if (
       avisar &&
@@ -708,7 +671,6 @@ async function kickUser(
         chat,
         panel(
           '🚫 *LISTA NEGRA*',
-
           `👤 Usuario: ${tag(user)}
 📝 Motivo: ${motivo(registro[1].reason)}
 
@@ -764,7 +726,6 @@ async function revisarGrupos(conn, refs, origen) {
   for (const chat of chats) {
     if (paused()) {
       resultado.incompleto = true
-
       break
     }
 
@@ -776,7 +737,6 @@ async function revisarGrupos(conn, refs, origen) {
       )
 
       metadatos.set(chat, meta)
-
       resultado.revisados++
 
       const p = persona(meta, identidad)
@@ -807,7 +767,6 @@ async function revisarGrupos(conn, refs, origen) {
   for (const [chat, meta] of metadatos) {
     if (paused()) {
       resultado.incompleto = true
-
       break
     }
 
@@ -871,9 +830,7 @@ const handler = async (
     .toLowerCase()
     .replace(/^\./, '')
 
-  if (!['ln', 'unln', 'vln', 'clrn'].includes(cmd)) {
-    return
-  }
+  if (!['ln', 'unln', 'vln', 'clrn'].includes(cmd)) return
 
   if (mem.busy || paused()) return
 
@@ -903,7 +860,6 @@ const handler = async (
           vln: '📋',
           clrn: '🧹'
         }[cmd]))
-
       } catch (error) {
         if (rate(error)) pause()
       }
@@ -919,14 +875,11 @@ const handler = async (
       const cuerpo = list.length
         ? `👥 *Bloqueados:* ${list.length}\n\n` +
           list.map(([jid, data], i) =>
-
 `*${i + 1}.* ${tag(jid)}
 📝 ${motivo(data.reason)}
 📅 ${fecha(data.addedAt)}`
-
           ).join('\n\n') +
           '\n\n💡 Liberar: *.unln número*'
-
         : '✅ No hay usuarios bloqueados.'
 
       return await reply(
@@ -950,7 +903,6 @@ const handler = async (
       return await reply(
         panel(
           '🧹 *LISTA VACIADA*',
-
           `🕊️ Registros liberados: ${list.length}
 ✅ Bloqueos activos: 0`
         )
@@ -1014,7 +966,6 @@ const handler = async (
       return await reply(
         panel(
           '🕊️ *USUARIO LIBERADO*',
-
           `👤 Usuario: ${tag(refs[0])}
 
 ✅ Bloqueo global retirado.`
@@ -1032,8 +983,6 @@ const handler = async (
       ids(
         m.sender,
         m.senderAlt,
-        m.senderPn,
-        normalize(m.senderLid, 'lid'),
         m.key?.participant,
         m.key?.participantAlt
       )
@@ -1058,19 +1007,12 @@ const handler = async (
 
     db[jid] = {
       ...db[jid],
-
       banned: true,
-
       reason: found.hits.length
         ? motivo(found.hits[0][1].reason)
         : motivo(selected.reason),
-
-      addedBy:
-        found.hits[0]?.[1]?.addedBy || m.sender,
-
-      addedAt:
-        found.hits[0]?.[1]?.addedAt || Date.now(),
-
+      addedBy: found.hits[0]?.[1]?.addedBy || m.sender,
+      addedAt: found.hits[0]?.[1]?.addedAt || Date.now(),
       aliases: found.a
     }
 
@@ -1174,302 +1116,64 @@ ${estado}`
 
   } finally {
     mem.busy = false
-
-    activarCola()
   }
 }
 
 // ============================================================
-// 🚨 AUTOEXPULSIÓN V4.4
+// 🚨 AUTOEXPULSIÓN
 // ============================================================
 
-function activarCola(ms = 0) {
-  if (mem.timer || !mem.cola.size) return
-
-  mem.timer = setTimeout(() => {
-    mem.timer = null
-
-    procesarCola().catch(error => {
-      console.warn(
-        '[BLACKLIST AUTO]',
-        error.message
-      )
-
-      activarCola(2000)
-    })
-
-  }, Math.max(
-    ms,
-    mem.pausa - Date.now(),
-    0
-  ))
-
-  mem.timer.unref?.()
-}
-
-// ============================================================
-// 📋 PROCESAR EXPULSIONES PENDIENTES
-// ============================================================
-
-async function procesarCola() {
-  if (mem.busy || paused()) {
-    activarCola(1000)
-
-    return
-  }
-
-  const now = Date.now()
-
-  const ready = [...mem.cola.entries()].filter(
-    ([, job]) => job.next <= now
-  )
-
-  // Priorizar usuarios reconocidos directamente.
-
-  const item =
-    ready.find(([, job]) => job.direct) ||
-    ready[0]
-
-  if (!item) {
-    if (mem.cola.size) {
-      activarCola(
-        Math.max(
-          100,
-          Math.min(
-            ...[...mem.cola.values()].map(
-              j => j.next - now
-            )
-          )
-        )
-      )
-    }
-
-    return
-  }
-
-  const [key, job] = item
+async function auto(conn, m, refs) {
+  if (
+    !conn ||
+    !autorizado(m?.chat) ||
+    mem.busy ||
+    paused() ||
+    !valid(refs)
+  ) return
 
   mem.busy = true
 
-  let retry = false
-
   try {
-    const { conn, chat, refs } = job
-
-    if (!autorizado(chat)) return
-
     const db = readDB()
 
     if (!lista(db).length) return
 
-    let resolved = await resolver(
+    const resolved = await resolver(
       conn,
       refs
     )
 
-    let found = buscar(
+    const found = buscar(
       db,
       resolved
     )
 
-    // No descartar identidades PN/LID sin verificar
-    // si existe una posible coincidencia.
+    if (!found.hits.length) return
 
-    if (
-      !found.hits.length &&
-      !lista(db).some(
-        ([jid, data]) =>
-          !comparable(
-            resolved,
-            rids(jid, data)
-          )
-      )
-    ) {
-      return
-    }
-
-    // Consultar participantes del grupo.
+    if (!permitir(
+      mem.intentos,
+      m.chat + ':' + found.hits[0][0],
+      60000
+    )) return
 
     const meta = await api(
-      () => conn.groupMetadata(chat)
+      () => conn.groupMetadata(m.chat)
     )
 
-    const p = persona(
-      meta,
-      resolved
-    )
-
-    if (!p) return
-
-    // Recuperar identidades adicionales del participante.
-
-    resolved = await resolver(
+    await kickUser(
       conn,
-      ids(
-        resolved,
-        pids(p)
-      )
-    )
-
-    // Consultar nuevamente la base de datos.
-
-    found = buscar(
-      readDB(),
-      resolved
-    )
-
-    if (!found.hits.length) {
-      if (
-        lista(db).some(
-          ([jid, data]) =>
-            !comparable(
-              resolved,
-              rids(jid, data)
-            )
-        )
-      ) {
-        console.warn(
-          '[BLACKLIST AUTO] Identidad PN/LID sin equivalencia confirmada'
-        )
-      }
-
-      if (mem.negativos.size >= 2000) {
-        mem.negativos.clear()
-      }
-
-      mem.negativos.set(
-        key,
-        Date.now() + 15000
-      )
-
-      return
-    }
-
-    // Ejecutar expulsión verificada.
-
-    const estado = await kickUser(
-      conn,
-      chat,
+      m.chat,
       found.a,
       meta,
       true
     )
 
-    if (
-      estado !== 'expulsado' &&
-      estado !== 'ausente' &&
-      estado !== 'liberado'
-    ) {
-      console.warn(
-        '[BLACKLIST AUTO] Resultado:',
-        estado
-      )
-    }
-
-    // Reintentar únicamente fallos operativos.
-
-    retry =
-      estado === 'fallo' ||
-      estado === 'omitido'
-
   } catch (error) {
     if (rate(error)) pause()
 
-    console.warn(
-      '[BLACKLIST AUTO]',
-      error.message
-    )
-
-    retry = true
-
   } finally {
-    // Hasta dos reintentos adicionales.
-
-    if (retry && job.attempts < 2) {
-      job.attempts++
-
-      job.next = Math.max(
-        Date.now() + 10000 * job.attempts,
-        mem.pausa
-      )
-
-    } else {
-      mem.cola.delete(key)
-    }
-
     mem.busy = false
-
-    activarCola()
-  }
-}
-
-// ============================================================
-// 📥 AGREGAR COMPROBACIÓN A LA COLA
-// ============================================================
-
-async function auto(conn, m, refs) {
-  if (!conn || !autorizado(m?.chat)) return
-
-  if (!valid(refs)) {
-    console.warn(
-      '[BLACKLIST AUTO] Identidad del remitente inválida o ambigua'
-    )
-
-    return
-  }
-
-  try {
-    const db = readDB()
-
-    if (!lista(db).length) return
-
-    const direct =
-      buscar(db, refs).hits.length > 0
-
-    const key =
-      m.chat + ':' +
-      refs.slice().sort().join('|')
-
-    // Evitar comprobaciones repetidas de usuarios
-    // que no pertenecen a la lista negra.
-
-    if (
-      !direct &&
-      (mem.negativos.get(key) || 0) > Date.now()
-    ) {
-      return
-    }
-
-    // No duplicar trabajos pendientes.
-
-    if (mem.cola.has(key)) return
-
-    // Protección contra saturación de memoria.
-
-    if (mem.cola.size >= 500) {
-      console.warn(
-        '[BLACKLIST AUTO] Cola llena; se omitió una comprobación'
-      )
-
-      return
-    }
-
-    mem.cola.set(key, {
-      conn,
-      chat: m.chat,
-      refs,
-      direct,
-      attempts: 0,
-      next: Date.now()
-    })
-
-    activarCola()
-
-  } catch (error) {
-    console.warn(
-      '[BLACKLIST AUTO]',
-      error.message
-    )
   }
 }
 
@@ -1491,13 +1195,6 @@ handler.all = async function (m) {
     ids(
       m.sender,
       m.senderAlt,
-      m.senderPn,
-      normalize(m.senderLid, 'lid'),
-      m.key?.participantPn,
-      normalize(
-        m.key?.participantLid,
-        'lid'
-      ),
       m.key?.participant,
       m.key?.participantAlt
     )
@@ -1515,11 +1212,11 @@ handler.before = async function (
   if (
     !m?.isGroup ||
     ![27, 31].includes(m.messageStubType)
-  ) {
-    return false
-  }
+  ) return false
 
   for (const user of m.messageStubParameters || []) {
+    if (paused()) break
+
     await auto(
       conn || this,
       m,

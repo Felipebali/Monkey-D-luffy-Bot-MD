@@ -1,6 +1,6 @@
 // 📂 plugins/_auto-leave.js
-// 🤖 WHATSAPP-BOT — AUTO LEAVE V1.1
-// 🛡️ ADMIN PROTECTION EDITION
+// 🤖 WHATSAPP-BOT — AUTO LEAVE V1.2
+// 🛡️ INSTANT LEAVE EDITION
 // Node.js 24 — PN/LID
 
 // ============================================================
@@ -9,12 +9,10 @@
 
 const CONFIG = {
   activo: true,
-
-  espera: 60 * 1000,
-
-  revision: 30 * 1000,
-
+  espera: 60000,
+  revision: 30000,
   avisos: true,
+  salidaInmediata: true,
 
   // Grupos protegidos contra la salida automática.
   excepciones: []
@@ -37,9 +35,9 @@ De lo contrario, abandonaré el grupo automáticamente.
 
 ╰━━━━━━━━━━━━━━━━━━━━╯`,
 
-  cancelado: `╭━━━〔 ✅ *PERMISOS* 〕━━━╮
+  cancelado: `╭━━━〔 👑 *PERMISOS* 〕━━━╮
 
-👑 *PERMISOS RESTABLECIDOS*
+✅ *PERMISOS RESTABLECIDOS*
 
 Gracias por otorgarme administrador.
 
@@ -57,6 +55,18 @@ No recibí permisos de administrador dentro del tiempo establecido.
 
 👋 ¡Hasta pronto!
 
+╰━━━━━━━━━━━━━━━━━━━━╯`,
+
+  degradado: `╭━━━〔 🚨 *SEGURIDAD* 〕━━━╮
+
+❌ *PERMISOS RETIRADOS*
+
+He detectado que me quitaron los permisos de administrador.
+
+🛡️ Por motivos de seguridad, abandonaré el grupo inmediatamente.
+
+👋 ¡Hasta pronto!
+
 ╰━━━━━━━━━━━━━━━━━━━━╯`
 }
 
@@ -65,13 +75,11 @@ No recibí permisos de administrador dentro del tiempo establecido.
 // ============================================================
 
 const KEY = Symbol.for(
-  'whatsapp-bot.auto-leave.v11'
+  'whatsapp-bot.auto-leave.v12'
 )
 
 if (!globalThis[KEY]) {
   globalThis[KEY] = {
-    pendientes: new Map(),
-    revisando: new Set(),
     conexiones: new WeakMap()
   }
 }
@@ -119,6 +127,37 @@ function identidadValida(refs) {
   )
 }
 
+function coinciden(a, b) {
+  if (!identidadValida(a)) return false
+  if (!identidadValida(b)) return false
+
+  if (!identidadValida(identidades(a, b))) {
+    return false
+  }
+
+  return a.some(jid => b.includes(jid))
+}
+
+// ============================================================
+// ⏱️ CONTROL DE TIEMPOS
+// ============================================================
+
+function conTimeout(promesa, tiempo = 10000) {
+  let timer
+
+  return Promise.race([
+    Promise.resolve(promesa),
+
+    new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('TIMEOUT'))
+      }, tiempo)
+    })
+  ]).finally(() => {
+    clearTimeout(timer)
+  })
+}
+
 // ============================================================
 // 🔍 RESOLVER PN/LID
 // ============================================================
@@ -131,8 +170,6 @@ async function resolver(conn, refs) {
   if (!mapping) return encontrados
 
   for (const jid of refs) {
-    let timer
-
     try {
       const esLid = jid.endsWith('@lid')
 
@@ -144,22 +181,12 @@ async function resolver(conn, refs) {
         ? mapping.getPNForLID
         : mapping.getLIDForPN
 
-      if (typeof metodo !== 'function') {
-        continue
-      }
+      if (typeof metodo !== 'function') continue
 
-      const resultado = await Promise.race([
-        Promise.resolve(
-          metodo.call(mapping, jid)
-        ),
-
-        new Promise(resolve => {
-          timer = setTimeout(
-            () => resolve(null),
-            1500
-          )
-        })
-      ])
+      const resultado = await conTimeout(
+        metodo.call(mapping, jid),
+        1500
+      )
 
       const convertido = normalizar(
         resultado,
@@ -173,11 +200,7 @@ async function resolver(conn, refs) {
         encontrados.push(convertido)
       }
 
-    } catch {
-      // Funcionamiento silencioso.
-    } finally {
-      clearTimeout(timer)
-    }
+    } catch {}
   }
 
   const resultado = identidades(encontrados)
@@ -211,6 +234,12 @@ async function obtenerBot(conn) {
 }
 
 function participanteRefs(participante) {
+  if (typeof participante === 'string') {
+    return identidades(participante)
+  }
+
+  if (!participante) return []
+
   return identidades(
     participante.id,
     participante.jid,
@@ -226,8 +255,9 @@ function participanteRefs(participante) {
 
 async function estadoAdmin(conn, chat, datos = null) {
   try {
-    const metadata = datos ||
-      await conn.groupMetadata(chat)
+    const metadata = datos || await conTimeout(
+      conn.groupMetadata(chat)
+    )
 
     if (
       !metadata ||
@@ -241,21 +271,11 @@ async function estadoAdmin(conn, chat, datos = null) {
     if (!identidadValida(bot)) return null
 
     const encontrados = metadata.participants.filter(
-      participante => {
-        const refs = participanteRefs(participante)
-
-        if (!identidadValida(refs)) return false
-
-        const combinados = identidades(bot, refs)
-
-        if (!identidadValida(combinados)) {
-          return false
-        }
-
-        return refs.some(
-          jid => bot.includes(jid)
+      participante =>
+        coinciden(
+          bot,
+          participanteRefs(participante)
         )
-      }
     )
 
     // No salir si la identidad del bot es incierta.
@@ -266,14 +286,15 @@ async function estadoAdmin(conn, chat, datos = null) {
 
     const participante = encontrados[0]
 
-    const esAdmin =
+    if (
       participante.admin === 'admin' ||
       participante.admin === 'superadmin' ||
       participante.admin === true ||
       participante.isAdmin === true ||
       participante.isSuperAdmin === true
-
-    if (esAdmin) return true
+    ) {
+      return true
+    }
 
     if (
       participante.admin === null ||
@@ -297,7 +318,7 @@ async function estadoAdmin(conn, chat, datos = null) {
 }
 
 // ============================================================
-// 💬 ENVIAR AVISOS EXCLUSIVAMENTE AL GRUPO
+// 💬 AVISOS EXCLUSIVAMENTE EN GRUPOS
 // ============================================================
 
 async function avisar(conn, chat, texto) {
@@ -305,56 +326,69 @@ async function avisar(conn, chat, texto) {
 
   if (!chat?.endsWith('@g.us')) return
 
-  let timer
-
   try {
-    await Promise.race([
+    await conTimeout(
       conn.sendMessage(chat, {
         text: texto
       }),
-
-      new Promise(resolve => {
-        timer = setTimeout(resolve, 5000)
-      })
-    ])
+      5000
+    )
 
   } catch {
-    // Si el grupo está cerrado y el bot no
-    // puede escribir, continuar normalmente.
-
-  } finally {
-    clearTimeout(timer)
+    // Si el grupo está cerrado, continuar.
   }
 }
 
 // ============================================================
-// 🔑 IDENTIFICADOR DE BOT Y GRUPO
+// 🔒 COMPROBAR GRUPOS AUTORIZADOS
 // ============================================================
 
-function obtenerKey(conn, chat) {
-  const bot = normalizar(
-    conn.user?.id || conn.user?.jid
+function permitido(estado, chat) {
+  return (
+    CONFIG.activo &&
+    !estado.cerrado &&
+    typeof chat === 'string' &&
+    chat.endsWith('@g.us') &&
+    !CONFIG.excepciones.includes(chat)
   )
-
-  if (!bot) return ''
-
-  return bot + ':' + chat
 }
 
 // ============================================================
-// ❌ CANCELAR SALIDA
+// ❌ CANCELAR TEMPORIZADOR
 // ============================================================
 
-async function cancelar(conn, chat, key, aviso = false) {
-  const pendiente = mem.pendientes.get(key)
+function cancelarTimer(estado, chat) {
+  const registro = estado.pendientes.get(chat)
 
-  if (!pendiente) return
+  if (!registro) return false
 
-  clearTimeout(pendiente.timer)
+  clearTimeout(registro.timer)
 
-  mem.pendientes.delete(key)
+  estado.pendientes.delete(chat)
 
-  if (aviso && CONFIG.activo) {
+  return true
+}
+
+// ============================================================
+// 👑 CANCELAR SALIDA POR ADMINISTRADOR
+// ============================================================
+
+async function cancelarSalida(conn, estado, chat) {
+  const pendiente = cancelarTimer(
+    estado,
+    chat
+  )
+
+  const inmediato = estado.degradados.delete(chat)
+
+  estado.permisos.set(chat, true)
+
+  estado.advertidos.delete(chat)
+
+  if (
+    (pendiente || inmediato) &&
+    permitido(estado, chat)
+  ) {
     await avisar(
       conn,
       chat,
@@ -364,172 +398,174 @@ async function cancelar(conn, chat, key, aviso = false) {
 }
 
 // ============================================================
-// 🚪 ABANDONAR GRUPO AUTOMÁTICAMENTE
+// 🚪 ABANDONAR GRUPO
 // ============================================================
 
-async function abandonar(conn, chat, key, registro) {
+async function abandonar(
+  conn,
+  estado,
+  chat,
+  inmediato = false
+) {
+  if (!permitido(estado, chat)) return
+
+  if (estado.saliendo.has(chat)) return
+
+  estado.saliendo.add(chat)
+
   try {
-    if (mem.pendientes.get(key) !== registro) {
-      return
-    }
+    // Confirmar permisos antes de salir.
 
-    if (!CONFIG.activo) return
+    const admin = await estadoAdmin(
+      conn,
+      chat
+    )
 
-    if (CONFIG.excepciones.includes(chat)) {
-      return
-    }
-
-    if (!conn.user) return
-
-    // Verificar permisos después de los 60 segundos.
-
-    const admin = await estadoAdmin(conn, chat)
-
-    if (mem.pendientes.get(key) !== registro) {
-      return
-    }
-
-    // Si recibió administrador, cancelar salida.
+    if (!permitido(estado, chat)) return
 
     if (admin === true) {
-      await cancelar(
+      await cancelarSalida(
         conn,
-        chat,
-        key,
-        true
+        estado,
+        chat
       )
 
       return
     }
 
-    // Si no podemos confirmar sus permisos,
-    // no abandonar el grupo.
-
     if (admin !== false) return
 
-    // Aviso de despedida.
+    cancelarTimer(estado, chat)
 
-    await avisar(
-      conn,
-      chat,
-      MENSAJES.salida
-    )
+    // Evitar despedidas duplicadas.
 
-    // Última comprobación de seguridad.
+    if (!estado.despedidas.has(chat)) {
+      estado.despedidas.add(chat)
 
-    if (mem.pendientes.get(key) !== registro) {
-      return
+      await avisar(
+        conn,
+        chat,
+        inmediato
+          ? MENSAJES.degradado
+          : MENSAJES.salida
+      )
     }
 
-    if (!CONFIG.activo) return
+    // Última comprobación antes de abandonar.
 
-    if (CONFIG.excepciones.includes(chat)) {
-      return
-    }
+    if (!permitido(estado, chat)) return
 
     const confirmacion = await estadoAdmin(
       conn,
       chat
     )
 
-    if (mem.pendientes.get(key) !== registro) {
-      return
-    }
+    if (!permitido(estado, chat)) return
 
     if (confirmacion === true) {
-      await cancelar(
+      await cancelarSalida(
         conn,
-        chat,
-        key,
-        true
+        estado,
+        chat
       )
+
+      estado.despedidas.delete(chat)
 
       return
     }
 
     if (confirmacion !== false) return
 
-    // Abandonar el grupo.
+    await conTimeout(
+      conn.groupLeave(chat),
+      15000
+    )
 
-    await conn.groupLeave(chat)
+    estado.permisos.delete(chat)
+    estado.degradados.delete(chat)
+    estado.advertidos.delete(chat)
+    estado.despedidas.delete(chat)
 
   } catch {
-    // Sin mensajes privados ni errores en consola.
+    // Sin mensajes privados ni registros.
 
   } finally {
-    if (mem.pendientes.get(key) === registro) {
-      mem.pendientes.delete(key)
-    }
+    estado.saliendo.delete(chat)
   }
 }
 
 // ============================================================
-// ⏳ PROGRAMAR SALIDA AUTOMÁTICA
+// ⏳ PROGRAMAR SALIDA DE 60 SEGUNDOS
 // ============================================================
 
-async function programar(conn, chat, key) {
-  // Evitar avisos y temporizadores duplicados.
+async function programar(conn, estado, chat) {
+  if (!permitido(estado, chat)) return
 
-  if (mem.pendientes.has(key)) return
+  if (estado.pendientes.has(chat)) return
+
+  if (estado.saliendo.has(chat)) return
 
   const registro = {
     inicio: Date.now(),
     timer: null
   }
 
-  mem.pendientes.set(key, registro)
+  estado.pendientes.set(chat, registro)
 
-  registro.timer = setTimeout(() => {
-    abandonar(
-      conn,
-      chat,
-      key,
-      registro
-    )
+  registro.timer = setTimeout(async () => {
+    if (
+      estado.pendientes.get(chat) !== registro
+    ) {
+      return
+    }
+
+    try {
+      await abandonar(
+        conn,
+        estado,
+        chat,
+        false
+      )
+
+    } finally {
+      if (
+        estado.pendientes.get(chat) === registro
+      ) {
+        estado.pendientes.delete(chat)
+      }
+    }
   }, CONFIG.espera)
 
   registro.timer.unref?.()
 
-  // Enviar una sola advertencia por proceso.
+  if (!estado.advertidos.has(chat)) {
+    estado.advertidos.add(chat)
 
-  await avisar(
-    conn,
-    chat,
-    MENSAJES.advertencia
-  )
+    await avisar(
+      conn,
+      chat,
+      MENSAJES.advertencia
+    )
+  }
 }
 
 // ============================================================
-// 🔎 REVISAR GRUPO
+// 🔎 REVISAR PERMISOS DEL GRUPO
 // ============================================================
 
-async function revisarGrupo(conn, chat, datos = null) {
-  if (!CONFIG.activo || !conn?.user) return
+async function revisarGrupo(
+  conn,
+  estado,
+  chat,
+  datos = null
+) {
+  if (!permitido(estado, chat)) return
 
-  if (
-    typeof chat !== 'string' ||
-    !chat.endsWith('@g.us')
-  ) {
-    return
-  }
+  if (estado.revisando.has(chat)) return
 
-  const key = obtenerKey(conn, chat)
+  if (estado.saliendo.has(chat)) return
 
-  if (!key) return
-
-  if (CONFIG.excepciones.includes(chat)) {
-    await cancelar(
-      conn,
-      chat,
-      key
-    )
-
-    return
-  }
-
-  if (mem.revisando.has(key)) return
-
-  mem.revisando.add(key)
+  estado.revisando.add(chat)
 
   try {
     const admin = await estadoAdmin(
@@ -538,39 +574,136 @@ async function revisarGrupo(conn, chat, datos = null) {
       datos
     )
 
-    // 👑 Tiene administrador.
+    if (!permitido(estado, chat)) return
+
+    if (admin === null) return
+
+    const anterior = estado.permisos.get(chat)
+
+    estado.permisos.set(chat, admin)
+
+    // 👑 Actualmente tiene administrador.
 
     if (admin === true) {
-      await cancelar(
+      await cancelarSalida(
         conn,
+        estado,
+        chat
+      )
+
+      estado.despedidas.delete(chat)
+
+      return
+    }
+
+    // 🚨 Antes era admin y ahora no lo es.
+
+    if (
+      CONFIG.salidaInmediata &&
+      (
+        anterior === true ||
+        estado.degradados.has(chat)
+      )
+    ) {
+      estado.degradados.add(chat)
+
+      cancelarTimer(estado, chat)
+
+      await abandonar(
+        conn,
+        estado,
         chat,
-        key,
         true
       )
 
       return
     }
 
-    // ⚠️ No tiene administrador.
+    // ⏳ Nunca tuvo admin: esperar 60 segundos.
 
-    if (admin === false) {
-      await programar(
-        conn,
-        chat,
-        key
-      )
-
-      return
-    }
-
-    // Permisos desconocidos: no iniciar salida.
+    await programar(
+      conn,
+      estado,
+      chat
+    )
 
   } catch {
-    // Funcionamiento silencioso.
 
   } finally {
-    mem.revisando.delete(key)
+    estado.revisando.delete(chat)
   }
+}
+
+// ============================================================
+// 🚨 DETECTAR SI LE QUITARON ADMIN AL BOT
+// ============================================================
+
+async function detectarDegradacion(
+  conn,
+  estado,
+  evento
+) {
+  const chat = evento?.id
+
+  if (!permitido(estado, chat)) return
+
+  if (evento.action !== 'demote') return
+
+  const bot = await obtenerBot(conn)
+
+  if (!identidadValida(bot)) return
+
+  const participantes = Array.isArray(
+    evento.participants
+  )
+    ? evento.participants
+    : []
+
+  let esBot = false
+
+  for (const participante of participantes) {
+    const refs = await resolver(
+      conn,
+      participanteRefs(participante)
+    )
+
+    if (coinciden(bot, refs)) {
+      esBot = true
+      break
+    }
+  }
+
+  // Si degradaron a otro administrador,
+  // no activar la salida inmediata.
+
+  if (!esBot) return
+
+  if (!CONFIG.salidaInmediata) {
+    await revisarGrupo(
+      conn,
+      estado,
+      chat
+    )
+
+    return
+  }
+
+  if (!permitido(estado, chat)) return
+
+  estado.degradados.add(chat)
+
+  estado.permisos.set(chat, false)
+
+  cancelarTimer(estado, chat)
+
+  // 🚪 Salir sin esperar los 60 segundos.
+
+  await abandonar(
+    conn,
+    estado,
+    chat,
+    true
+  )
 }
 
 // ============================================================
@@ -578,9 +711,11 @@ async function revisarGrupo(conn, chat, datos = null) {
 // ============================================================
 
 async function revisarTodos(conn, estado) {
-  if (!CONFIG.activo || !conn?.user) return
+  if (!CONFIG.activo) return
 
-  if (estado.ocupado || estado.cerrado) return
+  if (estado.cerrado || estado.ocupado) return
+
+  if (!conn?.user) return
 
   estado.ocupado = true
 
@@ -592,8 +727,10 @@ async function revisarTodos(conn, estado) {
       return
     }
 
-    const grupos =
-      await conn.groupFetchAllParticipating()
+    const grupos = await conTimeout(
+      conn.groupFetchAllParticipating(),
+      30000
+    )
 
     if (!grupos || typeof grupos !== 'object') {
       return
@@ -602,15 +739,14 @@ async function revisarTodos(conn, estado) {
     for (const [chat, datos] of Object.entries(grupos)) {
       if (estado.cerrado) break
 
-      if (!chat.endsWith('@g.us')) continue
+      if (!permitido(estado, chat)) continue
 
       await revisarGrupo(
         conn,
+        estado,
         chat,
         datos
       )
-
-      // Evitar solicitudes excesivas.
 
       await new Promise(resolve => {
         setTimeout(resolve, 500)
@@ -618,7 +754,6 @@ async function revisarTodos(conn, estado) {
     }
 
   } catch {
-    // Sin registros innecesarios.
 
   } finally {
     estado.ocupado = false
@@ -626,7 +761,7 @@ async function revisarTodos(conn, estado) {
 }
 
 // ============================================================
-// 📡 DETECTAR CAMBIOS DE ADMINISTRADOR
+// 📡 INICIAR DETECCIÓN AUTOMÁTICA
 // ============================================================
 
 function iniciar(conn) {
@@ -637,55 +772,84 @@ function iniciar(conn) {
   if (mem.conexiones.has(conn)) return
 
   const estado = {
-    ocupado: false,
     cerrado: false,
-    intervalo: null
+    ocupado: false,
+    intervalo: null,
+
+    pendientes: new Map(),
+    permisos: new Map(),
+
+    revisando: new Set(),
+    saliendo: new Set(),
+    degradados: new Set(),
+    advertidos: new Set(),
+    despedidas: new Set()
   }
 
   mem.conexiones.set(conn, estado)
 
-  const bot = normalizar(
-    conn.user?.id || conn.user?.jid
-  )
-
-  // Detectar cambios de participantes y permisos.
+  // ==========================================================
+  // 👥 EVENTOS DE PARTICIPANTES
+  // ==========================================================
 
   const participantesUpdate = async evento => {
-    if (estado.cerrado) return
+    try {
+      if (estado.cerrado) return
 
-    if (!evento?.id) return
+      const chat = evento?.id
 
-    if (
-      evento.action === 'add' ||
-      evento.action === 'remove' ||
-      evento.action === 'promote' ||
-      evento.action === 'demote'
-    ) {
-      await revisarGrupo(
-        conn,
-        evento.id
-      )
-    }
-  }
+      if (!permitido(estado, chat)) return
 
-  // Detectar nuevos grupos.
+      if (evento.action === 'demote') {
+        await detectarDegradacion(
+          conn,
+          estado,
+          evento
+        )
+      }
 
-  const gruposUpdate = async eventos => {
-    if (estado.cerrado) return
-
-    if (!Array.isArray(eventos)) return
-
-    for (const evento of eventos) {
-      if (evento?.id) {
+      if (
+        evento.action === 'add' ||
+        evento.action === 'remove' ||
+        evento.action === 'promote' ||
+        evento.action === 'demote'
+      ) {
         await revisarGrupo(
           conn,
+          estado,
+          chat
+        )
+      }
+
+    } catch {}
+  }
+
+  // ==========================================================
+  // 🆕 NUEVOS GRUPOS
+  // ==========================================================
+
+  const gruposUpdate = async eventos => {
+    try {
+      if (estado.cerrado) return
+
+      if (!Array.isArray(eventos)) return
+
+      for (const evento of eventos) {
+        if (!evento?.id) continue
+
+        await revisarGrupo(
+          conn,
+          estado,
           evento.id
         )
       }
-    }
+
+    } catch {}
   }
 
-  // Limpiar temporizadores al desconectarse.
+  // ==========================================================
+  // 🔌 LIMPIEZA AL DESCONECTARSE
+  // ==========================================================
 
   const connectionUpdate = evento => {
     if (evento?.connection !== 'close') {
@@ -696,37 +860,42 @@ function iniciar(conn) {
 
     clearInterval(estado.intervalo)
 
-    conn.ev.off(
-      'group-participants.update',
-      participantesUpdate
-    )
-
-    conn.ev.off(
-      'groups.upsert',
-      gruposUpdate
-    )
-
-    conn.ev.off(
-      'connection.update',
-      connectionUpdate
-    )
-
-    if (bot) {
-      for (const key of mem.pendientes.keys()) {
-        if (key.startsWith(bot + ':')) {
-          const registro = mem.pendientes.get(key)
-
-          if (registro) {
-            clearTimeout(registro.timer)
-          }
-
-          mem.pendientes.delete(key)
-        }
-      }
+    for (const registro of estado.pendientes.values()) {
+      clearTimeout(registro.timer)
     }
+
+    estado.pendientes.clear()
+    estado.permisos.clear()
+    estado.revisando.clear()
+    estado.saliendo.clear()
+    estado.degradados.clear()
+    estado.advertidos.clear()
+    estado.despedidas.clear()
+
+    try {
+      conn.ev.off(
+        'group-participants.update',
+        participantesUpdate
+      )
+
+      conn.ev.off(
+        'groups.upsert',
+        gruposUpdate
+      )
+
+      conn.ev.off(
+        'connection.update',
+        connectionUpdate
+      )
+
+    } catch {}
 
     mem.conexiones.delete(conn)
   }
+
+  // ==========================================================
+  // 📡 REGISTRAR EVENTOS
+  // ==========================================================
 
   conn.ev.on(
     'group-participants.update',
@@ -743,7 +912,7 @@ function iniciar(conn) {
     connectionUpdate
   )
 
-  // Revisión automática periódica.
+  // Revisión automática cada 30 segundos.
 
   estado.intervalo = setInterval(() => {
     revisarTodos(

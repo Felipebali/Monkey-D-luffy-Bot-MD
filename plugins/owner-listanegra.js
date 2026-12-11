@@ -15,7 +15,8 @@ const GRUPOS_AUTORIZADOS = new Set([
   '120363411879032168@g.us',
   '120363412111933069@g.us',
   '120363413008834967@g.us',
-  '120363412762075984@g.us'
+  '120363412762075984@g.us',
+  '120363432410973678@g.us'
 ])
 
 const FILE = path.resolve('./database/blacklist.json')

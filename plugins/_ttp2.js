@@ -1,21 +1,25 @@
-
 /**
  * 📂 plugins/ttp2.js
- * 🤖 WHATSAPP-BOT — TEXT TO STICKER V2
+ * 🤖 WHATSAPP-BOT — TTP2 V2.1 EMOJI ULTRA EDITION
  *
- * 🎨 10 estilos de texto
+ * 🎨 10 estilos originales
  * 🌈 Colores degradados
  * ✨ Efectos de neón y sombras
- * 🔠 Tamaño de texto automático
+ * 😂 Emojis a color
+ * 🇺🇾 Banderas y emojis compuestos
+ * 🔠 Tamaño automático
  * 🖼️ Fondo transparente
  * 💾 Generación local
  * 🌐 Sin APIs externas
  * 👥 Solo grupos
  * 🔇 Sin spam
+ * ⏳ Sin cooldown
+ * ⚡ Node.js 24
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import sharp from 'sharp'
 
@@ -27,20 +31,22 @@ const CONFIG = {
     size: 512,
     maxTexto: 150,
     maxConcurrent: 3,
-    maxSticker: 100 * 1024
+    maxSticker: 100 * 1024,
+    pausa429: 15 * 60 * 1000
 }
 
 const require = createRequire(import.meta.url)
 const processing = new Set()
 
+let pausaHasta = 0
+
 // ============================================================
-// 🔠 REGISTRAR FUENTE
+// 🔠 REGISTRAR FUENTE PRINCIPAL
 // ============================================================
 
 let FONT = 'sans-serif'
 
 try {
-
     const fontPath = path.join(
         path.dirname(
             require.resolve('@fontsource/roboto/package.json')
@@ -64,7 +70,6 @@ try {
     )
 
 } catch (error) {
-
     console.log(
         '[TTP2] Error de fuente:',
         error.message
@@ -72,7 +77,203 @@ try {
 }
 
 // ============================================================
-// 🎨 ESTILOS DISPONIBLES
+// 😂 REGISTRAR FUENTE DE EMOJIS
+// ============================================================
+
+let EMOJI_FONT = 'Noto Color Emoji'
+let emojiCargado = false
+
+const rutasEmoji = [
+    path.resolve(process.cwd(), 'fonts/NotoColorEmoji.ttf'),
+    path.resolve(process.cwd(), 'assets/fonts/NotoColorEmoji.ttf'),
+    path.resolve(process.cwd(), 'media/fonts/NotoColorEmoji.ttf'),
+    path.resolve(process.cwd(), 'src/fonts/NotoColorEmoji.ttf'),
+
+    '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
+    '/usr/share/fonts/noto/NotoColorEmoji.ttf',
+    '/usr/local/share/fonts/NotoColorEmoji.ttf',
+
+    'C:/Windows/Fonts/seguiemj.ttf'
+]
+
+for (const ruta of rutasEmoji) {
+    try {
+        if (!existsSync(ruta)) continue
+
+        const registrada = GlobalFonts.registerFromPath(
+            ruta,
+            'TTP2Emoji'
+        )
+
+        if (registrada) {
+            EMOJI_FONT = 'TTP2Emoji'
+            emojiCargado = true
+            break
+        }
+
+    } catch {}
+}
+
+if (emojiCargado) {
+    console.log('[TTP2] Fuente de emojis cargada.')
+} else {
+    console.warn(
+        '[TTP2] Usando fuentes de emojis del sistema.'
+    )
+}
+
+// ============================================================
+// 🔗 SEGMENTACIÓN UNICODE
+// ============================================================
+
+const segmentador = new Intl.Segmenter('es', {
+    granularity: 'grapheme'
+})
+
+function caracteres(texto) {
+    return Array.from(
+        segmentador.segment(String(texto)),
+        item => item.segment
+    )
+}
+
+function esEmoji(texto) {
+    return /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u20E3]/u
+        .test(texto)
+}
+
+function contieneEmoji(texto) {
+    return caracteres(texto).some(esEmoji)
+}
+
+// ============================================================
+// 🔤 FUENTES PARA TEXTO Y EMOJIS
+// ============================================================
+
+function fuenteTexto(tam) {
+    const familia = FONT === 'sans-serif'
+        ? 'sans-serif'
+        : `"${FONT}"`
+
+    return `900 ${tam}px ${familia}`
+}
+
+function fuenteEmoji(tam) {
+    return `400 ${tam}px "${EMOJI_FONT}", "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif`
+}
+
+// ============================================================
+// 📝 SEPARAR TEXTO Y EMOJIS
+// ============================================================
+
+function dividirSegmentos(texto) {
+    const segmentos = []
+
+    let acumulado = ''
+
+    for (const caracter of caracteres(texto)) {
+
+        if (esEmoji(caracter)) {
+
+            if (acumulado) {
+                segmentos.push({
+                    texto: acumulado,
+                    emoji: false
+                })
+
+                acumulado = ''
+            }
+
+            segmentos.push({
+                texto: caracter,
+                emoji: true
+            })
+
+        } else {
+            acumulado += caracter
+        }
+    }
+
+    if (acumulado) {
+        segmentos.push({
+            texto: acumulado,
+            emoji: false
+        })
+    }
+
+    return segmentos
+}
+
+// ============================================================
+// 📏 MEDIR TEXTO Y EMOJIS
+// ============================================================
+
+function medirSegmentos(ctx, texto, tam) {
+    ctx.save()
+
+    const segmentos = dividirSegmentos(texto)
+
+    let ancho = 0
+    let ascent = 0
+    let descent = 0
+
+    for (const segmento of segmentos) {
+
+        ctx.font = segmento.emoji
+            ? fuenteEmoji(tam)
+            : fuenteTexto(tam)
+
+        const metrics = ctx.measureText(
+            segmento.texto
+        )
+
+        segmento.ancho = metrics.width
+
+        segmento.ascent = Math.max(
+            0,
+            metrics.actualBoundingBoxAscent ||
+            tam * 0.8
+        )
+
+        segmento.descent = Math.max(
+            0,
+            metrics.actualBoundingBoxDescent ||
+            tam * 0.2
+        )
+
+        ancho += segmento.ancho
+
+        ascent = Math.max(
+            ascent,
+            segmento.ascent
+        )
+
+        descent = Math.max(
+            descent,
+            segmento.descent
+        )
+    }
+
+    ctx.restore()
+
+    return {
+        segmentos,
+        ancho,
+        ascent,
+        descent
+    }
+}
+
+function medirTexto(ctx, texto, tam) {
+    return medirSegmentos(
+        ctx,
+        texto,
+        tam
+    ).ancho
+}
+
+// ============================================================
+// 🎨 10 ESTILOS ORIGINALES
 // ============================================================
 
 const ESTILOS = {
@@ -160,7 +361,6 @@ const ESTILOS = {
 // ============================================================
 
 function estiloAleatorio() {
-
     const estilos = Object.keys(ESTILOS)
 
     return estilos[
@@ -176,8 +376,8 @@ function menu(prefix = '.') {
 
     return `╭━━〔 🎨 *TTP2 STICKERS* 〕━━╮
 ┃
-┃ 🖼️ Texto a sticker
-┃ ✨ Estilos disponibles:
+┃ ✨ *EMOJI ULTRA EDITION*
+┃ 🖼️ Texto y emojis a sticker
 ┃
 ┃ ⚡ neon
 ┃ 🔥 fuego
@@ -190,14 +390,41 @@ function menu(prefix = '.') {
 ┃ 💜 morado
 ┃ ❤️ rojo
 ┃
-┃ 📌 *EJEMPLOS*
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 📝 *EJEMPLOS* 〕━━╮
+┃
 ┃ ${prefix}ttp2 Hola mundo
 ┃ ${prefix}ttp2 neon | Hola
 ┃ ${prefix}ttp2 fuego | Buenas
 ┃ ${prefix}ttp2 dorado | OWNER
 ┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 😂 *EMOJIS* 〕━━╮
+┃
+┃ ${prefix}ttp2 😂😂😂
+┃ ${prefix}ttp2 🩷🧸
+┃ ${prefix}ttp2 neon | Hola 😎
+┃ ${prefix}ttp2 fuego | Modo bestia 🔥
+┃ ${prefix}ttp2 rosa | Te amo ❤️
+┃ ${prefix}ttp2 dorado | OWNER 👑
+┃ ${prefix}ttp2 🇺🇾
+┃ ${prefix}ttp2 👍🏽
+┃ ${prefix}ttp2 👨‍👩‍👧‍👦
+┃
+╰━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 ⚙️ *INFORMACIÓN* 〕━━╮
+┃
 ┃ 🎲 Sin estilo: aleatorio
 ┃ 📝 Máximo 150 caracteres
+┃ 🎨 10 estilos disponibles
+┃ 😂 Emojis a color
+┃ 🖼️ Fondo transparente
+┃ 🌐 Sin APIs externas
+┃ ⏳ Sin cooldown
+┃ 💎 Versión 2.1
 ┃
 ╰━━〔 *WHATSAPP-BOT* 〕━━╯`
 }
@@ -206,9 +433,14 @@ function menu(prefix = '.') {
 // 📝 SEPARAR TEXTO EN LÍNEAS
 // ============================================================
 
-function dividirTexto(ctx, texto, maxWidth) {
-
+function dividirTexto(ctx, texto, maxWidth, tam) {
     const lineas = []
+
+    const medir = valor => medirTexto(
+        ctx,
+        valor,
+        tam
+    )
 
     for (const parrafo of texto.split('\n')) {
 
@@ -217,7 +449,9 @@ function dividirTexto(ctx, texto, maxWidth) {
             continue
         }
 
-        const palabras = parrafo.trim().split(/\s+/)
+        const palabras = parrafo
+            .trim()
+            .split(/\s+/)
 
         let linea = ''
 
@@ -227,44 +461,35 @@ function dividirTexto(ctx, texto, maxWidth) {
                 ? `${linea} ${palabra}`
                 : palabra
 
-            if (
-                ctx.measureText(prueba).width <= maxWidth
-            ) {
-
+            if (medir(prueba) <= maxWidth) {
                 linea = prueba
-
                 continue
             }
 
             if (linea) {
-
                 lineas.push(linea)
                 linea = ''
             }
 
-            // Dividir palabras demasiado largas.
-
-            if (
-                ctx.measureText(palabra).width > maxWidth
-            ) {
+            if (medir(palabra) > maxWidth) {
 
                 let fragmento = ''
 
-                for (const letra of Array.from(palabra)) {
+                // No dividir emojis compuestos.
 
-                    const siguiente = fragmento + letra
+                for (const letra of caracteres(palabra)) {
+
+                    const siguiente =
+                        fragmento + letra
 
                     if (
                         fragmento &&
-                        ctx.measureText(siguiente).width >
-                            maxWidth
+                        medir(siguiente) > maxWidth
                     ) {
-
                         lineas.push(fragmento)
                         fragmento = letra
 
                     } else {
-
                         fragmento = siguiente
                     }
                 }
@@ -272,7 +497,6 @@ function dividirTexto(ctx, texto, maxWidth) {
                 linea = fragmento
 
             } else {
-
                 linea = palabra
             }
         }
@@ -290,43 +514,72 @@ function dividirTexto(ctx, texto, maxWidth) {
 // ============================================================
 
 function ajustarTexto(ctx, texto) {
-
     const maxWidth = 420
     const maxHeight = 420
 
+    const visibles = caracteres(texto)
+        .filter(c => c.trim())
+
+    const soloEmojis =
+        visibles.length > 0 &&
+        visibles.every(esEmoji)
+
+    // Los emojis solos pueden ocupar más espacio.
+
+    const tamInicial = soloEmojis
+        ? 340
+        : 125
+
     for (
-        let fontSize = 125;
+        let fontSize = tamInicial;
         fontSize >= 12;
         fontSize -= 2
     ) {
 
-        ctx.font = `900 ${fontSize}px "${FONT}"`
-
         const lineas = dividirTexto(
             ctx,
             texto,
-            maxWidth
+            maxWidth,
+            fontSize
         )
 
-        const lineHeight = fontSize * 1.18
+        const medidas = lineas.map(
+            linea => medirSegmentos(
+                ctx,
+                linea,
+                fontSize
+            )
+        )
+
+        const alturaMaxima = medidas.reduce(
+            (max, medida) => Math.max(
+                max,
+                medida.ascent + medida.descent
+            ),
+            0
+        )
+
+        const lineHeight = Math.max(
+            fontSize * 1.18,
+            alturaMaxima + fontSize * 0.10
+        )
 
         const altura =
             lineas.length * lineHeight
 
-        const anchoValido = lineas.every(
-            linea =>
-                ctx.measureText(linea).width <= maxWidth
+        const anchoValido = medidas.every(
+            medida => medida.ancho <= maxWidth
         )
 
         if (
             altura <= maxHeight &&
             anchoValido
         ) {
-
             return {
                 fontSize,
                 lineHeight,
-                lineas
+                lineas,
+                medidas
             }
         }
     }
@@ -334,6 +587,119 @@ function ajustarTexto(ctx, texto) {
     throw new Error(
         'El texto no entra en el sticker.'
     )
+}
+
+// ============================================================
+// 🎨 DIBUJAR LÍNEA CON DEGRADADO Y EMOJIS
+// ============================================================
+
+function dibujarLinea(
+    ctx,
+    medida,
+    centerX,
+    y,
+    fontSize,
+    config
+) {
+
+    const {
+        segmentos,
+        ancho,
+        ascent,
+        descent
+    } = medida
+
+    if (!segmentos.length) return
+
+    ctx.save()
+
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+
+    const borde = Math.max(
+        2,
+        fontSize * 0.10
+    )
+
+    // 🌈 Degradado original.
+
+    const gradient = ctx.createLinearGradient(
+        centerX,
+        y - ascent,
+        centerX,
+        y + Math.max(descent, 1)
+    )
+
+    config.colores.forEach((color, index) => {
+        gradient.addColorStop(
+            index / (config.colores.length - 1),
+            color
+        )
+    })
+
+    let x = centerX - ancho / 2
+
+    for (const segmento of segmentos) {
+
+        if (segmento.emoji) {
+
+            // 😂 Los emojis mantienen sus colores.
+            // No reciben degradados ni contornos.
+
+            ctx.font = fuenteEmoji(fontSize)
+
+            ctx.shadowColor = 'transparent'
+            ctx.shadowBlur = 0
+            ctx.shadowOffsetX = 0
+            ctx.shadowOffsetY = 0
+
+            ctx.fillStyle = '#FFFFFF'
+
+            ctx.fillText(
+                segmento.texto,
+                x,
+                y
+            )
+
+        } else {
+
+            // 🔠 Texto con los efectos originales.
+
+            ctx.font = fuenteTexto(fontSize)
+
+            ctx.shadowColor = config.sombra
+            ctx.shadowBlur = config.brillo
+
+            ctx.shadowOffsetX = 0
+            ctx.shadowOffsetY = 2
+
+            ctx.strokeStyle = config.borde
+            ctx.lineWidth = borde
+
+            ctx.strokeText(
+                segmento.texto,
+                x,
+                y
+            )
+
+            ctx.shadowBlur = 0
+            ctx.shadowOffsetY = 0
+
+            ctx.fillStyle = gradient
+
+            ctx.fillText(
+                segmento.texto,
+                x,
+                y
+            )
+        }
+
+        x += segmento.ancho
+    }
+
+    ctx.restore()
 }
 
 // ============================================================
@@ -349,7 +715,7 @@ async function generarSticker(texto, estilo) {
 
     const ctx = canvas.getContext('2d')
 
-    // Fondo completamente transparente.
+    // 🖼️ Fondo completamente transparente.
 
     ctx.clearRect(
         0,
@@ -363,16 +729,9 @@ async function generarSticker(texto, estilo) {
     const {
         fontSize,
         lineHeight,
-        lineas
+        lineas,
+        medidas
     } = ajustarTexto(ctx, texto)
-
-    ctx.font = `900 ${fontSize}px "${FONT}"`
-
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'alphabetic'
-
-    ctx.lineJoin = 'round'
-    ctx.lineCap = 'round'
 
     const centerX = CONFIG.size / 2
 
@@ -382,83 +741,28 @@ async function generarSticker(texto, estilo) {
     const startY =
         (CONFIG.size - alturaTotal) / 2
 
-    const borde = Math.max(
-        2,
-        fontSize * 0.10
-    )
-
     for (let i = 0; i < lineas.length; i++) {
 
-        const linea = lineas[i]
+        if (!lineas[i]) continue
 
-        if (!linea) continue
-
-        const metrics = ctx.measureText(linea)
-
-        const ascent =
-            metrics.actualBoundingBoxAscent ||
-            fontSize * 0.8
-
-        const descent =
-            metrics.actualBoundingBoxDescent ||
-            fontSize * 0.2
+        const medida = medidas[i]
 
         const y =
             startY +
             i * lineHeight +
-            (lineHeight + ascent - descent) / 2
+            (
+                lineHeight +
+                medida.ascent -
+                medida.descent
+            ) / 2
 
-        // ====================================================
-        // 🌈 DEGRADADO
-        // ====================================================
-
-        const gradient = ctx.createLinearGradient(
+        dibujarLinea(
+            ctx,
+            medida,
             centerX,
-            y - ascent,
-            centerX,
-            y + descent
-        )
-
-        config.colores.forEach((color, index) => {
-
-            gradient.addColorStop(
-                index / (config.colores.length - 1),
-                color
-            )
-        })
-
-        // ====================================================
-        // ✨ SOMBRA Y BRILLO
-        // ====================================================
-
-        ctx.shadowColor = config.sombra
-        ctx.shadowBlur = config.brillo
-
-        ctx.shadowOffsetX = 0
-        ctx.shadowOffsetY = 2
-
-        ctx.strokeStyle = config.borde
-        ctx.lineWidth = borde
-
-        ctx.strokeText(
-            linea,
-            centerX,
-            y
-        )
-
-        // ====================================================
-        // 🔠 RELLENO DEL TEXTO
-        // ====================================================
-
-        ctx.shadowBlur = 0
-        ctx.shadowOffsetY = 0
-
-        ctx.fillStyle = gradient
-
-        ctx.fillText(
-            linea,
-            centerX,
-            y
+            y,
+            fontSize,
+            config
         )
     }
 
@@ -468,20 +772,26 @@ async function generarSticker(texto, estilo) {
     // 🗜️ CONVERTIR A WEBP OPTIMIZADO
     // ========================================================
 
-    for (const quality of [95, 85, 75, 60, 45]) {
+    for (const quality of [
+        95,
+        85,
+        75,
+        60,
+        45,
+        30,
+        20,
+        10
+    ]) {
 
         const webp = await sharp(png)
-
             .webp({
                 quality,
                 alphaQuality: 85,
                 effort: 4
             })
-
             .toBuffer()
 
         if (webp.length <= CONFIG.maxSticker) {
-
             return webp
         }
     }
@@ -492,10 +802,58 @@ async function generarSticker(texto, estilo) {
 }
 
 // ============================================================
+// 🛡️ PROTECCIÓN CONTRA ERRORES 429
+// ============================================================
+
+function esRateLimit(error) {
+
+    return [
+        error?.message,
+        error?.data,
+        error?.status,
+        error?.statusCode,
+        error?.output?.statusCode
+    ].some(valor =>
+        /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
+            .test(String(valor))
+    )
+}
+
+function conexionCerrada(error) {
+
+    return (
+        Number(error?.output?.statusCode) === 428 ||
+        Number(error?.statusCode) === 428 ||
+        Number(error?.data) === 428 ||
+        /connection closed/i.test(
+            String(error?.message || '')
+        )
+    )
+}
+
+function pausado() {
+    return Date.now() < pausaHasta
+}
+
+function activarPausa() {
+
+    if (pausado()) return
+
+    pausaHasta =
+        Date.now() + CONFIG.pausa429
+
+    console.warn(
+        '[TTP2] Operaciones pausadas por 429 durante 15 minutos.'
+    )
+}
+
+// ============================================================
 // 🎭 REACCIONES
 // ============================================================
 
 async function reaccionar(conn, m, emoji) {
+
+    if (pausado()) return
 
     try {
 
@@ -506,7 +864,12 @@ async function reaccionar(conn, m, emoji) {
             }
         })
 
-    } catch {}
+    } catch (error) {
+
+        if (esRateLimit(error)) {
+            activarPausa()
+        }
+    }
 }
 
 // ============================================================
@@ -514,14 +877,18 @@ async function reaccionar(conn, m, emoji) {
 // ============================================================
 
 const handler = async (m, {
-
     conn,
     text = '',
     usedPrefix = '.'
-
 }) => {
 
+    // 🔇 Sin mensajes privados.
+
     if (!m.isGroup) return
+
+    // 🛡️ Evitar operaciones durante una restricción.
+
+    if (pausado()) return
 
     const entrada = String(text).trim()
 
@@ -534,18 +901,26 @@ const handler = async (m, {
         /^(menu|menú|estilos|ayuda)$/i.test(entrada)
     ) {
 
-        return conn.sendMessage(
+        try {
 
-            m.chat,
+            return await conn.sendMessage(
+                m.chat,
+                {
+                    text: menu(usedPrefix)
+                },
+                {
+                    quoted: m
+                }
+            )
 
-            {
-                text: menu(usedPrefix)
-            },
+        } catch (error) {
 
-            {
-                quoted: m
+            if (esRateLimit(error)) {
+                activarPausa()
             }
-        )
+
+            return
+        }
     }
 
     // ========================================================
@@ -553,7 +928,6 @@ const handler = async (m, {
     // ========================================================
 
     let estilo = estiloAleatorio()
-
     let contenido = entrada
 
     if (entrada.includes('|')) {
@@ -561,15 +935,10 @@ const handler = async (m, {
         const posicion = entrada.indexOf('|')
 
         const seleccionado = entrada
-
             .slice(0, posicion)
-
             .trim()
-
             .normalize('NFD')
-
             .replace(/[\u0300-\u036f]/g, '')
-
             .toLowerCase()
 
         if (
@@ -578,67 +947,102 @@ const handler = async (m, {
             seleccionado !== 'aleatorio'
         ) {
 
-            return m.reply(
+            try {
 
-                `❌ Estilo inválido.\n` +
-                `📋 Usá ${usedPrefix}ttp2 para ver los estilos.`
+                return await m.reply(
+                    `❌ Estilo inválido.\n` +
+                    `📋 Usá ${usedPrefix}ttp2 para ver los estilos.`
+                )
 
-            )
+            } catch (error) {
+
+                if (esRateLimit(error)) {
+                    activarPausa()
+                }
+
+                return
+            }
         }
 
         if (Object.hasOwn(ESTILOS, seleccionado)) {
-
             estilo = seleccionado
         }
 
         contenido = entrada
-
             .slice(posicion + 1)
-
             .trim()
     }
 
     // ========================================================
-    // 📝 VALIDAR TEXTO
+    // 📝 VALIDAR TEXTO Y EMOJIS
     // ========================================================
 
     if (!contenido) {
 
-        return m.reply(
-            '❌ Escribí el texto del sticker.'
-        )
+        try {
+
+            return await m.reply(
+                '❌ Escribí el texto o los emojis del sticker.'
+            )
+
+        } catch (error) {
+
+            if (esRateLimit(error)) {
+                activarPausa()
+            }
+
+            return
+        }
     }
 
     if (
-        Array.from(contenido).length >
-        CONFIG.maxTexto
+        contenido.length > 4096 ||
+        caracteres(contenido).length > CONFIG.maxTexto
     ) {
 
-        return m.reply(
-            `❌ Máximo ${CONFIG.maxTexto} caracteres.`
-        )
+        try {
+
+            return await m.reply(
+                `❌ Máximo ${CONFIG.maxTexto} caracteres.`
+            )
+
+        } catch (error) {
+
+            if (esRateLimit(error)) {
+                activarPausa()
+            }
+
+            return
+        }
     }
 
     // ========================================================
     // 🛡️ EVITAR SOBRECARGA
     // ========================================================
 
-    if (processing.has(m.sender)) return
+    const sender =
+        m.sender ||
+        m.key?.participant
+
+    if (!sender) return
+
+    if (processing.has(sender)) return
 
     if (
         processing.size >= CONFIG.maxConcurrent
     ) {
-
         return reaccionar(conn, m, '⏳')
     }
 
-    processing.add(m.sender)
+    processing.add(sender)
 
     const inicio = Date.now()
 
     try {
 
         await reaccionar(conn, m, '🎨')
+
+        if (pausado()) return
 
         // ====================================================
         // 🖼️ GENERAR STICKER
@@ -649,18 +1053,17 @@ const handler = async (m, {
             estilo
         )
 
+        if (pausado()) return
+
         // ====================================================
         // 📤 ENVIAR STICKER
         // ====================================================
 
         await conn.sendMessage(
-
             m.chat,
-
             {
                 sticker
             },
-
             {
                 quoted: m
             }
@@ -669,13 +1072,10 @@ const handler = async (m, {
         await reaccionar(conn, m, '✅')
 
         console.log(
-
             `[TTP2] Estilo: ${estilo} | ` +
-
+            `Emojis: ${contieneEmoji(contenido) ? 'Sí' : 'No'} | ` +
             `Tamaño: ${(sticker.length / 1024).toFixed(1)} KB | ` +
-
             `Tiempo: ${Date.now() - inicio}ms`
-
         )
 
     } catch (error) {
@@ -685,15 +1085,55 @@ const handler = async (m, {
             error.message || error
         )
 
+        // No realizar más envíos ante errores 429.
+
+        if (esRateLimit(error)) {
+            activarPausa()
+            return
+        }
+
+        if (conexionCerrada(error)) {
+            return
+        }
+
         await reaccionar(conn, m, '❌')
 
-        await m.reply(
-            '⚠️ No pude generar el sticker.'
-        )
+        if (pausado()) return
+
+        try {
+
+            if (
+                error.message ===
+                'El texto no entra en el sticker.'
+            ) {
+                return await m.reply(
+                    '❌ El texto es demasiado largo.'
+                )
+            }
+
+            if (
+                error.message ===
+                'El sticker supera el tamaño permitido.'
+            ) {
+                return await m.reply(
+                    '❌ El sticker es demasiado pesado.'
+                )
+            }
+
+            await m.reply(
+                '⚠️ No pude generar el sticker.'
+            )
+
+        } catch (sendError) {
+
+            if (esRateLimit(sendError)) {
+                activarPausa()
+            }
+        }
 
     } finally {
 
-        processing.delete(m.sender)
+        processing.delete(sender)
     }
 }
 
@@ -703,7 +1143,9 @@ const handler = async (m, {
 
 handler.help = [
     'ttp2 <texto>',
-    'ttp2 <estilo> | <texto>'
+    'ttp2 <emoji>',
+    'ttp2 <estilo> | <texto>',
+    'ttp2 menu'
 ]
 
 handler.tags = ['sticker']
@@ -711,7 +1153,5 @@ handler.tags = ['sticker']
 handler.command = /^(ttp2|textsticker2)$/i
 
 handler.group = true
-handler.register = false
-handler.limit = false
 
 export default handler

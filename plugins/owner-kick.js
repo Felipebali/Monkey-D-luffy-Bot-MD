@@ -1,13 +1,66 @@
-
 // 📂 plugins/propietario-kick.js
-// 🤖 WHATSAPP-BOT — OWNER KICK V2.1
-// 🔇 SILENT MODE
+// 🤖 WHATSAPP-BOT — OWNER KICK V2.2
+// 🔇 TOTAL SILENT EDITION
 // 🔤 ko / KO sin prefijo
 // 👑 Exclusivo para global.owner
 // 🛡️ Compatible con PN/LID
-// 🚫 Sin reacciones ni avisos de expulsión
+// 🔒 Protección contra errores 429
+// 🚫 Sin mensajes, reacciones ni registros
+// ⚡ Node.js 24
 
-function normalizar(v, dominio = 's.whatsapp.net') {
+const CONFIG = {
+  pausa429: 15 * 60 * 1000,
+  timeoutLid: 1500
+}
+
+const KEY = Symbol.for(
+  'whatsapp-bot.owner-kick.v22'
+)
+
+if (!globalThis[KEY]) {
+  globalThis[KEY] = {
+    pausaHasta: 0,
+    pendientes: new Set()
+  }
+}
+
+const memoria = globalThis[KEY]
+
+// ============================================================
+// 🛡️ PROTECCIÓN CONTRA ERRORES 429
+// ============================================================
+
+function es429(error) {
+  return [
+    error,
+    error?.message,
+    error?.status,
+    error?.statusCode,
+    error?.data,
+    error?.output?.statusCode
+  ].some(value =>
+    /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
+      .test(String(value ?? ''))
+  )
+}
+
+function activarPausa() {
+  memoria.pausaHasta =
+    Date.now() + CONFIG.pausa429
+}
+
+function pausado() {
+  return Date.now() < memoria.pausaHasta
+}
+
+// ============================================================
+// 🆔 NORMALIZACIÓN PN/LID
+// ============================================================
+
+function normalizar(
+  v,
+  dominio = 's.whatsapp.net'
+) {
   let j = String(v ?? '')
     .trim()
     .toLowerCase()
@@ -41,14 +94,113 @@ const iguales = (a, b) =>
   a.some(j => b.includes(j))
 
 const validos = a =>
+  Array.isArray(a) &&
   a.length > 0 &&
   a.filter(j => j.endsWith('@lid')).length <= 1 &&
   a.filter(j => j.endsWith('@s.whatsapp.net')).length <= 1
 
 const comparables = (a, b) =>
   a.some(j =>
-    b.some(k => j.split('@')[1] === k.split('@')[1])
+    b.some(k =>
+      j.split('@')[1] === k.split('@')[1]
+    )
   )
+
+// ============================================================
+// ⏳ TIMEOUT
+// ============================================================
+
+async function timeout(fn, ms) {
+  let timer
+
+  try {
+    return await Promise.race([
+      Promise.resolve().then(fn),
+
+      new Promise(resolve => {
+        timer = setTimeout(
+          () => resolve(null),
+          ms
+        )
+      })
+    ])
+
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// ============================================================
+// 🔗 RESOLVER IDENTIDADES PN/LID
+// ============================================================
+
+async function resolver(conn, refs) {
+  const base = ids(refs)
+
+  if (!validos(base)) {
+    throw Error('Identidad inválida')
+  }
+
+  if (base.length === 2) {
+    return base
+  }
+
+  const mapping =
+    conn.signalRepository?.lidMapping
+
+  if (!mapping || pausado()) {
+    return base
+  }
+
+  const jid = base[0]
+
+  const esLid = jid.endsWith('@lid')
+
+  const metodo = esLid
+    ? mapping.getPNForLID
+    : mapping.getLIDForPN
+
+  if (typeof metodo !== 'function') {
+    return base
+  }
+
+  try {
+    const result = await timeout(
+      () => metodo.call(mapping, jid),
+      CONFIG.timeoutLid
+    )
+
+    const dominio = esLid
+      ? 's.whatsapp.net'
+      : 'lid'
+
+    const alias = normalizar(
+      result,
+      dominio
+    )
+
+    if (
+      alias &&
+      alias.endsWith('@' + dominio)
+    ) {
+      const encontrados = ids(base, alias)
+
+      if (!validos(encontrados)) {
+        throw Error('Identidad contradictoria')
+      }
+
+      return encontrados
+    }
+
+  } catch (error) {
+    if (es429(error)) {
+      activarPausa()
+      throw error
+    }
+  }
+
+  return base
+}
 
 // ============================================================
 // 👑 OBTENER ROOT OWNERS REALES
@@ -62,7 +214,9 @@ function getOwners() {
       : []
 
   return raw.map(o => {
-    const v = Array.isArray(o) ? o[0] : o
+    const v = Array.isArray(o)
+      ? o[0]
+      : o
 
     return v && typeof v === 'object'
       ? ids(pids(v), v.number, v.numero)
@@ -75,7 +229,6 @@ function getOwners() {
 // ============================================================
 
 function miembro(meta, refs) {
-
   if (!Array.isArray(meta?.participants)) {
     throw Error('Participantes no disponibles')
   }
@@ -88,7 +241,9 @@ function miembro(meta, refs) {
     encontrados.length > 1 ||
     (
       encontrados.length &&
-      !validos(ids(refs, pids(encontrados[0])))
+      !validos(
+        ids(refs, pids(encontrados[0]))
+      )
     )
   ) {
     throw Error('Identidad contradictoria')
@@ -120,15 +275,14 @@ const handler = async (
 
   if (
     !conn ||
-    !m.isGroup ||
-    !m.chat?.endsWith('@g.us')
+    !m?.isGroup ||
+    !m.chat?.endsWith('@g.us') ||
+    pausado()
   ) return
 
   const texto = String(m.text || '').trim()
 
   if (!patron.test(texto)) return
-
-  // 🔐 Obtener propietarios autorizados.
 
   const owners = getOwners()
 
@@ -137,18 +291,41 @@ const handler = async (
     owners.some(a => !validos(a))
   ) return
 
-  const actorIds = ids(
+  let actorIds = ids(
     m.sender,
     m.senderAlt,
+    m.senderPn,
+    normalizar(m.senderLid, 'lid'),
     m.key?.participant,
-    m.key?.participantAlt
+    m.key?.participantAlt,
+    m.key?.participantPn,
+    normalizar(m.key?.participantLid, 'lid')
   )
 
   if (!validos(actorIds)) return
 
-  let autorizado = false
+  let pendiente = ''
 
   try {
+
+    // ========================================================
+    // 🔐 VERIFICAR OWNER
+    // ========================================================
+
+    actorIds = await resolver(
+      conn,
+      actorIds
+    )
+
+    const ownersResueltos = []
+
+    for (const owner of owners) {
+      ownersResueltos.push(
+        await resolver(conn, owner)
+      )
+    }
+
+    if (pausado()) return
 
     let meta = groupMetadata?.participants
       ? groupMetadata
@@ -156,30 +333,42 @@ const handler = async (
 
     let actor = miembro(meta, actorIds)
 
-    // 🔐 SOLO GLOBAL.OWNER
-    // Ignorar a administradores y usuarios no autorizados.
+    if (!actor) return
+
+    let identidadActor = ids(
+      actorIds,
+      pids(actor)
+    )
+
+    if (!validos(identidadActor)) return
 
     if (
-      !actor ||
-      !owners.some(a =>
-        iguales(a, ids(actorIds, pids(actor)))
+      !ownersResueltos.some(a =>
+        iguales(a, identidadActor)
       )
     ) return
 
-    autorizado = true
-
-    // Verificar información actualizada.
+    // ========================================================
+    // 🔄 INFORMACIÓN ACTUALIZADA
+    // ========================================================
 
     if (meta === groupMetadata) {
-
       meta = await conn.groupMetadata(m.chat)
 
       actor = miembro(meta, actorIds)
 
+      if (!actor) return
+
+      identidadActor = ids(
+        actorIds,
+        pids(actor)
+      )
+
+      if (!validos(identidadActor)) return
+
       if (
-        !actor ||
-        !owners.some(a =>
-          iguales(a, ids(actorIds, pids(actor)))
+        !ownersResueltos.some(a =>
+          iguales(a, identidadActor)
         )
       ) return
     }
@@ -188,19 +377,18 @@ const handler = async (
     // 🤖 VERIFICAR ADMINISTRADOR DEL BOT
     // ========================================================
 
-    const botIds = ids(
-      pids(conn.user),
-      pids(conn.authState?.creds?.me)
+    const botIds = await resolver(
+      conn,
+      ids(
+        pids(conn.user),
+        pids(conn.authState?.creds?.me)
+      )
     )
 
     if (
       !validos(botIds) ||
       !esAdmin(miembro(meta, botIds))
-    ) {
-      return m.reply(
-        '❌ Necesito ser administrador.'
-      )
-    }
+    ) return
 
     // ========================================================
     // 🎯 DETECTAR USUARIO
@@ -212,7 +400,11 @@ const handler = async (
 
       // Mediante mención.
 
-      refs = ids(m.mentionedJid || [])
+      refs = ids(
+        m.mentionedJid || [],
+        m.msg?.contextInfo?.mentionedJid || [],
+        m.contextInfo?.mentionedJid || []
+      )
 
     } else {
 
@@ -220,46 +412,38 @@ const handler = async (
 
       const q = m.quoted
 
-      if (!q) {
-        return m.reply(
-          '📌 Citá o mencioná al usuario.'
-        )
-      }
+      if (!q) return
 
       if (
         [q.chat, q.key?.remoteJid]
           .filter(Boolean)
           .some(j => j !== m.chat)
-      ) {
-        return m.reply(
-          '⚠️ Citá un mensaje de este grupo.'
-        )
-      }
+      ) return
 
       refs = ids(
         q.key?.participant,
-        q.sender
+        q.key?.participantAlt,
+        q.sender,
+        q.senderAlt,
+        q.senderPn,
+        normalizar(q.senderLid, 'lid')
       )
     }
 
-    if (!validos(refs)) {
-      return m.reply(
-        '⚠️ Seleccioná un solo usuario.'
-      )
-    }
+    if (!validos(refs)) return
+
+    refs = await resolver(conn, refs)
 
     const target = miembro(meta, refs)
 
-    if (!target) {
-      return m.reply(
-        '⚠️ Usuario no encontrado.'
-      )
-    }
+    if (!target) return
 
-    const targetIds = ids(
-      refs,
-      pids(target)
+    const targetIds = await resolver(
+      conn,
+      ids(refs, pids(target))
     )
+
+    if (!validos(targetIds)) return
 
     // ========================================================
     // 🛡️ PROTEGER CREADOR, BOT Y OWNERS
@@ -268,113 +452,134 @@ const handler = async (
     if (
       target.admin === 'superadmin' ||
       target.isSuperAdmin === true
-    ) {
-      return m.reply(
-        '🛡️ Usuario protegido.'
-      )
-    }
+    ) return
 
     const protegidos = [
-      ...owners,
+      ...ownersResueltos,
       botIds,
-      ids(actorIds, pids(actor)),
+      identidadActor,
       ids(meta.owner, meta.ownerPn)
     ].filter(a => a.length)
 
     for (const a of protegidos) {
 
-      const p = miembro(meta, a)
+      const resolved = await resolver(
+        conn,
+        a
+      )
+
+      const p = miembro(meta, resolved)
 
       const alias = ids(
-        a,
+        resolved,
         pids(p)
       )
+
+      if (!validos(alias)) return
 
       if (
         p === target ||
         iguales(targetIds, alias)
-      ) {
-        return m.reply(
-          '🛡️ Usuario protegido.'
-        )
-      }
+      ) return
 
       // Evitar confusiones entre PN y LID.
 
-      if (
-        !p &&
-        !comparables(targetIds, alias)
-      ) {
-        return m.reply(
-          '⚠️ No pude verificar los usuarios protegidos.'
-        )
+      if (!comparables(targetIds, alias)) {
+        return
       }
     }
 
     // ========================================================
-    // 🔇 EXPULSIÓN SILENCIOSA
+    // 🔒 EVITAR EXPULSIONES DUPLICADAS
     // ========================================================
 
     const jid = target.id || target.jid
 
-    if (!normalizar(jid)) {
-      return m.reply(
-        '⚠️ Identidad no disponible.'
-      )
+    if (!normalizar(jid)) return
+
+    const clave =
+      m.chat + ':' + normalizar(jid)
+
+    if (memoria.pendientes.has(clave)) {
+      return
     }
 
-    const resultado = await conn.groupParticipantsUpdate(
-      m.chat,
-      [jid],
-      'remove'
-    )
+    memoria.pendientes.add(clave)
+
+    pendiente = clave
+
+    if (pausado()) return
+
+    // ========================================================
+    // 🔇 EXPULSIÓN TOTALMENTE SILENCIOSA
+    // ========================================================
+
+    const resultado =
+      await conn.groupParticipantsUpdate(
+        m.chat,
+        [jid],
+        'remove'
+      )
 
     const estado = Array.isArray(resultado)
       ? resultado[0]?.status
       : resultado?.status
 
+    if (es429(estado)) {
+      activarPausa()
+      return
+    }
+
     if (
       estado != null &&
       Number(estado) !== 200
-    ) {
-      return m.reply(
-        '❌ WhatsApp rechazó la expulsión.'
-      )
-    }
+    ) return
 
-    // Confirmar si WhatsApp no devuelve estado.
+    // ========================================================
+    // 🔍 VERIFICACIÓN SILENCIOSA
+    // ========================================================
 
     if (estado == null) {
 
-      const fresh = await conn.groupMetadata(m.chat)
+      const fresh =
+        await conn.groupMetadata(m.chat)
 
       if (
         miembro(fresh, targetIds) ||
         fresh.participants.some(
-          p => !comparables(targetIds, pids(p))
+          p => !comparables(
+            targetIds,
+            pids(p)
+          )
         )
-      ) {
-        return m.reply(
-          '⚠️ Expulsión sin confirmar.'
-        )
-      }
+      ) return
     }
 
     // ========================================================
-    // 🔇 FINALIZAR SILENCIOSAMENTE
+    // 🔇 FINALIZACIÓN
     //
-    // Sin reacciones.
     // Sin mensajes de éxito.
+    // Sin mensajes de error.
+    // Sin reacciones.
     // Sin mensajes privados.
+    // Sin registros propios en consola.
     // ========================================================
 
     return
 
-  } catch {
+  } catch (error) {
 
-    if (autorizado) {
-      return m.reply(
-        '❌ No se pudo expulsar al usuario.'
+    if (es429(error)) {
+      activarPausa()
+    }
+
+    return
+
+  } finally {
+
+    if (pendiente) {
+      memoria.pendientes.delete(
+        pendiente
       )
     }
   }

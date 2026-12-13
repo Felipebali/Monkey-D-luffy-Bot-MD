@@ -1,6 +1,14 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.3
-// Node.js 24 — PN/LID
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.4 FAST EDITION
+// ⚡ Node.js 24 — PN/LID
+//
+// 🚀 Liberación rápida
+// 📋 Consulta independiente
+// 💾 Base de datos compatible con V4.3
+// 🛡️ Protección de owners
+// 🔄 Cola de autoexpulsiones
+// 🔒 Protección contra errores 429
+// 👥 Solo grupos
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -10,182 +18,329 @@ import path from 'node:path'
 // ============================================================
 
 const GRUPOS_AUTORIZADOS = new Set([
-  '120363416936369807@g.us',
-  '120363407332966093@g.us',
-  '120363411879032168@g.us',
-  '120363412111933069@g.us',
-  '120363413008834967@g.us',
-  '120363412762075984@g.us',
-  '120363432410973678@g.us',
-  '120363415642856034@g.us'
+    '120363416936369807@g.us',
+    '120363407332966093@g.us',
+    '120363411879032168@g.us',
+    '120363412111933069@g.us',
+    '120363413008834967@g.us',
+    '120363412762075984@g.us',
+    '120363432410973678@g.us',
+    '120363415642856034@g.us'
 ])
 
-const FILE = path.resolve('./database/blacklist.json')
-const INTERVALO = 1800
-const ANTISPAM = 15000
-const PAUSA_429 = 15 * 60 * 1000
+// ============================================================
+// ⚙️ CONFIGURACIÓN
+// ============================================================
 
-const KEY = Symbol.for('whatsapp-bot.blacklist.v42')
+const FILE = path.resolve('./database/blacklist.json')
+
+const CONFIG = {
+    intervalo: 1800,
+    antispam: 15000,
+    pausa429: 15 * 60 * 1000,
+    timeoutLid: 1500,
+    timeoutMetadata: 10000,
+    cooldownIntento: 60000,
+    maxCola: 500,
+    maxCache: 5000,
+    cacheIdentidad: 5 * 60 * 1000,
+    cacheNegativa: 15000,
+    registrosPagina: 25
+}
+
+const KEY = Symbol.for(
+    'whatsapp-bot.blacklist.v44.fast'
+)
 
 if (!globalThis[KEY]) {
-  globalThis[KEY] = {
-    busy: false,
-    pausa: 0,
-    ultima: 0,
-    avisos: new Map(),
-    intentos: new Map()
-  }
+    globalThis[KEY] = {
+        pausa: 0,
+        ultima: 0,
+        avisos: new Map(),
+        intentos: new Map(),
+        identidades: new Map(),
+        cola: new Map(),
+        revisiones: new Map(),
+        procesando: false,
+        apiTail: Promise.resolve()
+    }
 }
 
 const mem = globalThis[KEY]
 
 const sleep = ms =>
-  new Promise(resolve => setTimeout(resolve, ms))
+    new Promise(resolve => setTimeout(resolve, ms))
 
 const grupo = jid =>
-  typeof jid === 'string' && jid.endsWith('@g.us')
+    typeof jid === 'string' &&
+    jid.endsWith('@g.us')
 
 function autorizado(chat) {
-  return grupo(chat) && (
-    GRUPOS_AUTORIZADOS.has(chat) ||
-    global.db?.data?.chats?.[chat]?.blacklistGlobal === true
-  )
+    return grupo(chat) && (
+        GRUPOS_AUTORIZADOS.has(chat) ||
+        global.db?.data?.chats?.[chat]
+            ?.blacklistGlobal === true
+    )
 }
 
 // ============================================================
-// 🆔 IDENTIFICACIÓN PN/LID
+// 🆔 NORMALIZACIÓN PN/LID
 // ============================================================
 
-function normalize(value, domain = 's.whatsapp.net') {
-  let jid = String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/:\d+(?=@)/g, '')
-    .replace(/@c\.us$/, '@s.whatsapp.net')
+function normalize(
+    value,
+    domain = 's.whatsapp.net'
+) {
+    let jid = String(value ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/:\d+(?=@)/g, '')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
 
-  if (/^\+?\d+$/.test(jid)) {
-    jid = jid.replace(/^\+/, '') + '@' + domain
-  }
+    if (/^\+?\d+$/.test(jid)) {
+        jid = jid.replace(/^\+/, '') +
+            '@' + domain
+    }
 
-  return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
-    ? jid
-    : ''
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
 }
 
 function ids(...values) {
-  return [...new Set(
-    values.flat(Infinity)
-      .map(value => normalize(value))
-      .filter(Boolean)
-  )]
+    return [...new Set(
+        values.flat(Infinity)
+            .map(value => normalize(value))
+            .filter(Boolean)
+    )]
 }
 
 function pids(p) {
-  if (!p) return []
+    if (!p) return []
 
-  return ids(
-    p.id,
-    p.jid,
-    normalize(p.lid, 'lid'),
-    p.phoneNumber,
-    p.pn
-  )
+    return ids(
+        p.id,
+        p.jid,
+        normalize(p.lid, 'lid'),
+        p.phoneNumber,
+        p.pn
+    )
+}
+
+function senderIds(m) {
+    return ids(
+        m.sender,
+        m.senderAlt,
+        m.senderPn,
+        normalize(m.senderLid, 'lid'),
+        m.key?.participant,
+        m.key?.participantAlt,
+        m.key?.participantPn,
+        normalize(m.key?.participantLid, 'lid')
+    )
 }
 
 const same = (a, b) =>
-  a.some(jid => b.includes(jid))
+    a.some(jid => b.includes(jid))
 
 const valid = a =>
-  a.length > 0 &&
-  a.filter(j => j.endsWith('@lid')).length <= 1 &&
-  a.filter(j => j.endsWith('@s.whatsapp.net')).length <= 1
+    Array.isArray(a) &&
+    a.length > 0 &&
+    a.filter(j => j.endsWith('@lid')).length <= 1 &&
+    a.filter(j => j.endsWith('@s.whatsapp.net')).length <= 1
 
 const comparable = (a, b) =>
-  a.some(j => b.some(k =>
-    j.split('@')[1] === k.split('@')[1]
-  ))
+    a.some(j => b.some(k =>
+        j.split('@')[1] === k.split('@')[1]
+    ))
 
-async function resolver(conn, refs) {
-  const base = ids(refs)
+// ============================================================
+// ⏳ TIMEOUT
+// ============================================================
 
-  if (!valid(base)) {
-    throw Error('Identidad ambigua')
-  }
-
-  const mapping = conn.signalRepository?.lidMapping
-
-  if (!mapping) return base
-
-  const encontrados = []
-
-  for (const jid of base) {
+async function timeout(fn, ms, fallback) {
     let timer
 
     try {
-      const esLid = jid.endsWith('@lid')
+        return await Promise.race([
+            Promise.resolve().then(fn),
 
-      const domain = esLid
-        ? 's.whatsapp.net'
-        : 'lid'
-
-      const method = esLid
-        ? mapping.getPNForLID
-        : mapping.getLIDForPN
-
-      if (typeof method !== 'function') continue
-
-      const result = await Promise.race([
-        Promise.resolve(method.call(mapping, jid)),
-        new Promise(resolve => {
-          timer = setTimeout(() => resolve(null), 1500)
-        })
-      ])
-
-      const normalized = normalize(result, domain)
-
-      if (normalized.endsWith('@' + domain)) {
-        encontrados.push(normalized)
-      }
-
-    } catch (error) {
-      if (rate(error)) {
-        pause()
-        throw error
-      }
+            new Promise((resolve, reject) => {
+                timer = setTimeout(() => {
+                    if (fallback !== undefined) {
+                        resolve(fallback)
+                    } else {
+                        reject(Error('Tiempo de espera agotado'))
+                    }
+                }, ms)
+            })
+        ])
     } finally {
-      clearTimeout(timer)
+        clearTimeout(timer)
     }
-  }
-
-  const result = ids(base, encontrados)
-
-  if (!valid(result)) {
-    throw Error('Identidad PN/LID contradictoria')
-  }
-
-  return result
 }
 
+// ============================================================
+// 🧹 LIMPIEZA DE CACHÉ
+// ============================================================
+
+function limpiarCache(map) {
+    const ahora = Date.now()
+
+    for (const [key, value] of map) {
+        const expira = typeof value === 'number'
+            ? value
+            : value.expira
+
+        if (expira <= ahora) {
+            map.delete(key)
+        }
+    }
+
+    while (map.size >= CONFIG.maxCache) {
+        map.delete(map.keys().next().value)
+    }
+}
+
+// ============================================================
+// 🔗 RESOLVER IDENTIDADES PN/LID
+// ============================================================
+
+async function resolver(conn, refs) {
+    const base = ids(refs)
+
+    if (!valid(base)) {
+        throw Error('Identidad ambigua')
+    }
+
+    if (base.length === 2) {
+        return base
+    }
+
+    const mapping =
+        conn.signalRepository?.lidMapping
+
+    if (!mapping) return base
+
+    limpiarCache(mem.identidades)
+
+    const encontrados = []
+
+    for (const jid of base) {
+        const cache = mem.identidades.get(jid)
+
+        if (cache && cache.expira > Date.now()) {
+            if (cache.value) {
+                encontrados.push(cache.value)
+            }
+
+            continue
+        }
+
+        if (paused()) continue
+
+        try {
+            const esLid = jid.endsWith('@lid')
+
+            const domain = esLid
+                ? 's.whatsapp.net'
+                : 'lid'
+
+            const method = esLid
+                ? mapping.getPNForLID
+                : mapping.getLIDForPN
+
+            if (typeof method !== 'function') {
+                continue
+            }
+
+            const result = await timeout(
+                () => method.call(mapping, jid),
+                CONFIG.timeoutLid,
+                null
+            )
+
+            const normalized =
+                normalize(result, domain)
+
+            if (
+                normalized &&
+                normalized.endsWith('@' + domain)
+            ) {
+                encontrados.push(normalized)
+
+                mem.identidades.set(jid, {
+                    value: normalized,
+                    expira: Date.now() +
+                        CONFIG.cacheIdentidad
+                })
+
+                mem.identidades.set(normalized, {
+                    value: jid,
+                    expira: Date.now() +
+                        CONFIG.cacheIdentidad
+                })
+
+            } else {
+                mem.identidades.set(jid, {
+                    value: '',
+                    expira: Date.now() +
+                        CONFIG.cacheNegativa
+                })
+            }
+
+        } catch (error) {
+            if (rate(error)) {
+                pause()
+                throw error
+            }
+
+            console.warn(
+                '[BLACKLIST LID]',
+                error.message
+            )
+        }
+    }
+
+    const result = ids(base, encontrados)
+
+    if (!valid(result)) {
+        throw Error(
+            'Identidad PN/LID contradictoria'
+        )
+    }
+
+    return result
+}
+
+// ============================================================
+// 🔎 IDENTIFICAR PARTICIPANTE
+// ============================================================
+
 function persona(meta, refs) {
-  if (!Array.isArray(meta?.participants)) {
-    throw Error('Participantes no disponibles')
-  }
+    if (!Array.isArray(meta?.participants)) {
+        throw Error(
+            'Participantes no disponibles'
+        )
+    }
 
-  const found = meta.participants.filter(
-    p => same(pids(p), refs)
-  )
-
-  if (
-    found.length > 1 ||
-    (
-      found.length &&
-      !valid(ids(refs, pids(found[0])))
+    const found = meta.participants.filter(
+        p => same(pids(p), refs)
     )
-  ) {
-    throw Error('Identidad contradictoria')
-  }
 
-  return found[0] || null
+    if (
+        found.length > 1 ||
+        (
+            found.length &&
+            !valid(ids(refs, pids(found[0])))
+        )
+    ) {
+        throw Error(
+            'Identidad contradictoria'
+        )
+    }
+
+    return found[0] || null
 }
 
 // ============================================================
@@ -193,64 +348,86 @@ function persona(meta, refs) {
 // ============================================================
 
 function owners() {
-  const raw = Array.isArray(global.owner)
-    ? global.owner
-    : global.owner
-      ? [global.owner]
-      : []
+    const raw = Array.isArray(global.owner)
+        ? global.owner
+        : global.owner
+            ? [global.owner]
+            : []
 
-  return raw.map(entry => {
-    const value = Array.isArray(entry)
-      ? entry[0]
-      : entry
+    return raw.map(entry => {
+        const value = Array.isArray(entry)
+            ? entry[0]
+            : entry
 
-    return value && typeof value === 'object'
-      ? ids(pids(value), value.number, value.numero)
-      : ids(value)
-  })
+        return value && typeof value === 'object'
+            ? ids(
+                pids(value),
+                value.number,
+                value.numero
+            )
+            : ids(value)
+    })
 }
 
-async function protegido(conn, meta, p, refs) {
-  const propietarios = owners()
-  const bot = pids(conn.user)
+async function protegido(
+    conn,
+    meta,
+    p,
+    refs
+) {
+    const propietarios = owners()
+    const bot = pids(conn.user)
 
-  if (
-    !propietarios.length ||
-    propietarios.some(a => !valid(a)) ||
-    !valid(bot)
-  ) return true
-
-  if (
-    p?.admin === 'superadmin' ||
-    p?.isSuperAdmin === true
-  ) return true
-
-  const protegidos = [
-    bot,
-    ...propietarios,
-    ids(meta?.owner, meta?.ownerPn)
-  ].filter(a => a.length)
-
-  for (const entry of protegidos) {
-    let linked = await resolver(conn, entry)
-
-    const member = persona(meta, linked)
-
-    if (member) {
-      linked = ids(linked, pids(member))
-
-      if (!valid(linked)) return true
-      if (member === p) return true
+    if (
+        !propietarios.length ||
+        propietarios.some(a => !valid(a)) ||
+        !valid(bot)
+    ) {
+        return true
     }
 
-    if (same(refs, linked)) return true
-
-    if (!comparable(refs, linked)) {
-      throw Error('Identidad protegida sin resolver')
+    if (
+        p?.admin === 'superadmin' ||
+        p?.isSuperAdmin === true
+    ) {
+        return true
     }
-  }
 
-  return false
+    const protegidos = [
+        bot,
+        ...propietarios,
+        ids(meta?.owner, meta?.ownerPn)
+    ].filter(a => a.length)
+
+    for (const entry of protegidos) {
+        let linked = await resolver(
+            conn,
+            entry
+        )
+
+        const member = persona(meta, linked)
+
+        if (member) {
+            linked = ids(
+                linked,
+                pids(member)
+            )
+
+            if (!valid(linked)) return true
+
+            if (member === p) return true
+        }
+
+        if (same(refs, linked)) return true
+
+        if (!comparable(refs, linked)) {
+            throw Error(
+                'Identidad protegida sin resolver'
+            )
+        }
+    }
+
+    return false
 }
 
 // ============================================================
@@ -258,150 +435,216 @@ async function protegido(conn, meta, p, refs) {
 // ============================================================
 
 function readDB() {
-  try {
-    const data = JSON.parse(
-      fs.readFileSync(FILE, 'utf8')
-    )
+    try {
+        const data = JSON.parse(
+            fs.readFileSync(FILE, 'utf8')
+        )
 
-    if (
-      !data ||
-      typeof data !== 'object' ||
-      Array.isArray(data) ||
-      Object.values(data).some(v =>
-        !v || typeof v !== 'object' || Array.isArray(v)
-      )
-    ) {
-      throw Error('Base de datos inválida')
+        if (
+            !data ||
+            typeof data !== 'object' ||
+            Array.isArray(data) ||
+            Object.values(data).some(v =>
+                !v ||
+                typeof v !== 'object' ||
+                Array.isArray(v)
+            )
+        ) {
+            throw Error(
+                'Base de datos inválida'
+            )
+        }
+
+        return data
+
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return {}
+        }
+
+        throw error
     }
-
-    return data
-
-  } catch (error) {
-    if (error.code === 'ENOENT') return {}
-    throw error
-  }
 }
 
 function saveDB(data) {
-  fs.mkdirSync(path.dirname(FILE), {
-    recursive: true
-  })
+    fs.mkdirSync(path.dirname(FILE), {
+        recursive: true
+    })
 
-  fs.writeFileSync(
-    FILE + '.tmp',
-    JSON.stringify(data, null, 2),
-    { mode: 0o600 }
-  )
+    fs.writeFileSync(
+        FILE + '.tmp',
+        JSON.stringify(data, null, 2),
+        { mode: 0o600 }
+    )
 
-  fs.renameSync(FILE + '.tmp', FILE)
+    fs.renameSync(
+        FILE + '.tmp',
+        FILE
+    )
 }
 
 const lista = db =>
-  Object.entries(db).filter(
-    ([, value]) => value.banned === true
-  )
+    Object.entries(db).filter(
+        ([, value]) => value.banned === true
+    )
 
 function rids(jid, data) {
-  return ids(
-    jid,
-    normalize(data?.lid, 'lid'),
-    data?.phoneNumber,
-    Array.isArray(data?.aliases) ? data.aliases : []
-  )
-}
-
-function buscar(db, refs) {
-  let a = ids(refs)
-  const hits = []
-
-  for (let changed = true; changed;) {
-    changed = false
-
-    for (const [jid, data] of lista(db)) {
-      if (
-        hits.some(([key]) => key === jid) ||
-        !same(a, rids(jid, data))
-      ) continue
-
-      a = ids(a, rids(jid, data))
-      hits.push([jid, data])
-      changed = true
-    }
-  }
-
-  if (!valid(a)) {
-    throw Error('Identidad ambigua')
-  }
-
-  return { a, hits }
-}
-
-function guardarAliases(refs) {
-  const db = readDB()
-  const found = buscar(db, refs)
-
-  if (!found.hits.length) return
-
-  const [key, registro] = found.hits[0]
-
-  db[key] = {
-    ...registro,
-    aliases: found.a
-  }
-
-  for (const [other] of found.hits) {
-    if (other !== key) {
-      db[other].banned = false
-    }
-  }
-
-  saveDB(db)
+    return ids(
+        jid,
+        normalize(data?.lid, 'lid'),
+        data?.phoneNumber,
+        Array.isArray(data?.aliases)
+            ? data.aliases
+            : []
+    )
 }
 
 // ============================================================
-// 🚨 PROTECCIÓN 429
+// 🔎 BUSCAR REGISTRO LOCAL
+// ============================================================
+
+function buscar(db, refs) {
+    let a = ids(refs)
+
+    const hits = []
+
+    for (let changed = true; changed;) {
+        changed = false
+
+        for (const [jid, data] of lista(db)) {
+            if (
+                hits.some(([key]) => key === jid) ||
+                !same(a, rids(jid, data))
+            ) {
+                continue
+            }
+
+            a = ids(a, rids(jid, data))
+
+            hits.push([jid, data])
+
+            changed = true
+        }
+    }
+
+    if (!valid(a)) {
+        throw Error('Identidad ambigua')
+    }
+
+    return {
+        a,
+        hits
+    }
+}
+
+// ============================================================
+// 💾 GUARDAR ALIAS SIN REACTIVAR BLOQUEOS
+// ============================================================
+
+function guardarAliases(refs) {
+    const db = readDB()
+
+    const found = buscar(db, refs)
+
+    if (!found.hits.length) return
+
+    const [key, registro] = found.hits[0]
+
+    db[key] = {
+        ...registro,
+        aliases: found.a
+    }
+
+    for (const [other] of found.hits) {
+        if (other !== key) {
+            db[other].banned = false
+        }
+    }
+
+    saveDB(db)
+}
+
+// ============================================================
+// 🚨 PROTECCIÓN CONTRA ERRORES 429
 // ============================================================
 
 const rate = error => [
-  error,
-  error?.message,
-  error?.status,
-  error?.statusCode,
-  error?.output?.statusCode
+    error,
+    error?.message,
+    error?.data,
+    error?.status,
+    error?.statusCode,
+    error?.output?.statusCode
 ].some(value =>
-  /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
-    .test(String(value ?? ''))
+    /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
+        .test(String(value ?? ''))
 )
 
-const paused = () => Date.now() < mem.pausa
+const paused = () =>
+    Date.now() < mem.pausa
 
 function pause() {
-  mem.pausa = Math.max(
-    mem.pausa,
-    Date.now() + PAUSA_429
-  )
+    if (paused()) return
 
-  console.warn('[BLACKLIST] Operaciones pausadas por 429')
+    mem.pausa =
+        Date.now() + CONFIG.pausa429
+
+    console.warn(
+        '[BLACKLIST] Consultas y expulsiones pausadas por 429 durante 15 minutos.'
+    )
 }
 
-async function api(fn) {
-  if (paused()) throw Error('PAUSA_429')
+// ============================================================
+// 🌐 COLA DE OPERACIONES WHATSAPP
+// ============================================================
 
-  await sleep(Math.max(
-    0,
-    mem.ultima + INTERVALO - Date.now()
-  ))
+function api(fn) {
+    const ejecutar = async () => {
+        if (paused()) {
+            throw Error('PAUSA_429')
+        }
 
-  if (paused()) throw Error('PAUSA_429')
+        await sleep(Math.max(
+            0,
+            mem.ultima +
+                CONFIG.intervalo -
+                Date.now()
+        ))
 
-  try {
-    return await fn()
-  } catch (error) {
-    if (rate(error)) pause()
-    throw error
-  } finally {
-    mem.ultima = Date.now()
-  }
+        if (paused()) {
+            throw Error('PAUSA_429')
+        }
+
+        try {
+            return await fn()
+
+        } catch (error) {
+            if (rate(error)) pause()
+
+            throw error
+
+        } finally {
+            mem.ultima = Date.now()
+        }
+    }
+
+    const task = mem.apiTail.then(
+        ejecutar,
+        ejecutar
+    )
+
+    mem.apiTail = task.catch(() => {})
+
+    return task
+}
+
+async function metadata(conn, chat) {
+    return await api(() =>
+        timeout(
+            () => conn.groupMetadata(chat),
+            CONFIG.timeoutMetadata
+        )
+    )
 }
 
 // ============================================================
@@ -409,55 +652,103 @@ async function api(fn) {
 // ============================================================
 
 const tag = jid =>
-  '@' + String(jid).split('@')[0]
+    '@' + String(jid).split('@')[0]
 
 const motivo = text =>
-  String(text || '')
-    .replace(/[\x00-\x1f]/g, ' ')
-    .trim()
-    .slice(0, 160) || 'No especificado'
+    String(text || '')
+        .replace(/[\x00-\x1f]/g, ' ')
+        .trim()
+        .slice(0, 160) ||
+    'No especificado'
 
 const panel = (titulo, cuerpo) =>
-  `🤖 *WHATSAPP-BOT*\n${titulo}\n\n${cuerpo}`
+    `🤖 *WHATSAPP-BOT*\n${titulo}\n\n${cuerpo}`
 
 function permitir(map, key, ms) {
-  const now = Date.now()
+    limpiarCache(map)
 
-  for (const [k, value] of map) {
-    if (value <= now) map.delete(k)
-  }
+    const now = Date.now()
 
-  if (map.has(key) || map.size >= 2000) return false
+    if (map.has(key)) return false
 
-  map.set(key, now + ms)
-  return true
+    map.set(key, now + ms)
+
+    return true
 }
 
-async function enviar(conn, chat, text, mentions = []) {
-  if (!grupo(chat) || paused()) return
+// ============================================================
+// 💬 ENVÍO INDEPENDIENTE DE CONFIRMACIONES
+// ============================================================
 
-  try {
-    await api(() =>
-      conn.sendMessage(chat, {
-        text,
-        mentions: ids(mentions)
-      })
-    )
-  } catch (error) {
-    if (rate(error)) pause()
-  }
+async function enviar(
+    conn,
+    chat,
+    text,
+    mentions = []
+) {
+    if (!grupo(chat)) return false
+
+    try {
+        await conn.sendMessage(chat, {
+            text,
+            mentions: ids(mentions)
+        })
+
+        return true
+
+    } catch (error) {
+        if (rate(error)) pause()
+
+        console.warn(
+            '[BLACKLIST MENSAJE NO ENVIADO]',
+            error.message
+        )
+
+        return false
+    }
 }
+
+// ============================================================
+// 😀 REACCIONES SIN BLOQUEAR COMANDOS
+// ============================================================
+
+function reaccionar(m, emoji) {
+    if (
+        paused() ||
+        typeof m.react !== 'function'
+    ) {
+        return
+    }
+
+    Promise.resolve()
+        .then(() => m.react(emoji))
+        .catch(error => {
+            if (rate(error)) pause()
+
+            console.warn(
+                '[BLACKLIST REACCIÓN]',
+                error.message
+            )
+        })
+}
+
+// ============================================================
+// 📅 FORMATO DE FECHA
+// ============================================================
 
 function fecha(value) {
-  const date = new Date(Number(value))
+    const date = new Date(Number(value))
 
-  if (!value || !Number.isFinite(date.getTime())) {
-    return 'Sin fecha'
-  }
+    if (
+        !value ||
+        !Number.isFinite(date.getTime())
+    ) {
+        return 'Sin fecha'
+    }
 
-  return date.toLocaleString('es-UY', {
-    timeZone: 'America/Montevideo'
-  })
+    return date.toLocaleString('es-UY', {
+        timeZone: 'America/Montevideo'
+    })
 }
 
 // ============================================================
@@ -465,101 +756,445 @@ function fecha(value) {
 // ============================================================
 
 function seleccionar(m, cmd, input, list) {
-  if (cmd === 'unln' && /^\d{1,6}$/.test(input)) {
-    const item = list[Number(input) - 1]
+    if (
+        cmd === 'unln' &&
+        /^\d{1,6}$/.test(input)
+    ) {
+        const item = list[Number(input) - 1]
 
-    if (!item) throw Error('Consultá .vln')
+        if (!item) {
+            throw Error('Consultá .vln')
+        }
 
-    return {
-      refs: rids(...item),
-      reason: '',
-      tipo: 'indice'
-    }
-  }
-
-  const first = input.split(/\s+/)[0] || ''
-
-  const contexts = [
-    m.msg?.contextInfo,
-    m.contextInfo,
-    m.message?.extendedTextMessage?.contextInfo
-  ].filter(Boolean)
-
-  const menc = ids(
-    m.mentionedJid || [],
-    contexts.flatMap(c => c.mentionedJid || [])
-  )
-
-  const ctx = contexts.find(c =>
-    c.stanzaId || c.quotedMessage
-  )
-
-  const q = m.quoted
-
-  // Número o JID directo: informe completo.
-
-  if (
-    /^\+?[1-9]\d{6,14}$/.test(first) ||
-    /^\d+@(lid|s\.whatsapp\.net|c\.us)$/i.test(first)
-  ) {
-    if (menc.length || q || ctx) {
-      throw Error('Usá el número sin citar ni mencionar')
+        return {
+            refs: rids(...item),
+            reason: '',
+            tipo: 'indice'
+        }
     }
 
-    return {
-      refs: ids(first),
-      reason: input.slice(first.length).trim(),
-      tipo: 'numero'
-    }
-  }
+    const first =
+        input.split(/\s+/)[0] || ''
 
-  // Mención: informe simplificado.
-
-  if (menc.length) {
-    return {
-      refs: menc,
-      reason: input.replace(/@\S+/g, '').trim(),
-      tipo: 'mencion'
-    }
-  }
-
-  // Mensaje citado: informe simplificado.
-
-  if (q || ctx) {
-    const chats = [
-      ctx?.remoteJid,
-      q?.chat,
-      q?.key?.remoteJid
+    const contexts = [
+        m.msg?.contextInfo,
+        m.contextInfo,
+        m.message?.extendedTextMessage
+            ?.contextInfo
     ].filter(Boolean)
 
-    if (chats.some(jid => jid !== m.chat)) {
-      throw Error('Citá un mensaje de este grupo')
+    const menc = ids(
+        m.mentionedJid || [],
+        contexts.flatMap(
+            c => c.mentionedJid || []
+        )
+    )
+
+    const ctx = contexts.find(c =>
+        c.stanzaId || c.quotedMessage
+    )
+
+    const q = m.quoted
+
+    // Número o JID directo.
+
+    if (
+        /^\+?[1-9]\d{6,14}$/.test(first) ||
+        /^\d+@(lid|s\.whatsapp\.net|c\.us)$/i
+            .test(first)
+    ) {
+        if (menc.length || q || ctx) {
+            throw Error(
+                'Usá el número sin citar ni mencionar'
+            )
+        }
+
+        return {
+            refs: ids(first),
+            reason: input
+                .slice(first.length)
+                .trim(),
+            tipo: 'numero'
+        }
     }
 
-    const qid = q?.key?.id || q?.id
+    // Mención.
 
-    if (ctx?.stanzaId && qid && ctx.stanzaId !== qid) {
-      throw Error('Cita contradictoria')
+    if (menc.length) {
+        return {
+            refs: menc,
+            reason: input
+                .replace(/@\S+/g, '')
+                .trim(),
+            tipo: 'mencion'
+        }
+    }
+
+    // Mensaje citado.
+
+    if (q || ctx) {
+        const chats = [
+            ctx?.remoteJid,
+            q?.chat,
+            q?.key?.remoteJid
+        ].filter(Boolean)
+
+        if (chats.some(jid => jid !== m.chat)) {
+            throw Error(
+                'Citá un mensaje de este grupo'
+            )
+        }
+
+        const qid = q?.key?.id || q?.id
+
+        if (
+            ctx?.stanzaId &&
+            qid &&
+            ctx.stanzaId !== qid
+        ) {
+            throw Error(
+                'Cita contradictoria'
+            )
+        }
+
+        return {
+            refs: ids(
+                ctx?.participant,
+                q?.sender,
+                q?.senderAlt,
+                q?.senderPn,
+                normalize(q?.senderLid, 'lid'),
+                q?.key?.participant,
+                q?.key?.participantAlt
+            ),
+            reason: input,
+            tipo: 'cita'
+        }
     }
 
     return {
-      refs: ids(
-        ctx?.participant,
-        q?.sender,
-        q?.senderAlt,
-        q?.key?.participant,
-        q?.key?.participantAlt
-      ),
-      reason: input,
-      tipo: 'cita'
+        refs: [],
+        reason: input,
+        tipo: 'desconocido'
     }
-  }
+}
 
-  return {
-    refs: [],
-    reason: input,
-    tipo: 'desconocido'
-  }
+// ============================================================
+// 📋 .VLN — CONSULTA LOCAL INSTANTÁNEA
+// ============================================================
+
+async function verLista(
+    conn,
+    m,
+    input
+) {
+    const list = lista(readDB())
+
+    if (!list.length) {
+        await enviar(
+            conn,
+            m.chat,
+            panel(
+                '📋 *LISTA NEGRA*',
+                '✅ No hay usuarios bloqueados.'
+            )
+        )
+
+        return
+    }
+
+    const paginas = Math.ceil(
+        list.length /
+        CONFIG.registrosPagina
+    )
+
+    const pagina = input
+        ? Number(input)
+        : 1
+
+    if (
+        !Number.isInteger(pagina) ||
+        pagina < 1 ||
+        pagina > paginas
+    ) {
+        await enviar(
+            conn,
+            m.chat,
+            `⚠️ Usá *.vln 1* hasta *.vln ${paginas}*.`
+        )
+
+        return
+    }
+
+    const inicio =
+        (pagina - 1) *
+        CONFIG.registrosPagina
+
+    const registros = list.slice(
+        inicio,
+        inicio + CONFIG.registrosPagina
+    )
+
+    const cuerpo =
+        `👥 *Bloqueados:* ${list.length}\n\n` +
+
+        registros.map(([jid, data], i) =>
+`*${inicio + i + 1}.* ${tag(jid)}
+📝 ${motivo(data.reason)}
+📅 ${fecha(data.addedAt)}`
+        ).join('\n\n') +
+
+        `\n\n📄 Página: ${pagina}/${paginas}` +
+
+        '\n💡 Liberar: *.unln número*' +
+
+        (
+            pagina < paginas
+                ? `\n➡️ Siguiente: *.vln ${pagina + 1}*`
+                : ''
+        )
+
+    await enviar(
+        conn,
+        m.chat,
+        panel(
+            '📋 *LISTA NEGRA*',
+            cuerpo
+        ),
+        registros.map(([jid]) => jid)
+    )
+}
+
+// ============================================================
+// 🧹 RETIRAR OPERACIONES PENDIENTES
+// ============================================================
+
+function cancelarPendientes(refs) {
+    for (const [key, item] of mem.cola) {
+        if (same(item.refs, refs)) {
+            mem.cola.delete(key)
+        }
+    }
+
+    for (const [key, item] of mem.revisiones) {
+        if (same(item.refs, refs)) {
+            item.cancelado = true
+            mem.revisiones.delete(key)
+        }
+    }
+}
+
+// ============================================================
+// 🕊️ .UNLN — LIBERACIÓN RÁPIDA
+// ============================================================
+
+async function liberar(
+    conn,
+    m,
+    input
+) {
+    let db = readDB()
+
+    const selected = seleccionar(
+        m,
+        'unln',
+        input,
+        lista(db)
+    )
+
+    if (!valid(selected.refs)) {
+        await enviar(
+            conn,
+            m.chat,
+            '⚠️ Escribí un número, mencioná o citá a un usuario.'
+        )
+
+        return
+    }
+
+    let refs = selected.refs
+
+    // 🚀 Primera búsqueda:
+    // exclusivamente en la base de datos.
+
+    let found = buscar(db, refs)
+
+    // Consultar PN/LID únicamente si
+    // no existe una coincidencia local.
+
+    if (!found.hits.length && !paused()) {
+        try {
+            refs = await resolver(
+                conn,
+                refs
+            )
+
+            db = readDB()
+
+            found = buscar(db, refs)
+
+        } catch (error) {
+            if (rate(error)) pause()
+
+            console.warn(
+                '[BLACKLIST UNLN]',
+                error.message
+            )
+        }
+    }
+
+    // Último recurso:
+    // comprobar identidad en el grupo.
+
+    if (!found.hits.length && !paused()) {
+        try {
+            const meta = await metadata(
+                conn,
+                m.chat
+            )
+
+            const p = persona(meta, refs)
+
+            if (p) {
+                refs = ids(
+                    refs,
+                    pids(p)
+                )
+
+                if (!valid(refs)) {
+                    throw Error(
+                        'Identidad contradictoria'
+                    )
+                }
+
+                refs = await resolver(
+                    conn,
+                    refs
+                )
+            }
+
+        } catch (error) {
+            if (rate(error)) pause()
+
+            console.warn(
+                '[BLACKLIST UNLN METADATA]',
+                error.message
+            )
+
+            if (!valid(refs)) {
+                throw error
+            }
+        }
+    }
+
+    // Volver a leer antes de modificar.
+    // Evita sobrescribir cambios recientes.
+
+    db = readDB()
+
+    found = buscar(db, refs)
+
+    if (!found.hits.length) {
+        await enviar(
+            conn,
+            m.chat,
+            paused()
+                ? '⚠️ No encontré una coincidencia local. Usá .vln y liberá por el número de la lista.'
+                : 'ℹ️ No encontré al usuario en la lista negra. Si usa otro LID, probá con .vln y su número de registro.'
+        )
+
+        return
+    }
+
+    const jid = found.hits[0][0]
+
+    // No hay consultas a WhatsApp entre
+    // la lectura y el guardado.
+
+    for (const [key, data] of found.hits) {
+        db[key] = {
+            ...data,
+            banned: false,
+            removedAt: Date.now(),
+            removedBy: m.sender
+        }
+    }
+
+    saveDB(db)
+
+    // Cancelar expulsiones que todavía
+    // no se hayan ejecutado.
+
+    cancelarPendientes(found.a)
+
+    console.log(
+        '[BLACKLIST] Usuario liberado correctamente.'
+    )
+
+    const enviado = await enviar(
+        conn,
+        m.chat,
+        panel(
+            '🕊️ *USUARIO LIBERADO*',
+            `👤 Usuario: ${tag(jid)}
+
+✅ Bloqueo global retirado.
+🔓 Ya puede permanecer en los grupos autorizados.`
+        ),
+        [jid]
+    )
+
+    if (enviado) {
+        reaccionar(m, '🕊️')
+    } else {
+        console.warn(
+            '[BLACKLIST] Liberación guardada, pero WhatsApp no permitió enviar la confirmación.'
+        )
+    }
+}
+
+// ============================================================
+// 🧹 .CLRN — LIMPIEZA INDEPENDIENTE
+// ============================================================
+
+async function limpiarLista(conn, m) {
+    const db = readDB()
+    const list = lista(db)
+
+    for (const [, data] of list) {
+        data.banned = false
+        data.removedAt = Date.now()
+        data.removedBy = m.sender
+    }
+
+    saveDB(db)
+
+    mem.cola.clear()
+
+    for (const item of mem.revisiones.values()) {
+        item.cancelado = true
+    }
+
+    mem.revisiones.clear()
+    mem.intentos.clear()
+
+    console.log(
+        `[BLACKLIST] ${list.length} registros liberados.`
+    )
+
+    const enviado = await enviar(
+        conn,
+        m.chat,
+        panel(
+            '🧹 *LISTA VACIADA*',
+            `🕊️ Registros liberados: ${list.length}
+✅ Bloqueos activos: 0`
+        )
+    )
+
+    if (enviado) {
+        reaccionar(m, '🧹')
+    }
 }
 
 // ============================================================
@@ -567,483 +1202,412 @@ function seleccionar(m, cmd, input, list) {
 // ============================================================
 
 async function kickUser(
-  conn,
-  chat,
-  refs,
-  meta,
-  avisar = true
+    conn,
+    chat,
+    refs,
+    meta,
+    avisar = true
 ) {
-  if (!autorizado(chat) || paused()) {
-    return 'omitido'
-  }
-
-  try {
-    meta = meta || await api(
-      () => conn.groupMetadata(chat)
-    )
-
-    const resolved = await resolver(conn, refs)
-    const p = persona(meta, resolved)
-
-    if (!p) return 'ausente'
-
-    const a = await resolver(
-      conn,
-      ids(resolved, pids(p))
-    )
-
-    if (await protegido(conn, meta, p, a)) {
-      return 'protegido'
+    if (!autorizado(chat) || paused()) {
+        return 'omitido'
     }
 
-    const botRefs = await resolver(
-      conn,
-      pids(conn.user)
-    )
+    try {
+        // Comprobar que el usuario siga
+        // bloqueado antes de consultar.
 
-    const bot = persona(meta, botRefs)
+        if (!buscar(readDB(), refs).hits.length) {
+            return 'liberado'
+        }
 
-    if (!['admin', 'superadmin'].includes(bot?.admin)) {
-      return 'sin_admin'
-    }
-
-    const registro = buscar(readDB(), a).hits[0]
-
-    if (!registro) return 'liberado'
-
-    const user = p.id || p.jid
-
-    if (!normalize(user)) return 'fallo'
-
-    guardarAliases(a)
-
-    const result = await api(() => {
-      if (
-        !autorizado(chat) ||
-        !buscar(readDB(), a).hits.length
-      ) {
-        throw Error('Operación no autorizada')
-      }
-
-      return conn.groupParticipantsUpdate(
-        chat,
-        [user],
-        'remove'
-      )
-    })
-
-    const status = Array.isArray(result)
-      ? result[0]?.status
-      : result?.status
-
-    if (rate(status)) {
-      pause()
-      return 'fallo'
-    }
-
-    if (status != null && Number(status) !== 200) {
-      return 'fallo'
-    }
-
-    if (status == null) {
-      const fresh = await api(
-        () => conn.groupMetadata(chat)
-      )
-
-      if (
-        persona(fresh, a) ||
-        fresh.participants.some(
-          p => !comparable(a, pids(p))
+        meta = meta || await metadata(
+            conn,
+            chat
         )
-      ) {
-        return 'fallo'
-      }
-    }
 
-    // Evitar mensajes duplicados en el grupo de origen.
+        const resolved = await resolver(
+            conn,
+            refs
+        )
 
-    if (
-      avisar &&
-      !paused() &&
-      permitir(mem.avisos, chat, ANTISPAM)
-    ) {
-      await enviar(
-        conn,
-        chat,
-        panel(
-          '🚫 *LISTA NEGRA*',
-          `👤 Usuario: ${tag(user)}
+        const p = persona(meta, resolved)
+
+        if (!p) return 'ausente'
+
+        const a = await resolver(
+            conn,
+            ids(resolved, pids(p))
+        )
+
+        if (
+            await protegido(
+                conn,
+                meta,
+                p,
+                a
+            )
+        ) {
+            return 'protegido'
+        }
+
+        const botRefs = await resolver(
+            conn,
+            pids(conn.user)
+        )
+
+        const bot = persona(meta, botRefs)
+
+        if (
+            !['admin', 'superadmin']
+                .includes(bot?.admin) &&
+            bot?.admin !== true &&
+            bot?.isAdmin !== true &&
+            bot?.isSuperAdmin !== true
+        ) {
+            return 'sin_admin'
+        }
+
+        const registro =
+            buscar(readDB(), a).hits[0]
+
+        if (!registro) {
+            return 'liberado'
+        }
+
+        const user = p.id || p.jid
+
+        if (!normalize(user)) {
+            return 'fallo'
+        }
+
+        guardarAliases(a)
+
+        // Verificación final justo antes
+        // de solicitar la expulsión.
+
+        const result = await api(() => {
+            if (
+                !autorizado(chat) ||
+                !buscar(readDB(), a).hits.length
+            ) {
+                return {
+                    liberado: true
+                }
+            }
+
+            return conn.groupParticipantsUpdate(
+                chat,
+                [user],
+                'remove'
+            )
+        })
+
+        if (result?.liberado) {
+            return 'liberado'
+        }
+
+        const status = Array.isArray(result)
+            ? result[0]?.status
+            : result?.status
+
+        if (rate(status)) {
+            pause()
+
+            return 'fallo'
+        }
+
+        if (
+            status != null &&
+            Number(status) !== 200
+        ) {
+            return 'fallo'
+        }
+
+        if (status == null) {
+            const fresh = await metadata(
+                conn,
+                chat
+            )
+
+            if (
+                persona(fresh, a) ||
+                fresh.participants.some(
+                    p => !comparable(a, pids(p))
+                )
+            ) {
+                return 'fallo'
+            }
+        }
+
+        if (
+            avisar &&
+            !paused() &&
+            permitir(
+                mem.avisos,
+                chat,
+                CONFIG.antispam
+            )
+        ) {
+            await enviar(
+                conn,
+                chat,
+                panel(
+                    '🚫 *LISTA NEGRA*',
+                    `👤 Usuario: ${tag(user)}
 📝 Motivo: ${motivo(registro[1].reason)}
 
 🔒 Expulsado por bloqueo global.`
-        ),
-        [user]
-      )
+                ),
+                [user]
+            )
+        }
+
+        return 'expulsado'
+
+    } catch (error) {
+        if (rate(error)) pause()
+
+        console.warn(
+            '[BLACKLIST EXPULSIÓN]',
+            error.message
+        )
+
+        return 'fallo'
     }
-
-    return 'expulsado'
-
-  } catch (error) {
-    if (rate(error)) pause()
-
-    console.warn('[BLACKLIST]', error.message)
-
-    return 'fallo'
-  }
 }
 
 // ============================================================
-// 🌐 REVISIÓN DE GRUPOS AUTORIZADOS
+// 🌐 REVISIÓN GLOBAL DE GRUPOS
 // ============================================================
 
-async function revisarGrupos(conn, refs, origen) {
-  const resultado = {
-    revisados: 0,
-    encontrados: 0,
-    expulsados: 0,
-    sinAdmin: 0,
-    fallos: 0,
-    protegidos: 0,
-    incompleto: false,
-    estadoOrigen: 'ausente'
-  }
-
-  let identidad = await resolver(conn, refs)
-
-  const chats = new Set(
-    [...GRUPOS_AUTORIZADOS].filter(grupo)
-  )
-
-  for (const chat of Object.keys(
-    global.db?.data?.chats || {}
-  )) {
-    if (autorizado(chat)) chats.add(chat)
-  }
-
-  const metadatos = new Map()
-
-  // Primera revisión: identificar PN/LID.
-
-  for (const chat of chats) {
-    if (paused()) {
-      resultado.incompleto = true
-      break
+async function revisarGrupos(
+    conn,
+    refs,
+    origen,
+    tarea
+) {
+    const resultado = {
+        revisados: 0,
+        encontrados: 0,
+        expulsados: 0,
+        sinAdmin: 0,
+        fallos: 0,
+        protegidos: 0,
+        incompleto: false,
+        cancelado: false,
+        estadoOrigen: 'ausente'
     }
 
-    if (!autorizado(chat)) continue
+    let identidad = await resolver(
+        conn,
+        refs
+    )
 
-    try {
-      const meta = await api(
-        () => conn.groupMetadata(chat)
-      )
+    const chats = new Set(
+        [...GRUPOS_AUTORIZADOS]
+            .filter(grupo)
+    )
 
-      metadatos.set(chat, meta)
-      resultado.revisados++
-
-      const p = persona(meta, identidad)
-
-      if (p) {
-        identidad = await resolver(
-          conn,
-          ids(identidad, pids(p))
-        )
-      }
-
-    } catch (error) {
-      if (rate(error)) pause()
-
-      resultado.fallos++
-      resultado.incompleto = true
-
-      if (chat === origen) {
-        resultado.estadoOrigen = 'fallo'
-      }
-    }
-  }
-
-  guardarAliases(identidad)
-
-  // Segunda revisión: aplicar el bloqueo.
-
-  for (const [chat, meta] of metadatos) {
-    if (paused()) {
-      resultado.incompleto = true
-      break
+    for (const chat of Object.keys(
+        global.db?.data?.chats || {}
+    )) {
+        if (autorizado(chat)) {
+            chats.add(chat)
+        }
     }
 
-    try {
-      const p = persona(meta, identidad)
+    // Priorizar el grupo donde se
+    // ejecutó el comando.
 
-      if (!p) continue
+    const orden = [
+        ...new Set([
+            origen,
+            ...chats
+        ])
+    ].filter(autorizado)
 
-      resultado.encontrados++
+    const metadatos = new Map()
 
-      const estado = await kickUser(
+    const cancelado = () =>
+        tarea.cancelado ||
+        !buscar(readDB(), identidad)
+            .hits.length
+
+    // Primera revisión:
+    // identificar correctamente PN/LID.
+
+    for (const chat of orden) {
+        if (cancelado()) {
+            resultado.cancelado = true
+            break
+        }
+
+        if (paused()) {
+            resultado.incompleto = true
+            break
+        }
+
+        try {
+            const meta = await metadata(
+                conn,
+                chat
+            )
+
+            metadatos.set(chat, meta)
+
+            resultado.revisados++
+
+            const p = persona(
+                meta,
+                identidad
+            )
+
+            if (p) {
+                identidad = await resolver(
+                    conn,
+                    ids(
+                        identidad,
+                        pids(p)
+                    )
+                )
+            }
+
+        } catch (error) {
+            if (rate(error)) pause()
+
+            resultado.fallos++
+            resultado.incompleto = true
+
+            if (chat === origen) {
+                resultado.estadoOrigen =
+                    'fallo'
+            }
+        }
+    }
+
+    if (cancelado()) {
+        resultado.cancelado = true
+
+        return resultado
+    }
+
+    guardarAliases(identidad)
+
+    // Segunda revisión:
+    // aplicar expulsiones verificadas.
+
+    for (const [chat, meta] of metadatos) {
+        if (cancelado()) {
+            resultado.cancelado = true
+            break
+        }
+
+        if (paused()) {
+            resultado.incompleto = true
+            break
+        }
+
+        try {
+            const p = persona(
+                meta,
+                identidad
+            )
+
+            if (!p) continue
+
+            resultado.encontrados++
+
+            const estado = await kickUser(
+                conn,
+                chat,
+                identidad,
+                meta,
+                chat !== origen
+            )
+
+            if (chat === origen) {
+                resultado.estadoOrigen =
+                    estado
+            }
+
+            if (estado === 'expulsado') {
+                resultado.expulsados++
+
+            } else if (estado === 'sin_admin') {
+                resultado.sinAdmin++
+
+            } else if (estado === 'protegido') {
+                resultado.protegidos++
+
+            } else if (estado === 'liberado') {
+                resultado.cancelado = true
+                break
+
+            } else if (estado !== 'ausente') {
+                resultado.fallos++
+            }
+
+        } catch (error) {
+            if (rate(error)) pause()
+
+            resultado.fallos++
+
+            if (chat === origen) {
+                resultado.estadoOrigen =
+                    'fallo'
+            }
+        }
+    }
+
+    return resultado
+}
+
+// ============================================================
+// 📊 INFORME DE REVISIÓN
+// ============================================================
+
+async function ejecutarRevision(tarea) {
+    const {
         conn,
         chat,
-        identidad,
-        meta,
-        chat !== origen
-      )
-
-      if (chat === origen) {
-        resultado.estadoOrigen = estado
-      }
-
-      if (estado === 'expulsado') {
-        resultado.expulsados++
-
-      } else if (estado === 'sin_admin') {
-        resultado.sinAdmin++
-
-      } else if (estado === 'protegido') {
-        resultado.protegidos++
-
-      } else {
-        resultado.fallos++
-      }
-
-    } catch (error) {
-      if (rate(error)) pause()
-
-      resultado.fallos++
-
-      if (chat === origen) {
-        resultado.estadoOrigen = 'fallo'
-      }
-    }
-  }
-
-  return resultado
-}
-
-// ============================================================
-// 👑 COMANDOS PRINCIPALES
-// ============================================================
-
-const handler = async (
-  m,
-  { conn, command, isROwner, text = '' } = {}
-) => {
-  if (!conn || !m.isGroup || !grupo(m.chat)) return
-
-  const cmd = String(command || '')
-    .toLowerCase()
-    .replace(/^\./, '')
-
-  if (!['ln', 'unln', 'vln', 'clrn'].includes(cmd)) return
-
-  if (mem.busy || paused()) return
-
-  mem.busy = true
-
-  const reply = (text, mentions = []) =>
-    enviar(conn, m.chat, text, mentions)
-
-  try {
-    if (isROwner !== true) {
-      if (permitir(mem.avisos, m.chat, ANTISPAM)) {
-        await reply('🔒 *Comando exclusivo de owners.*')
-      }
-
-      return
-    }
-
-    const db = readDB()
-    const list = lista(db)
-    const input = String(text).trim()
-
-    if (typeof m.react === 'function') {
-      try {
-        await api(() => m.react({
-          ln: '🚫',
-          unln: '🕊️',
-          vln: '📋',
-          clrn: '🧹'
-        }[cmd]))
-      } catch (error) {
-        if (rate(error)) pause()
-      }
-    }
-
-    if (paused()) return
-
-    // ========================================================
-    // 📋 .VLN — VER LISTA NEGRA
-    // ========================================================
-
-    if (cmd === 'vln') {
-      const cuerpo = list.length
-        ? `👥 *Bloqueados:* ${list.length}\n\n` +
-          list.map(([jid, data], i) =>
-`*${i + 1}.* ${tag(jid)}
-📝 ${motivo(data.reason)}
-📅 ${fecha(data.addedAt)}`
-          ).join('\n\n') +
-          '\n\n💡 Liberar: *.unln número*'
-        : '✅ No hay usuarios bloqueados.'
-
-      return await reply(
-        panel('📋 *LISTA NEGRA*', cuerpo),
-        list.map(([jid]) => jid)
-      )
-    }
-
-    // ========================================================
-    // 🧹 .CLRN — LIMPIAR LISTA NEGRA
-    // ========================================================
-
-    if (cmd === 'clrn') {
-      for (const [, data] of list) {
-        data.banned = false
-        data.removedAt = Date.now()
-      }
-
-      saveDB(db)
-
-      return await reply(
-        panel(
-          '🧹 *LISTA VACIADA*',
-          `🕊️ Registros liberados: ${list.length}
-✅ Bloqueos activos: 0`
-        )
-      )
-    }
-
-    const selected = seleccionar(
-      m,
-      cmd,
-      input,
-      list
-    )
-
-    if (!valid(selected.refs)) {
-      return await reply(
-        '⚠️ Escribí un número, mencioná o citá a un usuario.'
-      )
-    }
-
-    let refs = await resolver(
-      conn,
-      selected.refs
-    )
-
-    const meta = await api(
-      () => conn.groupMetadata(m.chat)
-    )
-
-    const p = persona(meta, refs)
-
-    if (p) {
-      refs = await resolver(
-        conn,
-        ids(refs, pids(p))
-      )
-    }
-
-    const found = buscar(db, refs)
-
-    // ========================================================
-    // 🕊️ .UNLN — RETIRAR BLOQUEO
-    // ========================================================
-
-    if (cmd === 'unln') {
-      if (!found.hits.length) {
-        return await reply(
-          'ℹ️ El usuario no está en la lista negra.'
-        )
-      }
-
-      for (const [jid, data] of found.hits) {
-        db[jid] = {
-          ...data,
-          banned: false,
-          removedAt: Date.now()
-        }
-      }
-
-      saveDB(db)
-
-      return await reply(
-        panel(
-          '🕊️ *USUARIO LIBERADO*',
-          `👤 Usuario: ${tag(refs[0])}
-
-✅ Bloqueo global retirado.`
-        ),
-        [refs[0]]
-      )
-    }
-
-    // ========================================================
-    // 🚫 .LN — AGREGAR A LISTA NEGRA
-    // ========================================================
-
-    const actor = await resolver(
-      conn,
-      ids(
-        m.sender,
-        m.senderAlt,
-        m.key?.participant,
-        m.key?.participantAlt
-      )
-    )
-
-    const actorP = persona(meta, actor)
+        refs,
+        jid,
+        reason,
+        tipo
+    } = tarea
 
     if (
-      !actorP ||
-      same(found.a, ids(actor, pids(actorP))) ||
-      await protegido(conn, meta, p, found.a)
+        tarea.cancelado ||
+        !buscar(readDB(), refs).hits.length
     ) {
-      return await reply(
-        '⛔ Usuario protegido.'
-      )
+        return
     }
-
-    const jid =
-      found.hits[0]?.[0] ||
-      found.a.find(j => j.endsWith('@s.whatsapp.net')) ||
-      found.a[0]
-
-    db[jid] = {
-      ...db[jid],
-      banned: true,
-      reason: found.hits.length
-        ? motivo(found.hits[0][1].reason)
-        : motivo(selected.reason),
-      addedBy: found.hits[0]?.[1]?.addedBy || m.sender,
-      addedAt: found.hits[0]?.[1]?.addedAt || Date.now(),
-      aliases: found.a
-    }
-
-    for (const [key] of found.hits) {
-      if (key !== jid) {
-        db[key].banned = false
-      }
-    }
-
-    saveDB(db)
 
     const resultado = await revisarGrupos(
-      conn,
-      found.a,
-      m.chat
+        conn,
+        refs,
+        chat,
+        tarea
     )
 
-    if (paused()) return
+    if (
+        resultado.cancelado ||
+        tarea.cancelado ||
+        !buscar(readDB(), refs).hits.length
+    ) {
+        return
+    }
 
-    // ========================================================
-    // 📊 INFORME COMPLETO POR NÚMERO O JID
-    // ========================================================
+    // Informe completo por número o JID.
 
-    if (selected.tipo === 'numero') {
-      return await reply(
-        panel(
-          '🚫 *LISTA NEGRA*',
-
-`👤 Usuario: ${tag(jid)}
-📝 Motivo: ${motivo(db[jid].reason)}
+    if (tipo === 'numero') {
+        await enviar(
+            conn,
+            chat,
+            panel(
+                '🚫 *LISTA NEGRA*',
+                `👤 Usuario: ${tag(jid)}
+📝 Motivo: ${motivo(reason)}
 
 🔒 Bloqueo registrado correctamente.
 
@@ -1055,127 +1619,678 @@ const handler = async (
 ❌ Fallos: ${resultado.fallos}
 
 ${resultado.revisados === 0
-  ? '⚠️ No se pudo revisar ningún grupo.'
-  : resultado.incompleto
-    ? '⚠️ Revisión incompleta.'
-    : '✅ Revisión finalizada.'}`
-        ),
-        [jid]
-      )
+    ? '⚠️ No se pudo revisar ningún grupo.'
+    : resultado.incompleto
+        ? '⚠️ Revisión incompleta.'
+        : '✅ Revisión finalizada.'}`
+            ),
+            [jid]
+        )
+
+        return
     }
 
-    // ========================================================
-    // 💬 AVISO CORTO POR MENCIÓN O CITA
-    // ========================================================
+    // Informe simplificado por mención o cita.
 
-    let estado = '🔒 Bloqueo registrado correctamente.'
+    let estado =
+        '🔒 Bloqueo registrado correctamente.'
 
-    if (resultado.estadoOrigen === 'expulsado') {
-      estado = '🔒 Expulsado por bloqueo global.'
-
-    } else if (resultado.estadoOrigen === 'sin_admin') {
-      estado = '⚠️ Bloqueo registrado. El bot no es administrador.'
-
-    } else if (resultado.estadoOrigen === 'protegido') {
-      estado = '🛡️ Bloqueo registrado. Usuario protegido en este grupo.'
+    if (
+        resultado.estadoOrigen === 'expulsado'
+    ) {
+        estado =
+            '🔒 Expulsado por bloqueo global.'
 
     } else if (
-      resultado.estadoOrigen === 'fallo' ||
-      resultado.incompleto
+        resultado.estadoOrigen === 'sin_admin'
     ) {
-      estado = '⚠️ Bloqueo registrado. Expulsión sin confirmar.'
+        estado =
+            '⚠️ Bloqueo registrado. El bot no es administrador.'
+
+    } else if (
+        resultado.estadoOrigen === 'protegido'
+    ) {
+        estado =
+            '🛡️ Bloqueo registrado. Usuario protegido en este grupo.'
+
+    } else if (
+        resultado.estadoOrigen === 'fallo' ||
+        resultado.incompleto
+    ) {
+        estado =
+            '⚠️ Bloqueo registrado. Expulsión sin confirmar.'
 
     } else if (resultado.expulsados > 0) {
-      estado = '🔒 Bloqueado y expulsado de otros grupos autorizados.'
+        estado =
+            '🔒 Bloqueado y expulsado de otros grupos autorizados.'
     }
 
-    const mencionado = p?.id || p?.jid || jid
-
-    return await reply(
-      panel(
-        '🚫 *LISTA NEGRA*',
-
-`👤 Usuario: ${tag(mencionado)}
-📝 Motivo: ${motivo(db[jid].reason)}
+    await enviar(
+        conn,
+        chat,
+        panel(
+            '🚫 *LISTA NEGRA*',
+            `👤 Usuario: ${tag(jid)}
+📝 Motivo: ${motivo(reason)}
 
 ${estado}`
-      ),
-      [mencionado]
+        ),
+        [jid]
     )
-
-  } catch (error) {
-    if (rate(error)) pause()
-
-    console.warn('[BLACKLIST]', error.message)
-
-    if (!paused()) {
-      await reply(
-        '⚠️ Operación no completada: ' +
-        motivo(error.message)
-      )
-    }
-
-  } finally {
-    mem.busy = false
-  }
 }
 
 // ============================================================
-// 🚨 AUTOEXPULSIÓN
+// 🚫 .LN — AGREGAR A LISTA NEGRA
 // ============================================================
 
-async function auto(conn, m, refs) {
-  if (
-    !conn ||
-    !autorizado(m?.chat) ||
-    mem.busy ||
-    paused() ||
-    !valid(refs)
-  ) return
+async function bloquear(
+    conn,
+    m,
+    input
+) {
+    if (paused()) {
+        await enviar(
+            conn,
+            m.chat,
+            '⚠️ WhatsApp limitó temporalmente las consultas. Podés seguir usando .unln, .vln y .clrn.'
+        )
 
-  mem.busy = true
+        return
+    }
 
-  try {
+    const selected = seleccionar(
+        m,
+        'ln',
+        input,
+        lista(readDB())
+    )
+
+    if (!valid(selected.refs)) {
+        await enviar(
+            conn,
+            m.chat,
+            '⚠️ Escribí un número, mencioná o citá a un usuario.'
+        )
+
+        return
+    }
+
+    let refs = await resolver(
+        conn,
+        selected.refs
+    )
+
+    const meta = await metadata(
+        conn,
+        m.chat
+    )
+
+    const p = persona(meta, refs)
+
+    if (p) {
+        refs = await resolver(
+            conn,
+            ids(refs, pids(p))
+        )
+    }
+
+    const actor = await resolver(
+        conn,
+        senderIds(m)
+    )
+
+    const actorP = persona(
+        meta,
+        actor
+    )
+
+    if (
+        !actorP ||
+        same(
+            refs,
+            ids(actor, pids(actorP))
+        ) ||
+        await protegido(
+            conn,
+            meta,
+            p,
+            refs
+        )
+    ) {
+        await enviar(
+            conn,
+            m.chat,
+            '⛔ Usuario protegido.'
+        )
+
+        return
+    }
+
+    // Lectura actualizada después de
+    // todas las operaciones asíncronas.
+
     const db = readDB()
 
-    if (!lista(db).length) return
-
-    const resolved = await resolver(
-      conn,
-      refs
-    )
-
     const found = buscar(
-      db,
-      resolved
+        db,
+        refs
     )
 
-    if (!found.hits.length) return
+    const jid =
+        found.hits[0]?.[0] ||
+        found.a.find(
+            j => j.endsWith('@s.whatsapp.net')
+        ) ||
+        found.a[0]
 
-    if (!permitir(
-      mem.intentos,
-      m.chat + ':' + found.hits[0][0],
-      60000
-    )) return
+    const reason = found.hits.length
+        ? motivo(found.hits[0][1].reason)
+        : motivo(selected.reason)
 
-    const meta = await api(
-      () => conn.groupMetadata(m.chat)
+    // Comprobar nuevamente los alias
+    // incorporados desde la base local.
+
+    if (!same(refs, found.a)) {
+        throw Error(
+            'No se pudo verificar la identidad'
+        )
+    }
+
+    if (
+        found.a.some(id => !refs.includes(id))
+    ) {
+        throw Error(
+            'Existen alias adicionales sin verificar'
+        )
+    }
+
+    db[jid] = {
+        ...db[jid],
+        banned: true,
+        reason,
+        addedBy:
+            found.hits[0]?.[1]?.addedBy ||
+            m.sender,
+        addedAt:
+            found.hits[0]?.[1]?.addedAt ||
+            Date.now(),
+        aliases: found.a
+    }
+
+    for (const [key] of found.hits) {
+        if (key !== jid) {
+            db[key].banned = false
+        }
+    }
+
+    saveDB(db)
+
+    console.log(
+        '[BLACKLIST] Bloqueo guardado correctamente.'
     )
 
-    await kickUser(
-      conn,
-      m.chat,
-      found.a,
-      meta,
-      true
+    const existente =
+        mem.revisiones.get(jid)
+
+    if (existente) {
+        await enviar(
+            conn,
+            m.chat,
+            'ℹ️ El usuario ya está bloqueado y tiene una revisión en curso.'
+        )
+
+        return
+    }
+
+    if (
+        mem.revisiones.size >=
+        CONFIG.maxCola
+    ) {
+        await enviar(
+            conn,
+            m.chat,
+            '⚠️ Bloqueo guardado. Cola de revisión llena; la autoexpulsión seguirá activa.'
+        )
+
+        return
+    }
+
+    const tarea = {
+        conn,
+        chat: m.chat,
+        refs: found.a,
+        jid,
+        reason,
+        tipo: selected.tipo,
+        cancelado: false
+    }
+
+    mem.revisiones.set(
+        jid,
+        tarea
     )
 
-  } catch (error) {
-    if (rate(error)) pause()
+    await enviar(
+        conn,
+        m.chat,
+        panel(
+            '🚫 *BLOQUEO REGISTRADO*',
+            `👤 Usuario: ${tag(jid)}
+📝 Motivo: ${reason}
 
-  } finally {
-    mem.busy = false
-  }
+🔒 Usuario agregado a la lista negra.
+🔎 Revisando grupos autorizados...`
+        ),
+        [jid]
+    )
+
+    reaccionar(m, '🚫')
+
+    iniciarProcesador()
+}
+
+// ============================================================
+// 🔄 PROCESADOR DE COLAS
+// ============================================================
+
+function iniciarProcesador() {
+    if (
+        mem.procesando ||
+        paused()
+    ) {
+        return
+    }
+
+    mem.procesando = true
+
+    Promise.resolve()
+        .then(async () => {
+            while (!paused()) {
+                // Prioridad para revisiones
+                // solicitadas por owners.
+
+                const revision =
+                    mem.revisiones.entries()
+                        .next().value
+
+                if (revision) {
+                    const [key, tarea] =
+                        revision
+
+                    try {
+                        if (!tarea.cancelado) {
+                            await ejecutarRevision(
+                                tarea
+                            )
+                        }
+
+                    } catch (error) {
+                        if (rate(error)) {
+                            pause()
+                        }
+
+                        console.warn(
+                            '[BLACKLIST REVISIÓN]',
+                            error.message
+                        )
+
+                        if (
+                            !tarea.cancelado &&
+                            buscar(
+                                readDB(),
+                                tarea.refs
+                            ).hits.length
+                        ) {
+                            await enviar(
+                                tarea.conn,
+                                tarea.chat,
+                                '⚠️ Bloqueo registrado. No se pudo completar la revisión global.'
+                            )
+                        }
+
+                    } finally {
+                        if (
+                            mem.revisiones.get(key) ===
+                            tarea
+                        ) {
+                            mem.revisiones.delete(key)
+                        }
+                    }
+
+                    continue
+                }
+
+                const siguiente =
+                    mem.cola.entries()
+                        .next().value
+
+                if (!siguiente) break
+
+                const [key, item] =
+                    siguiente
+
+                mem.cola.delete(key)
+
+                try {
+                    if (
+                        !autorizado(item.chat) ||
+                        !lista(readDB()).length
+                    ) {
+                        continue
+                    }
+
+                    const refs = await resolver(
+                        item.conn,
+                        item.refs
+                    )
+
+                    const found = buscar(
+                        readDB(),
+                        refs
+                    )
+
+                    if (!found.hits.length) {
+                        continue
+                    }
+
+                    const intento =
+                        item.chat + ':' +
+                        found.hits[0][0]
+
+                    if (
+                        !permitir(
+                            mem.intentos,
+                            intento,
+                            CONFIG.cooldownIntento
+                        )
+                    ) {
+                        continue
+                    }
+
+                    await kickUser(
+                        item.conn,
+                        item.chat,
+                        found.a,
+                        null,
+                        true
+                    )
+
+                } catch (error) {
+                    if (rate(error)) pause()
+
+                    console.warn(
+                        '[BLACKLIST AUTO]',
+                        error.message
+                    )
+                }
+            }
+        })
+        .catch(error => {
+            if (rate(error)) pause()
+
+            console.error(
+                '[BLACKLIST COLA]',
+                error.message
+            )
+        })
+        .finally(() => {
+            mem.procesando = false
+
+            if (
+                !paused() &&
+                (
+                    mem.cola.size ||
+                    mem.revisiones.size
+                )
+            ) {
+                iniciarProcesador()
+            }
+        })
+}
+
+// ============================================================
+// 🚨 AUTOEXPULSIÓN SIN BLOQUEAR HANDLER
+// ============================================================
+
+function auto(conn, m, refs) {
+    if (
+        !conn ||
+        !autorizado(m?.chat) ||
+        !valid(refs)
+    ) {
+        return
+    }
+
+    try {
+        const db = readDB()
+
+        if (!lista(db).length) return
+
+        const found = buscar(
+            db,
+            refs
+        )
+
+        let identidad = refs
+
+        if (found.hits.length) {
+            identidad = found.a
+
+        } else {
+            // Aprovechar alias conocidos
+            // sin consultar WhatsApp.
+
+            const cached = refs
+                .map(jid =>
+                    mem.identidades.get(jid)
+                )
+                .filter(entry =>
+                    entry &&
+                    entry.expira > Date.now() &&
+                    entry.value
+                )
+                .map(entry => entry.value)
+
+            identidad = ids(
+                refs,
+                cached
+            )
+
+            if (!valid(identidad)) {
+                return
+            }
+
+            const local = buscar(
+                db,
+                identidad
+            )
+
+            if (local.hits.length) {
+                identidad = local.a
+
+            } else {
+                // Solo consultar identidades
+                // cuando exista un registro
+                // de otro dominio sin resolver.
+
+                const necesitaResolver =
+                    lista(db).some(([jid, data]) =>
+                        !comparable(
+                            identidad,
+                            rids(jid, data)
+                        )
+                    )
+
+                if (!necesitaResolver) {
+                    return
+                }
+
+                const negativo =
+                    'negativo:' +
+                    m.chat + ':' +
+                    identidad[0]
+
+                if (
+                    !permitir(
+                        mem.intentos,
+                        negativo,
+                        CONFIG.cacheNegativa
+                    )
+                ) {
+                    return
+                }
+            }
+        }
+
+        const key =
+            m.chat + ':' +
+            identidad.slice().sort().join('|')
+
+        if (mem.cola.has(key)) return
+
+        if (
+            mem.cola.size >=
+            CONFIG.maxCola
+        ) {
+            console.warn(
+                '[BLACKLIST] Cola automática llena.'
+            )
+
+            return
+        }
+
+        mem.cola.set(key, {
+            conn,
+            chat: m.chat,
+            refs: identidad
+        })
+
+        iniciarProcesador()
+
+    } catch (error) {
+        if (rate(error)) pause()
+
+        console.warn(
+            '[BLACKLIST AUTO]',
+            error.message
+        )
+    }
+}
+
+// ============================================================
+// 👑 COMANDOS PRINCIPALES
+// ============================================================
+
+const handler = async (
+    m,
+    {
+        conn,
+        command,
+        isROwner,
+        text = ''
+    } = {}
+) => {
+    if (
+        !conn ||
+        !m.isGroup ||
+        !grupo(m.chat)
+    ) {
+        return
+    }
+
+    const cmd = String(command || '')
+        .toLowerCase()
+        .replace(/^\./, '')
+
+    if (
+        !['ln', 'unln', 'vln', 'clrn']
+            .includes(cmd)
+    ) {
+        return
+    }
+
+    // Exclusivamente propietarios.
+
+    if (isROwner !== true) {
+        if (
+            permitir(
+                mem.avisos,
+                'permiso:' + m.chat,
+                CONFIG.antispam
+            )
+        ) {
+            await enviar(
+                conn,
+                m.chat,
+                '🔒 *Comando exclusivo de owners.*'
+            )
+        }
+
+        return
+    }
+
+    const input = String(text).trim()
+
+    try {
+        // 🚀 Operaciones locales.
+        // No dependen de la cola de expulsión.
+
+        if (cmd === 'vln') {
+            await verLista(
+                conn,
+                m,
+                input
+            )
+
+            return
+        }
+
+        if (cmd === 'unln') {
+            await liberar(
+                conn,
+                m,
+                input
+            )
+
+            return
+        }
+
+        if (cmd === 'clrn') {
+            await limpiarLista(
+                conn,
+                m
+            )
+
+            return
+        }
+
+        // Agregar usuario y programar
+        // revisión global independiente.
+
+        if (cmd === 'ln') {
+            await bloquear(
+                conn,
+                m,
+                input
+            )
+        }
+
+    } catch (error) {
+        if (rate(error)) pause()
+
+        console.warn(
+            '[BLACKLIST COMANDO]',
+            cmd,
+            error.message
+        )
+
+        await enviar(
+            conn,
+            m.chat,
+            '⚠️ Operación no completada: ' +
+            motivo(error.message)
+        )
+    }
 }
 
 // ============================================================
@@ -1183,23 +2298,23 @@ async function auto(conn, m, refs) {
 // ============================================================
 
 handler.all = async function (m) {
-  if (
-    !m?.isGroup ||
-    m.fromMe ||
-    m.key?.fromMe ||
-    m.messageStubType
-  ) return
+    if (
+        !m?.isGroup ||
+        m.fromMe ||
+        m.key?.fromMe ||
+        m.messageStubType
+    ) {
+        return
+    }
 
-  await auto(
-    this,
-    m,
-    ids(
-      m.sender,
-      m.senderAlt,
-      m.key?.participant,
-      m.key?.participantAlt
+    // Evitar que el comando del owner
+    // tenga que esperar una expulsión.
+
+    auto(
+        this,
+        m,
+        senderIds(m)
     )
-  )
 }
 
 // ============================================================
@@ -1207,43 +2322,50 @@ handler.all = async function (m) {
 // ============================================================
 
 handler.before = async function (
-  m,
-  { conn } = {}
+    m,
+    { conn } = {}
 ) {
-  if (
-    !m?.isGroup ||
-    ![27, 31].includes(m.messageStubType)
-  ) return false
+    if (
+        !m?.isGroup ||
+        ![27, 31].includes(
+            m.messageStubType
+        )
+    ) {
+        return false
+    }
 
-  for (const user of m.messageStubParameters || []) {
-    if (paused()) break
+    for (
+        const user of
+        m.messageStubParameters || []
+    ) {
+        auto(
+            conn || this,
+            m,
+            typeof user === 'string'
+                ? ids(user)
+                : pids(user)
+        )
+    }
 
-    await auto(
-      conn || this,
-      m,
-      typeof user === 'string'
-        ? ids(user)
-        : pids(user)
-    )
-  }
-
-  return false
+    return false
 }
 
 // ============================================================
 // ⚙️ HANDLER
 // ============================================================
 
-handler.command = /^(ln|unln|vln|clrn)$/i
+handler.command =
+    /^(ln|unln|vln|clrn)$/i
 
 handler.help = [
-  'ln @usuario [motivo]',
-  'ln +número [motivo]',
-  'unln @usuario',
-  'unln +número',
-  'unln número',
-  'vln',
-  'clrn'
+    'ln @usuario [motivo]',
+    'ln +número [motivo]',
+    'unln @usuario',
+    'unln +número',
+    'unln número',
+    'vln',
+    'vln página',
+    'clrn'
 ]
 
 handler.tags = ['owner']

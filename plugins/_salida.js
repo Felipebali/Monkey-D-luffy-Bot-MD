@@ -1,11 +1,12 @@
 /**
  * 📂 plugins/_bot-asistente.js
- * 🤖 WHATSAPP-BOT — OWNER ASSISTANT V1.0
+ * 🤖 WHATSAPP-BOT — OWNER ASSISTANT V1.1
  *
  * 👑 Exclusivo para propietarios
  * 💬 Conversación sin prefijo
  * 🔑 Activación mediante "bot"
  * 🚪 Expulsión voluntaria del owner
+ * ❌ Cancelación con respuestas aleatorias
  * ⏳ Sesión de 30 segundos
  * 🔒 Identificación PN y LID
  * 👥 Solo grupos
@@ -49,6 +50,10 @@ const RESPUESTAS = [
     '🐾 Dígame, jefe. Estoy atento.'
 ]
 
+// ============================================================
+// 🚪 RESPUESTAS DE DESPEDIDA
+// ============================================================
+
 const DESPEDIDAS = [
     '🫡 A sus órdenes, jefe. Hasta pronto.',
     '👑 Como usted ordene, mi creador.',
@@ -56,6 +61,23 @@ const DESPEDIDAS = [
     '🫡 Ha sido un honor, patrón. Hasta luego.',
     '🚪 Orden recibida, jefe. Procediendo.',
     '👑 Hasta pronto, mi creador. Cuídese.'
+]
+
+// ============================================================
+// ❌ RESPUESTAS DE CANCELACIÓN
+// ============================================================
+
+const CANCELACIONES = [
+    '🫡 Entendido, jefe. Proceso cancelado.',
+    '🤖 Orden cancelada. Quedo a sus órdenes, jefe.',
+    '👑 Como usted diga, mi creador.',
+    '😅 Bueno, jefe. Pensé que necesitaba algo.',
+    '🫡 Perfecto, patrón. Volviendo al modo de espera.',
+    '⚡ Protocolo cancelado. Sistema en espera.',
+    '🤖 Está bien, jefe. Avíseme si necesita algo.',
+    '👀 Bueno, jefe. Sigo vigilando el grupo.',
+    '🛡️ Operación cancelada correctamente.',
+    '😂 ¿Me llamó para nada, jefe? Bueno, acá estoy.'
 ]
 
 function aleatorio(lista) {
@@ -463,6 +485,58 @@ async function activar(conn, m, identidad) {
 }
 
 // ============================================================
+// ❌ CANCELAR ASISTENTE
+// ============================================================
+
+async function cancelarAsistente(
+    conn,
+    m,
+    identidad
+) {
+
+    const clave =
+        `${m.chat}:${identidad.owner}`
+
+    const sesion = sesiones.get(clave)
+
+    if (!sesion) return
+
+    if (sesion.expira <= Date.now()) {
+
+        sesiones.delete(clave)
+
+        return
+    }
+
+    // Eliminar la sesión antes de responder.
+    // No se podrá ejecutar ninguna orden posterior
+    // sin volver a decir "bot".
+
+    sesiones.delete(clave)
+
+    // Permitir una nueva activación inmediata.
+
+    activaciones.delete(clave)
+
+    try {
+
+        await conn.sendMessage(
+            m.chat,
+            {
+                text: aleatorio(CANCELACIONES)
+            },
+            {
+                quoted: m
+            }
+        )
+
+    } catch (error) {
+
+        registrarError(error)
+    }
+}
+
+// ============================================================
 // 🔎 COMPROBAR ADMINISTRADOR
 // ============================================================
 
@@ -761,7 +835,7 @@ handler.before = async function (
 
         if (!conn) return
 
-        // Solo grupos.
+        // 👥 Solo grupos.
 
         if (!m?.isGroup) return
 
@@ -791,18 +865,30 @@ handler.before = async function (
 
         if (!texto) return
 
-        // Solamente estas palabras pueden
-        // activar o continuar la conversación.
+        // ====================================================
+        // 🔑 PALABRA DE ACTIVACIÓN
+        // ====================================================
 
-        const activador = texto === 'bot'
+        const activador =
+            texto === 'bot'
+
+        // ====================================================
+        // 🚪 ÓRDENES DE SALIDA
+        // ====================================================
 
         const ordenSalida =
             /^(sacame|sacame del grupo|expulsame|echame|eliminame del grupo|quiero salir)$/
                 .test(texto)
 
+        // ====================================================
+        // ❌ ÓRDENES DE CANCELACIÓN
+        // ====================================================
+
         const cancelar =
             /^(cancelar|nada|olvidalo|dejalo)$/
                 .test(texto)
+
+        // Ignorar mensajes que no sean órdenes.
 
         if (
             !activador &&
@@ -865,17 +951,10 @@ handler.before = async function (
 
         if (cancelar) {
 
-            sesiones.delete(clave)
-
-            await conn.sendMessage(
-                m.chat,
-                {
-                    text:
-                        '🫡 Entendido, jefe. Quedo a sus órdenes.'
-                },
-                {
-                    quoted: m
-                }
+            await cancelarAsistente(
+                conn,
+                m,
+                identidad
             )
 
             return

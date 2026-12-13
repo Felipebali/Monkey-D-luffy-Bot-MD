@@ -1,8 +1,8 @@
 /**
  * 📂 plugins/play.js
  * 🎧 WHATSAPP-BOT
- * PLAY MUSIC ULTRA V4.1
- * CLASSIC EDITION
+ * PLAY MUSIC ULTRA V4.2
+ * CLASSIC SIN PAUSA GLOBAL
  * Node.js 24 · Baileys ESM
  */
 
@@ -47,8 +47,6 @@ const CONFIG = {
     timeoutDescarga: 180000,
     timeoutFoto: 5000,
 
-    pausaYouTube: 120000,
-
     usarCookies: true,
     fallbackSinCookies: true,
 
@@ -74,16 +72,13 @@ if (!global[REGISTRO]) {
         cooldowns: new Map(),
         avisos: new Map(),
         errores: new Map(),
-        usuarios: new Set(),
-        pausaHasta: 0
+        usuarios: new Set()
     }
 }
 
 const memoria = global[REGISTRO]
 
-if (!Number.isFinite(memoria.pausaHasta)) {
-    memoria.pausaHasta = 0
-}
+
 
 // ============================================================
 // 🔤 FUENTES
@@ -537,35 +532,6 @@ function puedeAvisar(clave) {
 }
 
 // ============================================================
-// 🛡️ PAUSA AUTOMÁTICA DE YOUTUBE
-// ============================================================
-
-function pausaRestante() {
-    return Math.max(
-        0,
-        memoria.pausaHasta - Date.now()
-    )
-}
-
-function activarPausa() {
-    memoria.pausaHasta = Math.max(
-        memoria.pausaHasta,
-        Date.now() + CONFIG.pausaYouTube
-    )
-}
-
-function verificarPausa() {
-    if (pausaRestante() > 0) {
-        const error = new Error(
-            'YouTube temporalmente en pausa.'
-        )
-
-        error.code = 'PLAY_PAUSA'
-
-        throw error
-    }
-}
-
 // ============================================================
 // ⚙️ LOCALIZAR YT-DLP
 // ============================================================
@@ -656,11 +622,10 @@ async function localizarYTDLP() {
 // ============================================================
 
 async function ejecutarYTDLP(argumentos, timeout) {
-    verificarPausa()
+
 
     const binario = await localizarYTDLP()
 
-    verificarPausa()
 
     try {
         const resultado = await exec(
@@ -679,12 +644,6 @@ async function ejecutarYTDLP(argumentos, timeout) {
         return resultado.stdout
 
     } catch (error) {
-        if (
-            accesoServidor(error) ||
-            limiteYouTube(error)
-        ) {
-            activarPausa()
-        }
 
         throw error
     }
@@ -949,12 +908,6 @@ function accesoRestringido(error) {
         .test(detalleYTDLP(error))
 }
 
-function errorPausa(error) {
-    return Boolean(
-        error &&
-        error.code === 'PLAY_PAUSA'
-    )
-}
 
 function errorDependencia(error) {
     return /no se encontr[oó] yt-dlp|ENOENT|EACCES|unrecognized arguments|no such option/i
@@ -966,7 +919,6 @@ function errorCritico(error) {
         accesoServidor(error) ||
         limiteYouTube(error) ||
         cookiesInvalidas(error) ||
-        errorPausa(error) ||
         errorDependencia(error)
     )
 }
@@ -1143,7 +1095,7 @@ async function cargarBuscadorAlternativo() {
 }
 
 async function buscarConYTSearch(query, cookies) {
-    verificarPausa()
+
 
     const buscador =
         await cargarBuscadorAlternativo()
@@ -1193,7 +1145,7 @@ async function buscarConYTSearch(query, cookies) {
 
     for (const candidato of candidatos) {
         try {
-            verificarPausa()
+
 
             const video = await obtenerMetadatos(
                 candidato.videoId,
@@ -1225,7 +1177,7 @@ async function buscarConYTSearch(query, cookies) {
 // ============================================================
 
 async function searchVideo(query, cookies) {
-    verificarPausa()
+
 
     let cookiesActuales = cookies
     let errorPrincipal = null
@@ -1320,7 +1272,7 @@ async function searchVideo(query, cookies) {
 // ============================================================
 
 async function descargarAudio(video, cookies, carpeta) {
-    verificarPausa()
+
 
     await ejecutarYTDLP(
         [
@@ -2086,34 +2038,8 @@ function mensajeError(error, etapa) {
         return '❌ No pude enviar el audio.'
     }
 
-    if (errorPausa(error)) {
-        return (
-            '⏳ El servicio de música está temporalmente en pausa.\n\n' +
-            `💡 Intentá nuevamente en *${duracionTexto(
-                Math.ceil(pausaRestante() / 1000)
-            )}*.`
-        )
-    }
-
-    if (verificacionAntibot(error)) {
-        return (
-            '🤖 YouTube está solicitando una verificación antibot.\n\n' +
-            '⏳ Servicio en pausa durante 2 minutos.'
-        )
-    }
-
-    if (limiteYouTube(error)) {
-        return (
-            '📡 YouTube está limitando las solicitudes (HTTP 429).\n\n' +
-            '⏳ Intentá nuevamente más tarde.'
-        )
-    }
-
-    if (accesoServidor(error)) {
-        return (
-            '🚫 YouTube rechazó la solicitud del servidor (403 o acceso denegado).\n\n' +
-            '⏳ Servicio en pausa durante 2 minutos.'
-        )
+    if (accesoServidor(error) || limiteYouTube(error)) {
+        return 'YouTube rechazó o limitó esta solicitud.'
     }
 
     if (cookiesInvalidas(error)) {
@@ -2268,9 +2194,6 @@ const handler = async (m, contexto = {}) => {
     // 🛡️ COMPROBAR PAUSA AUTOMÁTICA
     // ========================================================
 
-    if (pausaRestante() > 0) {
-        return
-    }
 
     // ========================================================
     // ⚙️ VERIFICAR FFMPEG
@@ -2439,7 +2362,6 @@ const handler = async (m, contexto = {}) => {
             fs.access(ejecutableFFprobe)
         ])
 
-        verificarPausa()
 
         // ====================================================
         // 📂 CARPETA TEMPORAL INDEPENDIENTE
@@ -2610,15 +2532,6 @@ const handler = async (m, contexto = {}) => {
         // 🛡️ PROTEGER EL SERVIDOR
         // ====================================================
 
-        if (
-            (etapa === 'Búsqueda' || etapa === 'Descarga') &&
-            (
-                accesoServidor(error) ||
-                limiteYouTube(error)
-            )
-        ) {
-            activarPausa()
-        }
 
         // ====================================================
         // ❌ ERROR CONTROLADO
@@ -2635,12 +2548,7 @@ const handler = async (m, contexto = {}) => {
             '❌'
         )
 
-        const avisoError =
-            'error:' + m.chat + ':' + (
-                pausaRestante() > 0
-                    ? 'pausa'
-                    : etapa
-            )
+        const avisoError = 'error:' + m.chat + ':' + etapa
 
         if (puedeAvisar(avisoError)) {
             await responder(

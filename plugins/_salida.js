@@ -1,12 +1,14 @@
 /**
  * 📂 plugins/_bot-asistente.js
- * 🤖 WHATSAPP-BOT — OWNER ASSISTANT V1.1
+ * 🤖 WHATSAPP-BOT — OWNER ASSISTANT V1.2
+ * 😂 ROMPEHUEVOS EDITION
  *
  * 👑 Exclusivo para propietarios
  * 💬 Conversación sin prefijo
  * 🔑 Activación mediante "bot"
+ * 😂 55 respuestas aleatorias
  * 🚪 Expulsión voluntaria del owner
- * ❌ Cancelación con respuestas aleatorias
+ * ❌ Cancelación mediante "nada"
  * ⏳ Sesión de 30 segundos
  * 🔒 Identificación PN y LID
  * 👥 Solo grupos
@@ -34,51 +36,84 @@ const activaciones = new Map()
 let pausaHasta = 0
 
 // ============================================================
-// 👑 RESPUESTAS DEL BOT
+// 🤖 RESPUESTAS AL DECIR "BOT"
 // ============================================================
 
 const RESPUESTAS = [
-    '🤖 Sí, jefe. ¿Qué orden tiene para mí?',
-    '🫡 A sus órdenes, jefe.',
-    '👑 Dígame, mi creador.',
-    '🤖 Aquí estoy, jefe. ¿Qué necesita?',
-    '🫡 Lo escucho, patrón.',
-    '⚡ Sistema preparado. Espero sus órdenes, jefe.',
-    '👑 ¿En qué puedo servirle, mi creador?',
-    '🤖 Presente, jefe. Usted manda.',
-    '🛡️ A su servicio, comandante.',
-    '🐾 Dígame, jefe. Estoy atento.'
+    '🙄 ¿Qué querés ahora, rompehuevos?',
+    '🤨 ¿Qué pasó, jefe? ¿Querés que te saque?',
+    '😒 ¿Y ahora qué cagada hiciste?',
+    '😂 ¿Qué querés, criatura del demonio?',
+    '🤦 Otra vez vos... ¿Qué necesitás?',
+    '😴 Estaba tranquilo hasta que apareciste.',
+    '👀 Decime, pesado. ¿A quién molestamos?',
+    '😑 ¿Qué querés? No tengo todo el día.',
+    '🤖 ¿Ahora qué inventaste, jefe?',
+    '🗿 Hablá, rompebolas.',
+    '😂 ¿Qué pasó, mi creador favorito?',
+    '😤 ¿No me vas a dejar descansar?',
+    '🤨 ¿Te saco del grupo o qué?',
+    '💀 A ver, ¿con qué estupidez venís ahora?',
+    '🙄 Dale, jefe. Largá lo que querés.',
+    '😏 ¿Me extrañabas, rompehuevos?',
+    '🤡 Llegó el patrón de las cagadas.',
+    '🥱 Decime rápido que estoy ocupado.',
+    '😂 ¿Qué hacés, desgraciado?',
+    '👑 ¿Qué necesita su majestad rompebolas?'
 ]
 
 // ============================================================
-// 🚪 RESPUESTAS DE DESPEDIDA
-// ============================================================
-
-const DESPEDIDAS = [
-    '🫡 A sus órdenes, jefe. Hasta pronto.',
-    '👑 Como usted ordene, mi creador.',
-    '🤖 Entendido, jefe. Ejecutando su orden.',
-    '🫡 Ha sido un honor, patrón. Hasta luego.',
-    '🚪 Orden recibida, jefe. Procediendo.',
-    '👑 Hasta pronto, mi creador. Cuídese.'
-]
-
-// ============================================================
-// ❌ RESPUESTAS DE CANCELACIÓN
+// 😂 RESPUESTAS AL DECIR "NADA"
 // ============================================================
 
 const CANCELACIONES = [
-    '🫡 Entendido, jefe. Proceso cancelado.',
-    '🤖 Orden cancelada. Quedo a sus órdenes, jefe.',
-    '👑 Como usted diga, mi creador.',
-    '😅 Bueno, jefe. Pensé que necesitaba algo.',
-    '🫡 Perfecto, patrón. Volviendo al modo de espera.',
-    '⚡ Protocolo cancelado. Sistema en espera.',
-    '🤖 Está bien, jefe. Avíseme si necesita algo.',
-    '👀 Bueno, jefe. Sigo vigilando el grupo.',
-    '🛡️ Operación cancelada correctamente.',
-    '😂 ¿Me llamó para nada, jefe? Bueno, acá estoy.'
+    '🙄 ¿Para eso me llamás, rompehuevos?',
+    '😒 No me rompas las bolas, entonces.',
+    '🤨 ¿Querés que te saque por pesado?',
+    '😂 Andá a molestar a otro, jefe.',
+    '🤦 Qué manera de romper los huevos.',
+    '🗿 Sos un pelotudo, pero te quiero.',
+    '😤 La próxima te saco por rompebolas.',
+    '💀 ¿En serio me llamaste para nada?',
+    '🥱 Bueno, dejame dormir.',
+    '🤡 Tremendo payaso resultó mi creador.',
+    '😑 Conseguite un pasatiempo, jefe.',
+    '😂 Menos mal que sos mi creador.',
+    '🙄 ¿Te aburrís mucho, no?',
+    '🤨 Un día de estos te saco yo.',
+    '😒 No sé cómo todavía te aguanto.',
+    '👀 Te estoy vigilando, rompehuevos.',
+    '😂 Qué ganas de atomizar que tenés.',
+    '🤦 Con razón no tengo paciencia.',
+    '🗿 Bueno, desaparecé un ratito.',
+    '😏 Seguí jodiendo y te mando afuera.'
 ]
+
+// ============================================================
+// 🚪 RESPUESTAS AL DECIR "SACAME"
+// ============================================================
+
+const DESPEDIDAS = [
+    '😂 Al fin me libro de vos, rompehuevos.',
+    '👋 Chau, pesado. No vuelvas tan rápido.',
+    '😎 Con muchísimo gusto, jefe.',
+    '🗿 Una molestia menos en el grupo.',
+    '😂 Hace rato estaba esperando este momento.',
+    '🚪 Afuera, criatura del demonio.',
+    '😏 Después no vengas llorando.',
+    '🤡 Chau, payaso. Te vamos a extrañar... capaz.',
+    '🥳 ¡Por fin un poco de tranquilidad!',
+    '👋 Hasta nunca... digo, hasta luego.',
+    '💀 Tu propio bot te está echando. Qué triste.',
+    '😂 Con permiso, su majestad rompebolas.',
+    '😌 Ahora sí voy a poder descansar.',
+    '🫡 A tus órdenes, desgraciado.',
+    '🚪 Tomá, ahí tenés la puerta.'
+]
+
+// ============================================================
+// 🎲 RESPUESTAS ALEATORIAS
+// ============================================================
 
 function aleatorio(lista) {
     return lista[
@@ -91,6 +126,7 @@ function aleatorio(lista) {
 // ============================================================
 
 function normalizarTexto(texto) {
+
     return String(texto || '')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -118,6 +154,7 @@ function normalizarJid(valor) {
     if (!jid) return null
 
     if (/^\+?[\d\s()-]+$/.test(jid)) {
+
         jid = jid.replace(/\D/g, '') +
             '@s.whatsapp.net'
     }
@@ -140,6 +177,7 @@ function identidades(valor) {
     if (!valor) return []
 
     if (Array.isArray(valor)) {
+
         return [
             ...new Set(
                 valor.flatMap(identidades)
@@ -148,6 +186,7 @@ function identidades(valor) {
     }
 
     if (typeof valor === 'object') {
+
         return identidades([
             valor.id,
             valor.jid,
@@ -224,9 +263,11 @@ async function conTimeout(promesa) {
     try {
 
         return await Promise.race([
+
             Promise.resolve(promesa),
 
             new Promise(resolve => {
+
                 timer = setTimeout(
                     () => resolve(null),
                     CONFIG.timeoutLid
@@ -254,6 +295,7 @@ async function resolverIdentidades(conn, ids) {
         conn.signalRepository?.lidMapping
 
     if (!mapping) {
+
         return [...resultado]
     }
 
@@ -342,7 +384,7 @@ async function identificarOwner(conn, m) {
 }
 
 // ============================================================
-// 🛡️ PROTECCIÓN CONTRA 429
+// 🛡️ PROTECCIÓN CONTRA ERRORES 429
 // ============================================================
 
 function esRateLimit(error) {
@@ -393,6 +435,7 @@ function limpiarSesiones() {
     for (const [clave, sesion] of sesiones) {
 
         if (sesion.expira <= ahora) {
+
             sesiones.delete(clave)
         }
     }
@@ -403,6 +446,7 @@ function limpiarSesiones() {
             ahora - fecha >
             CONFIG.duracionSesion
         ) {
+
             activaciones.delete(clave)
         }
     }
@@ -446,6 +490,7 @@ async function activar(conn, m, identidad) {
         Date.now() - ultima <
         CONFIG.cooldownActivacion
     ) {
+
         return
     }
 
@@ -469,6 +514,7 @@ async function activar(conn, m, identidad) {
         )
 
         sesiones.set(clave, {
+
             expira:
                 Date.now() +
                 CONFIG.duracionSesion
@@ -485,7 +531,7 @@ async function activar(conn, m, identidad) {
 }
 
 // ============================================================
-// ❌ CANCELAR ASISTENTE
+// 😂 CANCELAR ASISTENTE
 // ============================================================
 
 async function cancelarAsistente(
@@ -508,13 +554,13 @@ async function cancelarAsistente(
         return
     }
 
-    // Eliminar la sesión antes de responder.
-    // No se podrá ejecutar ninguna orden posterior
-    // sin volver a decir "bot".
+    // Cerrar la conversación antes de responder.
+    // No ejecutar ninguna expulsión.
 
     sesiones.delete(clave)
 
-    // Permitir una nueva activación inmediata.
+    // Permitir llamar nuevamente al bot
+    // sin esperar el cooldown de activación.
 
     activaciones.delete(clave)
 
@@ -543,10 +589,15 @@ async function cancelarAsistente(
 function esAdministrador(participante) {
 
     return Boolean(
+
         participante?.admin === 'admin' ||
+
         participante?.admin === 'superadmin' ||
+
         participante?.admin === true ||
+
         participante?.isAdmin === true ||
+
         participante?.isSuperAdmin === true
     )
 }
@@ -601,7 +652,7 @@ async function sacarOwner(
     if (pendientes.has(clave)) return
 
     // Consumir la sesión antes de ejecutar.
-    // Evita expulsiones duplicadas.
+    // Evitar expulsiones duplicadas.
 
     sesiones.delete(clave)
 
@@ -627,6 +678,8 @@ async function sacarOwner(
                     .some(id => botIds.includes(id))
         )
 
+        // Verificar que el bot sea administrador.
+
         if (
             bots.length !== 1 ||
             !esAdministrador(bots[0])
@@ -645,6 +698,9 @@ async function sacarOwner(
 
             return
         }
+
+        // Identificar exclusivamente al owner
+        // que solicitó la expulsión.
 
         const coincidencias =
             participantes.filter(
@@ -685,6 +741,7 @@ async function sacarOwner(
                 id => botIds.includes(id)
             )
         ) {
+
             return
         }
 
@@ -692,7 +749,9 @@ async function sacarOwner(
 
         if (
             objetivo.admin === 'superadmin' ||
+
             objetivo.isSuperAdmin === true ||
+
             identidades(metadata.owner)
                 .some(id =>
                     objetivoIds.includes(id)
@@ -721,7 +780,7 @@ async function sacarOwner(
 
         if (!jid) return
 
-        // Mensaje previo a la expulsión.
+        // 😂 Despedida aleatoria antes de expulsar.
 
         await conn.sendMessage(
             m.chat,
@@ -787,10 +846,12 @@ async function sacarOwner(
 
         if (
             Number(error?.output?.statusCode) === 428 ||
+
             /connection closed/i.test(
                 String(error?.message || '')
             )
         ) {
+
             return
         }
 
@@ -843,6 +904,7 @@ handler.before = async function (
             !String(m.chat || '')
                 .endsWith('@g.us')
         ) {
+
             return
         }
 
@@ -853,8 +915,11 @@ handler.before = async function (
             m.key?.fromMe ||
             m.isBaileys
         ) {
+
             return
         }
+
+        // Evitar operaciones durante restricciones.
 
         if (Date.now() < pausaHasta) return
 
@@ -881,20 +946,21 @@ handler.before = async function (
                 .test(texto)
 
         // ====================================================
-        // ❌ ÓRDENES DE CANCELACIÓN
+        // 😂 ÓRDENES DE CANCELACIÓN
         // ====================================================
 
         const cancelar =
             /^(cancelar|nada|olvidalo|dejalo)$/
                 .test(texto)
 
-        // Ignorar mensajes que no sean órdenes.
+        // Ignorar cualquier otro mensaje.
 
         if (
             !activador &&
             !ordenSalida &&
             !cancelar
         ) {
+
             return
         }
 
@@ -902,6 +968,7 @@ handler.before = async function (
         // si no existe ninguna sesión activa.
 
         if (!activador && !sesiones.size) {
+
             return
         }
 
@@ -931,7 +998,7 @@ handler.before = async function (
         }
 
         // ====================================================
-        // 🔒 VERIFICAR SESIÓN
+        // 🔒 VERIFICAR SESIÓN ACTIVA
         // ====================================================
 
         const sesion = sesiones.get(clave)
@@ -946,7 +1013,7 @@ handler.before = async function (
         }
 
         // ====================================================
-        // ❌ CANCELAR CONVERSACIÓN
+        // 😂 CANCELAR CONVERSACIÓN
         // ====================================================
 
         if (cancelar) {
@@ -961,7 +1028,7 @@ handler.before = async function (
         }
 
         // ====================================================
-        // 🚪 EJECUTAR ORDEN
+        // 🚪 EJECUTAR ORDEN DE SALIDA
         // ====================================================
 
         if (ordenSalida) {

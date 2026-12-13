@@ -1,126 +1,88 @@
-
 /**
  * 📂 plugins/reglas.js
- * WHATSAPP-BOT | SISTEMA DE REGLAMENTO
- *
- * Comando:
- * .reglas
- *
- * Permisos:
- * • Administradores del grupo
- *
- * Características:
- * • Presentación profesional
- * • Información del grupo
- * • Reglamento desde la descripción
- * • Control de permisos
- * • Manejo de errores
- * • Sin citar el mensaje original
+ * 🤖 WHATSAPP-BOT
+ * 📜 REGLAS V2.0 FRIENDLY EDITION
  */
 
-const handler = async (m, { conn, groupMetadata, isAdmin }) => {
+// @comando reglas
+// @acceso publico
+// @version V2.0 FRIENDLY EDITION
+// @categoria general
+// @novedad Reglamento disponible para todos los integrantes.
+// @novedad Nueva presentación más amigable y sencilla.
+// @novedad Eliminadas las restricciones de administrador.
+
+const handler = async (m, { conn, groupMetadata }) => {
+
+  if (!m.isGroup) return
+
   try {
-    // ========================================================
-    // VALIDACIÓN DEL CONTEXTO
-    // ========================================================
 
-    if (!m.isGroup) {
-      return conn.sendMessage(m.chat, {
-        text: '⚠️ Este comando únicamente está disponible en grupos.'
-      })
-    }
+    const metadata =
+      groupMetadata || await conn.groupMetadata(m.chat)
 
-    // ========================================================
-    // CONTROL DE ACCESO
-    // ========================================================
+    const nombreGrupo =
+      metadata?.subject?.trim() || 'Nuestra comunidad'
 
-    if (!isAdmin) {
-      return conn.sendMessage(m.chat, {
-        text: [
-          '╭━━━〔 🔒 *ACCESO RESTRINGIDO* 〕',
-          '',
-          'No tienes permisos para consultar este apartado.',
-          'Esta función está reservada para los administradores del grupo.',
-          '',
-          '╰━━━━━━━━━━━━━━━━━━━━'
-        ].join('\n'),
-        mentions: [m.sender]
-      })
-    }
+    const descripcion =
+      String(metadata?.desc || '').trim()
 
-    // ========================================================
-    // OBTENER INFORMACIÓN DEL GRUPO
-    // ========================================================
+    const reglas = descripcion ||
+      'Todavía no tenemos reglas establecidas. 😅'
 
-    const metadata = groupMetadata || await conn.groupMetadata(m.chat)
+    const texto = `
+╭━━━〔 📜 *REGLAS DEL GRUPO* 〕━━━⬣
+┃ 🤖 *WHATSAPP-BOT*
+╰━━━━━━━━━━━━━━━━━━━━⬣
 
-    const nombreGrupo = metadata?.subject?.trim() || 'Grupo sin nombre'
-    const descripcion = String(metadata?.desc || '').trim()
+👥 *Grupo:* ${nombreGrupo}
 
-    // ========================================================
-    // REGLAMENTO
-    // ========================================================
+╭─〔 📋 *REGLAMENTO* 〕
+│
+${reglas}
+│
+╰━━━━━━━━━━━━━━━━━━━━
 
-    const reglas = descripcion
-      ? descripcion
-      : 'El reglamento todavía no ha sido configurado. Los administradores pueden establecerlo editando la descripción del grupo.'
+💡 *Recordá:*
 
-    // ========================================================
-    // CONSTRUIR PRESENTACIÓN
-    // ========================================================
+• Respetá a los demás.
+• Evitá el spam y las peleas.
+• Disfrutá del grupo y pasala bien.
 
-    const texto = [
-      '╭━━━━━━━━━━━━━━━━━━━━━━╮',
-      '       🛡️ *REGLAMENTO OFICIAL*',
-      '           *WHATSAPP-BOT*',
-      '╰━━━━━━━━━━━━━━━━━━━━━━╯',
-      '',
-      `📌 *Comunidad:* ${nombreGrupo}`,
-      '',
-      '┌─〔 📜 *NORMATIVA DEL GRUPO* 〕',
-      '',
-      reglas,
-      '',
-      '└──────────────────────',
-      '',
-      '⚖️ *CONVIVENCIA Y CUMPLIMIENTO*',
-      '',
-      '• Mantener el respeto entre los integrantes.',
-      '• Seguir las indicaciones de la administración.',
-      '• Evitar conductas que alteren la convivencia.',
-      '',
-      'Las medidas ante posibles incumplimientos quedarán a criterio de la administración, conforme a las normas del grupo.',
-      '',
-      '━━━━━━━━━━━━━━━━━━━━━━',
-      '🔰 *Administración de la comunidad*',
-      '_La convivencia es responsabilidad de todos._'
-    ].join('\n')
+🫶 Estamos acá para compartir, divertirnos
+y pasar buenos momentos.
 
-    // ========================================================
-    // ENVIAR MENSAJE
-    // ========================================================
+_¡Gracias por formar parte del grupo!_ ❤️
+`.trim()
 
-    return await conn.sendMessage(m.chat, {
+    await conn.sendMessage(m.chat, {
       text: texto
     })
 
   } catch (error) {
-    console.error('[WHATSAPP-BOT | REGLAS]', error)
 
-    return conn.sendMessage(m.chat, {
-      text: '❌ No fue posible consultar el reglamento en este momento. Inténtalo nuevamente más tarde.'
+    const rateLimit = [
+      error?.message,
+      error?.status,
+      error?.statusCode,
+      error?.output?.statusCode
+    ].some(value =>
+      /429|rate[-_ ]?overlimit|rate limit|too many requests/i
+        .test(String(value ?? ''))
+    )
+
+    if (rateLimit) return
+
+    await conn.sendMessage(m.chat, {
+      text: '😅 No pude obtener las reglas. Probá más tarde.'
     }).catch(() => {})
+
   }
 }
-
-// ============================================================
-// CONFIGURACIÓN DEL COMANDO
-// ============================================================
 
 handler.command = ['reglas']
 handler.help = ['reglas']
 handler.tags = ['group']
 handler.group = true
-handler.admin = true
 
 export default handler

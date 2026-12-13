@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.4 FAST EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.6 GLOBAL CLEANUP EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -1206,7 +1206,8 @@ async function kickUser(
     chat,
     refs,
     meta,
-    avisar = true
+    avisar = true,
+    confirmados = null
 ) {
     if (!autorizado(chat) || paused()) {
         return 'omitido'
@@ -1285,16 +1286,16 @@ async function kickUser(
         // Verificación final justo antes
         // de solicitar la expulsión.
 
+        let motivoConfirmado = motivo(registro[1].reason)
         const result = await api(() => {
-            if (
-                !autorizado(chat) ||
-                !buscar(readDB(), a).hits.length
-            ) {
+            const actual = buscar(readDB(), a).hits[0]
+            if (!autorizado(chat) || !actual) {
                 return {
                     liberado: true
                 }
             }
 
+            motivoConfirmado = motivo(actual[1].reason)
             return conn.groupParticipantsUpdate(
                 chat,
                 [user],
@@ -1362,6 +1363,9 @@ async function kickUser(
             )
         }
 
+        if (Array.isArray(confirmados)) {
+            confirmados.push({ jid: normalize(user), reason: motivoConfirmado })
+        }
         return 'expulsado'
 
     } catch (error) {
@@ -1906,6 +1910,19 @@ function iniciarProcesador() {
     Promise.resolve()
         .then(async () => {
             while (!paused()) {
+                if (mem.analisis) {
+                    const tarea = mem.analisis
+                    try {
+                        await analizarGrupos(tarea.conn, tarea.chat)
+                    } catch (error) {
+                        if (rate(error)) pause()
+                        console.warn('[BLACKLIST ANALIZAR]', error.message)
+                        await enviar(tarea.conn, tarea.chat, '⚠️ Análisis interrumpido. Ejecutá .analizar nuevamente.')
+                    } finally {
+                        if (mem.analisis === tarea) mem.analisis = null
+                    }
+                    continue
+                }
                 // Prioridad para revisiones
                 // solicitadas por owners.
 
@@ -2033,12 +2050,18 @@ function iniciarProcesador() {
                 error.message
             )
         })
-        .finally(() => {
+        .finally(async () => {
+            if (paused() && mem.analisis) {
+                const tarea = mem.analisis
+                mem.analisis = null
+                await enviar(tarea.conn, tarea.chat, '⚠️ Análisis pendiente cancelado por límite de WhatsApp. Repetí .analizar más tarde.')
+            }
             mem.procesando = false
 
             if (
                 !paused() &&
                 (
+                    mem.analisis ||
                     mem.cola.size ||
                     mem.revisiones.size
                 )
@@ -2181,6 +2204,106 @@ function auto(conn, m, refs) {
 // 👑 COMANDOS PRINCIPALES
 // ============================================================
 
+// ============================================================
+// 🔎 .ANALIZAR — REVISIÓN DE LOS OCHO GRUPOS
+// ============================================================
+
+async function analizarGrupos(conn, origen) {
+    const r = { grupos: 0, coincidencias: 0, expulsados: 0,
+        sinAdmin: 0, protegidos: 0, fallos: 0, sinResolver: 0,
+        liberados: 0, avisosFallidos: 0, incompleto: false }
+
+    for (const chat of GRUPOS_AUTORIZADOS) {
+        if (paused()) { r.incompleto = true; break }
+        const confirmados = []
+        try {
+            const meta = await metadata(conn, chat)
+            if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
+            r.grupos++
+            for (const p of meta.participants) {
+                if (paused()) { r.incompleto = true; break }
+                try {
+                    const db = readDB()
+                    const activos = lista(db)
+                    if (!activos.length) break
+                    let refs = pids(p)
+                    if (!valid(refs)) { r.sinResolver++; continue }
+                    let found = buscar(db, refs)
+                    if (!found.hits.length && activos.some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
+                        refs = await resolver(conn, refs)
+                        const actual = readDB()
+                        found = buscar(actual, refs)
+                        if (!found.hits.length && lista(actual).some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
+                            r.sinResolver++
+                        }
+                    }
+                    if (!found.hits.length) continue
+                    r.coincidencias++
+                    const estado = await kickUser(conn, chat, found.a, meta, false, confirmados)
+                    if (estado === 'expulsado') r.expulsados++
+                    else if (estado === 'sin_admin') r.sinAdmin++
+                    else if (estado === 'protegido') r.protegidos++
+                    else if (estado === 'liberado' || estado === 'ausente') r.liberados++
+                    else r.fallos++
+                } catch (error) {
+                    if (rate(error)) pause()
+                    r.fallos++
+                    console.warn('[BLACKLIST ANALIZAR PARTICIPANTE]', error.message)
+                }
+            }
+        } catch (error) {
+            if (rate(error)) pause()
+            r.fallos++
+            r.incompleto = true
+            console.warn('[BLACKLIST ANALIZAR GRUPO]', error.message)
+        } finally {
+            if (confirmados.length) {
+                const unicos = [...new Map(confirmados.map(u => [u.jid, u])).values()]
+                const varios = unicos.length > 1
+                const detalle = unicos.map((u, i) =>
+                    `${i + 1}. ${tag(u.jid)}\n📝 Motivo: ${u.reason}`
+                ).join('\n\n')
+                const cuerpo = `Por orden del owner, se realizó un análisis de seguridad del grupo.\n\n${varios ? '🚫 *Usuarios expulsados:*' : '🚫 *Usuario expulsado:*'}\n\n${detalle}\n\n📊 Total de expulsados: ${unicos.length}\n🔒 Bloqueo global activo.`
+                const enviado = await enviar(conn, chat, panel('🚨 *LIMPIEZA GLOBAL*', cuerpo), unicos.map(u => u.jid))
+                if (!enviado) r.avisosFallidos++
+            }
+        }
+    }
+    if (paused() || r.grupos < GRUPOS_AUTORIZADOS.size || r.fallos || r.sinResolver || r.sinAdmin) r.incompleto = true
+    await enviar(conn, origen, panel('🔎 *ANÁLISIS GLOBAL*',
+        `👥 Grupos revisados: ${r.grupos}/${GRUPOS_AUTORIZADOS.size}
+🔍 Coincidencias: ${r.coincidencias}
+🚫 Expulsiones: ${r.expulsados}
+⚠️ Sin administrador: ${r.sinAdmin}
+🛡️ Protegidos: ${r.protegidos}
+🕊️ Liberados o ausentes: ${r.liberados}
+🆔 Identidades sin resolver: ${r.sinResolver}
+❌ Fallos: ${r.fallos}
+📨 Avisos no enviados: ${r.avisosFallidos}
+
+${r.incompleto ? '⚠️ Análisis incompleto. Revisá los resultados y repetí cuando corresponda.' : '✅ Análisis finalizado.'}`))
+}
+
+async function solicitarAnalisis(conn, m) {
+    if (paused()) {
+        await enviar(conn, m.chat, '⚠️ WhatsApp limitó temporalmente las consultas. Intentá más tarde.')
+        return
+    }
+    if (mem.analisis) {
+        if (permitir(mem.avisos, 'analizar:' + m.chat, CONFIG.antispam)) {
+            await enviar(conn, m.chat, '⏳ Ya hay un análisis global pendiente o en curso.')
+        }
+        return
+    }
+    mem.analisis = { conn, chat: m.chat }
+    await enviar(conn, m.chat, panel('🔎 *ANÁLISIS GLOBAL*', '⏳ Análisis de los 8 grupos solicitado. Recibirás un informe al finalizar.'))
+    if (paused() && !mem.procesando) {
+        mem.analisis = null
+        return
+    }
+    iniciarProcesador()
+}
+
 const handler = async (
     m,
     {
@@ -2203,7 +2326,7 @@ const handler = async (
         .replace(/^\./, '')
 
     if (
-        !['ln', 'unln', 'vln', 'clrn']
+        !['ln', 'unln', 'vln', 'clrn', 'analizar']
             .includes(cmd)
     ) {
         return
@@ -2234,6 +2357,11 @@ const handler = async (
     try {
         // 🚀 Operaciones locales.
         // No dependen de la cola de expulsión.
+
+        if (cmd === 'analizar') {
+            await solicitarAnalisis(conn, m)
+            return
+        }
 
         if (cmd === 'vln') {
             await verLista(
@@ -2355,7 +2483,7 @@ handler.before = async function (
 // ============================================================
 
 handler.command =
-    /^(ln|unln|vln|clrn)$/i
+    /^(ln|unln|vln|clrn|analizar)$/i
 
 handler.help = [
     'ln @usuario [motivo]',
@@ -2365,7 +2493,8 @@ handler.help = [
     'unln número',
     'vln',
     'vln página',
-    'clrn'
+    'clrn',
+    'analizar'
 ]
 
 handler.tags = ['owner']

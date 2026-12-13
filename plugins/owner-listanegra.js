@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.7 SMART IDENTITY EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.8 SMART DIAGNOSTIC EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -2215,19 +2215,33 @@ async function analizarGrupos(conn, origen) {
         sinAdmin: 0, protegidos: 0, fallos: 0, sinResolver: 0,
         liberados: 0, avisosFallidos: 0, reintentos: 0, incompleto: false }
 
+    const detalles = []
     for (const chat of GRUPOS_AUTORIZADOS) {
         if (paused()) { r.incompleto = true; break }
+        const d = { chat, nombre: chat, admin: 'sin verificar', verificados: 0, pendientes: 0, fallos: 0, completo: false }
+        detalles.push(d)
+        const antes = { ...r }
         const confirmados = []
         try {
             const meta = await metadata(conn, chat)
             if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
             r.grupos++
+            d.nombre = String(meta.subject || chat).replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 80)
+            try {
+                const botRefs = await resolver(conn, pids(conn.user))
+                const bot = persona(meta, botRefs)
+                if (bot) d.admin = (['admin', 'superadmin'].includes(bot.admin) || bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true) ? 'sí' : 'no'
+            } catch (error) {
+                if (rate(error)) pause()
+            }
+            const verificados = new Set()
+            const marcar = p => { verificados.add(p); d.verificados = verificados.size }
             const pendientes = []
             const bloqueadosRevisados = new Map()
             const revisar = async (p, segundo = false) => {
                 const db = readDB()
                 const activos = lista(db)
-                if (!activos.length) return
+                if (!activos.length) { marcar(p); return }
                 let refs = pids(p)
                 if (!valid(refs)) {
                     if (segundo) r.sinResolver++
@@ -2264,6 +2278,7 @@ async function analizarGrupos(conn, origen) {
                         return
                     }
                 }
+                marcar(p)
                 if (!found.hits.length) return
                 r.coincidencias++
                 const estado = await kickUser(conn, chat, found.a, meta, false, confirmados)
@@ -2300,12 +2315,15 @@ async function analizarGrupos(conn, origen) {
             } else if (pendientes.length) {
                 r.sinResolver += pendientes.length
             }
+            d.completo = !paused() && d.verificados === meta.participants.length
         } catch (error) {
             if (rate(error)) pause()
             r.fallos++
             r.incompleto = true
             console.warn('[BLACKLIST ANALIZAR GRUPO]', error.message)
         } finally {
+            d.pendientes = r.sinResolver - antes.sinResolver
+            d.fallos = r.fallos - antes.fallos
             if (confirmados.length) {
                 const unicos = [...new Map(confirmados.map(u => [u.jid, u])).values()]
                 const varios = unicos.length > 1
@@ -2318,6 +2336,11 @@ async function analizarGrupos(conn, origen) {
             }
         }
     }
+    const gruposSinAdmin = detalles.filter(d => d.admin === 'no').length
+    const permisosPendientes = detalles.filter(d => d.admin === 'sin verificar').length
+    const verificados = detalles.filter(d => d.completo && !d.fallos && !d.pendientes && d.admin === 'sí').length
+    const detalle = detalles.map(d => `${d.completo && !d.fallos && !d.pendientes && d.admin === 'sí' ? '🟢' : '🟡'} *${d.nombre}*\nID: ${d.chat}\nVerificadas: ${d.verificados} | Pendientes: ${d.pendientes}\nBot admin: ${d.admin} | Fallos: ${d.fallos}`).join('\n\n')
+    if (gruposSinAdmin || permisosPendientes || verificados !== GRUPOS_AUTORIZADOS.size) r.incompleto = true
     if (paused() || r.grupos < GRUPOS_AUTORIZADOS.size || r.fallos || r.sinResolver || r.sinAdmin) r.incompleto = true
     await enviar(conn, origen, panel('🔎 *ANÁLISIS GLOBAL*',
         `👥 Grupos revisados: ${r.grupos}/${GRUPOS_AUTORIZADOS.size}
@@ -2330,6 +2353,12 @@ async function analizarGrupos(conn, origen) {
 🆔 Identidades sin resolver: ${r.sinResolver}
 ❌ Fallos: ${r.fallos}
 📨 Avisos no enviados: ${r.avisosFallidos}
+🟢 Grupos verificados: ${verificados}/${GRUPOS_AUTORIZADOS.size}
+⚠️ Grupos sin admin: ${gruposSinAdmin}
+❔ Permisos sin verificar: ${permisosPendientes}
+
+📋 *DETALLES POR GRUPO*
+${detalle || 'Sin grupos revisados.'}
 
 ${r.incompleto ? '⚠️ Análisis incompleto. Revisá los resultados y repetí cuando corresponda.' : '✅ Análisis finalizado.'}`))
 }

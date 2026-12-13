@@ -1,6 +1,6 @@
 /**
- * WHATSAPP-BOT — OWNERS ULTRA V2.2
- * Royal Troll Edition
+ * WHATSAPP-BOT — OWNERS ULTRA V2.3
+ * Personal Card Edition
  *
  * Exclusivo para owners
  * Imagen premium de propietarios
@@ -1043,9 +1043,9 @@ function iluminar(ctx, x, y, radio, color, W, H) {
 // IMAGEN PREMIUM DE OWNERS
 // ============================================================
 
-async function crearImagenOwners(fotoAguus, fotoPipe) {
+async function crearImagenOwner(perfil, foto) {
     const W = 1000
-    const H = 1100
+    const H = 740
 
     const canvas = createCanvas(W, H)
     const ctx = canvas.getContext('2d')
@@ -1061,8 +1061,8 @@ async function crearImagenOwners(fotoAguus, fotoPipe) {
     ctx.fillStyle = fondo
     ctx.fillRect(0, 0, W, H)
 
-    iluminar(ctx, 100, 300, 550, '#F472B6', W, H)
-    iluminar(ctx, 900, 800, 550, '#38BDF8', W, H)
+    iluminar(ctx, 100, 300, 550, perfil.principal, W, H)
+    iluminar(ctx, 900, 500, 550, perfil.principal, W, H)
 
     const dorado = ctx.createLinearGradient(
         0, 0, W, H
@@ -1105,22 +1105,10 @@ async function crearImagenOwners(fotoAguus, fotoPipe) {
         '#D9B86C'
     )
 
-    dibujarPerfil(
-        ctx,
-        PERFILES.aguus,
-        fotoAguus,
-        235
-    )
-
-    dibujarPerfil(
-        ctx,
-        PERFILES.pipe,
-        fotoPipe,
-        600
-    )
+    dibujarPerfil(ctx, perfil, foto, 235)
 
     ctx.beginPath()
-    ctx.arc(340, 990, 7, 0, Math.PI * 2)
+    ctx.arc(340, 625, 7, 0, Math.PI * 2)
 
     ctx.fillStyle = '#4ADE80'
     ctx.shadowColor = '#4ADE80'
@@ -1130,8 +1118,8 @@ async function crearImagenOwners(fotoAguus, fotoPipe) {
 
     texto(
         ctx,
-        '2 PROPIETARIOS OFICIALES',
-        360, 990, 21,
+        'PROPIETARIO OFICIAL',
+        360, 625, 21,
         '#D1D5DB',
         500,
         'left'
@@ -1140,7 +1128,7 @@ async function crearImagenOwners(fotoAguus, fotoPipe) {
     texto(
         ctx,
         'WHATSAPP-BOT',
-        500, 1040, 27,
+        500, 680, 27,
         '#D9B86C'
     )
 
@@ -1587,117 +1575,57 @@ const handler = async (
             return
         }
 
-        // Obtener propietarios.
-
+        // Identificar al propietario que ejecutó el comando.
+        // Se conserva el orden original: Pipe, Aguus.
         const owners = obtenerOwners()
-
-        if (owners.length < 2) {
-            await conn.sendMessage(
-                m.chat,
-                {
-                    text: '⚠️ Faltan propietarios en la configuración del bot.'
-                },
-                {
-                    quoted: m
-                }
-            )
-
+        const refs = new Set()
+        const key = m.key || {}
+        for (const valor of [m.sender, m.senderAlt, m.senderPn,
+            m.senderLid ? String(m.senderLid).replace(/^(\d+)$/, '$1@lid') : '',
+            key.participant, key.participantAlt, key.participantPn,
+            key.participantLid ? String(key.participantLid).replace(/^(\d+)$/, '$1@lid') : '']) {
+            for (const id of await obtenerIdentidades(conn, valor)) refs.add(id)
+        }
+        const idsMiembro = p => [p.id, p.jid, p.phoneNumber, p.pn,
+            p.lid ? String(p.lid).replace(/^(\d+)$/, '$1@lid') : '']
+            .map(normalizar).filter(Boolean)
+        const encontrados = miembros.filter(p => p && idsMiembro(p).some(id => refs.has(id)))
+        if (encontrados.length > 1) return
+        if (encontrados.length === 1) {
+            for (const id of idsMiembro(encontrados[0])) refs.add(id)
+        }
+        if ([...refs].filter(id => id.endsWith('@lid')).length > 1 ||
+            [...refs].filter(id => id.endsWith('@s.whatsapp.net')).length > 1) return
+        const coincidencias = []
+        for (let i = 0; i < owners.length; i++) {
+            if (coinciden(await obtenerIdentidades(conn, owners[i]), refs)) coincidencias.push(i)
+        }
+        if (coincidencias.length !== 1 || coincidencias[0] > 1) {
+            await conn.sendMessage(m.chat, { text: '⚠️ No pude identificar tu tarjeta personal de owner.' }, { quoted: m })
             return
         }
-
-        // Orden de global.owner:
-        // Pipe primero, Aguus segunda.
-
-        const [pipe, aguus] = owners
-
-        // Resolver menciones PN / LID.
-
-        const [
-            jidAguus,
-            jidPipe
-        ] = await Promise.all([
-            obtenerJidMencion(
-                conn,
-                aguus,
-                miembros
-            ),
-
-            obtenerJidMencion(
-                conn,
-                pipe,
-                miembros
-            )
-        ])
-
-        if (!jidAguus || !jidPipe) return
-
-        if (jidAguus === jidPipe) return
-
-        // Obtener fotos de perfil.
-
-        const [
-            fotoAguus,
-            fotoPipe
-        ] = await Promise.all([
-            obtenerFoto(conn, jidAguus),
-            obtenerFoto(conn, jidPipe)
-        ])
-
-        // Crear imagen premium.
-
+        const indice = coincidencias[0]
+        const perfil = indice === 0 ? PERFILES.pipe : PERFILES.aguus
+        const jid = await obtenerJidMencion(conn, owners[indice], miembros)
+        if (!jid) return
+        const foto = await obtenerFoto(conn, jid)
         let imagen
-
         try {
-            imagen = await crearImagenOwners(
-                fotoAguus,
-                fotoPipe
-            )
-
+            imagen = await crearImagenOwner(perfil, foto)
         } catch {
-            imagen = await crearImagenOwners(
-                null,
-                null
-            )
+            imagen = await crearImagenOwner(perfil, null)
         }
-
-        // Menciones reales.
-
-        const mentionAguus =
-            '@' + jidAguus.split('@')[0]
-
-        const mentionPipe =
-            '@' + jidPipe.split('@')[0]
-
         const caption = `
-╭━━━〔 👑 *OWNERS* 〕━━━╮
+╭━━━〔 👑 *OWNER* 〕━━━╮
 ┃
-┃ 👑 ${mentionAguus}
-┃ └ Propietaria principal
-┃
-┃ 🛡️ ${mentionPipe}
-┃ └ Creador y propietario
+┃ ${indice === 0 ? '🛡️' : '👑'} @${jid.split('@')[0]}
+┃ └ ${perfil.cargo}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-✨ _Royal Edition_
+✨ _Personal Card Edition_
 `.trim()
-
-        // Enviar imagen al grupo.
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                image: imagen,
-                caption,
-                mentions: [
-                    jidAguus,
-                    jidPipe
-                ]
-            },
-            {
-                quoted: m
-            }
-        )
+        await conn.sendMessage(m.chat, { image: imagen, caption, mentions: [jid] }, { quoted: m })
 
     } catch {
         // Sin registros de consola.

@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.6 GLOBAL CLEANUP EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.7 SMART IDENTITY EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -208,7 +208,7 @@ function limpiarCache(map) {
 // 🔗 RESOLVER IDENTIDADES PN/LID
 // ============================================================
 
-async function resolver(conn, refs) {
+async function resolver(conn, refs, reintento = false) {
     const base = ids(refs)
 
     if (!valid(base)) {
@@ -231,7 +231,7 @@ async function resolver(conn, refs) {
     for (const jid of base) {
         const cache = mem.identidades.get(jid)
 
-        if (cache && cache.expira > Date.now()) {
+        if (cache && cache.expira > Date.now() && (!reintento || cache.value)) {
             if (cache.value) {
                 encontrados.push(cache.value)
             }
@@ -2213,7 +2213,7 @@ function auto(conn, m, refs) {
 async function analizarGrupos(conn, origen) {
     const r = { grupos: 0, coincidencias: 0, expulsados: 0,
         sinAdmin: 0, protegidos: 0, fallos: 0, sinResolver: 0,
-        liberados: 0, avisosFallidos: 0, incompleto: false }
+        liberados: 0, avisosFallidos: 0, reintentos: 0, incompleto: false }
 
     for (const chat of GRUPOS_AUTORIZADOS) {
         if (paused()) { r.incompleto = true; break }
@@ -2222,36 +2222,83 @@ async function analizarGrupos(conn, origen) {
             const meta = await metadata(conn, chat)
             if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
             r.grupos++
-            for (const p of meta.participants) {
-                if (paused()) { r.incompleto = true; break }
-                try {
-                    const db = readDB()
-                    const activos = lista(db)
-                    if (!activos.length) break
-                    let refs = pids(p)
-                    if (!valid(refs)) { r.sinResolver++; continue }
-                    let found = buscar(db, refs)
-                    if (!found.hits.length && activos.some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
-                        refs = await resolver(conn, refs)
-                        const actual = readDB()
-                        found = buscar(actual, refs)
-                        if (!found.hits.length && lista(actual).some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
-                            r.sinResolver++
+            const pendientes = []
+            const bloqueadosRevisados = new Map()
+            const revisar = async (p, segundo = false) => {
+                const db = readDB()
+                const activos = lista(db)
+                if (!activos.length) return
+                let refs = pids(p)
+                if (!valid(refs)) {
+                    if (segundo) r.sinResolver++
+                    else pendientes.push(p)
+                    return
+                }
+                let found = buscar(db, refs)
+                if (!found.hits.length && activos.some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
+                    refs = await resolver(conn, refs, segundo)
+                    // Resolver también el lado bloqueado, solo cuando no es comparable.
+                    if (segundo && !paused()) {
+                        for (const [jid, data] of lista(readDB())) {
+                            const base = rids(jid, data)
+                            if (!valid(base) || comparable(refs, base)) continue
+                            const clave = base.slice().sort().join("|")
+                            let linked = bloqueadosRevisados.get(clave)
+                            if (!linked) {
+                                linked = await resolver(conn, base, true)
+                                bloqueadosRevisados.set(clave, linked)
+                            }
+                            if (same(refs, linked)) {
+                                refs = ids(refs, linked)
+                                if (!valid(refs)) throw Error('Identidad contradictoria')
+                                break
+                            }
+                            if (paused()) break
                         }
                     }
-                    if (!found.hits.length) continue
-                    r.coincidencias++
-                    const estado = await kickUser(conn, chat, found.a, meta, false, confirmados)
-                    if (estado === 'expulsado') r.expulsados++
-                    else if (estado === 'sin_admin') r.sinAdmin++
-                    else if (estado === 'protegido') r.protegidos++
-                    else if (estado === 'liberado' || estado === 'ausente') r.liberados++
-                    else r.fallos++
-                } catch (error) {
+                    const actual = readDB()
+                    found = buscar(actual, refs)
+                    if (!found.hits.length && lista(actual).some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
+                        if (segundo) r.sinResolver++
+                        else pendientes.push(p)
+                        return
+                    }
+                }
+                if (!found.hits.length) return
+                r.coincidencias++
+                const estado = await kickUser(conn, chat, found.a, meta, false, confirmados)
+                if (estado === 'expulsado') r.expulsados++
+                else if (estado === 'sin_admin') r.sinAdmin++
+                else if (estado === 'protegido') r.protegidos++
+                else if (estado === 'liberado' || estado === 'ausente') r.liberados++
+                else r.fallos++
+            }
+            const ejecutar = async (p, segundo) => {
+                try { await revisar(p, segundo) }
+                catch (error) {
                     if (rate(error)) pause()
                     r.fallos++
                     console.warn('[BLACKLIST ANALIZAR PARTICIPANTE]', error.message)
                 }
+            }
+            for (const p of meta.participants) {
+                if (paused()) { r.incompleto = true; break }
+                await ejecutar(p, false)
+            }
+            if (pendientes.length && !paused()) {
+                await sleep(CONFIG.intervalo)
+                // Una sola segunda revisión; no se repiten indefinidamente las consultas.
+                for (let i = 0; i < pendientes.length; i++) {
+                    if (paused()) {
+                        r.sinResolver += pendientes.length - i
+                        r.incompleto = true
+                        break
+                    }
+                    r.reintentos++
+                    await ejecutar(pendientes[i], true)
+                }
+            } else if (pendientes.length) {
+                r.sinResolver += pendientes.length
             }
         } catch (error) {
             if (rate(error)) pause()
@@ -2279,6 +2326,7 @@ async function analizarGrupos(conn, origen) {
 ⚠️ Sin administrador: ${r.sinAdmin}
 🛡️ Protegidos: ${r.protegidos}
 🕊️ Liberados o ausentes: ${r.liberados}
+🔄 Identidades revisadas nuevamente: ${r.reintentos}
 🆔 Identidades sin resolver: ${r.sinResolver}
 ❌ Fallos: ${r.fallos}
 📨 Avisos no enviados: ${r.avisosFallidos}

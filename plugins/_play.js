@@ -1,8 +1,8 @@
 /**
  * 📂 plugins/play.js
  * 🎧 WHATSAPP-BOT
- * PLAY MUSIC ULTRA V4.0
- * SMART SEARCH EDITION
+ * PLAY MUSIC ULTRA V4.1
+ * CLASSIC EDITION
  * Node.js 24 · Baileys ESM
  */
 
@@ -2269,26 +2269,7 @@ const handler = async (m, contexto = {}) => {
     // ========================================================
 
     if (pausaRestante() > 0) {
-        const aviso = 'pausa:' + m.chat
-
-        if (!puedeAvisar(aviso)) return
-
-        await reaccionar(
-            conn,
-            m,
-            '⏳'
-        )
-
-        return responder(
-            conn,
-            m,
-
-            '🎧 *El servicio de música está temporalmente en pausa.*\n\n' +
-
-            `⏱️ Intentá nuevamente en: *${duracionTexto(
-                Math.ceil(pausaRestante() / 1000)
-            )}*`
-        )
+        return
     }
 
     // ========================================================
@@ -2665,7 +2646,7 @@ const handler = async (m, contexto = {}) => {
             await responder(
                 conn,
                 m,
-                mensajeError(error, etapa)
+                '❌ No pude descargar esta canción. Probá con otra.'
             )
         }
 

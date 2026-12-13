@@ -25,7 +25,9 @@ const GRUPOS_AUTORIZADOS = new Set([
     '120363413008834967@g.us',
     '120363412762075984@g.us',
     '120363432410973678@g.us',
-    '120363415642856034@g.us'
+    '120363415642856034@g.us',
+    '120363414746978056@g.us',
+    '120363429891274964@g.us'
 ])
 
 // ============================================================
@@ -2205,7 +2207,7 @@ function auto(conn, m, refs) {
 // ============================================================
 
 // ============================================================
-// 🔎 .ANALIZAR — REVISIÓN DE LOS OCHO GRUPOS
+// 🔎 .ANALIZAR — REVISIÓN GLOBAL DE GRUPOS
 // ============================================================
 
 async function analizarGrupos(conn, origen) {
@@ -2296,7 +2298,7 @@ async function solicitarAnalisis(conn, m) {
         return
     }
     mem.analisis = { conn, chat: m.chat }
-    await enviar(conn, m.chat, panel('🔎 *ANÁLISIS GLOBAL*', '⏳ Análisis de los 8 grupos solicitado. Recibirás un informe al finalizar.'))
+    await enviar(conn, m.chat, panel('🔎 *ANÁLISIS GLOBAL*', `⏳ Análisis de los ${GRUPOS_AUTORIZADOS.size} grupos solicitado. Recibirás un informe al finalizar.`))
     if (paused() && !mem.procesando) {
         mem.analisis = null
         return

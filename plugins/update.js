@@ -1,11 +1,15 @@
-// 📂 plugins/update.js
-// 🤖 WHATSAPP-BOT
-// 🔄 V4.1 GLOBAL ANNOUNCEMENT FIX
+/**
+ * 📂 plugins/update.js
+ * 🤖 WHATSAPP-BOT
+ * 🔄 V4.3 STABLE EDITION
+ *
+ * Compatible con Node.js 24.
+ * Sin dependencias adicionales.
+ */
+
 // @comando up update
 // @acceso owner
-// @version V4.1 GLOBAL ANNOUNCEMENT FIX
-//
-// Node.js 24 | Sin dependencias adicionales
+// @version V4.3 STABLE EDITION
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,13 +25,9 @@ const ROOT = process.cwd()
 const REPO =
   'https://github.com/Felipebali/Monkey-D-luffy-Bot-MD.git'
 
-const VERSION = 'V4.1 GLOBAL ANNOUNCEMENT FIX'
+const VERSION = 'V4.3 STABLE EDITION'
 
-const DB = path.join(
-  ROOT,
-  'database',
-  'smart-update.json'
-)
+const DB = path.join(ROOT, 'database', 'smart-update.json')
 
 const SNAPSHOT = path.join(
   ROOT,
@@ -57,6 +57,7 @@ const GRUPOS = [
   '120363407332966093@g.us',
   '120363411879032168@g.us',
   '120363412111933069@g.us',
+  '120363413008834967@g.us',
   '120363412762075984@g.us',
   '120363432410973678@g.us',
   '120363415642856034@g.us'
@@ -82,9 +83,7 @@ const PROTEGIDOS = [
 // 🧠 MEMORIA GLOBAL
 // ============================================================
 
-const KEY = Symbol.for(
-  'whatsapp-bot.update.v4'
-)
+const KEY = Symbol.for('whatsapp-bot.update.v4')
 
 if (!globalThis[KEY]) {
   globalThis[KEY] = {
@@ -98,7 +97,7 @@ const sleep = ms =>
   new Promise(resolve => setTimeout(resolve, ms))
 
 // ============================================================
-// 🕒 FECHA URUGUAYA
+// 🛠️ UTILIDADES
 // ============================================================
 
 function fecha() {
@@ -109,6 +108,14 @@ function fecha() {
 
 function limpiar(valor, max = 200) {
   return String(valor ?? '')
+    .replace(
+      /https?:\/\/[^/\s]+@/gi,
+      'https://[OCULTO]@'
+    )
+    .replace(
+      /(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[a-z0-9_]+/gi,
+      '[TOKEN OCULTO]'
+    )
     .replace(/[\x00-\x1F\x7F]/g, ' ')
     .replace(/[@*_~`]/g, '')
     .trim()
@@ -171,13 +178,15 @@ function cargarDB() {
     }
 
     db = {
-      version: 4,
+      version: 4.3,
       pausaHasta: 0,
       ultimoCommit: '',
       commitAnterior: '',
       ultimaActualizacion: null,
       historial: [],
-      pendientes: []
+      pendientes: [],
+      enviados: [],
+      registrados: []
     }
   }
 
@@ -189,8 +198,6 @@ function cargarDB() {
     throw Error('Base de actualizaciones inválida.')
   }
 
-  // Migración compatible con V4.0.
-
   if (!Array.isArray(db.enviados)) {
     db.enviados = []
   }
@@ -199,7 +206,7 @@ function cargarDB() {
     db.registrados = []
   }
 
-  db.version = 4.1
+  db.version = 4.3
 
   db.pendientes = db.pendientes.filter(item =>
     item &&
@@ -221,7 +228,7 @@ function guardarDB(db) {
 }
 
 // ============================================================
-// 🔒 PROTECCIÓN 429 PERSISTENTE
+// 🔒 PROTECCIÓN 429
 // ============================================================
 
 function es429(error) {
@@ -234,7 +241,7 @@ function es429(error) {
     error?.data?.statusCode,
     error?.output?.statusCode
   ].some(valor =>
-    /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
+    /(?:\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i
       .test(String(valor ?? ''))
   )
 }
@@ -257,22 +264,36 @@ function activarPausa(db) {
 
 async function gitRaw(...args) {
 
-  const { stdout } = await ejecutar(
-    'git',
-    args,
-    {
-      cwd: ROOT,
-      encoding: 'utf8',
-      timeout: CONFIG.timeoutGit,
-      maxBuffer: 32 * 1024 * 1024,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: '0'
-      }
-    }
-  )
+  try {
 
-  return stdout
+    const { stdout } = await ejecutar(
+      'git',
+      args,
+      {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: CONFIG.timeoutGit,
+        maxBuffer: 32 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0'
+        }
+      }
+    )
+
+    return stdout
+
+  } catch (error) {
+
+    throw Error(
+      limpiar(
+        error?.stderr ||
+        error?.message ||
+        'Error de Git.',
+        1500
+      )
+    )
+  }
 }
 
 async function git(...args) {
@@ -289,7 +310,101 @@ async function obtenerHead() {
 }
 
 // ============================================================
-// 🌐 CONECTAR CON GITHUB
+// 🌐 NORMALIZAR REPOSITORIO GITHUB
+// ============================================================
+
+function normalizarRepositorio(valor) {
+
+  const original = String(valor || '').trim()
+
+  if (!original) return null
+
+  let ruta = ''
+
+  // Formato SSH:
+  // git@github.com:Felipebali/repositorio.git
+
+  const ssh = original.match(
+    /^git@github\.com:([^?#\s]+)$/i
+  )
+
+  if (ssh) {
+
+    ruta = ssh[1]
+
+  } else {
+
+    try {
+
+      const url = new URL(original)
+
+      if (
+        !['https:', 'ssh:'].includes(url.protocol)
+      ) {
+        return null
+      }
+
+      if (
+        url.hostname.toLowerCase() !== 'github.com'
+      ) {
+        return null
+      }
+
+      if (
+        url.port &&
+        !(
+          url.protocol === 'ssh:' &&
+          url.port === '22'
+        )
+      ) {
+        return null
+      }
+
+      if (url.search || url.hash) {
+        return null
+      }
+
+      ruta = url.pathname
+
+    } catch {
+
+      return null
+    }
+  }
+
+  ruta = ruta
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/i, '')
+
+  if (
+    !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i
+      .test(ruta)
+  ) {
+    return null
+  }
+
+  return 'github.com/' + ruta.toLowerCase()
+}
+
+// ============================================================
+// 🛡️ VALIDAR REPOSITORIO AUTORIZADO
+// ============================================================
+
+function repositorioAutorizado(valor) {
+
+  const actual = normalizarRepositorio(valor)
+
+  const autorizado = normalizarRepositorio(REPO)
+
+  return Boolean(
+    actual &&
+    autorizado &&
+    actual === autorizado
+  )
+}
+
+// ============================================================
+// 🌐 CONECTAR CON GITHUB — FIX V4.3
 // ============================================================
 
 async function conectarGitHub() {
@@ -310,32 +425,42 @@ async function conectarGitHub() {
       'origin',
       REPO
     )
+  }
 
-  } else {
+  // Obtener URL efectiva de Git.
+  // No mostrar credenciales en consola.
 
-    const actual = await git(
+  const urls = (
+    await git(
       'remote',
       'get-url',
+      '--all',
       'origin'
     )
+  ).split(/\r?\n/).filter(Boolean)
 
-    if (actual !== REPO) {
+  if (
+    !urls.length ||
+    !urls.every(repositorioAutorizado)
+  ) {
 
-      throw Error(
-        'El repositorio origin no coincide con el autorizado.'
-      )
-    }
+    throw Error(
+      'Origin apunta a un repositorio diferente del autorizado. Revisá la configuración de Git.'
+    )
   }
+
+  // Se conserva la URL original y su autenticación.
+  // No se elimina origin ni se modifica su contraseña.
 
   await git(
     'fetch',
     'origin',
-    'main'
+    '+refs/heads/main:refs/remotes/origin/main'
   )
 
   const commit = await git(
     'rev-parse',
-    'origin/main'
+    'refs/remotes/origin/main'
   )
 
   if (!commitValido(commit)) {
@@ -372,14 +497,10 @@ async function cambiosLocales() {
   )
 
   return [...new Set(
-    (
-      staged +
-      unstaged +
-      untracked
-    ).split('\0').filter(Boolean)
-  )].filter(nombre =>
-    !protegido(nombre)
-  )
+    (staged + unstaged + untracked)
+      .split('\0')
+      .filter(Boolean)
+  )].filter(nombre => !protegido(nombre))
 }
 
 async function verificarCambiosLocales(nuevo) {
@@ -397,13 +518,11 @@ async function verificarCambiosLocales(nuevo) {
     '-z'
   )
 
-  const modificados = [
-    ...new Set(
-      (staged + unstaged)
-        .split('\0')
-        .filter(Boolean)
-    )
-  ].filter(nombre => !protegido(nombre))
+  const modificados = [...new Set(
+    (staged + unstaged)
+      .split('\0')
+      .filter(Boolean)
+  )].filter(nombre => !protegido(nombre))
 
   if (modificados.length) {
 
@@ -413,37 +532,32 @@ async function verificarCambiosLocales(nuevo) {
     )
   }
 
-  const nuevos = await gitRaw(
-    'ls-tree',
-    '-r',
-    '--name-only',
-    '-z',
-    nuevo
-  )
+  const remotos = (
+    await gitRaw(
+      'ls-tree',
+      '-r',
+      '--name-only',
+      '-z',
+      nuevo
+    )
+  ).split('\0').filter(Boolean)
 
-  const remotos = nuevos
-    .split('\0')
-    .filter(Boolean)
-
-  // Incluye archivos ignorados para evitar
-  // sobrescribir archivos locales importantes.
-
-  const untracked = await gitRaw(
-    'ls-files',
-    '--others',
-    '-z'
-  )
-
-  const locales = untracked
-    .split('\0')
-    .filter(Boolean)
+  const locales = (
+    await gitRaw(
+      'ls-files',
+      '--others',
+      '-z'
+    )
+  ).split('\0').filter(Boolean)
     .filter(nombre => !protegido(nombre))
 
   const remotoSet = new Set(remotos)
 
   const colisiones = locales.filter(nombre => {
 
-    if (remotoSet.has(nombre)) return true
+    if (remotoSet.has(nombre)) {
+      return true
+    }
 
     const partes = nombre.split('/')
 
@@ -471,7 +585,7 @@ async function verificarCambiosLocales(nuevo) {
 }
 
 // ============================================================
-// 🔒 COMANDOS PRIVADOS
+// 👑 COMANDOS PRIVADOS
 // ============================================================
 
 const COMANDOS_PRIVADOS = new Set([
@@ -511,7 +625,7 @@ const COMANDOS_PRIVADOS = new Set([
 ])
 
 // ============================================================
-// 📝 DETECTAR ETIQUETAS OPCIONALES
+// 📝 ETIQUETAS OPCIONALES
 // ============================================================
 
 function etiquetas(codigo, nombre) {
@@ -538,7 +652,7 @@ function etiquetas(codigo, nombre) {
 }
 
 // ============================================================
-// 🧩 DETECTAR COMANDOS AUTOMÁTICAMENTE
+// 🧩 DETECCIÓN AUTOMÁTICA DE COMANDOS
 // ============================================================
 
 function normalizarComandos(valores) {
@@ -564,8 +678,6 @@ function comandosAutomaticos(codigo) {
   const propiedad =
     String.raw`handler\s*(?:\.\s*command|\[\s*['"]command['"]\s*\])`
 
-  // handler.command = ['reglas', 'normas']
-
   const patronArray = new RegExp(
     propiedad + String.raw`\s*=\s*\[([\s\S]*?)\]`,
     'g'
@@ -573,29 +685,23 @@ function comandosAutomaticos(codigo) {
 
   for (const match of codigo.matchAll(patronArray)) {
 
-    for (
-      const valor of match[1].matchAll(
-        /(['"`])([a-z0-9_-]+)\1/gi
-      )
-    ) {
+    for (const valor of match[1].matchAll(
+      /(['"`])([a-z0-9_-]+)\1/gi
+    )) {
 
       comandos.push(valor[2])
     }
   }
 
-  // handler.command = 'reglas'
-
   const patronTexto = new RegExp(
     propiedad +
-    String.raw`\s*=\s*(['"`])([a-z0-9_-]+)\1`,
+    "\\s*=\\s*(['\"`])([a-z0-9_-]+)\\1",
     'gi'
   )
 
   for (const match of codigo.matchAll(patronTexto)) {
     comandos.push(match[2])
   }
-
-  // handler.command = /^(play|mp3)$/i
 
   const patronRegex = new RegExp(
     propiedad +
@@ -617,9 +723,6 @@ function comandosAutomaticos(codigo) {
       contenido = contenido.slice(1, -1)
     }
 
-    // Solo expresiones regulares simples.
-    // No inventar comandos a partir de patrones complejos.
-
     if (
       /^[a-z0-9_-]+(?:\|[a-z0-9_-]+)*$/i
         .test(contenido)
@@ -635,7 +738,7 @@ function comandosAutomaticos(codigo) {
 }
 
 // ============================================================
-// 🔎 DETECTAR PROPIEDADES HANDLER
+// 🔎 DETECTAR PERMISOS
 // ============================================================
 
 function propiedadHandler(codigo, nombre) {
@@ -662,30 +765,17 @@ function permisoActivo(codigo, nombre) {
     )
 }
 
-// ============================================================
-// 👑 DETECTAR RESTRICCIONES INTERNAS
-// ============================================================
-
 function accesoInternoOwner(codigo) {
 
   const patrones = [
 
-    // if (!isROwner) return ...
-
     /if\s*\(\s*!\s*(?:isROwner|isOwner|isCreator|isBotOwner)\s*\)\s*(?:\{\s*)?(?:return\b|throw\b)/i,
-
-    // if (!isOwner && !isROwner) return ...
 
     /if\s*\(\s*!\s*(?:isROwner|isOwner|isCreator|isBotOwner)\s*&&\s*!\s*(?:isROwner|isOwner|isCreator|isBotOwner)\s*\)\s*(?:\{\s*)?(?:return\b|throw\b)/i,
 
-    // if (!esOwner) return ...
-
     /if\s*\(\s*!\s*(?:esOwner|esPropietario|esCreador|ownerAutorizado)\s*\)\s*(?:\{\s*)?(?:return\b|throw\b)/i,
 
-    // if (!global.owner.some(...))
-
     /if\s*\(\s*!\s*global(?:This)?\.owner\b/i
-
   ]
 
   return patrones.some(patron =>
@@ -694,7 +784,7 @@ function accesoInternoOwner(codigo) {
 }
 
 // ============================================================
-// 🔐 FILTRAR PLUGINS PRIVADOS
+// 🔐 EXCLUIR FUNCIONES PRIVADAS
 // ============================================================
 
 function esPrivado(nombre, codigo, comandos) {
@@ -750,9 +840,6 @@ function esPrivado(nombre, codigo, comandos) {
     return true
   }
 
-  // Los prefijos personalizados pueden contener
-  // funciones privadas difíciles de clasificar.
-
   if (
     propiedadHandler(
       codigo,
@@ -764,17 +851,11 @@ function esPrivado(nombre, codigo, comandos) {
     return true
   }
 
-  // No excluir automáticamente los plugins
-  // por comenzar con "_".
-  //
-  // Tampoco excluir por utilizar isOwner
-  // para beneficios, cooldowns o límites.
-
   return false
 }
 
 // ============================================================
-// 🏷️ DETECTAR CATEGORÍA
+// 🏷️ CATEGORÍAS AUTOMÁTICAS
 // ============================================================
 
 function obtenerCategoria(nombre, codigo) {
@@ -785,8 +866,7 @@ function obtenerCategoria(nombre, codigo) {
   )[0]
 
   const base = (
-    etiqueta ||
-    nombre
+    etiqueta || nombre
   ).toLowerCase()
 
   if (/admin|grupo|moderacion|seguridad/.test(base)) {
@@ -849,7 +929,7 @@ function obtenerVersion(codigo) {
 }
 
 // ============================================================
-// 🧠 OBTENER INFORMACIÓN DEL PLUGIN
+// 🧠 INFORMACIÓN DEL PLUGIN
 // ============================================================
 
 function obtenerInfo(nombre, codigo) {
@@ -871,13 +951,7 @@ function obtenerInfo(nombre, codigo) {
 
   if (!comandos.length) return null
 
-  if (
-    esPrivado(
-      nombre,
-      codigo,
-      comandos
-    )
-  ) {
+  if (esPrivado(nombre, codigo, comandos)) {
     return null
   }
 
@@ -918,10 +992,7 @@ function obtenerInfo(nombre, codigo) {
 
 function scanPlugins() {
 
-  const carpeta = path.join(
-    ROOT,
-    'plugins'
-  )
+  const carpeta = path.join(ROOT, 'plugins')
 
   if (!fs.existsSync(carpeta)) {
     throw Error('No existe la carpeta plugins.')
@@ -961,7 +1032,7 @@ function scanPlugins() {
 }
 
 // ============================================================
-// 🔎 ESCANEAR PLUGINS DE UN COMMIT
+// 🔎 ESCANEAR COMMIT
 // ============================================================
 
 async function scanCommit(commit) {
@@ -1063,13 +1134,10 @@ function comparar(before, now) {
 }
 
 // ============================================================
-// 📂 ARCHIVOS MODIFICADOS ENTRE COMMITS
+// 📂 ARCHIVOS MODIFICADOS
 // ============================================================
 
-async function archivosModificados(
-  anterior,
-  nuevo
-) {
+async function archivosModificados(anterior, nuevo) {
 
   if (!commitValido(nuevo)) {
     throw Error('Commit de destino inválido.')
@@ -1099,13 +1167,10 @@ async function archivosModificados(
 }
 
 // ============================================================
-// 🧪 VALIDACIÓN DE SINTAXIS
+// 🧪 VALIDAR SINTAXIS
 // ============================================================
 
-async function validarSintaxis(
-  commit,
-  archivos
-) {
+async function validarSintaxis(commit, archivos) {
 
   const dir = fs.mkdtempSync(
     path.join(os.tmpdir(), 'whatsapp-check-')
@@ -1116,7 +1181,6 @@ async function validarSintaxis(
   try {
 
     const existentes = new Set(
-
       (
         await gitRaw(
           'ls-tree',
@@ -1167,10 +1231,7 @@ async function validarSintaxis(
         `check-${verificados}${path.extname(archivo)}`
       )
 
-      fs.writeFileSync(
-        temporal,
-        codigo
-      )
+      fs.writeFileSync(temporal, codigo)
 
       try {
 
@@ -1205,7 +1266,7 @@ async function validarSintaxis(
 }
 
 // ============================================================
-// 🛡️ RESPALDO DE ARCHIVOS PROTEGIDOS
+// 🛡️ RESPALDO
 // ============================================================
 
 function crearRespaldo() {
@@ -1220,17 +1281,11 @@ function crearRespaldo() {
 
     for (const nombre of PROTEGIDOS) {
 
-      const origen = path.join(
-        ROOT,
-        nombre
-      )
+      const origen = path.join(ROOT, nombre)
 
       if (!fs.existsSync(origen)) continue
 
-      const destino = path.join(
-        dir,
-        nombre
-      )
+      const destino = path.join(dir, nombre)
 
       fs.mkdirSync(
         path.dirname(destino),
@@ -1307,10 +1362,7 @@ function eliminarRespaldo(respaldo) {
 // 🔄 APLICAR ACTUALIZACIÓN
 // ============================================================
 
-async function aplicarCommit(
-  anterior,
-  nuevo
-) {
+async function aplicarCommit(anterior, nuevo) {
 
   if (
     !commitValido(anterior) ||
@@ -1387,7 +1439,7 @@ async function aplicarCommit(
 }
 
 // ============================================================
-// 🎨 PANEL GENERAL
+// 🎨 PANEL
 // ============================================================
 
 function panel(titulo, contenido) {
@@ -1423,15 +1475,10 @@ function crearAnuncio(cambios) {
 
       if (!plugin.info) continue
 
-      const categoria =
-        plugin.info.categoria
+      const categoria = plugin.info.categoria
 
       if (!categorias.has(categoria)) {
-
-        categorias.set(
-          categoria,
-          []
-        )
+        categorias.set(categoria, [])
       }
 
       categorias.get(categoria).push({
@@ -1568,19 +1615,12 @@ _¡Seguimos mejorando para ustedes!_
 }
 
 // ============================================================
-// 💾 REGISTRAR ANUNCIO SIN DUPLICADOS
+// 💾 REGISTRAR ANUNCIOS
 // ============================================================
 
-function registrarAnuncio(
-  db,
-  anuncio,
-  commit
-) {
+function registrarAnuncio(db, anuncio, commit) {
 
   if (!anuncio) return 0
-
-  // Identificador estable por commit.
-  // La fecha no afecta la identificación.
 
   const id = hash(
     `global-update:${commit}`
@@ -1590,14 +1630,13 @@ function registrarAnuncio(
     return 0
   }
 
-  // Compatibilidad con pendientes de V4.0.
+  // Compatibilidad con avisos de versiones anteriores.
 
   if (
     db.pendientes.some(item =>
       item.commit === commit
     )
   ) {
-
     return 0
   }
 
@@ -1639,10 +1678,7 @@ function registrarAnuncio(
 // 📡 ENVIAR AVISOS PENDIENTES
 // ============================================================
 
-async function enviarPendientes(
-  conn,
-  db
-) {
+async function enviarPendientes(conn, db) {
 
   const resultado = {
     enviados: 0,
@@ -1683,9 +1719,6 @@ async function enviarPendientes(
 
       continue
     }
-
-    // Un cierre inesperado durante el envío
-    // puede haber entregado el mensaje.
 
     if (item.estado === 'enviando') {
 
@@ -1772,19 +1805,11 @@ async function enviarPendientes(
         0
       )
 
-      // Errores de rechazo explícito.
-      // Se mantienen pendientes para otro intento.
-
-      if (
-        [401, 403, 404].includes(estado)
-      ) {
+      if ([401, 403, 404].includes(estado)) {
 
         item.estado = 'pendiente'
 
       } else {
-
-        // Evitar duplicar mensajes cuando
-        // no sabemos si llegaron a enviarse.
 
         item.estado = 'incierto'
       }
@@ -1808,15 +1833,10 @@ async function enviarPendientes(
 }
 
 // ============================================================
-// 💬 RESPONDER AL OWNER
+// 💬 RESPONDER EN EL GRUPO
 // ============================================================
 
-async function responder(
-  conn,
-  m,
-  db,
-  texto
-) {
+async function responder(conn, m, db, texto) {
 
   if (
     !m.isGroup ||
@@ -1862,7 +1882,7 @@ async function responder(
 function menu() {
 
   return panel(
-    '🔄 *SMART UPDATE V4.1*',
+    '🔄 *SMART UPDATE V4.3*',
     `
 👑 *Comandos del propietario*
 
@@ -1909,16 +1929,31 @@ Mostrar este menú.
 }
 
 // ============================================================
-// 📊 ESTADO DEL SISTEMA
+// 📊 ESTADO
 // ============================================================
 
-async function mostrarEstado(
-  conn,
-  m,
-  db
-) {
+async function mostrarEstado(conn, m, db) {
 
   const head = await obtenerHead()
+
+  let originValido = false
+
+  try {
+
+    const urls = (
+      await git(
+        'remote',
+        'get-url',
+        '--all',
+        'origin'
+      )
+    ).split(/\r?\n/).filter(Boolean)
+
+    originValido =
+      urls.length > 0 &&
+      urls.every(repositorioAutorizado)
+
+  } catch {}
 
   const inciertos = db.pendientes.filter(
     item =>
@@ -1938,17 +1973,18 @@ async function mostrarEstado(
       item => item.grupo === grupo
     ).length
 
-    const estado = enviados
+    const estado = pendientes
 
-      ? '✅ Enviado'
+      ? `⏳ ${pendientes} pendiente(s)`
 
-      : pendientes
+      : enviados
 
-        ? '⏳ Pendiente'
+        ? '✅ Enviado'
 
         : '⚪ Sin registro'
 
     return `┃ Grupo ${index + 1}: ${estado}`
+
   }).join('\n')
 
   await responder(
@@ -1959,6 +1995,12 @@ async function mostrarEstado(
       '📊 *ESTADO DEL ACTUALIZADOR*',
       `
 📦 ${VERSION}
+
+🌐 GitHub: ${
+  originValido
+    ? '✅ Repositorio autorizado'
+    : '⚠️ Origin no reconocido'
+}
 
 🔖 Commit: ${head.slice(0, 12) || 'Desconocido'}
 
@@ -1987,11 +2029,7 @@ ${grupos}
 // 📚 HISTORIAL
 // ============================================================
 
-async function mostrarHistorial(
-  conn,
-  m,
-  db
-) {
+async function mostrarHistorial(conn, m, db) {
 
   const contenido = db.historial.length
 
@@ -2023,14 +2061,10 @@ ${index + 1}. *${item.tipo || 'Actualización'}*
 }
 
 // ============================================================
-// 🔎 CONSULTAR CAMBIOS DISPONIBLES
+// 🔎 COMPROBAR ACTUALIZACIONES
 // ============================================================
 
-async function consultarCambios(
-  conn,
-  m,
-  db
-) {
+async function consultarCambios(conn, m, db) {
 
   const anterior = await obtenerHead()
 
@@ -2045,6 +2079,8 @@ async function consultarCambios(
       panel(
         '🟢 *BOT ACTUALIZADO*',
         `
+🌐 Repositorio autorizado correctamente.
+
 El código ya coincide con GitHub.
 
 📢 Pendientes: ${db.pendientes.length}
@@ -2079,6 +2115,8 @@ El código ya coincide con GitHub.
     panel(
       '📦 *ACTUALIZACIÓN DISPONIBLE*',
       `
+🌐 GitHub autorizado.
+
 🔖 Actual: ${anterior.slice(0, 12) || 'Sin commit'}
 🔖 Nuevo: ${nuevo.slice(0, 12)}
 
@@ -2103,7 +2141,7 @@ _No se modificó el código._
 }
 
 // ============================================================
-// ♻️ RECUPERAR ANUNCIO ANTERIOR
+// ♻️ RECUPERAR ANUNCIOS ANTERIORES
 // ============================================================
 
 async function recuperarAnuncio(
@@ -2167,9 +2205,6 @@ async function recuperarAnuncio(
     )
   }
 
-  // Reconstrucción real desde Git.
-  // No depende del snapshot anterior.
-
   const before = await scanCommit(anterior)
 
   const now = await scanCommit(actual)
@@ -2207,9 +2242,9 @@ ${anuncio.mensaje}
 
 ━━━━━━━━━━━━━━━━━━
 
-⚠️ V4.0 no guardaba un registro completo de los mensajes enviados. Si algún grupo ya recibió este anuncio, podría recibirlo nuevamente.
+⚠️ Las versiones anteriores podrían no haber registrado todos los mensajes enviados.
 
-Para confirmar:
+Confirmá únicamente si los grupos no recibieron el anuncio.
 
 *.up recuperar confirm*
 `.trim()
@@ -2239,7 +2274,7 @@ Para confirmar:
       `
 📦 Plugins detectados: ${anuncio.total}
 📢 Avisos preparados: ${agregados}
-✅ Grupos notificados: ${resultado.grupos.size}/8
+✅ Grupos notificados: ${resultado.grupos.size}/${GRUPOS.length}
 ❌ Fallos: ${resultado.fallos}
 ⏳ Pendientes: ${resultado.pendientes}
 `.trim()
@@ -2291,7 +2326,7 @@ async function reintentar(
       '🔁 *REINTENTO DE AVISOS*',
       `
 📢 Avisos enviados: ${resultado.enviados}
-👥 Grupos notificados: ${resultado.grupos.size}/8
+👥 Grupos notificados: ${resultado.grupos.size}/${GRUPOS.length}
 ❌ Fallos: ${resultado.fallos}
 ⏳ Pendientes: ${resultado.pendientes}
 ⚠️ Inciertos: ${inciertos}
@@ -2305,14 +2340,10 @@ ${inciertos
 }
 
 // ============================================================
-// 🔙 ROLLBACK MANUAL
+// 🔙 ROLLBACK
 // ============================================================
 
-async function rollback(
-  conn,
-  m,
-  db
-) {
+async function rollback(conn, m, db) {
 
   const actual = await obtenerHead()
 
@@ -2354,17 +2385,11 @@ async function rollback(
 
   const now = scanPlugins()
 
-  const cambios = comparar(
-    before,
-    now
-  )
+  const cambios = comparar(before, now)
 
   db.commitAnterior = actual
   db.ultimoCommit = anterior
   db.ultimaActualizacion = fecha()
-
-  // Cancelar únicamente los anuncios
-  // correspondientes a la versión revertida.
 
   const cantidadAnterior =
     db.pendientes.length
@@ -2390,10 +2415,7 @@ async function rollback(
 
   guardarDB(db)
 
-  guardarJSON(
-    SNAPSHOT,
-    now
-  )
+  guardarJSON(SNAPSHOT, now)
 
   await responder(
     conn,
@@ -2420,22 +2442,13 @@ async function rollback(
 // 🚀 ACTUALIZACIÓN PRINCIPAL
 // ============================================================
 
-async function actualizar(
-  conn,
-  m,
-  db,
-  silent
-) {
+async function actualizar(conn, m, db, silent) {
 
   const inicio = Date.now()
 
   const anterior = await obtenerHead()
 
   const nuevo = await conectarGitHub()
-
-  // ==========================================================
-  // SIN COMMITS NUEVOS
-  // ==========================================================
 
   if (anterior === nuevo) {
 
@@ -2461,12 +2474,14 @@ async function actualizar(
       panel(
         '🟢 *BOT YA ACTUALIZADO*',
         `
+🌐 GitHub conectado correctamente.
+
 📦 No se encontraron nuevos commits.
 
 🔖 Versión: ${nuevo.slice(0, 12)}
 
 📢 Avisos recuperados: ${resultado.enviados}
-👥 Grupos notificados: ${resultado.grupos.size}/8
+👥 Grupos notificados: ${resultado.grupos.size}/${GRUPOS.length}
 ⏳ Pendientes: ${resultado.pendientes}
 
 💡 Si la actualización anterior no fue anunciada, usá:
@@ -2508,18 +2523,12 @@ async function actualizar(
       nombre === 'package-lock.json'
   )
 
-  // Preparar el anuncio antes de modificar
-  // el código para detectar errores a tiempo.
-
   const destino = await scanCommit(nuevo)
 
   const previstos = comparar(
     before,
     destino
   )
-
-  // No anunciar modificaciones de archivos
-  // que se conservarán mediante el respaldo.
 
   for (const tipo of [
     'added',
@@ -2552,10 +2561,7 @@ async function actualizar(
 
   const now = scanPlugins()
 
-  const cambios = comparar(
-    before,
-    now
-  )
+  const cambios = comparar(before, now)
 
   const totalCambios =
     cambios.added.length +
@@ -2592,9 +2598,6 @@ async function actualizar(
     silent
   })
 
-  // V4.1 conserva los avisos pendientes
-  // de las actualizaciones anteriores.
-
   let agregados = 0
 
   if (!silent && anuncio) {
@@ -2608,13 +2611,10 @@ async function actualizar(
 
   guardarDB(db)
 
-  guardarJSON(
-    SNAPSHOT,
-    now
-  )
+  guardarJSON(SNAPSHOT, now)
 
   // ==========================================================
-  // ENVIAR A LOS OCHO GRUPOS
+  // ENVIAR ANUNCIOS
   // ==========================================================
 
   let resultado = {
@@ -2641,7 +2641,7 @@ async function actualizar(
   ).size
 
   // ==========================================================
-  // INFORME PRIVADO DEL OWNER EN EL GRUPO
+  // INFORME DEL OWNER
   // ==========================================================
 
   const duracion = (
@@ -2664,6 +2664,11 @@ async function actualizar(
 ╭━━━〔 🔄 *SMART UPDATE* 〕━━━⬣
 ┃ 🤖 *WHATSAPP-BOT*
 ┃ 👑 *INFORME DEL OWNER*
+╰━━━━━━━━━━━━━━━━━━━━⬣
+
+╭━━━〔 🌐 GITHUB 〕━━━⬣
+┃ ✅ Repositorio autorizado
+┃ ✅ Conexión establecida
 ╰━━━━━━━━━━━━━━━━━━━━⬣
 
 ╭━━━〔 📦 VERSIONES 〕━━━⬣
@@ -2689,7 +2694,7 @@ async function actualizar(
 ┃ 📢 Anunciables: ${publicos}
 ┃ 🔒 Omitidos: ${omitidos}
 ┃ 📝 Avisos preparados: ${agregados}
-┃ 👥 Notificados: ${notificadosActuales}/8
+┃ 👥 Notificados: ${notificadosActuales}/${GRUPOS.length}
 ┃ 📤 Envíos totales: ${resultado.enviados}
 ┃ ❌ Fallos: ${resultado.fallos}
 ┃ ⏳ Pendientes: ${resultado.pendientes}
@@ -2705,10 +2710,7 @@ ${detalle.slice(0, 40).join('\n') || 'Sin cambios en plugins.'}
 📦 ${VERSION}
 `.trim()
 
-  if (
-    !silent &&
-    !publicos
-  ) {
+  if (!silent && !publicos) {
 
     mensaje += `
 
@@ -2762,8 +2764,6 @@ const handler = async (
     !m?.isGroup ||
     !String(m.chat || '').endsWith('@g.us')
   ) return
-
-  // Exclusivamente propietarios originales.
 
   if (!isROwner) return
 
@@ -2858,7 +2858,7 @@ const handler = async (
     }
 
     // ========================================================
-    // RECUPERAR ANUNCIOS ANTERIORES
+    // RECUPERAR ANUNCIOS
     // ========================================================
 
     if (

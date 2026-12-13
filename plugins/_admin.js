@@ -1,210 +1,587 @@
-
 /**
  * 📂 plugins/noadmin.js
- * 🤖 WHATSAPP-BOT — NO HAY ADMIN 😂
+ * 🤖 WHATSAPP-BOT
+ * 👑 V2.0 ROLE DETECTION EDITION
+ * ⚡ Node.js 24 — Baileys ESM
  *
- * 👤 Respuestas para usuarios normales
- * 👑 Respuestas especiales para OWNERS
- * 🛡️ Ignora administradores del grupo
- * 🚫 Ignora el comando .admins
- * 🔎 Detecta variantes de "admin"
- * 🔄 Evita respuestas repetidas
- * ⏳ Cooldown de 15 segundos
- *
- * Baileys ES Modules
+ * @version V2.0 ROLE DETECTION EDITION
+ * @categoria social
+ * @novedad Detección de cuatro rangos
+ * @novedad 80 respuestas nuevas
+ * @novedad Compatibilidad PN/LID
  */
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
 // ============================================================
 
-const COOLDOWN = 15 * 1000
+const COOLDOWN = 15000
+const CACHE_TTL = 60000
+const PAUSA_429 = 15 * 60 * 1000
 
 const cooldowns = new Map()
 const ultimasRespuestas = new Map()
+const cacheGrupos = new Map()
+const consultas = new Map()
+const procesando = new Set()
+
+let pausaHasta = 0
 
 // ============================================================
-// 😂 RESPUESTAS
+// 😂 RESPUESTAS PERSONALIZADAS
 // ============================================================
 
 const RESPUESTAS = {
+
+  // 👤 USUARIOS NORMALES
+
   usuario: [
-    '😂 No hay admin y no se da admin, JAJAJA.',
-    '🤖 ¿Admin? Seguí participando, campeón.',
-    '💀 Acá no regalamos coronas.',
-    '🤣 ¿Querés admin? Qué gracioso sos.',
-    '🙄 No insistas, la respuesta sigue siendo NO.',
-    '🐒 Admin no hay, admin no se da.',
-    '💅 ¿Y vos quién sos para pedir admin?',
-    '😂 Solicitud rechazada por el departamento de NO.',
-    '🤡 Otro que quiere ser importante en el grupo.',
-    '🤣 Volvé a intentarlo en tu próxima vida.',
-    '🚫 Error 403: permisos de admin denegados.',
-    '👑 Las coronas no se regalan, se ganan.',
-    '💀 Admin dice JAJAJAJA, NO.',
-    '🐒 Mucho pedir admin, poco aportar al grupo.',
-    '😂 ¿Admin? Primero aprendé a saludar.',
-    '🤖 Tu solicitud fue enviada directamente a la papelera.',
-    '🤣 Acá el único ascenso es de participante a silenciado.',
-    '💅 No hay vacantes para administradores.',
-    '😎 Seguí soñando con esa coronita.',
-    '🚨 ALERTA: otro usuario hablando de admin.',
-    '😂 El admin está en mantenimiento, vuelva nunca.',
-    '💀 ¿Y si mejor disfrutás del grupo sin admin?',
-    '🤡 El sindicato de administradores rechazó tu solicitud.',
-    '🤣 ¿Admin? Ni con recomendación presidencial.',
-    '👀 Otra vez con el tema del admin, qué pesados.'
+    '😂 ¿Admin? Acá no se regalan coronas, mi rey.',
+    '🤣 Seguí participando, capaz en el 2050.',
+    '💀 La administración rechazó tu candidatura.',
+    '🐒 Mucha ambición para tan pocos permisos.',
+    '👑 La corona te queda grande todavía.',
+    '😂 Admin no hay, admin no se da.',
+    '🤡 Otro candidato sin votos.',
+    '🚫 Solicitud de admin rechazada exitosamente.',
+    '🤣 Primero ganate el respeto del grupo.',
+    '😎 Disfrutá tu humilde vida de participante.',
+    '💅 No estamos contratando administradores.',
+    '🤖 Tu solicitud terminó en la papelera.',
+    '😂 ¿Querés admin? Qué lindo es soñar.',
+    '💀 Ni juntando firmas conseguís la corona.',
+    '🐒 Tranquilo, futuro administrador imaginario.',
+    '🤣 La fila para pedir admin empieza nunca.',
+    '👀 Te vi mirando la coronita.',
+    '😂 Participante del mes, administrador jamás.',
+    '🤡 Campaña electoral cancelada.',
+    '😴 Dormite y soñá que sos admin.'
   ],
 
+  // 🛡️ ADMINISTRADORES
+
+  admin: [
+    '🛡️ Ya sos admin, ¿qué más querés? 😂',
+    '🤣 Administrador detectado, proceda a trabajar.',
+    '👑 Tenés corona, pero también responsabilidades.',
+    '😂 Mucho admin y poco orden en el grupo.',
+    '🤖 Señor administrador, controle el zoológico.',
+    '💀 Hasta los administradores vienen a romper las bolas.',
+    '😎 Mirá quién apareció, el policía del grupo.',
+    '🐒 Admin certificado en hacer quilombo.',
+    '😂 Dejá de hablar de admin y administrá.',
+    '🛡️ Permisos elevados, paciencia agotada.',
+    '🤣 El administrador también necesita supervisión.',
+    '👀 La autoridad del grupo se hizo presente.',
+    '🤡 Admin de día, payaso de noche.',
+    '😂 Tenés permisos, no poderes sobrenaturales.',
+    '💅 Qué elegancia, llegó la administración.',
+    '🤖 Administrador reconocido. Productividad pendiente.',
+    '🤣 La corona no te hace inmortal.',
+    '🚨 Atención, llegó el inspector del grupo.',
+    '😴 El admin salió de su descanso eterno.',
+    '😂 Administrá el grupo antes de administrar mi paciencia.'
+  ],
+
+  // 💎 CREADORES DEL GRUPO
+
+  creador: [
+    '💎 Llegó el fundador de este hermoso quilombo.',
+    '👑 Vos creaste el grupo, hacete cargo. 😂',
+    '🤣 El arquitecto del desastre se hizo presente.',
+    '💎 Mis respetos al creador del zoológico.',
+    '😂 Fundaste el grupo y todavía hablás de admin.',
+    '🤖 Creador reconocido. Responsabilidad desbloqueada.',
+    '😎 Llegó el dueño de la casa.',
+    '🐒 El fundador del circo volvió a aparecer.',
+    '👑 Su majestad, creador del reino.',
+    '🤣 Vos empezaste todo este quilombo.',
+    '💀 El creador observando las consecuencias de sus actos.',
+    '💎 Máxima autoridad del grupo detectada.',
+    '😂 Fundador oficial de la república del desorden.',
+    '🤡 El creador también tiene sus momentos.',
+    '🫡 Saludos al fundador de esta comunidad.',
+    '👀 Llegó quien puso la primera piedra.',
+    '🤣 Creaste el grupo, pero el caos se creó solo.',
+    '💅 El fundador reclamando protagonismo.',
+    '🤖 Autor intelectual del grupo identificado.',
+    '😂 Patrón del grupo, controle a sus criaturas.'
+  ],
+
+  // 👑 OWNERS DEL BOT
+
   owner: [
-    '👑 ¿Y vos sos owner, qué más querés, rompe huevo? 😂',
-    '🤣 Hasta el dueño viene a hablar de admin.',
-    '💀 Señor propietario, deje de molestar.',
-    '😂 Vos mandás acá y todavía estás hablando de admin.',
-    '🤖 Owner detectado: nivel de rompehuevos máximo.',
-    '👑 ¿Querés que te demos admin de tu propio bot?',
-    '🤣 El jefe también rompe las bolas.',
-    '😎 Patrón, ya sabemos que usted manda.',
-    '😂 Llegó el dueño del circo a hablar de coronas.',
-    '💀 Ni el propietario se salva de mis respuestas.',
-    '🤡 Mucho owner, pero seguís molestando.',
-    '👑 Su majestad, ¿otra vez hablando de admin?',
-    '🤣 El jefe está aburrido y se nota.',
-    '🐒 Dueño del bot y protagonista del quilombo.',
-    '😂 Patrón, deje de romper las bolas un ratito.',
-    '🤖 Permisos máximos, paciencia mínima.',
-    '💅 El owner tiene corona, pero no inmunidad.',
-    '🚨 ATENCIÓN: el dueño volvió a hablar de admin.'
+    '👑 Sos mi dueño, ¿qué más permisos querés? 😂',
+    '🤣 Llegó el patrón a romper las bolas.',
+    '🤖 Owner detectado. Activando paciencia infinita.',
+    '😂 Jefe, dejame trabajar tranquilo.',
+    '👑 Usted manda, pero también molesta.',
+    '💀 Mi propio dueño hablando de admin.',
+    '😎 Llegó el que paga el hosting.',
+    '🤣 El patrón anda aburrido otra vez.',
+    '🐒 Dueño del bot y presidente del quilombo.',
+    '👑 Permisos máximos, paciencia mínima.',
+    '😂 Jefe, no me reinicie por contestarle.',
+    '🤖 Mi creador necesita entretenimiento.',
+    '💅 Ni el owner se salva de mis respuestas.',
+    '🤣 Patrón, vaya a actualizar los plugins.',
+    '💀 El jefe vino a supervisar mis estupideces.',
+    '👑 Su majestad del código JavaScript.',
+    '😂 Mucho owner, pero seguís rompiendo las bolas.',
+    '🫡 A sus órdenes, señor propietario.',
+    '🤖 Dueño reconocido. Modo obediencia cuestionable.',
+    '🤣 Jefe, dejá de molestar o me pongo en mantenimiento.'
   ]
 }
 
 // ============================================================
-// 🔎 NORMALIZAR IDENTIFICADORES
+// 🧹 LIMPIEZA DE MEMORIA
 // ============================================================
 
-function normalizarJid(jid = '', conn) {
-  const valor = String(jid || '')
+function limpiarMemoria() {
+  const ahora = Date.now()
 
-  try {
-    return conn.decodeJid?.(valor) || valor
-  } catch {
-    return valor
-  }
-}
-
-function obtenerNumero(jid = '') {
-  return String(jid || '')
-    .split('@')[0]
-    .split(':')[0]
-    .replace(/\D/g, '')
-}
-
-function mismoJid(a, b, conn) {
-  const primero = normalizarJid(a, conn)
-  const segundo = normalizarJid(b, conn)
-
-  if (!primero || !segundo) return false
-  if (primero === segundo) return true
-
-  const tipoA = primero.split('@')[1]
-  const tipoB = segundo.split('@')[1]
-
-  const esTelefonico = tipo =>
-    tipo === 's.whatsapp.net' ||
-    tipo === 'c.us'
-
-  // Un LID no equivale directamente a un teléfono
-  if (esTelefonico(tipoA) && esTelefonico(tipoB)) {
-    return obtenerNumero(primero) === obtenerNumero(segundo)
-  }
-
-  return false
-}
-
-// ============================================================
-// 👑 DETECTAR OWNERS
-// ============================================================
-
-function esOwner(m, conn) {
-  if (m.isOwner === true) return true
-
-  const sender = normalizarJid(
-    m.sender || m.key?.participant || '',
-    conn
-  )
-
-  const owners = [
-    ...(Array.isArray(global.owner) ? global.owner : []),
-    ...(Array.isArray(global.owners) ? global.owners : [])
-  ]
-
-  return owners.some(owner => {
-    const valor = Array.isArray(owner)
-      ? owner[0]
-      : owner?.jid || owner?.id || owner
-
-    if (!valor) return false
-
-    const id = String(valor)
-
-    const ownerJid = id.includes('@')
-      ? id
-      : `${obtenerNumero(id)}@s.whatsapp.net`
-
-    return mismoJid(sender, ownerJid, conn)
-  })
-}
-
-// ============================================================
-// 🛡️ DETECTAR ADMINISTRADORES
-// ============================================================
-
-async function esAdmin(m, conn, participants = []) {
-  if (m.isAdmin === true) return true
-
-  const sender = normalizarJid(
-    m.sender || m.key?.participant || '',
-    conn
-  )
-
-  let miembros = participants
-
-  // Consultar metadatos si no se proporcionaron
-  if (!Array.isArray(miembros) || !miembros.length) {
-    try {
-      const metadata = await conn.groupMetadata(m.chat)
-      miembros = metadata.participants || []
-    } catch (error) {
-      console.error(
-        '[NOADMIN] Error al consultar administradores:',
-        error
-      )
-
-      return null
+  for (const [key, value] of cooldowns) {
+    if (ahora - value >= COOLDOWN) {
+      cooldowns.delete(key)
     }
   }
 
-  const participante = miembros.find(p => {
-    const identificadores = [
-      p.id,
-      p.jid,
-      p.lid,
-      p.phoneNumber
-    ].filter(Boolean)
+  for (const [key, value] of cacheGrupos) {
+    if (value.expira <= ahora) {
+      cacheGrupos.delete(key)
+    }
+  }
 
-    return identificadores.some(id =>
-      mismoJid(sender, id, conn)
-    )
-  })
+  while (ultimasRespuestas.size > 5000) {
+    const key = ultimasRespuestas.keys().next().value
+    ultimasRespuestas.delete(key)
+  }
+}
 
-  // No responder si no se puede verificar el rol
-  if (!participante) return null
+// ============================================================
+// 🚨 PROTECCIÓN 429
+// ============================================================
 
-  return (
-    participante.admin === 'admin' ||
-    participante.admin === 'superadmin' ||
-    participante.admin === 'owner'
+function es429(error) {
+  return [
+    error?.message,
+    error?.status,
+    error?.statusCode,
+    error?.output?.statusCode
+  ].some(value =>
+    /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
+      .test(String(value || ''))
   )
+}
+
+function activarPausa(error) {
+  if (es429(error)) {
+    pausaHasta = Date.now() + PAUSA_429
+  }
+}
+
+// ============================================================
+// 🆔 NORMALIZAR PN/LID
+// ============================================================
+
+function normalizarJid(
+  value,
+  conn,
+  domain = 's.whatsapp.net'
+) {
+  let jid = String(value || '')
+    .trim()
+    .toLowerCase()
+
+  if (!jid) return ''
+
+  if (/^\+?\d+$/.test(jid)) {
+    jid = jid.replace(/^\+/, '') + '@' + domain
+  }
+
+  try {
+    jid = conn?.decodeJid?.(jid) || jid
+  } catch {}
+
+  jid = jid
+    .replace(/:\d+(?=@)/g, '')
+    .replace(/@c\.us$/, '@s.whatsapp.net')
+
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+    ? jid
+    : ''
+}
+
+function unicos(values) {
+  return [...new Set(values.filter(Boolean))]
+}
+
+function coinciden(a, b) {
+  return a.some(id => b.includes(id))
+}
+
+// ============================================================
+// 👤 IDENTIFICADORES DEL REMITENTE
+// ============================================================
+
+function idsRemitente(m, conn) {
+  return unicos([
+    normalizarJid(m.sender, conn),
+    normalizarJid(m.senderAlt, conn),
+    normalizarJid(m.senderPn, conn),
+
+    normalizarJid(
+      m.senderLid,
+      conn,
+      'lid'
+    ),
+
+    normalizarJid(
+      m.key?.participant,
+      conn
+    ),
+
+    normalizarJid(
+      m.key?.participantAlt,
+      conn
+    ),
+
+    normalizarJid(
+      m.key?.participantPn,
+      conn
+    ),
+
+    normalizarJid(
+      m.key?.participantLid,
+      conn,
+      'lid'
+    )
+  ])
+}
+
+// ============================================================
+// 👥 IDENTIFICADORES DE PARTICIPANTES
+// ============================================================
+
+function idsParticipante(p, conn) {
+  if (!p) return []
+
+  return unicos([
+    normalizarJid(p.id, conn),
+    normalizarJid(p.jid, conn),
+    normalizarJid(p.pn, conn),
+    normalizarJid(p.phoneNumber, conn),
+
+    normalizarJid(
+      p.lid,
+      conn,
+      'lid'
+    )
+  ])
+}
+
+// ============================================================
+// 🔗 RESOLUCIÓN PN/LID
+// ============================================================
+
+async function resolverIdentidad(conn, refs) {
+  const mapping =
+    conn?.signalRepository?.lidMapping
+
+  if (!mapping) return refs
+
+  const resultado = [...refs]
+
+  for (const jid of refs) {
+    if (Date.now() < pausaHasta) break
+
+    const esLid = jid.endsWith('@lid')
+
+    const method = esLid
+      ? mapping.getPNForLID
+      : mapping.getLIDForPN
+
+    if (typeof method !== 'function') {
+      continue
+    }
+
+    let timer
+
+    try {
+      const value = await Promise.race([
+        Promise.resolve().then(() =>
+          method.call(mapping, jid)
+        ),
+
+        new Promise(resolve => {
+          timer = setTimeout(
+            () => resolve(null),
+            1500
+          )
+        })
+      ])
+
+      const id = normalizarJid(
+        value,
+        conn,
+        esLid ? 's.whatsapp.net' : 'lid'
+      )
+
+      if (
+        id &&
+        id.endsWith(
+          esLid ? '@s.whatsapp.net' : '@lid'
+        )
+      ) {
+        resultado.push(id)
+      }
+
+    } catch (error) {
+      activarPausa(error)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return unicos(resultado)
+}
+
+// ============================================================
+// 👑 IDENTIFICAR OWNERS
+// ============================================================
+
+function obtenerOwners(conn) {
+  const lista = [
+    ...(Array.isArray(global.owner)
+      ? global.owner
+      : global.owner
+        ? [global.owner]
+        : []),
+
+    ...(Array.isArray(global.owners)
+      ? global.owners
+      : global.owners
+        ? [global.owners]
+        : [])
+  ]
+
+  const resultado = []
+
+  for (const entry of lista) {
+    const value = Array.isArray(entry)
+      ? entry[0]
+      : entry
+
+    if (value && typeof value === 'object') {
+      resultado.push(
+        ...idsParticipante(value, conn),
+
+        normalizarJid(
+          value.number || value.numero,
+          conn
+        )
+      )
+    } else {
+      resultado.push(
+        normalizarJid(value, conn)
+      )
+    }
+  }
+
+  return unicos(resultado)
+}
+
+// ============================================================
+// 🌐 METADATOS CON CACHÉ
+// ============================================================
+
+async function obtenerMetadata(conn, chat) {
+  const cache = cacheGrupos.get(chat)
+
+  if (cache && cache.expira > Date.now()) {
+    return cache.data
+  }
+
+  if (consultas.has(chat)) {
+    return consultas.get(chat)
+  }
+
+  if (Date.now() < pausaHasta) return null
+
+  const tarea = Promise.resolve()
+    .then(() => conn.groupMetadata(chat))
+    .then(data => {
+      if (!Array.isArray(data?.participants)) {
+        return null
+      }
+
+      cacheGrupos.set(chat, {
+        data,
+        expira: Date.now() + CACHE_TTL
+      })
+
+      return data
+    })
+    .catch(error => {
+      activarPausa(error)
+      return null
+    })
+    .finally(() => {
+      consultas.delete(chat)
+    })
+
+  consultas.set(chat, tarea)
+
+  return tarea
+}
+
+// ============================================================
+// 👑 DETECCIÓN DE RANGOS
+// ============================================================
+
+async function detectarRol(m, conn, contexto = {}) {
+  let refs = idsRemitente(m, conn)
+
+  if (!refs.length) return null
+
+  const owners = obtenerOwners(conn)
+
+  // 👑 PRIORIDAD 1: OWNER DEL BOT
+
+  if (
+    contexto.isROwner === true ||
+    contexto.isOwner === true ||
+    m.isOwner === true ||
+    coinciden(refs, owners)
+  ) {
+    return 'owner'
+  }
+
+  // Obtener información del grupo.
+
+  const meta = await obtenerMetadata(
+    conn,
+    m.chat
+  )
+
+  const miembros =
+    meta?.participants ||
+    contexto.participants ||
+    []
+
+  if (!Array.isArray(miembros)) {
+    return null
+  }
+
+  let encontrados = miembros.filter(p =>
+    coinciden(
+      refs,
+      idsParticipante(p, conn)
+    )
+  )
+
+  if (encontrados.length > 1) {
+    return null
+  }
+
+  if (encontrados.length === 1) {
+    refs = unicos([
+      ...refs,
+      ...idsParticipante(
+        encontrados[0],
+        conn
+      )
+    ])
+  }
+
+  // Resolver posibles diferencias PN/LID.
+
+  const tienePN = refs.some(id =>
+    id.endsWith('@s.whatsapp.net')
+  )
+
+  const tieneLID = refs.some(id =>
+    id.endsWith('@lid')
+  )
+
+  if (!tienePN || !tieneLID) {
+    refs = await resolverIdentidad(
+      conn,
+      refs
+    )
+  }
+
+  // Evitar identidades contradictorias.
+
+  if (
+    refs.filter(id =>
+      id.endsWith('@lid')
+    ).length > 1 ||
+
+    refs.filter(id =>
+      id.endsWith('@s.whatsapp.net')
+    ).length > 1
+  ) {
+    return null
+  }
+
+  // Comprobar owner nuevamente.
+
+  if (coinciden(refs, owners)) {
+    return 'owner'
+  }
+
+  encontrados = miembros.filter(p =>
+    coinciden(
+      refs,
+      idsParticipante(p, conn)
+    )
+  )
+
+  if (encontrados.length !== 1) {
+    return null
+  }
+
+  const participante = encontrados[0]
+
+  const creador = unicos([
+    normalizarJid(meta?.owner, conn),
+    normalizarJid(meta?.ownerPn, conn),
+
+    normalizarJid(
+      meta?.ownerLid,
+      conn,
+      'lid'
+    )
+  ])
+
+  // 💎 PRIORIDAD 2: CREADOR DEL GRUPO
+
+  if (
+    participante.admin === 'superadmin' ||
+    participante.admin === 'owner' ||
+    participante.isSuperAdmin === true ||
+    coinciden(refs, creador)
+  ) {
+    return 'creador'
+  }
+
+  // 🛡️ PRIORIDAD 3: ADMINISTRADOR
+
+  if (
+    participante.admin === 'admin' ||
+    participante.admin === true ||
+    participante.isAdmin === true ||
+    contexto.isAdmin === true ||
+    m.isAdmin === true
+  ) {
+    return 'admin'
+  }
+
+  // 👤 PRIORIDAD 4: USUARIO NORMAL
+
+  return 'usuario'
 }
 
 // ============================================================
@@ -223,15 +600,7 @@ function obtenerTexto(m) {
 }
 
 // ============================================================
-// 🚫 IGNORAR EL COMANDO .admins
-// ============================================================
-
-function esComandoAdmins(texto) {
-  return /^\s*\.admins(?:\s|$)/i.test(texto)
-}
-
-// ============================================================
-// 🔍 DETECTAR PALABRAS RELACIONADAS CON ADMIN
+// 🔍 DETECTAR PALABRAS
 // ============================================================
 
 function contieneAdmin(texto) {
@@ -247,128 +616,117 @@ function contieneAdmin(texto) {
 }
 
 // ============================================================
-// 🔄 SELECCIONAR RESPUESTA SIN REPETIR
+// 🔄 RESPUESTAS SIN REPETIR
 // ============================================================
 
 function elegirRespuesta(tipo, chat) {
-  const lista = RESPUESTAS[tipo] || RESPUESTAS.usuario
+  const lista = RESPUESTAS[tipo]
+
+  if (!lista?.length) return null
 
   const clave = `${chat}:${tipo}`
   const anterior = ultimasRespuestas.get(clave)
 
-  const disponibles = lista.filter(frase =>
-    frase !== anterior
+  const opciones = lista.filter(
+    frase => frase !== anterior
   )
 
-  const opciones = disponibles.length
-    ? disponibles
+  const disponibles = opciones.length
+    ? opciones
     : lista
 
-  const respuesta = opciones[
-    Math.floor(Math.random() * opciones.length)
+  const respuesta = disponibles[
+    Math.floor(
+      Math.random() * disponibles.length
+    )
   ]
 
-  ultimasRespuestas.set(clave, respuesta)
+  ultimasRespuestas.set(
+    clave,
+    respuesta
+  )
 
   return respuesta
-}
-
-// ============================================================
-// ⏳ COOLDOWN POR USUARIO
-// ============================================================
-
-function tieneCooldown(chat, sender) {
-  const clave = `${chat}:${sender}`
-  const ahora = Date.now()
-
-  const ultimo = cooldowns.get(clave) || 0
-
-  if (ahora - ultimo < COOLDOWN) {
-    return true
-  }
-
-  cooldowns.set(clave, ahora)
-
-  return false
 }
 
 // ============================================================
 // 🤖 DETECCIÓN AUTOMÁTICA
 // ============================================================
 
-async function ejecutarNoAdmin(m, conn, participants = []) {
+async function ejecutarNoAdmin(
+  m,
+  conn,
+  contexto = {}
+) {
+  if (!conn || !m?.isGroup) return
+
+  if (!m.chat?.endsWith('@g.us')) return
+
+  if (m.fromMe || m.key?.fromMe) return
+
+  if (Date.now() < pausaHasta) return
+
+  const texto = obtenerTexto(m)
+
+  if (!texto) return
+
+  // Ignorar el comando .admins.
+
+  if (/^\s*\.admins(?:\s|$)/i.test(texto)) {
+    return
+  }
+
+  if (!contieneAdmin(texto)) return
+
+  limpiarMemoria()
+
+  const refs = idsRemitente(m, conn)
+
+  if (!refs.length) return
+
+  const sender = refs[0]
+
+  const clave = `${m.chat}:${sender}`
+
+  // Evitar ejecuciones simultáneas.
+
+  if (procesando.has(clave)) return
+
+  // Cooldown de 15 segundos.
+
+  const ultimo = cooldowns.get(clave) || 0
+
+  if (Date.now() - ultimo < COOLDOWN) {
+    return
+  }
+
+  procesando.add(clave)
+
   try {
-    // Solo grupos
-    if (!m?.isGroup) return
+    const tipo = await detectarRol(
+      m,
+      conn,
+      contexto
+    )
 
-    // Ignorar mensajes del bot
-    if (m.fromMe || m.key?.fromMe) return
+    // No responder si no se pudo
+    // identificar el rango.
 
-    // ========================================================
-    // 📝 OBTENER TEXTO
-    // ========================================================
+    if (!tipo) return
 
-    const texto = obtenerTexto(m)
+    if (Date.now() < pausaHasta) return
 
-    if (!texto) return
+    const respuesta = elegirRespuesta(
+      tipo,
+      m.chat
+    )
 
-    // ========================================================
-    // 🚫 IGNORAR .admins
-    // ========================================================
+    if (!respuesta) return
 
-    // Ignora:
-    // .admins
-    // .admins aviso
-    // .admins quiero admin
-    // .ADMINS cualquier mensaje
-
-    if (esComandoAdmins(texto)) return
-
-    // ========================================================
-    // 🔎 DETECTAR ADMIN
-    // ========================================================
-
-    if (!contieneAdmin(texto)) return
-
-    const sender =
-      m.sender ||
-      m.key?.participant ||
-      ''
-
-    // ========================================================
-    // 👑 IDENTIFICAR OWNER
-    // ========================================================
-
-    const owner = esOwner(m, conn)
-
-    // ========================================================
-    // 🛡️ IGNORAR ADMINISTRADORES
-    // ========================================================
-
-    if (!owner) {
-      const admin = await esAdmin(m, conn, participants)
-
-      // Ignora admins y roles que no pudo verificar
-      if (admin !== false) return
-    }
-
-    // ========================================================
-    // ⏳ COOLDOWN
-    // ========================================================
-
-    if (tieneCooldown(m.chat, sender)) return
-
-    // ========================================================
-    // 😂 ELEGIR RESPUESTA
-    // ========================================================
-
-    const tipo = owner ? 'owner' : 'usuario'
-
-    const respuesta = elegirRespuesta(tipo, m.chat)
-
-    // ========================================================
-    // 📤 ENVIAR RESPUESTA
-    // ========================================================
+    cooldowns.set(
+      clave,
+      Date.now()
+    )
 
     await conn.sendMessage(
       m.chat,
@@ -381,34 +739,30 @@ async function ejecutarNoAdmin(m, conn, participants = []) {
     )
 
   } catch (error) {
-    console.error(
-      '[NOADMIN] Error:',
-      error
-    )
+    activarPausa(error)
+
+  } finally {
+    procesando.delete(clave)
   }
 }
 
 // ============================================================
-// ⚙️ HANDLER
+// ⚙️ HANDLER AUTOMÁTICO
 // ============================================================
 
-const handler = async (m, { conn, participants = [] }) => {
-  return ejecutarNoAdmin(m, conn, participants)
+const handler = async () => {}
+
+handler.all = async function (
+  m,
+  contexto = {}
+) {
+  await ejecutarNoAdmin(
+    m,
+    contexto.conn || this,
+    contexto
+  )
 }
 
-// Detectar mensajes automáticamente sin comando
-handler.all = async function (m) {
-  return ejecutarNoAdmin(m, this)
-}
-
-// Reconocimiento de palabras sin prefijo
-handler.customPrefix =
-  /\b(admin|admins|admines|administrador|administradora|administradores|administradoras|administracion|admi|adm)\b/i
-
-handler.command = /^$/
-
-handler.help = ['noadmin']
-handler.tags = ['fun']
 handler.group = true
 
 export default handler

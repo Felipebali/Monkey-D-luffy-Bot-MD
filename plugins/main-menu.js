@@ -633,10 +633,23 @@ ${panel}
 ┃ 📲 ${p}apk — Aplicaciones
 ┃ 🎧 ${p}spotify — Spotify
 ┃ 📘 ${p}fb — Facebook
-┃ 📸 ${p}ig — Instagram
 ┃ 📂 ${p}mediafire — Archivos
-┃ 🎵 ${p}tiktok — TikTok
-┃ 🎶 ${p}ttaudio — Audio de TikTok
+┃
+╰━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 👤 *USUARIOS* 〕━━╮
+┃
+┃ 📸 ${p}ig — Perfil de Instagram
+┃ 🎵 ${p}tt — Perfil de TikTok
+┃
+┃ 💾 ${p}setig — Registrar Instagram
+┃ 💾 ${p}settt — Registrar TikTok
+┃
+┃ 🗑️ ${p}delig — Eliminar Instagram
+┃ 🗑️ ${p}deltt — Eliminar TikTok
+┃
+┃ 🎨 ${p}ig estilos — Diseños de IG
+┃ 🎨 ${p}tt estilos — Diseños de TT
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 

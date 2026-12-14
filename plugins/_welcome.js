@@ -2,8 +2,8 @@
 /**
  * 📂 plugins/welcome.js
  *
- * WELCOME & LEAVE ULTRA V2
- * Random Image Edition
+ * WELCOME & LEAVE ULTRA V2.1
+ * Independent Edition
  *
  * ✓ Imágenes generadas automáticamente
  * ✓ Diseños aleatorios de bienvenida
@@ -880,7 +880,7 @@ async function crearImagen(
     ctx.font = '16px sans-serif'
 
     ctx.fillText(
-        'WELCOME & LEAVE ULTRA • V2',
+        'WELCOME & LEAVE ULTRA • V2.1',
         500,
         704
     )
@@ -946,7 +946,7 @@ ${welcome
     : '🌙 Que tengas un buen camino.'}
 ━━━━━━━━━━━━━━━━━━━━━━
 
-> Welcome & Leave Ultra V2
+> Welcome & Leave Ultra V2.1
 `.trim()
 }
 
@@ -1061,7 +1061,8 @@ const handler = async (
         conn,
         isAdmin,
         isOwner,
-        isROwner
+        isROwner,
+        command
     }
 ) => {
     if (!m.isGroup) return
@@ -1092,7 +1093,10 @@ const handler = async (
     activos.add(m.chat)
 
     try {
-        const activar = chat.welcome !== true
+        const clave = /^(leave|despedida)$/i.test(command)
+            ? 'leave'
+            : 'welcome'
+        const activar = chat[clave] !== true
 
         if (activar) {
             // Crear lista inicial actualizada.
@@ -1105,7 +1109,7 @@ const handler = async (
                 obtenerParticipantes(meta)
         }
 
-        chat.welcome = activar
+        chat[clave] = activar
 
         const mensaje = `
 ╭━━━━━━━━━━━━━━━━━━━━━━╮
@@ -1113,13 +1117,11 @@ const handler = async (
 ┃ 👋 *WELCOME & LEAVE*
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
-${chat.welcome
-    ? '🟢 *ACTIVADO*'
-    : '🔴 *DESACTIVADO*'}
+${clave === 'welcome' ? '🎉 *Bienvenida*' : '👋 *Despedida*'}
+${activar ? '🟢 *ACTIVADA*' : '🔴 *DESACTIVADA*'}
 
-${chat.welcome
-    ? '🎉 Las bienvenidas y despedidas están activas.'
-    : '🔕 Las notificaciones están desactivadas.'}
+🎉 *Bienvenida:* ${chat.welcome === true ? '🟢 Activada' : '🔴 Desactivada'}
+👋 *Despedida:* ${chat.leave === true ? '🟢 Activada' : '🔴 Desactivada'}
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
@@ -1130,7 +1132,7 @@ ${chat.welcome
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
-> Random Image Edition V2
+> Independent Edition V2.1
 `.trim()
 
         await conn.sendMessage(
@@ -1182,7 +1184,7 @@ handler.before = async function (
 
     const chat = obtenerChat(m.chat)
 
-    if (!chat || !chat.welcome) return
+    if (!chat || (chat.welcome !== true && chat.leave !== true)) return
 
     // Evita consultar los participantes
     // con cada mensaje normal del grupo.
@@ -1253,7 +1255,7 @@ handler.before = async function (
         const grupo =
             meta.subject || 'Grupo'
 
-        if (agregados.length) {
+        if (chat.welcome === true && agregados.length) {
             await procesarUsuarios(
                 conn,
                 m.chat,
@@ -1263,7 +1265,7 @@ handler.before = async function (
             )
         }
 
-        if (eliminados.length) {
+        if (chat.leave === true && eliminados.length) {
             await procesarUsuarios(
                 conn,
                 m.chat,
@@ -1291,7 +1293,9 @@ handler.before = async function (
 handler.help = [
     'welcome',
     'welc',
-    'wl'
+    'wl',
+    'leave',
+    'despedida'
 ]
 
 handler.tags = [
@@ -1299,14 +1303,8 @@ handler.tags = [
 ]
 
 handler.command =
-    /^(welcome|welc|wl)$/i
+    /^(welcome|welc|wl|leave|despedida)$/i
 
 handler.group = true
-handler.admin = false
-handler.owner = false
-handler.rowner = false
-handler.botAdmin = false
-handler.register = false
-handler.limit = false
 
 export default handler

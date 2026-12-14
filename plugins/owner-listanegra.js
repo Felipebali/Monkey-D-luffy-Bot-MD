@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.0 DUAL OWNER SECURITY EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.9 ULTRA RESISTANCE EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -10,7 +10,6 @@
 // 🔒 Protección contra errores 429
 // 👥 Solo grupos
 
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -1031,8 +1030,7 @@ function cancelarPendientes(refs) {
 async function liberar(
     conn,
     m,
-    input,
-    actor
+    input
 ) {
     let db = readDB()
 
@@ -1147,109 +1145,95 @@ async function liberar(
         return
     }
 
-    const numero = lista(db).findIndex(([key]) => key === found.hits[0][0]) + 1
-    return solicitarDoble(conn, m, String(numero), found.hits, actor)
-}
+    const jid = found.hits[0][0]
 
-// ============================================================
-// 🔐 DOBLE AUTORIZACIÓN PERSISTENTE
-// ============================================================
-const SOLICITUDES = path.resolve('./database/blacklist-solicitudes.json')
-const VIGENCIA = 24 * 60 * 60 * 1000
+    // No hay consultas a WhatsApp entre
+    // la lectura y el guardado.
 
-async function actorDoble(conn, m) {
-    const configurados = owners()
-    if (configurados.length !== 2 || configurados.some(a => !valid(a))) {
-        throw Error('Se requieren exactamente dos owners configurados')
+    for (const [key, data] of found.hits) {
+        db[key] = {
+            ...data,
+            banned: false,
+            removedAt: Date.now(),
+            removedBy: m.sender
+        }
     }
-    const pares = await Promise.all(configurados.map(a => resolver(conn, a)))
-    const claves = pares.map(a => a.find(j => j.endsWith('@s.whatsapp.net')))
-    if (claves.some(a => !a) || claves[0] === claves[1] || same(pares[0], pares[1])) {
-        throw Error('No se pudieron distinguir los dos owners')
-    }
-    const remitente = await resolver(conn, senderIds(m))
-    const matches = pares.map((a, i) => same(a, remitente) && valid(ids(a, remitente)) ? i : -1).filter(i => i >= 0)
-    if (matches.length !== 1) throw Error('Owner no verificado')
-    return { id: claves[matches[0]], equipo: claves.slice().sort().join('|') }
-}
 
-function leerSolicitudes() {
-    let data
-    try { data = JSON.parse(fs.readFileSync(SOLICITUDES, 'utf8')) }
-    catch (e) { if (e.code === 'ENOENT') return {}; throw e }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Solicitudes inválidas')
-    for (const [k, v] of Object.entries(data)) {
-        if (!v || !Array.isArray(v.registros) || typeof v.actor !== 'string' || typeof v.equipo !== 'string' || !Number.isFinite(v.expira)) throw Error('Solicitud inválida')
-        if (v.expira <= Date.now()) delete data[k]
-    }
-    return data
-}
-
-function guardarSolicitudes(data) {
-    fs.mkdirSync(path.dirname(SOLICITUDES), { recursive: true })
-    fs.writeFileSync(SOLICITUDES + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 })
-    fs.renameSync(SOLICITUDES + '.tmp', SOLICITUDES)
-}
-
-function huella(registros) {
-    return registros.map(([jid, d]) => [jid, d.bloqueoId || null, d.addedAt || null, d.addedBy || null, d.reason || null, rids(jid, d).sort()]).sort((a,b) => a[0].localeCompare(b[0]))
-}
-
-async function solicitarDoble(conn, m, numero, registros, actor) {
-    const solicitudes = leerSolicitudes()
-    if (solicitudes[numero]) throw Error('Ya existe una solicitud para ese registro. Consultá .unln pendientes')
-    const snapshot = huella(registros)
-    if (Object.values(solicitudes).some(s => s.registros.some(r => snapshot.some(t => t[0] === r[0])))) throw Error('Ya hay una solicitud que incluye ese usuario')
-    if (!snapshot.length) throw Error('No hay bloqueos activos')
-    solicitudes[numero] = { actor: actor.id, equipo: actor.equipo, expira: Date.now() + VIGENCIA, registros: snapshot }
-    guardarSolicitudes(solicitudes)
-    const comando = numero === 'total' ? '.clrn' : '.unln'
-    const sufijo = numero === 'total' ? '' : ' ' + numero
-    await enviar(conn, m.chat, panel('🔐 *SOLICITUD DE LIBERACIÓN*',
-        `📋 Registro: ${numero === 'total' ? 'Lista completa' : numero}\n👤 ${snapshot.map(r => tag(r[0])).join(', ')}\n\n✅ Confirmaciones: 1/2\n🔒 Bloqueo activo.\n⏳ Vence en 24 horas.\n\n💡 *${comando} confirmar${sufijo}*\n❌ *${comando} rechazar${sufijo}*`))
-}
-
-async function resolverSolicitud(conn, m, numero, accion, actor) {
-    const solicitudes = leerSolicitudes()
-    const solicitud = solicitudes[numero]
-    if (!solicitud) throw Error('No hay una solicitud vigente para ese registro')
-    if (solicitud.equipo !== actor.equipo) throw Error('Cambió la configuración de owners')
-    if (accion === 'rechazar') {
-        delete solicitudes[numero]
-        guardarSolicitudes(solicitudes)
-        return enviar(conn, m.chat, '❌ Solicitud rechazada. Los bloqueos continúan activos.')
-    }
-    if (solicitud.actor === actor.id) throw Error('Debe confirmar el otro owner')
-    const db = readDB()
-    const actuales = numero === 'total' ? lista(db) : solicitud.registros.map(([jid]) => [jid, db[jid]]).filter(([,d]) => d?.banned === true)
-    if (JSON.stringify(huella(actuales)) !== JSON.stringify(solicitud.registros)) throw Error('El bloqueo cambió. Rechazá la solicitud y creá otra')
-    // No hay operaciones asíncronas entre la comprobación y el guardado.
-    for (const [jid, d] of actuales) {
-        db[jid] = { ...d, banned: false, removedAt: Date.now(), removedBy: actor.id, approvedBy: [solicitud.actor, actor.id] }
-    }
     saveDB(db)
-    for (const [jid, d] of actuales) cancelarPendientes(rids(jid, d))
-    delete solicitudes[numero]
-    guardarSolicitudes(solicitudes)
-    await enviar(conn, m.chat, panel('🕊️ *LIBERACIÓN AUTORIZADA*', `📋 Registro: ${numero}\n👥 Liberados: ${actuales.length}\n✅ Confirmaciones: 2/2\n🔓 Bloqueo global retirado.`))
+
+    // Cancelar expulsiones que todavía
+    // no se hayan ejecutado.
+
+    cancelarPendientes(found.a)
+
+    console.log(
+        '[BLACKLIST] Usuario liberado correctamente.'
+    )
+
+    const enviado = await enviar(
+        conn,
+        m.chat,
+        panel(
+            '🕊️ *USUARIO LIBERADO*',
+            `👤 Usuario: ${tag(jid)}
+
+✅ Bloqueo global retirado.
+🔓 Ya puede permanecer en los grupos autorizados.`
+        ),
+        [jid]
+    )
+
+    if (enviado) {
+        reaccionar(m, '🕊️')
+    } else {
+        console.warn(
+            '[BLACKLIST] Liberación guardada, pero WhatsApp no permitió enviar la confirmación.'
+        )
+    }
 }
 
-async function comandoDoble(conn, m, cmd, input) {
-    if (!autorizado(m.chat)) throw Error('Grupo no autorizado')
-    const actor = await actorDoble(conn, m)
-    if (cmd === 'clrn') {
-        if (!input) return solicitarDoble(conn, m, 'total', lista(readDB()), actor)
-        if (/^(confirmar|rechazar)$/i.test(input)) return resolverSolicitud(conn, m, 'total', input.toLowerCase(), actor)
-        throw Error('Usá .clrn, .clrn confirmar o .clrn rechazar')
+// ============================================================
+// 🧹 .CLRN — LIMPIEZA INDEPENDIENTE
+// ============================================================
+
+async function limpiarLista(conn, m) {
+    const db = readDB()
+    const list = lista(db)
+
+    for (const [, data] of list) {
+        data.banned = false
+        data.removedAt = Date.now()
+        data.removedBy = m.sender
     }
-    if (input.toLowerCase() === 'pendientes') {
-        const entradas = Object.entries(leerSolicitudes())
-        return enviar(conn, m.chat, panel('📋 *SOLICITUDES PENDIENTES*', entradas.map(([n,s]) => `${n}: ${s.registros.map(r => tag(r[0])).join(', ')} — 1/2 — vence ${fecha(s.expira)}`).join('\n') || 'Sin solicitudes pendientes.'))
+
+    saveDB(db)
+
+    mem.cola.clear()
+
+    for (const item of mem.revisiones.values()) {
+        item.cancelado = true
     }
-    const match = /^(confirmar|rechazar)\s+([1-9]\d{0,5})$/i.exec(input)
-    if (match) return resolverSolicitud(conn, m, match[2], match[1].toLowerCase(), actor)
-    if (/^(confirmar|rechazar)\b/i.test(input)) throw Error('Indicá el número original de la solicitud')
-    return liberar(conn, m, input, actor)
+
+    mem.revisiones.clear()
+    mem.intentos.clear()
+
+    console.log(
+        `[BLACKLIST] ${list.length} registros liberados.`
+    )
+
+    const enviado = await enviar(
+        conn,
+        m.chat,
+        panel(
+            '🧹 *LISTA VACIADA*',
+            `🕊️ Registros liberados: ${list.length}
+✅ Bloqueos activos: 0`
+        )
+    )
+
+    if (enviado) {
+        reaccionar(m, '🧹')
+    }
 }
 
 // ============================================================
@@ -1866,7 +1850,6 @@ async function bloquear(
     db[jid] = {
         ...db[jid],
         banned: true,
-        bloqueoId: found.hits[0]?.[1]?.bloqueoId || randomUUID(),
         reason,
         addedBy:
             found.hits[0]?.[1]?.addedBy ||
@@ -2512,8 +2495,22 @@ const handler = async (
             return
         }
 
-        if (cmd === 'unln' || cmd === 'clrn') {
-            await comandoDoble(conn, m, cmd, input)
+        if (cmd === 'unln') {
+            await liberar(
+                conn,
+                m,
+                input
+            )
+
+            return
+        }
+
+        if (cmd === 'clrn') {
+            await limpiarLista(
+                conn,
+                m
+            )
+
             return
         }
 
@@ -2616,11 +2613,6 @@ handler.help = [
     'unln @usuario',
     'unln +número',
     'unln número',
-    'unln confirmar número',
-    'unln rechazar número',
-    'unln pendientes',
-    'clrn confirmar',
-    'clrn rechazar',
     'vln',
     'vln página',
     'clrn',

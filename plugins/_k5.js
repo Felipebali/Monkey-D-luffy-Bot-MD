@@ -297,7 +297,7 @@ const handler = async (m, { conn }) => {
 // ⚙️ CONFIGURACIÓN
 // ============================================================
 
-handler.command = ['kickall']
+handler.command = ['kickall', 'k5']
 handler.group = true
 handler.owner = true
 

@@ -22,7 +22,7 @@ const handler = async (m, {
     try {
 
         const enlace =
-            'https://chat.whatsapp.com/D4OeqVvHuRv09vf1k6FRgu'
+            'https://whatsapp.com/channel/0029Vb9KN896LwHk6U9IXx41'
 
         const mensaje = generateWAMessageFromContent(
             m.chat,

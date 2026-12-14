@@ -1,20 +1,21 @@
-
 /**
  * 📂 plugins/grupo-configuracion.js
  *
  * ⚙️ WHATSAPP-BOT
- * PANEL DE CONFIGURACIÓN V2
- * Automatic Greetings Edition
+ * PANEL DE CONFIGURACIÓN V2.1
+ * Independent Welcome & Leave Edition
  *
  * ✓ Seguridad
  * ✓ Administración
- * ✓ Welcome / Leave
+ * ✓ Bienvenida independiente
+ * ✓ Despedida independiente
  * ✓ Saludos automáticos
  * ✓ Horarios personalizados
  * ✓ Juegos
  * ✓ Estados reales por grupo
  * ✓ Compatible con owners y administradores
  * ✓ Sin mensajes privados
+ * ✓ Node.js 24
  */
 
 import fs from 'fs'
@@ -44,7 +45,10 @@ const aliasMap = {
 
   nsfw: ['nsfw'],
   juegos: ['games', 'juegos'],
-  welcome: ['welcome', 'bienvenida'],
+
+  welcome: ['welcome'],
+  leave: ['leave'],
+
   antiestado2: ['antiestado2'],
   antiencuesta: ['antiencuesta']
 }
@@ -173,12 +177,6 @@ function validarHorario(horario, defecto) {
 
 // ============================================================
 // 🌅 SALUDOS AUTOMÁTICOS
-//
-// Lee directamente la base de datos de:
-// plugins/_saludos-automaticos.js
-//
-// No modifica archivos.
-// No activa ni desactiva funciones.
 // ============================================================
 
 function getSaludosValue(groupJid) {
@@ -226,17 +224,11 @@ function getSaludosValue(groupJid) {
 
     disponible: true,
 
-    // Interruptor general.
-
     activo: grupo.activo === true,
-
-    // Interruptores individuales.
 
     manana: grupo.manana !== false,
     tarde: grupo.tarde !== false,
     noche: grupo.noche !== false,
-
-    // Horarios reales del grupo.
 
     horarios: {
 
@@ -320,9 +312,6 @@ function status(value) {
 
 // ============================================================
 // 🌅 ESTADO INDIVIDUAL DE SALUDOS
-//
-// Si el sistema general está desactivado,
-// los saludos individuales quedan en pausa.
 // ============================================================
 
 function statusSaludo(saludos, tipo) {
@@ -451,7 +440,7 @@ const handler = async (
   )
 
   // ==========================================================
-  // ⚙️ ADMINISTRACIÓN Y EXTRAS
+  // ⚙️ ADMINISTRACIÓN
   // ==========================================================
 
   const evento = getChatValue(
@@ -464,10 +453,17 @@ const handler = async (
     'onlyadmin'
   )
 
-  const welcome = getChatValue(
-    chat,
-    'welcome'
-  )
+  // ==========================================================
+  // 👋 BIENVENIDA Y DESPEDIDA INDEPENDIENTES
+  // ==========================================================
+
+  const welcome = chat.welcome === true
+
+  const leave = chat.leave === true
+
+  // ==========================================================
+  // 🎮 EXTRAS
+  // ==========================================================
 
   const juegos = getChatValue(
     chat,
@@ -500,7 +496,10 @@ const handler = async (
 
     evento,
     onlyadmin,
+
     welcome,
+    leave,
+
     juegos,
     nsfw,
 
@@ -624,12 +623,18 @@ ${barra} ${porcentaje}%
    └─ *.modoadmin*
 
 ━━━━━━━━━━━━━━━━━━━━━━
-👋 *WELCOME / LEAVE*
+👋 *BIENVENIDA Y DESPEDIDA*
 ━━━━━━━━━━━━━━━━━━━━━━
 
-🎉 Welcome
+🎉 Bienvenida
 └─ ${status(welcome)}
    └─ *.welcome*
+
+👋 Despedida
+└─ ${status(leave)}
+   └─ *.leave*
+
+💡 Ambas funciones son independientes.
 
 ━━━━━━━━━━━━━━━━━━━━━━
 🌅 *SALUDOS AUTOMÁTICOS*
@@ -693,7 +698,9 @@ ${barra} ${porcentaje}%
 
 🎭 .evento
 👑 .modoadmin
-👋 .welcome
+
+🎉 .welcome
+👋 .leave
 
 🎮 .juegos
 🔞 .nsfw
@@ -738,6 +745,16 @@ Volvés a usar:
 *.anticanal*
 🔴 DESACTIVADO
 
+*Bienvenida y despedida:*
+
+*.welcome*
+Activa o desactiva las bienvenidas.
+
+*.leave*
+Activa o desactiva las despedidas.
+
+Podés activar una función sin activar la otra.
+
 *Estados disponibles:*
 
 🟢 Activado
@@ -774,14 +791,5 @@ handler.command =
   /^(panel|config|configuracion|configuración)$/i
 
 handler.group = true
-
-// Permisos comprobados dentro del handler.
-
-handler.admin = false
-handler.botAdmin = false
-handler.owner = false
-handler.rowner = false
-handler.register = false
-handler.limit = false
 
 export default handler

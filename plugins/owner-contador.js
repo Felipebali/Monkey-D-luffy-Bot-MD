@@ -1,6 +1,6 @@
 // 📂 plugins/grupo-contador.js
-// 🏆 CONTADOR ULTRA V1.0
-// Activity Ranking Edition
+// 🏆 CONTADOR ULTRA V1.1
+// Owner Only Edition
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
 
 import fs from 'node:fs'
@@ -15,7 +15,6 @@ const CONFIG = {
     maxDuplicados: 20000,
     tiempoDuplicados: 10 * 60 * 1000,
     intervaloGuardado: 15000,
-    cooldownRanking: 10000,
     maxCache: 5000,
     cacheIdentidad: 5 * 60 * 1000,
     timeoutLid: 1500
@@ -36,7 +35,6 @@ if (!globalThis[KEY]) {
         timer: null,
         duplicados: new Map(),
         identidades: new Map(),
-        consultas: new Map(),
         generaciones: new Map()
     }
 }
@@ -52,6 +50,7 @@ function cargarDB() {
     if (memoria.db) return memoria.db
 
     if (!fs.existsSync(FILE)) {
+
         memoria.db = {
             version: 1,
             grupos: {}
@@ -618,53 +617,17 @@ function etiqueta(jid) {
 }
 
 // ============================================================
-// ⏳ ANTISPAM DE CONSULTAS
-// ============================================================
-
-function permitirConsulta(chat, sender) {
-
-    const clave = `${chat}:${sender}`
-
-    const ahora = Date.now()
-
-    const anterior =
-        memoria.consultas.get(clave) || 0
-
-    if (
-        ahora - anterior <
-        CONFIG.cooldownRanking
-    ) {
-        return false
-    }
-
-    memoria.consultas.delete(clave)
-
-    memoria.consultas.set(clave, ahora)
-
-    while (
-        memoria.consultas.size >
-        CONFIG.maxCache
-    ) {
-
-        memoria.consultas.delete(
-            memoria.consultas.keys().next().value
-        )
-    }
-
-    return true
-}
-
-// ============================================================
-// 🚀 COMANDOS PRINCIPALES
+// 🚀 COMANDOS PRINCIPALES — SOLO OWNERS
 // ============================================================
 
 const handler = async (m, {
     conn,
     command,
-    isAdmin,
     isOwner,
     isROwner
 }) => {
+
+    // Exclusivamente grupos.
 
     if (!m.isGroup) return
 
@@ -673,17 +636,15 @@ const handler = async (m, {
         !m.chat.endsWith('@g.us')
     ) return
 
+    // ========================================================
+    // 👑 PROTECCIÓN EXCLUSIVA DE OWNERS
+    // ========================================================
+
+    if (!isOwner && !isROwner) return
+
     const chat = obtenerChat(m.chat)
 
     if (!chat) return
-
-    const propietario = Boolean(
-        isOwner || isROwner || m.fromMe
-    )
-
-    const administrador = Boolean(
-        isAdmin || propietario
-    )
 
     const cmd = String(command || '')
         .toLowerCase()
@@ -695,13 +656,6 @@ const handler = async (m, {
         // ====================================================
 
         if (cmd === 'contador') {
-
-            if (!administrador) {
-
-                return m.reply(
-                    '⚠️ Solo administradores y owners pueden configurar el contador.'
-                )
-            }
 
             const grupo = obtenerGrupo(m.chat)
 
@@ -748,10 +702,12 @@ ${chat.contador
 🏆 *.topmensajes*
 👑 *.masactivo*
 👤 *.mismensajes*
+🗑️ *.resetcontador*
 
 💾 Las estadísticas se conservan.
+👑 Comandos exclusivos de owners.
 
-> Activity Ranking Edition V1.0
+> Owner Only Edition V1.1
 `.trim()
 
             return m.reply(mensaje)
@@ -762,13 +718,6 @@ ${chat.contador
         // ====================================================
 
         if (cmd === 'resetcontador') {
-
-            if (!propietario) {
-
-                return m.reply(
-                    '⚠️ Solo los owners pueden reiniciar las estadísticas.'
-                )
-            }
 
             const db = cargarDB()
 
@@ -814,18 +763,8 @@ ${chat.contador
         }
 
         // ====================================================
-        // ⏳ CONSULTAS
+        // 📊 CONSULTAS EXCLUSIVAS DE OWNERS
         // ====================================================
-
-        if (
-            !administrador &&
-            !permitirConsulta(
-                m.chat,
-                m.sender
-            )
-        ) {
-            return
-        }
 
         const grupo = obtenerGrupo(m.chat)
 
@@ -912,7 +851,7 @@ ${lista}
 
 📅 *Desde:* ${fecha(grupo.inicio)}
 
-> Activity Ranking Edition
+> Owner Only Edition V1.1
 `.trim()
 
             return conn.sendMessage(
@@ -1075,6 +1014,8 @@ ${fecha(usuario?.ultimo)}
 
 // ============================================================
 // 📨 CONTADOR AUTOMÁTICO
+// Registra mensajes de todos los integrantes.
+// No aplica restricciones de owner.
 // ============================================================
 
 handler.all = async function (m) {
@@ -1147,7 +1088,7 @@ handler.help = [
     'resetcontador'
 ]
 
-handler.tags = ['grupo']
+handler.tags = ['owner']
 
 handler.command =
     /^(contador|topmensajes|topmsg|rankingmensajes|masactivo|másactivo|mismensajes|mismsg|resetcontador)$/i

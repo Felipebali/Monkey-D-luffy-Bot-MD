@@ -747,6 +747,51 @@ async function enviar(
     }
 }
 
+// Cola independiente de avisos confirmados (no repite expulsiones).
+if (!mem.avisosPendientes) mem.avisosPendientes = []
+
+function avisoExpulsion(conn, chat, text, mentions) {
+    if (!autorizado(chat)) return
+    mem.avisosPendientes.push({ conn, chat, text, mentions, intentos: 0 })
+    procesarAvisos()
+}
+
+function procesarAvisos() {
+    if (mem.enviandoAvisos || mem.timerAvisos || !mem.avisosPendientes.length) return
+    const esperar = ms => {
+        mem.timerAvisos = setTimeout(() => {
+            mem.timerAvisos = null
+            procesarAvisos()
+        }, Math.max(1000, ms))
+        mem.timerAvisos.unref?.()
+    }
+    if (paused()) { esperar(mem.pausa - Date.now() + 1000); return }
+    const item = mem.avisosPendientes[0]
+    const restante = (mem.avisos.get(item.chat) || 0) - Date.now()
+    if (restante > 0) { esperar(restante); return }
+    mem.enviandoAvisos = true
+    Promise.resolve().then(async () => {
+        if (!autorizado(item.chat)) { mem.avisosPendientes.shift(); return }
+        if (paused()) return
+        const ok = await enviar(item.conn, item.chat, item.text, item.mentions)
+        if (ok) {
+            mem.avisosPendientes.shift()
+            limpiarCache(mem.avisos)
+            mem.avisos.set(item.chat, Date.now() + CONFIG.antispam)
+        } else if (!paused()) {
+            item.intentos++
+            if (item.intentos >= 3) {
+                mem.avisosPendientes.shift()
+                console.warn('[BLACKLIST] Aviso no enviado tras 3 intentos:', item.chat)
+            }
+        }
+    }).catch(error => console.warn('[BLACKLIST AVISOS]', error.message))
+    .finally(() => {
+        mem.enviandoAvisos = false
+        if (mem.avisosPendientes.length) esperar(paused() ? mem.pausa - Date.now() + 1000 : CONFIG.antispam)
+    })
+}
+
 // ============================================================
 // 😀 REACCIONES SIN BLOQUEAR COMANDOS
 // ============================================================
@@ -1379,27 +1424,14 @@ async function kickUser(
             }
         }
 
-        if (
-            avisar &&
-            !paused() &&
-            permitir(
-                mem.avisos,
-                chat,
-                CONFIG.antispam
-            )
-        ) {
-            await enviar(
-                conn,
-                chat,
-                panel(
-                    '🚫 *LISTA NEGRA*',
-                    `👤 Usuario: ${tag(user)}
-📝 Motivo: ${motivo(registro[1].reason)}
+        if (avisar) {
+            avisoExpulsion(conn, chat, panel(
+                '🚫 *LISTA NEGRA*',
+                `👤 Usuario: ${tag(user)}
+📝 Motivo: ${motivoConfirmado}
 
 🔒 Expulsado por bloqueo global.`
-                ),
-                [user]
-            )
+            ), [user])
         }
 
         if (Array.isArray(confirmados)) {
@@ -1565,7 +1597,7 @@ async function revisarGrupos(
                 chat,
                 identidad,
                 meta,
-                chat !== origen
+                true
             )
 
             if (chat === origen) {
@@ -1682,7 +1714,7 @@ ${resultado.revisados === 0
         resultado.estadoOrigen === 'expulsado'
     ) {
         estado =
-            '🔒 Expulsado por bloqueo global.'
+            '✅ Revisión finalizada. Expulsión confirmada en este grupo.'
 
     } else if (
         resultado.estadoOrigen === 'sin_admin'
@@ -2374,8 +2406,7 @@ async function analizarGrupos(conn, origen) {
                     `${i + 1}. ${tag(u.jid)}\n📝 Motivo: ${u.reason}`
                 ).join('\n\n')
                 const cuerpo = `Por orden del owner, se realizó un análisis de seguridad del grupo.\n\n${varios ? '🚫 *Usuarios expulsados:*' : '🚫 *Usuario expulsado:*'}\n\n${detalle}\n\n📊 Total de expulsados: ${unicos.length}\n🔒 Bloqueo global activo.`
-                const enviado = await enviar(conn, chat, panel('🚨 *LIMPIEZA GLOBAL*', cuerpo), unicos.map(u => u.jid))
-                if (!enviado) r.avisosFallidos++
+                avisoExpulsion(conn, chat, panel('🚨 *LIMPIEZA GLOBAL*', cuerpo), unicos.map(u => u.jid))
             }
         }
     }
@@ -2395,7 +2426,7 @@ async function analizarGrupos(conn, origen) {
 🔄 Identidades revisadas nuevamente: ${r.reintentos}
 🆔 Identidades sin resolver: ${r.sinResolver}
 ❌ Fallos: ${r.fallos}
-📨 Avisos no enviados: ${r.avisosFallidos}
+📨 Avisos pendientes de envío: ${mem.avisosPendientes.length}
 🟢 Grupos verificados: ${verificados}/${GRUPOS_AUTORIZADOS.size}
 ⚠️ Grupos sin admin: ${gruposSinAdmin}
 ❔ Permisos sin verificar: ${permisosPendientes}

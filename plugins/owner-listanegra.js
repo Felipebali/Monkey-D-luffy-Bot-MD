@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.8 SMART DIAGNOSTIC EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V4.9 ULTRA RESISTANCE EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -36,7 +36,7 @@ const GRUPOS_AUTORIZADOS = new Set([
 const FILE = path.resolve('./database/blacklist.json')
 
 const CONFIG = {
-    intervalo: 1800,
+    intervalo: 4000,
     antispam: 15000,
     pausa429: 15 * 60 * 1000,
     timeoutLid: 1500,
@@ -44,8 +44,8 @@ const CONFIG = {
     cooldownIntento: 60000,
     maxCola: 500,
     maxCache: 5000,
-    cacheIdentidad: 5 * 60 * 1000,
-    cacheNegativa: 15000,
+    cacheIdentidad: 60 * 60 * 1000,
+    cacheNegativa: 120000,
     registrosPagina: 25
 }
 
@@ -68,6 +68,22 @@ if (!globalThis[KEY]) {
 }
 
 const mem = globalThis[KEY]
+try {
+    const estado = JSON.parse(fs.readFileSync(FILE + '.pause.json', 'utf8'))
+    if (Number.isFinite(estado.pausa) && estado.pausa > Date.now() && estado.pausa <= Date.now() + 3600000) {
+        mem.pausa = Math.max(mem.pausa, estado.pausa)
+    }
+    if (Number.isFinite(estado.ultimo429)) mem.ultimo429 = estado.ultimo429
+    if ([0, 1, 2].includes(estado.nivel429)) mem.nivel429 = estado.nivel429
+} catch {}
+function programarReanudacion() {
+    if (mem.timer429) clearTimeout(mem.timer429)
+    mem.timer429 = setTimeout(() => {
+        mem.timer429 = null
+        iniciarProcesador()
+    }, Math.max(1000, mem.pausa - Date.now() + 1000))
+    mem.timer429.unref?.()
+}
 
 const sleep = ms =>
     new Promise(resolve => setTimeout(resolve, ms))
@@ -230,7 +246,7 @@ async function resolver(conn, refs, reintento = false) {
     for (const jid of base) {
         const cache = mem.identidades.get(jid)
 
-        if (cache && cache.expira > Date.now() && (!reintento || cache.value)) {
+        if (cache && cache.expira > Date.now() ) {
             if (cache.value) {
                 encontrados.push(cache.value)
             }
@@ -268,6 +284,10 @@ async function resolver(conn, refs, reintento = false) {
                 normalized &&
                 normalized.endsWith('@' + domain)
             ) {
+                const previo = mem.identidades.get(normalized)
+                if (previo?.value && previo.expira > Date.now() && previo.value !== jid) {
+                    throw Error('Mapeo PN/LID contradictorio')
+                }
                 encontrados.push(normalized)
 
                 mem.identidades.set(jid, {
@@ -296,6 +316,7 @@ async function resolver(conn, refs, reintento = false) {
                 throw error
             }
 
+            if (/contradictorio/.test(error.message)) throw error
             console.warn(
                 '[BLACKLIST LID]',
                 error.message
@@ -472,6 +493,12 @@ function saveDB(data) {
         recursive: true
     })
 
+    if (fs.existsSync(FILE)) {
+        readDB()
+        fs.copyFileSync(FILE, FILE + '.bak.tmp')
+        fs.chmodSync(FILE + '.bak.tmp', 0o600)
+        fs.renameSync(FILE + '.bak.tmp', FILE + '.bak')
+    }
     fs.writeFileSync(
         FILE + '.tmp',
         JSON.stringify(data, null, 2),
@@ -551,6 +578,8 @@ function guardarAliases(refs) {
 
     const [key, registro] = found.hits[0]
 
+    if (found.hits.length === 1 && Array.isArray(registro.aliases) &&
+        registro.aliases.length === found.a.length && found.a.every(j => registro.aliases.includes(j))) return
     db[key] = {
         ...registro,
         aliases: found.a
@@ -577,7 +606,7 @@ const rate = error => [
     error?.statusCode,
     error?.output?.statusCode
 ].some(value =>
-    /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i
+    /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i
         .test(String(value ?? ''))
 )
 
@@ -587,11 +616,20 @@ const paused = () =>
 function pause() {
     if (paused()) return
 
-    mem.pausa =
-        Date.now() + CONFIG.pausa429
+    const ahora = Date.now()
+    mem.nivel429 = ahora - (mem.ultimo429 || 0) < 6 * 3600000
+        ? Math.min(2, (mem.nivel429 || 0) + 1) : 0
+    mem.ultimo429 = ahora
+    mem.pausa = ahora + CONFIG.pausa429 * (2 ** mem.nivel429)
+    try {
+        fs.mkdirSync(path.dirname(FILE), { recursive: true })
+        fs.writeFileSync(FILE + '.pause.tmp', JSON.stringify({ pausa: mem.pausa, nivel429: mem.nivel429, ultimo429: ahora }), { mode: 0o600 })
+        fs.renameSync(FILE + '.pause.tmp', FILE + '.pause.json')
+    } catch (error) { console.warn('[BLACKLIST PAUSA]', error.message) }
+    programarReanudacion()
 
     console.warn(
-        '[BLACKLIST] Consultas y expulsiones pausadas por 429 durante 15 minutos.'
+        `[BLACKLIST] Pausa 429: ${15 * (2 ** mem.nivel429)} minutos.`
     )
 }
 
@@ -1899,6 +1937,7 @@ async function bloquear(
 // ============================================================
 
 function iniciarProcesador() {
+    if (paused()) { programarReanudacion(); return }
     if (
         mem.procesando ||
         paused()
@@ -1968,7 +2007,7 @@ function iniciarProcesador() {
 
                     } finally {
                         if (
-                            mem.revisiones.get(key) ===
+                            !paused() && mem.revisiones.get(key) ===
                             tarea
                         ) {
                             mem.revisiones.delete(key)
@@ -2040,6 +2079,10 @@ function iniciarProcesador() {
                         '[BLACKLIST AUTO]',
                         error.message
                     )
+                } finally {
+                    if (paused() && !mem.cola.has(key) && mem.cola.size < CONFIG.maxCola) {
+                        mem.cola.set(key, item)
+                    }
                 }
             }
         })
@@ -2058,6 +2101,7 @@ function iniciarProcesador() {
                 await enviar(tarea.conn, tarea.chat, '⚠️ Análisis pendiente cancelado por límite de WhatsApp. Repetí .analizar más tarde.')
             }
             mem.procesando = false
+            if (paused()) programarReanudacion()
 
             if (
                 !paused() &&
@@ -2215,6 +2259,7 @@ async function analizarGrupos(conn, origen) {
         liberados: 0, avisosFallidos: 0, reintentos: 0, incompleto: false }
 
     const detalles = []
+    const bloqueadosRevisados = new Map()
     for (const chat of GRUPOS_AUTORIZADOS) {
         if (paused()) { r.incompleto = true; break }
         const d = { chat, nombre: chat, admin: 'sin verificar', verificados: 0, pendientes: 0, fallos: 0, completo: false }
@@ -2236,7 +2281,6 @@ async function analizarGrupos(conn, origen) {
             const verificados = new Set()
             const marcar = p => { verificados.add(p); d.verificados = verificados.size }
             const pendientes = []
-            const bloqueadosRevisados = new Map()
             const revisar = async (p, segundo = false) => {
                 const db = readDB()
                 const activos = lista(db)
@@ -2271,7 +2315,7 @@ async function analizarGrupos(conn, origen) {
                     }
                     const actual = readDB()
                     found = buscar(actual, refs)
-                    if (!found.hits.length && lista(actual).some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
+                    if (!found.hits.length && lista(actual).some(([jid, data]) => !comparable(refs, bloqueadosRevisados.get(rids(jid, data).slice().sort().join("|")) || rids(jid, data)))) {
                         if (segundo) r.sinResolver++
                         else pendientes.push(p)
                         return

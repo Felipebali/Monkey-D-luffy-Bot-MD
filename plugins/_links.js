@@ -1,5 +1,5 @@
 // 📂 plugins/_links.js
-// 🔗 WHATSAPP-BOT — LINKS V1
+// 🔗 WHATSAPP-BOT — LINKS V1.1 NO PREFIX EDITION
 // Node.js 24 · Baileys ESM
 
 import {
@@ -80,7 +80,9 @@ const handler = async (m, {
 
 handler.help = ['links']
 handler.tags = ['owner']
-handler.command = /^links$/i
+
+handler.customPrefix = /^links$/i
+handler.command = new RegExp
 
 handler.group = true
 

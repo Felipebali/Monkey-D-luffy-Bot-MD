@@ -33,7 +33,7 @@ const handler = async (m, {
                             proto.Message.InteractiveMessage.create({
 
                                 body: {
-                                    text: '✨ ¡Formá parte de nuestra comunidad!'
+                                    text: '✨ ¡Formá parte de nuestro canal!'
                                 },
 
                                 nativeFlowMessage: {
@@ -42,7 +42,7 @@ const handler = async (m, {
                                             name: 'cta_url',
                                             buttonParamsJson:
                                                 JSON.stringify({
-                                                    display_text: 'Unirme a la comunidad',
+                                                    display_text: 'Seguinos en nuestro canal',
                                                     url: enlace
                                                 })
                                         }

@@ -1,8 +1,8 @@
 // 📂 plugins/tagallT.js
-// 🦌 WHATSAPP-BOT — CORNUDOS EDITION V1.2
+// 🦌 WHATSAPP-BOT — CORNUDOS EDITION V1.3
 // 🔤 Activador: T o t sin prefijo
 // 🔐 Solo ROOT OWNERS
-// 👤 Mención visible aleatoria
+// 👤 Descanso personalizado aleatorio
 // 🫥 Mención oculta al resto
 // 🚫 Sin citar el mensaje original
 
@@ -66,6 +66,7 @@ let handler = async (m, { conn, groupMetadata }) => {
 
     if (participantes.length < 2) return
 
+    // 🎲 USUARIO ALEATORIO
     const usuarioAzar =
       participantes[
         Math.floor(Math.random() * participantes.length)
@@ -73,76 +74,78 @@ let handler = async (m, { conn, groupMetadata }) => {
 
     const usuario = `@${usuarioAzar.split('@')[0]}`
 
+    // 🫥 MENCIONES OCULTAS
     const mencionesOcultas = participantes.filter(
       jid => jid !== usuarioAzar
     )
 
-    // 🦌 FRASES — SIN FILTRO
+    // 🦌 DESCANSOS PERSONALIZADOS
     const frases = [
-      `🦌 Levántense, manga de cornudos, que ${usuario} está pasando lista.`,
+      `🦌 ${usuario}, si los cuernos fueran plata, tendrías más guita que Elon Musk.`,
 
-      `📢 ¿Dónde mierda están todos? Hay reunión de cornudos y ${usuario} preside la asamblea.`,
+      `😂 ${usuario}, tu próxima cita romántica es con Papá Noel y los otros renos.`,
 
-      `😂 Déjense de romper las pelotas y aparezcan, que empezó el festival de la cornamenta.`,
+      `📢 Aparezcan todos, que ${usuario} necesita ayuda para lustrar semejante cornamenta.`,
 
-      `🚨 Atención, manga de soretes, se escaparon los renos del grupo.`,
+      `📡 ${usuario}, levantá los cuernos, la puta madre, que no llega el WiFi.`,
 
-      `🦌 Vamo arriba, cornudos de mierda, que ${usuario} inauguró la temporada de apareamiento de renos.`,
+      `💘 ${usuario}, tanto buscar el amor y terminaste buscando licencia de reno.`,
 
-      `📡 Hay tanta cornamenta en este grupo que podemos mandar a la mierda el router.`,
+      `🦌 ${usuario}, cuando tengas novia o novio, acordate de dejar espacio para los cuernos.`,
 
-      `🍻 Reunión de cornudos, pelotudos y demás especies. Traigan el mate.`,
+      `🏆 ${usuario}, campeón mundial de cornamentas y subcampeón del amor.`,
 
-      `🎄 Manga de hijos de puta, Papá Noel necesita recuperar sus renos.`,
+      `😂 ${usuario}, Cupido te apuntó al corazón y terminó dibujándote dos cuernos.`,
 
-      `📢 Aparezcan, carajo. ${usuario} está organizando el congreso internacional de cornudos.`,
+      `🚨 ${usuario}, agachate, pelotudo, que vas a romper el marco de la puerta.`,
 
-      `🏆 Se abre oficialmente el campeonato mundial de cornamentas. Dejen de hacerse los boludos.`,
+      `💍 ${usuario}, el día de tu casamiento vas a precisar un casco con dos agujeros.`,
 
-      `🦌 Qué cantidad de cuernos al pedo. Con este grupo armamos un bosque entero.`,
+      `🛰️ ${usuario}, prestale los cuernos a la NASA, no seas rata.`,
 
-      `😂 Despierten, manga de desgraciados, que hasta los renos tienen más actividad.`,
+      `🦌 ${usuario}, dejá de hacerte el romántico y vení a la reunión de renos.`,
 
-      `📶 Se cayó el WiFi, la puta madre. Levanten esas cornamentas.`,
+      `🍻 ${usuario}, traé a tu pareja al congreso de cornudos, que hay descuento familiar.`,
 
-      `🚔 Control policial de cuernos. Circulen de a uno, manga de animales.`,
+      `😂 ${usuario}, tu horóscopo dice que sos de Capricornio, pero semejantes cuernos son de alce.`,
 
-      `🍺 Dejen de rascarse las pelotas. Hay asamblea de cornudos anónimos.`,
+      `🎄 ${usuario}, Papá Noel pregunta si estás soltero o disponible para tirar del trineo.`,
 
-      `⚠️ Entren de costado, carajo, que con tantos cuernos no pasan por la puerta.`,
+      `📢 ${usuario}, convocá a tus compañeros de cornamenta, carajo.`,
 
-      `🛰️ La NASA llamó. Necesita las antenas de este grupo de cornudos.`,
+      `💘 ${usuario}, menos canciones románticas y más mantenimiento de astas.`,
 
-      `📋 ${usuario} convoca al sindicato de cornudos. No falten, manga de vagos.`,
+      `🦌 ${usuario}, tenés más cuernos que un zoológico entero, la puta madre.`,
 
-      `🔥 ¿Qué mierda hacen tan callados? Esto parece un cementerio de renos.`,
+      `🚔 ${usuario}, documentación del vehículo y permiso de circulación de cornamenta.`,
 
-      `🦌 Vengan a fichar, manga de cornudos, que la dignidad ya fichó salida.`,
+      `📶 ${usuario}, con esos cuernos podés contratar internet sin router.`,
 
-      `🎓 Bienvenidos a la facultad de cornamentas avanzadas. Acá nadie se salva.`,
+      `😂 ${usuario}, el amor será ciego, pero esos cuernos se ven desde la otra cuadra.`,
 
-      `📢 Se terminó la siesta, manga de pelotudos. Arranca la reunión de renos.`,
+      `👑 ${usuario}, presidente de los cornudos, ministro del desamor y embajador de los renos.`,
 
-      `😂 Hay más cuernos que neuronas en este bendito grupo.`,
+      `💀 ${usuario}, dejá de romper las pelotas con el amor y comprate un casco.`,
 
-      `🚨 Alerta nacional: concentración excesiva de cornamentas y boludeces.`,
+      `🎓 ${usuario}, doctorado en romanticismo y maestría en cornamentas.`,
 
-      `👑 ${usuario} declara inaugurada la república independiente de los cornudos.`,
+      `🦌 ${usuario}, ni con una motosierra terminamos de podar semejante bosque.`,
 
-      `🦌 Muevan el culo, renos de mierda, que el grupo está más muerto que un lunes.`,
+      `📢 ${usuario}, despertá a todos los cornudos, que empieza la asamblea.`,
 
-      `📡 Con semejante cantidad de cuernos podemos captar hasta los canales de Marte.`,
+      `😂 ${usuario}, con esos cuernos no necesitás pareja, necesitás permiso de construcción.`,
 
-      `🍻 Vengan todos, manga de atorrantes. Hoy se festeja el día internacional del cornudo.`,
+      `💘 ${usuario}, tu próxima declaración de amor va a tener que incluir un seguro contra cornamentas.`,
 
-      `💀 Qué silencio de mierda. ¿Se fueron todos a lustrar los cuernos?`,
+      `⚠️ ${usuario}, no te acerques al ventilador, cornudo, que vas a romper las aspas.`,
 
-      `🦌 ¡Presentes, carajo! Que empiece el quilombo en el zoológico.`
+      `🦌 ${usuario}, dejá el chamuyo romántico para después y vení a pastar con los demás renos.`
     ]
 
     const mensaje =
       frases[Math.floor(Math.random() * frases.length)]
 
+    // 📢 ENVIAR SIN CITAR
     await conn.sendMessage(m.chat, {
       text: mensaje,
       mentions: [

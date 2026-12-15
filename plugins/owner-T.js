@@ -1,9 +1,10 @@
 // 📂 plugins/tagallT.js
-// 🔤 Activador: letra "T" o "t" (sin prefijo)
-// 🔐 SOLO ROOT OWNERS reales pueden activarlo
-// 👤 Mención visible a un usuario al azar
+// 🦌 WHATSAPP-BOT — CORNUDOS EDITION V1.1
+// 🔤 Activador: T o t sin prefijo
+// 🔐 Solo ROOT OWNERS
+// 👤 Mención visible aleatoria
 // 🫥 Mención oculta al resto
-// 🚫 NO responde/cita el mensaje original
+// 🚫 Sin citar el mensaje original
 
 function getRootOwners() {
   return (global.owner || [])
@@ -55,7 +56,7 @@ let handler = async (m, { conn, groupMetadata }) => {
     // 🔐 SOLO ROOT OWNERS
     if (!isRootOwner(m, conn)) return
 
-    // 🔤 SOLO "T" O "t"
+    // 🔤 SOLO T O t
     const texto = String(m.text || '').trim()
 
     if (!/^t$/i.test(texto)) return
@@ -76,25 +77,60 @@ let handler = async (m, { conn, groupMetadata }) => {
         Math.floor(Math.random() * participantes.length)
       ]
 
-    // 🫥 RESTO DE PARTICIPANTES
+    const usuario = `@${usuarioAzar.split('@')[0]}`
+
+    // 🫥 MENCIONES OCULTAS
     const mencionesOcultas = participantes.filter(
-      usuario => usuario !== usuarioAzar
+      jid => jid !== usuarioAzar
     )
 
-    // 💬 FRASES
+    // 🦌 FRASES DE CORNUDOS
     const frases = [
-      `📢 Parece que @${usuarioAzar.split('@')[0]} quiso asegurarse de que nadie se quede dormido 😴`,
-      `👀 @${usuarioAzar.split('@')[0]} tocó la letra mágica... y ahora todos fueron notificados 💬`,
-      `💡 @${usuarioAzar.split('@')[0]} pensó que sería buena idea avisar a todos 😅`,
-      `⚡ @${usuarioAzar.split('@')[0]} activó el modo “presente o expulsado” 😆`,
-      `🔥 @${usuarioAzar.split('@')[0]} encendió el grupo con una sola letra 😎`,
-      `😂 Todo indica que @${usuarioAzar.split('@')[0]} tenía ganas de charlar con todos 📲`
+      `🦌 Atención, ${usuario} convoca a la reunión nacional de cornudos.`,
+
+      `📡 ${usuario} tiene tanta cornamenta que capta WiFi gratis.`,
+
+      `🏆 Felicitaciones, ${usuario} ganó el sorteo del cornudo del día.`,
+
+      `🚨 Alerta de cornamenta: ${usuario} acaba de activar el radar.`,
+
+      `🦌 ${usuario} fue elegido presidente honorario del club de los cornudos.`,
+
+      `📋 ${usuario} está pasando lista en la asociación de cornudos anónimos.`,
+
+      `👑 Todos de pie, llegó ${usuario}, rey de la cornamenta.`,
+
+      `📢 ${usuario} convoca a todos sus compañeros de astas.`,
+
+      `⚠️ Cuidado con las puertas, que viene ${usuario} con los cuernos recién estrenados.`,
+
+      `🛰️ La NASA solicita prestados los cuernos de ${usuario} para mejorar su señal.`,
+
+      `🎓 ${usuario} se acaba de graduar en ingeniería de cornamentas.`,
+
+      `🦌 ${usuario} activó el modo reno. Reúnanse todos.`,
+
+      `🏅 ${usuario} representa al grupo en las olimpiadas de cornudos.`,
+
+      `📶 No funciona el internet. Que ${usuario} levante los cuernos.`,
+
+      `🎄 ${usuario} ya está disponible para tirar del trineo de Papá Noel.`,
+
+      `📢 Asamblea extraordinaria de cornudos dirigida por ${usuario}.`,
+
+      `😂 ${usuario} desbloqueó el logro: cornamenta legendaria.`,
+
+      `🏛️ ${usuario} acaba de inaugurar el sindicato de cornudos unidos.`,
+
+      `🦌 ${usuario} tiene los cuernos en calidad Ultra HD 4K.`,
+
+      `🚔 Control de cornamentas. ${usuario}, presente su licencia de reno.`
     ]
 
     const mensaje =
       frases[Math.floor(Math.random() * frases.length)]
 
-    // 📢 ENVIAR SIN CITAR EL MENSAJE ORIGINAL
+    // 📢 ENVIAR SIN CITAR
     await conn.sendMessage(m.chat, {
       text: mensaje,
       mentions: [
@@ -104,17 +140,12 @@ let handler = async (m, { conn, groupMetadata }) => {
     })
 
   } catch (error) {
-    console.error('[tagallT] Error:', error)
+    console.error('[tagallT]', error.message)
   }
 }
 
-// 🔤 Detectar solamente T o t sin prefijo
 handler.customPrefix = /^\s*t\s*$/i
-
-// 🚫 No usa comando normal
 handler.command = new RegExp()
-
-// 👥 Solo grupos
 handler.group = true
 
 export default handler

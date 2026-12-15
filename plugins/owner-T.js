@@ -1,5 +1,5 @@
 // 📂 plugins/tagallT.js
-// 🦌 WHATSAPP-BOT — CORNUDOS EDITION V1.1
+// 🦌 WHATSAPP-BOT — CORNUDOS EDITION V1.2
 // 🔤 Activador: T o t sin prefijo
 // 🔐 Solo ROOT OWNERS
 // 👤 Mención visible aleatoria
@@ -17,9 +17,7 @@ function getRootOwners() {
 
       const number = String(owner).replace(/[^0-9]/g, '')
 
-      if (!number) return null
-
-      return number
+      return number || null
     })
     .filter(Boolean)
 }
@@ -53,15 +51,12 @@ let handler = async (m, { conn, groupMetadata }) => {
   try {
     if (!m.isGroup) return
 
-    // 🔐 SOLO ROOT OWNERS
     if (!isRootOwner(m, conn)) return
 
-    // 🔤 SOLO T O t
     const texto = String(m.text || '').trim()
 
     if (!/^t$/i.test(texto)) return
 
-    // 👥 PARTICIPANTES
     const participantes = (groupMetadata?.participants || [])
       .map(p => {
         if (!p?.id) return null
@@ -71,7 +66,6 @@ let handler = async (m, { conn, groupMetadata }) => {
 
     if (participantes.length < 2) return
 
-    // 🎲 USUARIO ALEATORIO
     const usuarioAzar =
       participantes[
         Math.floor(Math.random() * participantes.length)
@@ -79,58 +73,76 @@ let handler = async (m, { conn, groupMetadata }) => {
 
     const usuario = `@${usuarioAzar.split('@')[0]}`
 
-    // 🫥 MENCIONES OCULTAS
     const mencionesOcultas = participantes.filter(
       jid => jid !== usuarioAzar
     )
 
-    // 🦌 FRASES DE CORNUDOS
+    // 🦌 FRASES — SIN FILTRO
     const frases = [
-      `🦌 Atención, ${usuario} convoca a la reunión nacional de cornudos.`,
+      `🦌 Levántense, manga de cornudos, que ${usuario} está pasando lista.`,
 
-      `📡 ${usuario} tiene tanta cornamenta que capta WiFi gratis.`,
+      `📢 ¿Dónde mierda están todos? Hay reunión de cornudos y ${usuario} preside la asamblea.`,
 
-      `🏆 Felicitaciones, ${usuario} ganó el sorteo del cornudo del día.`,
+      `😂 Déjense de romper las pelotas y aparezcan, que empezó el festival de la cornamenta.`,
 
-      `🚨 Alerta de cornamenta: ${usuario} acaba de activar el radar.`,
+      `🚨 Atención, manga de soretes, se escaparon los renos del grupo.`,
 
-      `🦌 ${usuario} fue elegido presidente honorario del club de los cornudos.`,
+      `🦌 Vamo arriba, cornudos de mierda, que ${usuario} inauguró la temporada de apareamiento de renos.`,
 
-      `📋 ${usuario} está pasando lista en la asociación de cornudos anónimos.`,
+      `📡 Hay tanta cornamenta en este grupo que podemos mandar a la mierda el router.`,
 
-      `👑 Todos de pie, llegó ${usuario}, rey de la cornamenta.`,
+      `🍻 Reunión de cornudos, pelotudos y demás especies. Traigan el mate.`,
 
-      `📢 ${usuario} convoca a todos sus compañeros de astas.`,
+      `🎄 Manga de hijos de puta, Papá Noel necesita recuperar sus renos.`,
 
-      `⚠️ Cuidado con las puertas, que viene ${usuario} con los cuernos recién estrenados.`,
+      `📢 Aparezcan, carajo. ${usuario} está organizando el congreso internacional de cornudos.`,
 
-      `🛰️ La NASA solicita prestados los cuernos de ${usuario} para mejorar su señal.`,
+      `🏆 Se abre oficialmente el campeonato mundial de cornamentas. Dejen de hacerse los boludos.`,
 
-      `🎓 ${usuario} se acaba de graduar en ingeniería de cornamentas.`,
+      `🦌 Qué cantidad de cuernos al pedo. Con este grupo armamos un bosque entero.`,
 
-      `🦌 ${usuario} activó el modo reno. Reúnanse todos.`,
+      `😂 Despierten, manga de desgraciados, que hasta los renos tienen más actividad.`,
 
-      `🏅 ${usuario} representa al grupo en las olimpiadas de cornudos.`,
+      `📶 Se cayó el WiFi, la puta madre. Levanten esas cornamentas.`,
 
-      `📶 No funciona el internet. Que ${usuario} levante los cuernos.`,
+      `🚔 Control policial de cuernos. Circulen de a uno, manga de animales.`,
 
-      `🎄 ${usuario} ya está disponible para tirar del trineo de Papá Noel.`,
+      `🍺 Dejen de rascarse las pelotas. Hay asamblea de cornudos anónimos.`,
 
-      `📢 Asamblea extraordinaria de cornudos dirigida por ${usuario}.`,
+      `⚠️ Entren de costado, carajo, que con tantos cuernos no pasan por la puerta.`,
 
-      `😂 ${usuario} desbloqueó el logro: cornamenta legendaria.`,
+      `🛰️ La NASA llamó. Necesita las antenas de este grupo de cornudos.`,
 
-      `🏛️ ${usuario} acaba de inaugurar el sindicato de cornudos unidos.`,
+      `📋 ${usuario} convoca al sindicato de cornudos. No falten, manga de vagos.`,
 
-      `🦌 ${usuario} tiene los cuernos en calidad Ultra HD 4K.`,
+      `🔥 ¿Qué mierda hacen tan callados? Esto parece un cementerio de renos.`,
 
-      `🚔 Control de cornamentas. ${usuario}, presente su licencia de reno.`
+      `🦌 Vengan a fichar, manga de cornudos, que la dignidad ya fichó salida.`,
+
+      `🎓 Bienvenidos a la facultad de cornamentas avanzadas. Acá nadie se salva.`,
+
+      `📢 Se terminó la siesta, manga de pelotudos. Arranca la reunión de renos.`,
+
+      `😂 Hay más cuernos que neuronas en este bendito grupo.`,
+
+      `🚨 Alerta nacional: concentración excesiva de cornamentas y boludeces.`,
+
+      `👑 ${usuario} declara inaugurada la república independiente de los cornudos.`,
+
+      `🦌 Muevan el culo, renos de mierda, que el grupo está más muerto que un lunes.`,
+
+      `📡 Con semejante cantidad de cuernos podemos captar hasta los canales de Marte.`,
+
+      `🍻 Vengan todos, manga de atorrantes. Hoy se festeja el día internacional del cornudo.`,
+
+      `💀 Qué silencio de mierda. ¿Se fueron todos a lustrar los cuernos?`,
+
+      `🦌 ¡Presentes, carajo! Que empiece el quilombo en el zoológico.`
     ]
 
     const mensaje =
       frases[Math.floor(Math.random() * frases.length)]
 
-    // 📢 ENVIAR SIN CITAR
     await conn.sendMessage(m.chat, {
       text: mensaje,
       mentions: [

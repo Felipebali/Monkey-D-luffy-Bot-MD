@@ -2,7 +2,7 @@
 /**
  * 📂 plugins/welcome.js
  *
- * WELCOME & LEAVE ULTRA V2.1
+ * WELCOME & LEAVE ULTRA V2.3
  * Independent Edition
  *
  * ✓ Imágenes generadas automáticamente
@@ -33,6 +33,8 @@ const CONFIG = {
 }
 
 const activos = new Set()
+const colas = new Map()
+const vistos = new Map()
 const ultimosDisenos = new Map()
 const ultimasFrases = new Map()
 
@@ -880,7 +882,7 @@ async function crearImagen(
     ctx.font = '16px sans-serif'
 
     ctx.fillText(
-        'WELCOME & LEAVE ULTRA • V2.1',
+        'WELCOME & LEAVE ULTRA • V2.3',
         500,
         704
     )
@@ -946,7 +948,7 @@ ${welcome
     : '🌙 Que tengas un buen camino.'}
 ━━━━━━━━━━━━━━━━━━━━━━
 
-> Welcome & Leave Ultra V2.1
+> Welcome & Leave Ultra V2.3
 `.trim()
 }
 
@@ -981,8 +983,8 @@ async function enviarEvento(
         )
 
     } catch (error) {
-        debug(
-            'Error generando imagen:',
+        console.error(
+            '[WELCOME-ULTRA] Error generando imagen:',
             error.message
         )
     }
@@ -1098,16 +1100,6 @@ const handler = async (
             : 'welcome'
         const activar = chat[clave] !== true
 
-        if (activar) {
-            // Crear lista inicial actualizada.
-            // Evita anunciar miembros antiguos.
-
-            const meta =
-                await conn.groupMetadata(m.chat)
-
-            chat.participants =
-                obtenerParticipantes(meta)
-        }
 
         chat[clave] = activar
 
@@ -1132,7 +1124,7 @@ ${activar ? '🟢 *ACTIVADA*' : '🔴 *DESACTIVADA*'}
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
-> Independent Edition V2.1
+> Independent Edition V2.3
 `.trim()
 
         await conn.sendMessage(
@@ -1171,118 +1163,49 @@ ${activar ? '🟢 *ACTIVADA*' : '🔴 *DESACTIVADA*'}
 // DETECTAR ENTRADAS Y SALIDAS
 // ============================================================
 
-handler.before = async function (
-    m,
-    { conn }
-) {
-    if (!m.isGroup) return
-
-    if (
-        typeof m.chat !== 'string' ||
-        !m.chat.endsWith('@g.us')
-    ) return
-
-    const chat = obtenerChat(m.chat)
-
-    if (!chat || (chat.welcome !== true && chat.leave !== true)) return
-
-    // Evita consultar los participantes
-    // con cada mensaje normal del grupo.
-
-    const tipo = Number(m.messageStubType)
-
-    const eventos = [
-        27, // Participante agregado
-        28, // Participante eliminado
-        31, // Participante invitado
-        32, // Participante salió
-        33  // Solicitud de ingreso
-    ]
-
-    if (!eventos.includes(tipo)) return
-
-    if (activos.has(m.chat)) return
-
-    activos.add(m.chat)
-
-    try {
-        const meta =
-            await conn.groupMetadata(m.chat)
-
-        const actuales =
-            obtenerParticipantes(meta)
-
-        if (!actuales.length) return
-
-        if (!Array.isArray(chat.participants)) {
-            chat.participants = actuales
-            return
-        }
-
-        const anteriores = [
-            ...new Set(
-                chat.participants
-                    .map(normalizarJid)
-                    .filter(Boolean)
-            )
-        ]
-
-        const actualesSet =
-            new Set(actuales)
-
-        const anterioresSet =
-            new Set(anteriores)
-
-        const botIds = obtenerBotIds(conn)
-
-        const agregados = actuales.filter(
-            id =>
-                !anterioresSet.has(id) &&
-                !botIds.includes(id)
-        )
-
-        const eliminados = anteriores.filter(
-            id =>
-                !actualesSet.has(id) &&
-                !botIds.includes(id)
-        )
-
-        // Actualizar antes de enviar.
-        // Evita repetir eventos ya procesados.
-
-        chat.participants = actuales
-
-        const grupo =
-            meta.subject || 'Grupo'
-
-        if (chat.welcome === true && agregados.length) {
-            await procesarUsuarios(
-                conn,
-                m.chat,
-                grupo,
-                agregados,
-                'welcome'
-            )
-        }
-
-        if (chat.leave === true && eliminados.length) {
-            await procesarUsuarios(
-                conn,
-                m.chat,
-                grupo,
-                eliminados,
-                'leave'
-            )
-        }
-
-    } catch (error) {
-        debug(
-            'Error procesando evento:',
-            error.message
-        )
-
-    } finally {
-        activos.delete(m.chat)
+handler.before = async function (m, { conn }) {
+    const jid = m.chat || m.key?.remoteJid
+    if (!conn || typeof jid !== 'string' || !jid.endsWith('@g.us')) return
+    const stub = Number(m.messageStubType !== undefined ? m.messageStubType : m.message?.messageStubType)
+    const tipo = stub === 27 ? 'welcome' : [28, 32].includes(stub) ? 'leave' : null
+    if (!tipo || obtenerChat(jid)?.[tipo] !== true) return
+    const params = m.messageStubParameters || m.message?.messageStubParameters
+    const botIds = obtenerBotIds(conn)
+    const usuarios = [...new Set((Array.isArray(params) ? params : [])
+        .map(normalizarJid).filter(id => id && !botIds.includes(id))) ]
+    if (!usuarios.length) {
+        console.warn('[WELCOME-ULTRA] Evento sin participantes válidos:', stub)
+        return
+    }
+    const id = m.key?.id || m.id
+    const clave = id ? `${jid}:${stub}:${id}` : null
+    if (clave && vistos.has(clave)) return
+    if (clave) {
+        vistos.set(clave, Date.now())
+        while (vistos.size > 5000) vistos.delete(vistos.keys().next().value)
+    }
+    const anterior = colas.get(jid) || Promise.resolve()
+    const tarea = anterior.catch(() => {}).then(async () => {
+        if (obtenerChat(jid)?.[tipo] !== true) return
+        let grupo = 'Grupo'
+        let timer
+        try {
+            const meta = await Promise.race([
+                conn.groupMetadata(jid),
+                new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('Metadata timeout')), 8000)
+                })
+            ])
+            grupo = meta?.subject || grupo
+        } catch (error) {
+            console.warn('[WELCOME-ULTRA] Metadata:', error.message)
+        } finally { clearTimeout(timer) }
+        if (obtenerChat(jid)?.[tipo] !== true) return
+        await procesarUsuarios(conn, jid, grupo, usuarios, tipo)
+    }).catch(error => console.error('[WELCOME-ULTRA] Evento:', error.message))
+    colas.set(jid, tarea)
+    try { await tarea } finally {
+        if (colas.get(jid) === tarea) colas.delete(jid)
     }
 }
 

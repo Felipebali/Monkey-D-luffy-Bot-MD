@@ -1,14 +1,14 @@
 
 // 📂 plugins/evento.js
 // ============================================================
-// ✨ WHATSAPP-BOT — EVENTOS V2.2
+// ✨ WHATSAPP-BOT — EVENTOS V2.3
 // 🛡️ ADMIN ALERT — SMART INTEGRATION EDITION
 //
 // ✅ Cambio de nombre, foto, enlace y descripción
 // ✅ Cambio de permisos
 // ✅ Apertura y cierre manual
 // ✅ Promociones y degradaciones manuales
-// ✅ Menciones ocultas a los demás administradores
+// ✅ Solo menciones visibles a los involucrados
 // ✅ Compatible con PN/LID
 // ✅ Sin cooldown
 // ✅ Sin mensajes privados
@@ -333,75 +333,6 @@ function metadataEvento(conn, chat, cache) {
     }
 
     return cache.promise
-}
-
-// ============================================================
-// 🔔 MENCIONES OCULTAS A ADMINISTRADORES
-//
-// Únicamente para promociones y degradaciones.
-// No aparecen etiquetados en el mensaje.
-// Excluye al bot y a los usuarios ya mencionados.
-// ============================================================
-
-async function obtenerAdminsOcultos(
-    conn,
-    chat,
-    cache,
-    excluir
-) {
-    try {
-        const metadata = await metadataEvento(
-            conn,
-            chat,
-            cache
-        )
-
-        if (!Array.isArray(metadata?.participants)) {
-            return []
-        }
-
-        const vistos = new Set(
-            getMentions(excluir)
-        )
-
-        const ocultos = []
-
-        for (const p of metadata.participants) {
-            const admin =
-                p?.admin === 'admin' ||
-                p?.admin === 'superadmin' ||
-                p?.isAdmin === true ||
-                p?.isSuperAdmin === true
-
-            if (!admin) continue
-
-            const ids = idsParticipante(p)
-
-            if (
-                !ids.length ||
-                ids.some(id => vistos.has(id))
-            ) continue
-
-            // Usar el identificador real PN/LID.
-
-            const jid =
-                normalizeJid(p.id) ||
-                normalizeJid(p.jid) ||
-                ids[0]
-
-            ocultos.push(jid)
-
-            ids.forEach(id => vistos.add(id))
-        }
-
-        return ocultos
-
-    } catch {
-
-        // Si falla la metadata, enviar el aviso normal.
-
-        return []
-    }
 }
 
 // ============================================================
@@ -1133,31 +1064,6 @@ handler.before = async function (
         // ====================================================
 
         if (!message) return
-
-        // ====================================================
-        // 🔔 NOTIFICAR A LOS DEMÁS ADMINISTRADORES
-        //
-        // Solo en ascensos y degradaciones manuales.
-        // Los demás admins reciben una mención oculta.
-        // No aparecen etiquetados en el texto.
-        // ====================================================
-
-        if (type === 29 || type === 30) {
-            const ocultos = await obtenerAdminsOcultos(
-                conn,
-                m.chat,
-                cacheEvento,
-                [
-                    ...botIds,
-                    ...idsParticipante(conn.user),
-                    ...actorIds,
-                    ...objetivos,
-                    ...mentions
-                ]
-            )
-
-            mentions.push(...ocultos)
-        }
 
         // ====================================================
         // 🖼️ ENVIAR NOTIFICACIÓN CON IMAGEN

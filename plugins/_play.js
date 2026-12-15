@@ -1,8 +1,8 @@
 /**
  * 📂 plugins/play.js
  * 🎧 WHATSAPP-BOT
- * PLAY MUSIC ULTRA V4.3
- * SMART MUSIC SEARCH · SIN PAUSA GLOBAL
+ * PLAY MUSIC ULTRA V4.2
+ * CLASSIC SIN PAUSA GLOBAL
  * Node.js 24 · Baileys ESM
  */
 
@@ -749,6 +749,10 @@ function opcionesBase(cookies) {
 // ============================================================
 
 function obtenerVideoId(texto) {
+    if (/^[A-Za-z0-9_-]{11}$/.test(texto)) {
+        return texto
+    }
+
     try {
         const url = new URL(texto)
 
@@ -961,50 +965,6 @@ function videoPermitido(video) {
 // 🔎 BÚSQUEDA PRINCIPAL — YT-DLP
 // ============================================================
 
-// Priorizar coincidencias musicales sin exigir artista.
-function textoBusqueda(valor) {
-    return String(valor || '').normalize('NFD')
-        .replace(/\p{M}/gu, '').toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-}
-
-function distancia(a, b) {
-    let fila = Array.from({ length: b.length + 1 }, (_, i) => i)
-    for (let i = 1; i <= a.length; i++) {
-        const nueva = [i]
-        for (let j = 1; j <= b.length; j++) {
-            nueva[j] = Math.min(nueva[j - 1] + 1, fila[j] + 1,
-                fila[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-        }
-        fila = nueva
-    }
-    return fila[b.length]
-}
-
-function ordenarMusica(videos, query) {
-    const q = textoBusqueda(query)
-    const palabras = q.split(' ').filter(Boolean)
-    const variantes = /\b(cover|karaoke|remix|sped up|slowed|nightcore|reaction|reaccion|tutorial|live|en vivo|instrumental|acoustic|acustico)\b/g
-    function puntos(v) {
-        const titulo = textoBusqueda(v.title)
-        const autor = textoBusqueda(v.author?.name || v.author || v.channel || '')
-        const conjunto = titulo + ' ' + autor
-        const tokens = conjunto.split(' ')
-        let score = titulo.includes(q) ? 45 : conjunto.includes(q) ? 30 : 0
-        for (const palabra of palabras) {
-            if (tokens.includes(palabra)) score += 12
-            else if (palabra.length >= 4 && tokens.some(t => Math.abs(t.length - palabra.length) <= 1 && distancia(t, palabra) <= 1)) score += 5
-            else score -= 12
-        }
-        if (/\b(official|oficial|vevo|topic|audio oficial)\b/.test(conjunto)) score += 12
-        for (const variante of titulo.match(variantes) || []) {
-            if (!q.includes(variante)) score -= 35
-        }
-        return score
-    }
-    return [...videos].sort((a, b) => puntos(b) - puntos(a))
-}
-
 async function buscarConYTDLP(query, cookies) {
     const id = obtenerVideoId(query)
 
@@ -1038,7 +998,7 @@ async function buscarConYTDLP(query, cookies) {
             '--skip-download',
             '--',
 
-            'ytsearch10:' + query
+            'ytsearch5:' + query
         ],
 
         CONFIG.timeoutBusqueda
@@ -1076,7 +1036,7 @@ async function buscarConYTDLP(query, cookies) {
 
     let ultimoError = null
 
-    for (const candidato of ordenarMusica(candidatos, query).slice(0, 3)) {
+    for (const candidato of candidatos.slice(0, 3)) {
         try {
             const video = await obtenerMetadatos(
                 candidato.videoId,
@@ -1173,6 +1133,7 @@ async function buscarConYTSearch(query, cookies) {
                 segundos <= CONFIG.maxDuration
             )
         })
+        .slice(0, 3)
 
     if (!candidatos.length) {
         throw new Error(
@@ -1182,7 +1143,7 @@ async function buscarConYTSearch(query, cookies) {
 
     let ultimoError = null
 
-    for (const candidato of ordenarMusica(candidatos, query).slice(0, 3)) {
+    for (const candidato of candidatos) {
         try {
 
 

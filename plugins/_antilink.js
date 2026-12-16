@@ -1,31 +1,48 @@
 
 /**
  * 📂 plugins/antilink.js
- * 🛡️ WHATSAPP-BOT — ANTILINK ACTIVABLE
+ * 🛡️ WHATSAPP-BOT
+ * ANTILINK V2.0 — WARNING FIRST
  *
- * Comando:
- * .antilink → Activar / desactivar
- *
- * • Detecta enlaces de invitación de grupos
- * • Elimina el mensaje y expulsa al usuario
- * • Permite el enlace del grupo actual
- * • Administradores, superadministradores y owners exentos
- * • Solo administradores y owners pueden cambiar el estado
- * • Confirmaciones sin citar el comando
+ * • Elimina el mensaje.
+ * • Advierte al infractor.
+ * • Espera 2 segundos.
+ * • Expulsa al usuario.
+ * • Owners y administradores protegidos.
+ * • Compatible con PN y LID.
+ * • Sin menciones ocultas.
+ * • Sin mensajes privados.
  */
 
-import fs from 'fs'
-import path from 'path'
+import fs from 'node:fs'
+import path from 'node:path'
 
 const DIR = './database'
 const FILE = path.join(DIR, 'antilink.json')
+
+const ESPERA_EXPULSION = 2000
+const PAUSA_429 = 15 * 60 * 1000
+
+const KEY = Symbol.for('whatsapp-bot.antilink.v2')
+
+if (!globalThis[KEY]) {
+  globalThis[KEY] = {
+    activos: new Set(),
+    pausa: 0
+  }
+}
+
+const memoria = globalThis[KEY]
 
 if (!fs.existsSync(DIR)) {
   fs.mkdirSync(DIR, { recursive: true })
 }
 
 if (!fs.existsSync(FILE)) {
-  fs.writeFileSync(FILE, JSON.stringify({ grupos: {} }, null, 2))
+  fs.writeFileSync(
+    FILE,
+    JSON.stringify({ grupos: {} }, null, 2)
+  )
 }
 
 // ============================================================
@@ -33,44 +50,104 @@ if (!fs.existsSync(FILE)) {
 // ============================================================
 
 function cargarConfig() {
-  try {
-    const data = JSON.parse(fs.readFileSync(FILE, 'utf8'))
+  const data = JSON.parse(
+    fs.readFileSync(FILE, 'utf8')
+  )
 
-    if (!data.grupos || typeof data.grupos !== 'object') {
-      data.grupos = {}
-    }
-
-    return data
-  } catch (e) {
-    console.error('[ANTILINK] Error leyendo configuración:', e)
-    return { grupos: {} }
+  if (
+    !data.grupos ||
+    typeof data.grupos !== 'object'
+  ) {
+    data.grupos = {}
   }
+
+  return data
 }
 
 function guardarConfig(data) {
-  fs.writeFileSync(FILE, JSON.stringify(data, null, 2))
+  fs.writeFileSync(
+    FILE + '.tmp',
+    JSON.stringify(data, null, 2),
+    { mode: 0o600 }
+  )
+
+  fs.renameSync(FILE + '.tmp', FILE)
 }
 
 // ============================================================
-// 🔎 REGEX DE ENLACES
+// ⏳ UTILIDADES
 // ============================================================
 
-const GROUP_LINK_REGEX =
-  /chat\.whatsapp\.com\/(?:invite\/)?([0-9a-z]{20,24})/i
+function esperar(ms) {
+  return new Promise(resolve =>
+    setTimeout(resolve, ms)
+  )
+}
 
-const GENERIC_GROUP_REGEX =
-  /(?:chat\.whatsapp\.com|whatsapp\.com\/invite)/i
+async function timeout(promesa, ms = 5000) {
+  let timer
+
+  try {
+    return await Promise.race([
+      promesa,
+      new Promise(resolve => {
+        timer = setTimeout(
+          () => resolve(null),
+          ms
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function detectar429(error) {
+  const status =
+    error?.output?.statusCode ||
+    error?.statusCode ||
+    error?.status
+
+  return Number(status) === 429 ||
+    /too many requests|rate.overlimit|\b429\b/i.test(
+      String(error?.message || '')
+    )
+}
+
+function registrarError(error) {
+  if (detectar429(error)) {
+    memoria.pausa = Date.now() + PAUSA_429
+
+    console.log(
+      '[ANTILINK] Pausa temporal por límite de WhatsApp.'
+    )
+  }
+}
 
 // ============================================================
-// 🧹 LIMPIAR TEXTO
+// 🔎 DETECTAR ENLACES
 // ============================================================
 
 function limpiarTexto(texto) {
   return String(texto || '')
-    .replace(/[\u200B-\u200F\uFEFF]/g, '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200F\u2060\uFEFF]/g, '')
     .replace(/[：]/g, ':')
     .replace(/[．。]/g, '.')
-    .replace(/[\u2024\u2025\u2215\u2044]/g, '/')
+    .replace(/[\u2215\u2044]/g, '/')
+    .replace(/\u2024/g, '.')
+}
+
+function obtenerEnlaces(texto) {
+  const regex =
+    /(?:^|[^a-z0-9_.-])(?:https?:\/\/)?(?:chat\.whatsapp\.com\/(?:invite\/)?|whatsapp\.com\/invite\/)([a-z0-9]{20,24})(?![a-z0-9])/gi
+
+  return [
+    ...new Set(
+      [...texto.matchAll(regex)]
+        .map(item => item[1])
+    )
+  ]
 }
 
 // ============================================================
@@ -78,14 +155,23 @@ function limpiarTexto(texto) {
 // ============================================================
 
 function obtenerTexto(m) {
-  const msg = m.message || {}
+  let contenido =
+    m.message ||
+    m.fakeObj?.message ||
+    {}
 
-  const contenido =
-    msg.ephemeralMessage?.message ||
-    msg.viewOnceMessage?.message ||
-    msg.viewOnceMessageV2?.message ||
-    msg.viewOnceMessageV2Extension?.message ||
-    msg
+  for (let i = 0; i < 6; i++) {
+    const interno =
+      contenido.ephemeralMessage?.message ||
+      contenido.viewOnceMessage?.message ||
+      contenido.viewOnceMessageV2?.message ||
+      contenido.viewOnceMessageV2Extension?.message ||
+      contenido.documentWithCaptionMessage?.message
+
+    if (!interno) break
+
+    contenido = interno
+  }
 
   return String(
     contenido.conversation ||
@@ -93,226 +179,558 @@ function obtenerTexto(m) {
     contenido.imageMessage?.caption ||
     contenido.videoMessage?.caption ||
     contenido.documentMessage?.caption ||
-    contenido.documentWithCaptionMessage?.message?.documentMessage?.caption ||
+    m.msg?.text ||
+    m.msg?.caption ||
+    m.text ||
     ''
   )
 }
 
 // ============================================================
-// 👤 IDENTIFICAR USUARIOS
+// 👤 IDENTIDADES PN / LID
 // ============================================================
 
-function obtenerAutor(m) {
-  return m.key?.participant || m.participant || m.sender || ''
-}
+function normalizar(valor) {
+  if (!valor) return ''
 
-function normalizarNumero(id) {
-  return String(id || '')
-    .split('@')[0]
-    .split(':')[0]
-    .replace(/\D/g, '')
-}
+  let jid = String(valor)
+    .trim()
+    .replace(/:\d+@/, '@')
+    .replace(/@c\.us$/, '@s.whatsapp.net')
 
-function esOwner(sender) {
-  const numero = normalizarNumero(sender)
-
-  if (!numero) return false
-
-  return (global.owner || []).some(owner => {
-    const id = Array.isArray(owner) ? owner[0] : owner
-    return normalizarNumero(id) === numero
-  })
-}
-
-// ============================================================
-// 🛡️ VERIFICAR ADMINISTRADORES
-// ============================================================
-
-async function obtenerParticipante(conn, chat, sender) {
-  try {
-    const metadata = await conn.groupMetadata(chat)
-    const autor = String(sender || '')
-    const numeroAutor = normalizarNumero(autor)
-
-    return metadata.participants.find(p => {
-      const ids = [p.id, p.jid, p.lid].filter(Boolean)
-
-      return ids.some(id => {
-        const idTexto = String(id)
-
-        if (idTexto === autor) return true
-
-        return (
-          idTexto.includes('@s.whatsapp.net') &&
-          autor.includes('@s.whatsapp.net') &&
-          normalizarNumero(idTexto) === numeroAutor
-        )
-      })
-    })
-  } catch (e) {
-    console.error('[ANTILINK] Error obteniendo participantes:', e)
-    return null
+  if (/^\+?\d+$/.test(jid)) {
+    jid = jid.replace(/\D/g, '') +
+      '@s.whatsapp.net'
   }
+
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+    ? jid
+    : ''
 }
 
-async function esAdmin(conn, chat, sender) {
-  const participante = await obtenerParticipante(conn, chat, sender)
+function unicos(valores) {
+  return [
+    ...new Set(
+      valores.map(normalizar).filter(Boolean)
+    )
+  ]
+}
 
-  return Boolean(
-    participante?.admin === 'admin' ||
-    participante?.admin === 'superadmin'
+function coincide(a, b) {
+  return a.some(id => b.includes(id))
+}
+
+function idsParticipante(p) {
+  return unicos([
+    p?.id,
+    p?.jid,
+    p?.lid,
+    p?.pn,
+    p?.phoneNumber
+  ])
+}
+
+async function resolver(conn, miembros, ...valores) {
+  const ids = new Set(unicos(valores))
+
+  const mapping =
+    conn.signalRepository?.lidMapping
+
+  if (mapping) {
+    await Promise.all(
+      [...ids].map(async jid => {
+        try {
+          let alias
+
+          if (jid.endsWith('@lid')) {
+            if (
+              typeof mapping.getPNForLID === 'function'
+            ) {
+              alias = await timeout(
+                mapping.getPNForLID(jid),
+                1500
+              )
+            }
+          } else {
+            if (
+              typeof mapping.getLIDForPN === 'function'
+            ) {
+              alias = await timeout(
+                mapping.getLIDForPN(jid),
+                1500
+              )
+            }
+          }
+
+          const id = normalizar(alias)
+
+          if (id) ids.add(id)
+
+        } catch {}
+      })
+    )
+  }
+
+  const encontrados = miembros.filter(p =>
+    coincide(idsParticipante(p), [...ids])
+  )
+
+  if (encontrados.length > 1) return []
+
+  if (encontrados.length === 1) {
+    for (
+      const id of idsParticipante(encontrados[0])
+    ) {
+      ids.add(id)
+    }
+  }
+
+  const resultado = [...ids]
+
+  const pn = resultado.filter(id =>
+    id.endsWith('@s.whatsapp.net')
+  )
+
+  const lid = resultado.filter(id =>
+    id.endsWith('@lid')
+  )
+
+  if (pn.length > 1 || lid.length > 1) {
+    return []
+  }
+
+  return resultado
+}
+
+async function obtenerOwners(conn, miembros) {
+  const lista = Array.isArray(global.owner)
+    ? global.owner
+    : [global.owner]
+
+  const numeros = unicos(
+    lista.map(owner =>
+      Array.isArray(owner)
+        ? owner[0]
+        : owner
+    )
+  )
+
+  const resultado = await Promise.all(
+    numeros.map(jid =>
+      resolver(conn, miembros, jid)
+    )
+  )
+
+  return unicos(resultado.flat())
+}
+
+// ============================================================
+// 🛡️ PARTICIPANTES Y PERMISOS
+// ============================================================
+
+async function metadataGrupo(conn, chat) {
+  const metadata = await timeout(
+    conn.groupMetadata(chat),
+    8000
+  )
+
+  if (!Array.isArray(metadata?.participants)) {
+    throw new Error(
+      'No se pudieron verificar los participantes.'
+    )
+  }
+
+  return metadata
+}
+
+function buscarParticipante(miembros, ids) {
+  const encontrados = miembros.filter(p =>
+    coincide(idsParticipante(p), ids)
+  )
+
+  return encontrados.length === 1
+    ? encontrados[0]
+    : null
+}
+
+function esAdmin(p) {
+  return (
+    p?.admin === 'admin' ||
+    p?.admin === 'superadmin' ||
+    p?.isAdmin === true ||
+    p?.isSuperAdmin === true
   )
 }
 
+async function verificar(conn, chat, m) {
+  const metadata = await metadataGrupo(
+    conn,
+    chat
+  )
+
+  const miembros = metadata.participants
+
+  const [autorIds, botIds, owners] =
+    await Promise.all([
+      resolver(
+        conn,
+        miembros,
+        m.sender,
+        m.key?.participant,
+        m.key?.participantAlt,
+        m.participant
+      ),
+
+      resolver(
+        conn,
+        miembros,
+        conn.user?.id,
+        conn.user?.lid,
+        conn.user?.jid
+      ),
+
+      obtenerOwners(conn, miembros)
+    ])
+
+  const autor = buscarParticipante(
+    miembros,
+    autorIds
+  )
+
+  const bot = buscarParticipante(
+    miembros,
+    botIds
+  )
+
+  const owner = coincide(autorIds, owners)
+
+  const creador = coincide(
+    autorIds,
+    unicos([metadata.owner])
+  )
+
+  return {
+    autor,
+    bot,
+    autorIds,
+    owner,
+    protegido:
+      owner ||
+      creador ||
+      esAdmin(autor) ||
+      coincide(autorIds, botIds)
+  }
+}
+
 // ============================================================
-// 🔘 COMANDO .ANTILINK — ALTERNAR
+// 🔘 COMANDO .ANTILINK
 // ============================================================
 
 const handler = async (m, { conn }) => {
   const chat = m.chat || m.key?.remoteJid
 
-  if (!chat || !chat.endsWith('@g.us')) {
-    return m.reply('⚠️ Este comando solo funciona en grupos.')
-  }
-
-  const sender = m.sender || m.key?.participant
-
-  if (!esOwner(sender) && !(await esAdmin(conn, chat, sender))) {
-    return m.reply(
-      '⛔ Solo los administradores del grupo o el owner pueden cambiar el antilink.'
-    )
-  }
-
-  const participanteBot = await obtenerParticipante(
-    conn,
-    chat,
-    conn.user?.id
-  )
-
-  if (
-    !participanteBot ||
-    !['admin', 'superadmin'].includes(participanteBot.admin)
-  ) {
-    return m.reply(
-      '⚠️ Necesito ser administrador para eliminar mensajes y expulsar usuarios.'
-    )
-  }
-
-  const config = cargarConfig()
-  const estadoActual = config.grupos[chat] === true
-  const nuevoEstado = !estadoActual
-
-  config.grupos[chat] = nuevoEstado
-
-  try {
-    guardarConfig(config)
-  } catch (e) {
-    console.error('[ANTILINK] Error guardando configuración:', e)
-
-    await conn.sendMessage(chat, {
-      text: '❌ No se pudo guardar la configuración del antilink.'
-    })
-
+  if (!String(chat || '').endsWith('@g.us')) {
     return
   }
 
-  await conn.sendMessage(chat, {
-    text: nuevoEstado
-      ? '✅ *ANTILINK ACTIVADO*\n\n🚫 Se eliminarán los enlaces de invitación de otros grupos y se expulsará a quienes los envíen.\n\n🛡️ Administradores y owners están exentos.'
-      : '🔕 *ANTILINK DESACTIVADO*\n\nLos enlaces de invitación de grupos ya no serán moderados.'
-  })
-}
-
-// ============================================================
-// 🚫 DETECTAR, BORRAR Y EXPULSAR
-// ============================================================
-
-handler.before = async function (m, { conn }) {
   try {
-    const chat = m.chat || m.key?.remoteJid
+    const permisos = await verificar(
+      conn,
+      chat,
+      m
+    )
 
-    if (!chat || !chat.endsWith('@g.us')) return
-    if (m.key?.fromMe || !m.message) return
+    if (
+      !permisos.owner &&
+      !esAdmin(permisos.autor)
+    ) {
+      return m.reply(
+        '⛔ Solo los administradores y owners pueden cambiar el antilink.'
+      )
+    }
 
     const config = cargarConfig()
 
-    if (config.grupos[chat] !== true) return
+    const nuevoEstado =
+      config.grupos[chat] !== true
 
-    const texto = limpiarTexto(obtenerTexto(m))
-
-    if (!texto || !GENERIC_GROUP_REGEX.test(texto)) return
-
-    const autor = obtenerAutor(m)
-
-    if (!autor || !m.key?.id) return
-
-    // 👑 Owners exentos
-    if (esOwner(autor)) return
-
-    // 🛡️ Administradores y superadministradores exentos
-    if (await esAdmin(conn, chat, autor)) return
-
-    // 🔐 Comprobar el enlace del grupo actual
-    const coincidencia = texto.match(GROUP_LINK_REGEX)
-
-    if (coincidencia) {
-      try {
-        const codigoActual = await conn.groupInviteCode(chat)
-
-        if (coincidencia[1] === codigoActual) return
-      } catch (e) {
-        console.error('[ANTILINK] No se pudo verificar el enlace actual:', e)
-      }
+    if (
+      nuevoEstado &&
+      !esAdmin(permisos.bot)
+    ) {
+      return m.reply(
+        '⚠️ Necesito ser administrador para activar el antilink.'
+      )
     }
 
-    // 🗑️ Borrar el mensaje
+    config.grupos[chat] = nuevoEstado
+
+    guardarConfig(config)
+
+    await conn.sendMessage(chat, {
+      text: nuevoEstado
+        ? '✅ *ANTILINK ACTIVADO*\n\n🚫 Se eliminarán los enlaces de otros grupos.\n\n⚠️ El infractor recibirá una advertencia antes de ser expulsado.\n\n🛡️ Administradores y owners están exentos.'
+        : '🔕 *ANTILINK DESACTIVADO*\n\nLos enlaces de invitación ya no serán moderados.'
+    })
+
+  } catch (error) {
+    registrarError(error)
+
+    console.error(
+      '[ANTILINK] Error de configuración:',
+      error.message
+    )
+  }
+}
+
+// ============================================================
+// 🚫 DETECTAR, ADVERTIR Y EXPULSAR
+// ============================================================
+
+handler.before = async function (m, contexto = {}) {
+  const conn = contexto.conn || this
+
+  const chat = m.chat || m.key?.remoteJid
+
+  if (!String(chat || '').endsWith('@g.us')) {
+    return
+  }
+
+  if (
+    m.fromMe ||
+    m.key?.fromMe ||
+    m.isBaileys
+  ) {
+    return
+  }
+
+  if (Date.now() < memoria.pausa) return
+
+  let bloqueo
+
+  try {
+    const config = cargarConfig()
+
+    if (config.grupos[chat] !== true) {
+      return
+    }
+
+    const texto = limpiarTexto(
+      obtenerTexto(m)
+    )
+
+    const enlaces = obtenerEnlaces(texto)
+
+    if (!enlaces.length || !m.key?.id) {
+      return
+    }
+
+    // ========================================================
+    // 🛡️ VERIFICAR PROTECCIONES
+    // ========================================================
+
+    const permisos = await verificar(
+      conn,
+      chat,
+      m
+    )
+
+    if (!permisos.autor) return
+    if (permisos.protegido) return
+    if (!esAdmin(permisos.bot)) return
+
+    const autor = normalizar(
+      permisos.autor.id ||
+      permisos.autor.jid
+    )
+
+    if (!autor) return
+
+    const identidad =
+      permisos.autorIds.find(id =>
+        id.endsWith('@s.whatsapp.net')
+      ) || autor
+
+    const clave = `${chat}:${identidad}`
+
+    if (memoria.activos.has(clave)) {
+      return
+    }
+
+    memoria.activos.add(clave)
+    bloqueo = clave
+
+    // ========================================================
+    // 🔐 PERMITIR EL ENLACE DEL GRUPO ACTUAL
+    // ========================================================
+
+    const codigoActual = await timeout(
+      conn.groupInviteCode(chat),
+      5000
+    )
+
+    // Si no se puede verificar el enlace propio,
+    // no expulsar por error.
+
+    if (!codigoActual) return
+
+    const enlacesExternos = enlaces.filter(
+      codigo => codigo !== codigoActual
+    )
+
+    if (!enlacesExternos.length) return
+
+    if (
+      cargarConfig().grupos[chat] !== true
+    ) {
+      return
+    }
+
+    // ========================================================
+    // 🗑️ PASO 1 — ELIMINAR MENSAJE
+    // ========================================================
+
     let borrado = false
 
     try {
       await conn.sendMessage(chat, {
         delete: {
+          ...m.key,
           remoteJid: chat,
           fromMe: false,
-          id: m.key.id,
-          participant: autor
+          participant:
+            m.key.participant || autor
         }
       })
 
       borrado = true
-    } catch (e) {
-      console.error('[ANTILINK] Error borrando mensaje:', e)
+
+    } catch (error) {
+      registrarError(error)
+
+      if (detectar429(error)) return
+
+      console.error(
+        '[ANTILINK] Error eliminando mensaje:',
+        error.message
+      )
     }
 
-    // 🚫 Expulsar al usuario
-    let expulsado = false
+    // ========================================================
+    // ⚠️ PASO 2 — ENVIAR ADVERTENCIA
+    // ========================================================
 
-    try {
-      await conn.groupParticipantsUpdate(chat, [autor], 'remove')
-      expulsado = true
-    } catch (e) {
-      console.error('[ANTILINK] Error expulsando usuario:', e)
-    }
-
-    // 📢 Aviso sin citar el mensaje original
-    let aviso = `🚫 @${autor.split('@')[0]}, no se permiten enlaces de otros grupos.\n\n`
-
-    aviso += borrado
-      ? '🗑️ Mensaje eliminado.'
-      : '⚠️ No pude eliminar el mensaje.'
-
-    aviso += '\n'
-
-    aviso += expulsado
-      ? '⛔ Usuario expulsado del grupo.'
-      : '⚠️ No pude expulsar al usuario. Verificá los permisos del bot.'
+    const aviso =
+      '🚫 *ANTILINK*\n\n' +
+      `👤 Usuario: @${autor.split('@')[0]}\n\n` +
+      '⚠️ No se permite compartir enlaces de otros grupos.\n\n' +
+      (
+        borrado
+          ? '🗑️ Mensaje eliminado.'
+          : '⚠️ No pude eliminar el mensaje.'
+      ) +
+      '\n\n⛔ Serás expulsado del grupo.'
 
     await conn.sendMessage(chat, {
       text: aviso,
       mentions: [autor]
     })
 
-  } catch (e) {
-    console.error('[ANTILINK] Error en moderación:', e)
+    // ========================================================
+    // ⏳ PASO 3 — ESPERAR
+    // ========================================================
+
+    await esperar(ESPERA_EXPULSION)
+
+    if (Date.now() < memoria.pausa) return
+
+    if (
+      cargarConfig().grupos[chat] !== true
+    ) {
+      return
+    }
+
+    // ========================================================
+    // 🛡️ VERIFICACIÓN FINAL
+    // ========================================================
+
+    const final = await verificar(
+      conn,
+      chat,
+      m
+    )
+
+    if (!final.autor) return
+    if (final.protegido) return
+    if (!esAdmin(final.bot)) return
+
+    const objetivo = normalizar(
+      final.autor.id ||
+      final.autor.jid
+    )
+
+    if (!objetivo) return
+
+    // ========================================================
+    // ⛔ PASO 4 — EXPULSAR
+    // ========================================================
+
+    const resultado =
+      await conn.groupParticipantsUpdate(
+        chat,
+        [objetivo],
+        'remove'
+      )
+
+    const respuestas = Array.isArray(resultado)
+      ? resultado
+      : []
+
+    if (
+      respuestas.some(item =>
+        Number(item?.status) === 429
+      )
+    ) {
+      memoria.pausa = Date.now() + PAUSA_429
+      return
+    }
+
+    const confirmado = respuestas.some(
+      item => Number(item?.status) === 200
+    )
+
+    if (!confirmado) {
+      const metadata = await metadataGrupo(
+        conn,
+        chat
+      )
+
+      const presente = metadata.participants.some(
+        p => coincide(
+          idsParticipante(p),
+          final.autorIds
+        )
+      )
+
+      if (presente) {
+        console.error(
+          '[ANTILINK] No se confirmó la expulsión.'
+        )
+      }
+    }
+
+  } catch (error) {
+    registrarError(error)
+
+    console.error(
+      '[ANTILINK] Error de moderación:',
+      error.message
+    )
+
+  } finally {
+    if (bloqueo) {
+      memoria.activos.delete(bloqueo)
+    }
   }
 }
 
@@ -320,7 +738,9 @@ handler.before = async function (m, { conn }) {
 // 📌 EXPORTACIÓN
 // ============================================================
 
-handler.command = ['antilink']
+handler.help = ['antilink']
+handler.tags = ['group']
+handler.command = /^antilink$/i
 handler.group = true
 
 export default handler

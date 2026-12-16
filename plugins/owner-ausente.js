@@ -1,8 +1,8 @@
 
 /**
  * WHATSAPP-BOT
- * OWNER AUSENTE V1.0
- * Disponibilidad independiente por propietario.
+ * OWNER AUSENTE V2.0
+ * SMART DETECTION EDITION
  */
 
 import fs from 'node:fs'
@@ -10,12 +10,12 @@ import path from 'node:path'
 
 const FILE = path.resolve('database/owners-ausentes.json')
 const ANTISPAM = 30000
-
-const KEY = Symbol.for('whatsapp-bot.owners-ausentes.v1')
+const KEY = Symbol.for('whatsapp-bot.owners-ausentes.v2')
 
 if (!globalThis[KEY]) {
     globalThis[KEY] = {
-        avisos: new Map()
+        avisos: new Map(),
+        pausa: 0
     }
 }
 
@@ -39,19 +39,17 @@ function guardar(data) {
         recursive: true
     })
 
-    const temporal = FILE + '.tmp'
-
     fs.writeFileSync(
-        temporal,
+        FILE + '.tmp',
         JSON.stringify(data, null, 2),
         { mode: 0o600 }
     )
 
-    fs.renameSync(temporal, FILE)
+    fs.renameSync(FILE + '.tmp', FILE)
 }
 
 // ============================================================
-// IDENTIDADES PN / LID
+// IDENTIDADES
 // ============================================================
 
 function normalizar(valor) {
@@ -71,7 +69,17 @@ function normalizar(valor) {
         : ''
 }
 
-async function conTimeout(promesa) {
+function unicos(valores) {
+    return [...new Set(
+        valores.map(normalizar).filter(Boolean)
+    )]
+}
+
+function coincide(a, b) {
+    return a.some(id => b.includes(id))
+}
+
+async function timeout(promesa, ms = 5000) {
     let timer
 
     try {
@@ -80,7 +88,7 @@ async function conTimeout(promesa) {
             new Promise(resolve => {
                 timer = setTimeout(
                     () => resolve(null),
-                    1500
+                    ms
                 )
             })
         ])
@@ -89,74 +97,184 @@ async function conTimeout(promesa) {
     }
 }
 
-async function identidades(conn, ...valores) {
-    const ids = new Set(
-        valores.map(normalizar).filter(Boolean)
-    )
+async function participantes(conn, m) {
+    try {
+        const metadata = await timeout(
+            conn.groupMetadata(m.chat)
+        )
+
+        return metadata?.participants || []
+
+    } catch {
+        return []
+    }
+}
+
+function idsParticipante(p) {
+    return unicos([
+        p.id,
+        p.jid,
+        p.lid,
+        p.pn,
+        p.phoneNumber
+    ])
+}
+
+async function resolver(conn, miembros, ...valores) {
+    const ids = new Set(unicos(valores))
 
     const mapping = conn.signalRepository?.lidMapping
 
-    if (!mapping) return [...ids]
+    if (mapping) {
+        await Promise.all([...ids].map(async jid => {
+            try {
+                let alias
 
-    await Promise.all([...ids].map(async jid => {
-        try {
-            let resultado
-
-            if (jid.endsWith('@lid')) {
-                if (typeof mapping.getPNForLID === 'function') {
-                    resultado = await conTimeout(
-                        mapping.getPNForLID(jid)
-                    )
+                if (jid.endsWith('@lid')) {
+                    if (typeof mapping.getPNForLID === 'function') {
+                        alias = await timeout(
+                            mapping.getPNForLID(jid),
+                            1500
+                        )
+                    }
+                } else {
+                    if (typeof mapping.getLIDForPN === 'function') {
+                        alias = await timeout(
+                            mapping.getLIDForPN(jid),
+                            1500
+                        )
+                    }
                 }
-            } else {
-                if (typeof mapping.getLIDForPN === 'function') {
-                    resultado = await conTimeout(
-                        mapping.getLIDForPN(jid)
-                    )
-                }
-            }
 
-            const alias = normalizar(resultado)
+                alias = normalizar(alias)
 
-            if (alias) ids.add(alias)
+                if (alias) ids.add(alias)
 
-        } catch {}
-    }))
+            } catch {}
+        }))
+    }
 
-    return [...ids]
-}
-
-function coincide(a, b) {
-    return a.some(id => b.includes(id))
-}
-
-async function obtenerOwners(conn) {
-    const lista = Array.isArray(global.owner)
-        ? global.owner
-        : []
-
-    const owners = await Promise.all(
-        lista.map(async entrada => {
-            const numero = Array.isArray(entrada)
-                ? entrada[0]
-                : entrada
-
-            const jid = normalizar(numero)
-
-            if (!jid) return null
-
-            return {
-                jid,
-                ids: await identidades(conn, jid)
-            }
-        })
+    const encontrados = miembros.filter(p =>
+        coincide(idsParticipante(p), [...ids])
     )
 
-    return owners.filter(Boolean)
+    if (encontrados.length === 1) {
+        for (const id of idsParticipante(encontrados[0])) {
+            ids.add(id)
+        }
+    }
+
+    const resultado = [...ids]
+
+    const pn = resultado.filter(id =>
+        id.endsWith('@s.whatsapp.net')
+    )
+
+    const lid = resultado.filter(id =>
+        id.endsWith('@lid')
+    )
+
+    if (pn.length > 1 || lid.length > 1) {
+        return []
+    }
+
+    return resultado
+}
+
+async function obtenerOwners(conn, miembros) {
+    const lista = Array.isArray(global.owner)
+        ? global.owner
+        : [global.owner]
+
+    const numeros = unicos(lista.map(entrada =>
+        Array.isArray(entrada)
+            ? entrada[0]
+            : entrada
+    ))
+
+    return Promise.all(numeros.map(async jid => ({
+        jid,
+        ids: await resolver(conn, miembros, jid)
+    })))
 }
 
 // ============================================================
-// TIEMPO DE AUSENCIA
+// DETECCIÓN DE CONTEXTOS
+// ============================================================
+
+function obtenerMenciones(m) {
+    const encontrados = []
+
+    function agregar(lista) {
+        if (Array.isArray(lista)) {
+            encontrados.push(...lista)
+        }
+    }
+
+    function contexto(ctx) {
+        if (!ctx || typeof ctx !== 'object') return
+
+        agregar(ctx.mentionedJid)
+
+        // Participante del mensaje citado.
+        if (ctx.quotedMessage && ctx.participant) {
+            encontrados.push(ctx.participant)
+        }
+    }
+
+    function recorrer(obj, profundidad = 0) {
+        if (!obj || typeof obj !== 'object') return
+        if (profundidad > 6) return
+
+        contexto(obj.contextInfo)
+
+        for (const [clave, valor] of Object.entries(obj)) {
+            if (
+                clave === 'quotedMessage' ||
+                clave === 'contextInfo' ||
+                Buffer.isBuffer(valor) ||
+                ArrayBuffer.isView(valor)
+            ) {
+                continue
+            }
+
+            if (
+                valor &&
+                typeof valor === 'object' &&
+                !Array.isArray(valor)
+            ) {
+                recorrer(valor, profundidad + 1)
+            }
+        }
+    }
+
+    agregar(m.mentionedJid)
+    agregar(m.mentions)
+
+    contexto(m.msg?.contextInfo)
+    contexto(m.message?.messageContextInfo)
+
+    recorrer(m.msg)
+    recorrer(m.message)
+    recorrer(m.fakeObj?.message)
+
+    if (m.quoted?.sender) {
+        encontrados.push(m.quoted.sender)
+    }
+
+    if (m.quoted?.key?.participant) {
+        encontrados.push(m.quoted.key.participant)
+    }
+
+    if (m.quoted?.key?.participantAlt) {
+        encontrados.push(m.quoted.key.participantAlt)
+    }
+
+    return unicos(encontrados)
+}
+
+// ============================================================
+// TIEMPO
 // ============================================================
 
 function tiempo(inicio) {
@@ -178,23 +296,16 @@ function tiempo(inicio) {
     return partes.join(' ') || 'Menos de un minuto'
 }
 
-// ============================================================
-// CONTROL ANTISPAM
-// ============================================================
-
-function permitido(clave) {
-    const ahora = Date.now()
-    const anterior = memoria.avisos.get(clave) || 0
-
-    return ahora - anterior >= ANTISPAM
+function esGrupo(m) {
+    return String(m.chat || '').endsWith('@g.us')
 }
 
-function registrarAviso(clave) {
-    memoria.avisos.set(clave, Date.now())
+function limpiarAvisos() {
+    const ahora = Date.now()
 
-    for (const [id, fecha] of memoria.avisos) {
-        if (Date.now() - fecha > ANTISPAM * 2) {
-            memoria.avisos.delete(id)
+    for (const [clave, fecha] of memoria.avisos) {
+        if (ahora - fecha >= ANTISPAM) {
+            memoria.avisos.delete(clave)
         }
     }
 
@@ -205,19 +316,9 @@ function registrarAviso(clave) {
     }
 }
 
-// ============================================================
-// REACCIONES
-// ============================================================
-
-async function reaccion(conn, m, emoji) {
-    try {
-        await conn.sendMessage(m.chat, {
-            react: {
-                text: emoji,
-                key: m.key
-            }
-        })
-    } catch {}
+function estadoOwner(data, owner) {
+    return data[owner.jid] ||
+        owner.ids.map(id => data[id]).find(e => e?.activo)
 }
 
 // ============================================================
@@ -232,26 +333,27 @@ const handler = async (m, {
     isROwner
 }) => {
 
-    if (!m.isGroup) return
-
-    if (!String(m.chat || '').endsWith('@g.us')) {
-        return
-    }
-
+    if (!esGrupo(m)) return
     if (!isOwner && !isROwner) return
 
     try {
-        const owners = await obtenerOwners(conn)
+        const miembros = await participantes(conn, m)
 
-        const sender = await identidades(
+        const owners = await obtenerOwners(
             conn,
+            miembros
+        )
+
+        const sender = await resolver(
+            conn,
+            miembros,
             m.sender,
             m.key?.participant,
             m.key?.participantAlt
         )
 
-        const encontrados = owners.filter(owner =>
-            coincide(owner.ids, sender)
+        const encontrados = owners.filter(o =>
+            coincide(o.ids, sender)
         )
 
         if (encontrados.length !== 1) {
@@ -263,14 +365,9 @@ const handler = async (m, {
         const owner = encontrados[0]
         const data = cargar()
 
-        // ====================================================
-        // CONSULTAR DISPONIBILIDAD
-        // ====================================================
-
-        if (command === 'disponibles') {
-
-            const lineas = owners.map((o, i) => {
-                const estado = data[o.jid]
+        if (command.toLowerCase() === 'disponibles') {
+            const bloques = owners.map((o, i) => {
+                const estado = estadoOwner(data, o)
 
                 return [
                     `👑 *Propietario ${i + 1}*`,
@@ -288,34 +385,32 @@ const handler = async (m, {
 
             return m.reply(
                 '╭━━〔 👑 DISPONIBILIDAD 〕━━╮\n\n' +
-                lineas.join('\n\n') +
+                bloques.join('\n\n') +
                 '\n\n╰━━〔 WHATSAPP-BOT 〕━━╯'
             )
         }
-
-        // ====================================================
-        // ACTIVAR / DESACTIVAR
-        // ====================================================
 
         const motivo = String(text || '')
             .replace(/[\r\n\t]+/g, ' ')
             .trim()
             .slice(0, 150)
 
-        const anterior = data[owner.jid]
+        const anterior = estadoOwner(data, owner)
+
+        // Eliminar registros anteriores de la misma identidad.
+        for (const id of unicos([
+            owner.jid,
+            ...owner.ids
+        ])) {
+            delete data[id]
+        }
 
         if (anterior?.activo && !motivo) {
-
-            delete data[owner.jid]
-
             guardar(data)
-
-            await reaccion(conn, m, '🟢')
 
             return m.reply(
                 '🟢 *OWNER DISPONIBLE*\n\n' +
-                'Tu estado de ausencia fue desactivado.\n\n' +
-                'Ya no se enviarán avisos cuando te mencionen.'
+                'Tu estado de ausencia fue desactivado.'
             )
         }
 
@@ -324,108 +419,119 @@ const handler = async (m, {
             motivo: motivo || 'No disponible temporalmente.',
             desde: anterior?.activo
                 ? anterior.desde
-                : Date.now()
+                : Date.now(),
+            ids: owner.ids
         }
 
         guardar(data)
 
-        await reaccion(conn, m, '🌙')
+        // Permitir un nuevo aviso al activar la ausencia.
+        for (const clave of memoria.avisos.keys()) {
+            if (clave.endsWith(':' + owner.jid)) {
+                memoria.avisos.delete(clave)
+            }
+        }
 
         return m.reply(
             '🌙 *OWNER AUSENTE*\n\n' +
             '🔴 Estado: No disponible\n' +
             `📝 Motivo: ${data[owner.jid].motivo}\n\n` +
-            'Se avisará automáticamente cuando te mencionen.'
+            'Se avisará cuando te mencionen o citen.'
         )
 
     } catch (error) {
         console.error(
-            '[OWNER AUSENTE]',
+            '[OWNER AUSENTE V2]',
             error.message
         )
     }
 }
 
 // ============================================================
-// DETECCIÓN AUTOMÁTICA DE MENCIONES
+// DETECCIÓN AUTOMÁTICA
 // ============================================================
 
-handler.before = async function (m) {
-
+handler.all = async function (m) {
     const conn = this
 
-    if (!m.isGroup || m.fromMe || m.isBaileys) {
-        return
-    }
-
-    if (!String(m.chat || '').endsWith('@g.us')) {
-        return
-    }
-
-    const menciones = [
-        ...new Set([
-            ...(Array.isArray(m.mentionedJid)
-                ? m.mentionedJid
-                : []),
-
-            ...(Array.isArray(m.msg?.contextInfo?.mentionedJid)
-                ? m.msg.contextInfo.mentionedJid
-                : [])
-        ].map(normalizar).filter(Boolean))
-    ]
-
-    if (!menciones.length) return
+    if (!esGrupo(m)) return
+    if (m.fromMe || m.key?.fromMe || m.isBaileys) return
+    if (Date.now() < memoria.pausa) return
 
     try {
+        const menciones = obtenerMenciones(m)
+
+        if (!menciones.length) return
+
         const data = cargar()
 
-        if (!Object.values(data).some(o => o?.activo)) {
+        if (!Object.values(data).some(e => e?.activo)) {
             return
         }
 
-        const owners = await obtenerOwners(conn)
+        const miembros = await participantes(conn, m)
 
-        const sender = await identidades(
+        const owners = await obtenerOwners(
             conn,
-            m.sender,
-            m.key?.participantAlt
+            miembros
         )
 
-        // Los propietarios no reciben avisos entre ellos.
-
-        if (owners.some(o => coincide(o.ids, sender))) {
-            return
-        }
+        const sender = await resolver(
+            conn,
+            miembros,
+            m.sender,
+            m.key?.participant,
+            m.key?.participantAlt
+        )
 
         const mencionados = await Promise.all(
             menciones.map(async jid => ({
                 jid,
-                ids: await identidades(conn, jid)
+                ids: await resolver(conn, miembros, jid)
             }))
         )
 
+        limpiarAvisos()
+
+        const actual = cargar()
         const ausentes = []
 
         for (const owner of owners) {
-
-            const estado = data[owner.jid]
+            const estado = estadoOwner(actual, owner)
 
             if (!estado?.activo) continue
 
+            const ids = unicos([
+                ...owner.ids,
+                ...(Array.isArray(estado.ids)
+                    ? estado.ids
+                    : [])
+            ])
+
+            // No avisar si el propietario se menciona a sí mismo.
+            if (coincide(ids, sender)) continue
+
             const mencionado = mencionados.find(item =>
-                coincide(item.ids, owner.ids)
+                coincide(item.ids, ids)
             )
 
             if (!mencionado) continue
 
             const clave = `${m.chat}:${owner.jid}`
 
-            if (!permitido(clave)) continue
+            if (memoria.avisos.has(clave)) continue
+
+            const participante = miembros.find(p =>
+                coincide(idsParticipante(p), ids)
+            )
+
+            const jid = normalizar(participante?.id) ||
+                mencionado.jid
 
             ausentes.push({
-                jid: mencionado.jid,
-                estado,
-                clave
+                jid,
+                clave,
+                estado
             })
         }
 
@@ -433,30 +539,25 @@ handler.before = async function (m) {
 
         const plural = ausentes.length > 1
 
-        const bloques = ausentes.map(({ jid, estado }) => {
-
-            const tag = '@' + jid.split('@')[0]
-
-            return [
-                `👤 Propietario: ${tag}`,
-                '🔴 Estado: No disponible',
-                `📝 Motivo: ${estado.motivo}`,
-                `⏳ Ausente desde hace: ${tiempo(estado.desde)}`
-            ].join('\n')
-        })
+        const bloques = ausentes.map(({ jid, estado }) => [
+            `👤 Propietario: @${jid.split('@')[0]}`,
+            '🔴 Estado: No disponible',
+            `📝 Motivo: ${estado.motivo}`,
+            `⏳ Ausente desde hace: ${tiempo(estado.desde)}`
+        ].join('\n'))
 
         const mensaje =
-            `🌙 *${plural ? 'OWNERS NO DISPONIBLES' : 'OWNER NO DISPONIBLE'}*\n\n` +
+            `🌙 *${plural
+                ? 'OWNERS NO DISPONIBLES'
+                : 'OWNER NO DISPONIBLE'}*\n\n` +
             bloques.join('\n\n') +
             '\n\n' +
             (plural
-                ? '_Por favor, esperá a que vuelvan a estar disponibles._'
-                : '_Por favor, esperá a que vuelva a estar disponible._')
-
-        // Reservar los avisos antes de enviar para evitar duplicados.
+                ? '_Esperá a que vuelvan a estar disponibles._'
+                : '_Esperá a que vuelva a estar disponible._')
 
         for (const item of ausentes) {
-            registrarAviso(item.clave)
+            memoria.avisos.set(item.clave, Date.now())
         }
 
         try {
@@ -466,28 +567,34 @@ handler.before = async function (m) {
                     text: mensaje,
                     mentions: ausentes.map(item => item.jid)
                 },
-                {
-                    quoted: m
-                }
+                { quoted: m }
             )
+
+            console.log(
+                `[OWNER AUSENTE V2] Avisos enviados: ${ausentes.length}`
+            )
+
         } catch (error) {
+            for (const item of ausentes) {
+                memoria.avisos.delete(item.clave)
+            }
 
             const status = error.output?.statusCode ||
                 error.statusCode
 
-            if (status === 429) {
-                for (const item of ausentes) {
-                    memoria.avisos.set(
-                        item.clave,
-                        Date.now() + 15 * 60 * 1000
-                    )
-                }
+            if (Number(status) === 429) {
+                memoria.pausa = Date.now() + 900000
             }
+
+            console.error(
+                '[OWNER AUSENTE V2] Error de envío:',
+                error.message
+            )
         }
 
     } catch (error) {
         console.error(
-            '[OWNER AUSENTE]',
+            '[OWNER AUSENTE V2]',
             error.message
         )
     }
@@ -504,9 +611,7 @@ handler.help = [
 ]
 
 handler.tags = ['owner']
-
 handler.command = /^(ausente|disponibles)$/i
-
 handler.group = true
 
 export default handler

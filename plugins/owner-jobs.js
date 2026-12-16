@@ -1,4 +1,4 @@
-// WORK ULTRA V3.1 REAL LIFE EDITION · UYU virtual · Node 24 ESM
+// WORK ULTRA V3.2 REAL LIFE EDITION · UYU virtual · Node 24 ESM
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -54,9 +54,10 @@ const MENU=`╭━━━〔 🇺🇾 〕━━━╮
 
 ╭─〔 📑 *CONTRATOS* 〕
 │ .contrato — Condiciones
-│ .aceptarcontrato — Firmar
-│ .rechazarcontrato — Rechazar
-│ .negociarcontrato <sueldo>
+│ .aceptarcontrato [@empleador]
+│ .rechazarcontrato [@empleador]
+│ .negociarcontrato [@empleador] <sueldo>
+│ También podés citar al empleador.
 │ .renunciar — Finalizar empleo
 ╰───────────────
 
@@ -94,7 +95,7 @@ const MENU=`╭━━━〔 🇺🇾 〕━━━╮
 ╰───────────────
 
 ━━━━━━━━━━━━━━━━
-*WHATSAPP-BOT · V3.1*
+*WHATSAPP-BOT · V3.2*
 🇺🇾 Dinero virtual sin valor real`
 // Respuestas institucionales para autoridades monetarias.
 const avisosOwner={
@@ -107,11 +108,42 @@ const avisosOwner={
  renunciar:['DIRECCIÓN GENERAL','No corresponde presentar una renuncia laboral desde una cuenta soberana.','Su autoridad no depende de un contrato.'],
  historiallaboral:['REGISTRO INSTITUCIONAL','Categoría: OWNER\nTrayectoria: Dirección empresarial\nDependencia salarial: Ninguna','Su trayectoria se mide en decisiones, no en jornales.']
 }
+// Una oferta pertenece al trabajador; la referencia al empleador solo la valida.
+async function validarRespuesta(conn,m,d,o,rest,cmd){
+ if(!o)throw Error('No tenés oferta pendiente.');
+ const menciones=[...new Set((m.mentionedJid||[]).map(norm).filter(Boolean))];
+ if(menciones.length>1)throw Error('Mencioná únicamente al empleador.');
+ const boss=new Set([o.boss,...(d.users[o.boss]?.ids||[])].map(norm).filter(Boolean));
+ const q=m.quoted;
+ const citado=norm(q?.sender||q?.key?.participant);
+ const botIds=[conn.user?.id,conn.user?.lid,conn.user?.jid].map(norm).filter(Boolean);
+ // Citar la oferta del bot también es válido: la oferta se busca por trabajador.
+ const citaBot=q?.fromMe===true||q?.key?.fromMe===true||botIds.includes(citado);
+ const j=menciones[0]||(!citaBot?citado:'');
+ if(j){
+  const a=await ids(conn,j,menciones.length?null:q?.key?.participantAlt);
+  if(!a.some(x=>boss.has(x))){
+   let t;let ps=[];
+   try{const meta=await Promise.race([conn.groupMetadata(m.chat),new Promise(r=>{t=setTimeout(()=>r(null),5000)})]);ps=meta?.participants||[]}catch{}finally{clearTimeout(t)}
+   const matches=ps.map(p=>[p.id,p.jid,p.lid,p.phoneNumber,p.pn].map(norm).filter(Boolean)).filter(p=>p.some(x=>a.includes(x)));
+   if(matches.length!==1||!matches[0].some(x=>boss.has(x)))throw Error('La persona indicada no es el empleador de tu oferta pendiente.');
+  }
+ }
+ const tokens=rest.split(/\s+/).filter(Boolean);
+ const etiquetas=tokens.filter(x=>/^@\d+$/.test(x));
+ if(etiquetas.length){
+  if(!menciones.length||etiquetas.length!==1||!etiquetas.every(x=>[...boss,...menciones].some(id=>id.split('@')[0]===x.slice(1))))throw Error('Usá una mención válida al empleador.');
+ }
+ const limpio=tokens.filter(x=>!/^@\d+$/.test(x)).join(' ');
+ if(cmd!=='negociarcontrato'&&limpio)throw Error('Usá el comando solo, citando o mencionando al empleador.');
+ return limpio;
+}
 const handler=async(m,{conn,command,text='',args=[],isOwner,isROwner})=>{if(!m.isGroup||!m.chat?.endsWith('@g.us'))return;const cmd=String(command).toLowerCase(),owner=isOwner===true||isROwner===true;if(ownerCmd.has(cmd)&&!owner)return;const chat=global.db?.data?.chats?.[m.chat];if(!chat?.games||chat.juegos===false){const now=Date.now();if(now-(mem.avisos.get(m.chat)||0)>=15000){mem.avisos.set(m.chat,now);if(mem.avisos.size>1000)mem.avisos.delete(mem.avisos.keys().next().value);await m.reply('🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.')}return}if(cmd==='menutrabajo')return m.reply(MENU);if(cmd==='trabajos')return m.reply(panel('👷','CATÁLOGO LABORAL','🚕 Taxista\n🚛 Camionero\n🧱 Albañil\n🏭 Operario\n💻 Programador\n🍔 Cocinero\n🔧 Mecánico\n👔 Gerente\n\nEl owner puede crear cualquier cargo.'));if(owner&&Object.hasOwn(avisosOwner,cmd)){const [titulo,cuerpo,frase]=avisosOwner[cmd];const jid=norm(m.key?.participant)||norm(m.sender);const mensaje=panel('🏛️',titulo,`Estimado/a ${jid?tag(jid):'Owner'}:\n\n${cuerpo}\n\n*ESTADO INSTITUCIONAL*\nCapital: ♾️ Ilimitado\nCategoría: Autoridad monetaria\n\n> ${frase}`,'WORK ULTRA | Dirección General · Juego virtual');return enviarMenciones(conn,m,{users:{}},mensaje)}if(mem.busy)return m.reply('⏳ Hay una operación en curso. Probá nuevamente.');mem.busy=true;let reply,d;try{d=load();const a=await ids(conn,m.sender,m.key?.participant,m.key?.participantAlt),me=account(d,a);let target,rest=String(text||args.join(' ')).trim();const targets=['ofrecercontrato','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','transferir','emitirdinero'];if(targets.includes(cmd)){const mention=m.mentionedJid||[];if(mention.length>1)throw Error('Elegí un solo usuario.');const j=mention[0]||m.quoted?.sender;if(!j)throw Error('Mencioná al usuario o citá su mensaje.');target=account(d,await ids(conn,j,mention.length?null:m.quoted?.key?.participantAlt));if(target===me)throw Error('No podés operar contigo mismo.');rest=rest.replace(/^@\d+\s*/,'').trim()}
 if(owner)d.users[me].owner=true;const u=d.users[me], c=active(d,me),o=d.offers[me],tc=target&&active(d,target);const offer=(job,salary,n,kind='nuevo',base=null)=>{if(d.offers[target])throw Error('Ya existe una propuesta pendiente.');d.offers[target]={id:randomUUID(),boss:me,job,salary,days:n,kind,base,created:Date.now(),counter:null};reply=panel('📄','PROPUESTA DE CONTRATACIÓN',`Expediente: ${ref('RH',d.offers[target].id)}\n\nEstimado/a ${tag(target)}:\nLa dirección presenta la siguiente propuesta laboral.\n\n*CONDICIONES LABORALES*\nEmpleador: ${tag(me)}\nCargo: ${job}\nModalidad: Contrato a término\nDuración: ${n} días\nRemuneración diaria: ${money(salary)}\nValor contractual: ${money(salary*n)}\n\nEstado: Pendiente de consentimiento\n\n.aceptarcontrato\n.rechazarcontrato\n.negociarcontrato <sueldo>`, 'Departamento de Recursos Humanos | Juego virtual')};
+if(['aceptarcontrato','rechazarcontrato','negociarcontrato'].includes(cmd))rest=await validarRespuesta(conn,m,d,o,rest,cmd);
 switch(cmd){case 'ofrecercontrato':{if(tc)throw Error('El usuario ya tiene contrato activo.');const [job,s,n,...extra]=rest.split('|').map(x=>x.trim());if(!clean(job)||extra.length)throw Error('Uso: .ofrecercontrato @usuario Taxista | 1500 | 30');offer(clean(job),integer(s),integer(n,365));break}
 case 'negociarcontrato':if(!o)throw Error('No tenés oferta pendiente.');o.counter=integer(rest);reply=panel('🤝','REVISIÓN SALARIAL',`Expediente: ${ref('RH',o.id)}\nEmpleador: ${tag(o.boss)}\nPostulante: ${tag(me)}\n\nOferta original: ${money(o.salary)}\nContrapropuesta: ${money(o.counter)}\nVariación: ${((o.counter/o.salary-1)*100).toFixed(2)}%\nNuevo valor contractual: ${money(o.counter*o.days)}\n\nPendiente de resolución empresarial.\n.aceptarnegociacion\n.rechazarnegociacion`);break;
-case 'aceptarnegociacion':case 'rechazarnegociacion':{const p=d.offers[target];if(!p||p.boss!==me||!p.counter)throw Error('No hay negociación tuya pendiente.');if(cmd==='aceptarnegociacion')p.salary=p.counter;p.counter=null;reply='🤝 '+(cmd==='aceptarnegociacion'?'Negociación aceptada.':'Contrapropuesta rechazada; se mantiene la oferta original.')+' El trabajador puede aceptar o rechazar.';break}
+case 'aceptarnegociacion':case 'rechazarnegociacion':{const p=d.offers[target];if(!p||p.boss!==me||!p.counter)throw Error('No hay negociación tuya pendiente.');if(cmd==='aceptarnegociacion')p.salary=p.counter;p.counter=null;reply='🤝 '+(cmd==='aceptarnegociacion'?'Negociación aceptada.':'Contrapropuesta rechazada; se mantiene la oferta original.')+`\nTrabajador: ${tag(target)}\nEmpleador: ${tag(me)}\nEl trabajador puede aceptar o rechazar.`;break}
 case 'aceptarcontrato':{if(!o||o.counter)throw Error('No hay oferta lista para firmar.');if(o.kind==='nuevo'&&c)throw Error('Ya tenés empleo.');if(o.kind!=='nuevo'&&(!c||c.id!==o.base))throw Error('La propuesta ya no corresponde al contrato vigente.');const now=Date.now();if(c)c.closed=now;d.contracts.push({id:o.id,worker:me,boss:o.boss,job:o.job,salary:o.salary,days:o.days,start:now,end:now+o.days*DAY,paid:0,closed:null});delete d.offers[me];reply=panel('📄','CONTRATO DE TRABAJO',resumen(d.contracts.at(-1))+'\n\nEstado: VIGENTE\n\n*CONDICIONES ACORDADAS*\nCada jornada corresponde a 24 horas completas. Los haberes se retiran mediante .cobrar. Las modificaciones requieren consentimiento.\n\nFirmas virtuales: empleador y trabajador conformes.', 'Documento de juego sin validez jurídica');break}
 case 'rechazarcontrato':if(!o)throw Error('No tenés oferta.');delete d.offers[me];reply=panel('📄','RESOLUCIÓN DE OFERTA',`Expediente: ${ref('RH',o.id)}\nPostulante: ${tag(me)}\nEmpleador: ${tag(o.boss)}\nEstado: RECHAZADA\nNo se formalizó la contratación.`);break;
 case 'aumento':case 'ascender':case 'renovarcontrato':if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.');offer(cmd==='ascender'?clean(rest)||tc.job:tc.job,cmd==='aumento'?integer(rest):tc.salary,cmd==='renovarcontrato'?integer(rest,365):Math.max(1,Math.ceil((tc.end-Date.now())/DAY)),cmd,tc.id);break;

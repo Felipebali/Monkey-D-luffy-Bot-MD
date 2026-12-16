@@ -1,5 +1,5 @@
 /**
- * WHATSAPP-BOT — SOUND STICKER V3.1
+ * WHATSAPP-BOT — SOUND STICKER V3.2
  * Sin límite de duración para descarga parcial.
  * Sticker animado con audio integrado.
  * Sin API Key ni paquetes adicionales.
@@ -72,7 +72,7 @@ async function react(conn, m, emoji) {
 
 function menu(prefix) {
     return `
-╭━━〔 🔊 SOUND STICKER V3.1 〕━━╮
+╭━━〔 🔊 SOUND STICKER V3.2 〕━━╮
 ┃
 ┃ 🎬 Sticker animado con sonido
 ┃
@@ -609,7 +609,7 @@ async function descargarEnlace(texto, folder) {
             }
 
             console.log(
-                `[SU-YOUTUBE V3.1] Intento ${i + 1}` +
+                `[SU-YOUTUBE V3.2] Intento ${i + 1}` +
                 `/${intentos.length} | ` +
                 intento.nombre
             )
@@ -699,7 +699,7 @@ async function descargarEnlace(texto, folder) {
                     }
 
                     console.error(
-                        '[SU-YOUTUBE V3.1] Archivo inválido:',
+                        '[SU-YOUTUBE V3.2] Archivo inválido:',
                         detalleError(error)
                     )
 
@@ -707,7 +707,7 @@ async function descargarEnlace(texto, folder) {
                 }
 
                 console.log(
-                    '[SU-YOUTUBE V3.1] Descarga correcta | ' +
+                    '[SU-YOUTUBE V3.2] Descarga correcta | ' +
                     (stat.size / 1024 / 1024)
                         .toFixed(2) +
                     ' MB'
@@ -729,7 +729,7 @@ async function descargarEnlace(texto, folder) {
             const detalle = detalleError(error)
 
             console.error(
-                `[SU-YOUTUBE V3.1] Intento ${i + 1}:`,
+                `[SU-YOUTUBE V3.2] Intento ${i + 1}:`,
                 detalle
             )
 
@@ -784,7 +784,7 @@ async function descargarEnlace(texto, folder) {
     if (ultimoError) {
 
         console.error(
-            '[SU-YOUTUBE V3.1] Error final:',
+            '[SU-YOUTUBE V3.2] Error final:',
             detalleError(ultimoError)
         )
     }
@@ -1007,79 +1007,47 @@ async function crearSticker(
         { fps: 6, quality: 25 }
     ]
 
-    let entrada = source
-    let indice = info.videoIndex
-    let rango = info.colorRange === 'pc' ? 'pc' : 'tv'
-    let reparado = false
     let ultimoError = null
     let convertido = false
     const inicio = Date.now()
-
+    const candidatos = [...new Set([ffmpeg, process.env.SU_FFMPEG_PATH, '/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg'].filter(Boolean))]
+    let motor = null
+    let modo = null
     function restante() {
         const ms = CONFIG.timeout - (Date.now() - inicio)
         if (ms <= 0) throw new Error('VIDEO_TIMEOUT')
         return ms
     }
-
     for (const perfil of perfiles) {
-        const filtro = [
-            `fps=${perfil.fps}`,
-            'scale=512:512:force_original_aspect_ratio=decrease',
-            'setsar=1',
-            'format=rgba',
-            'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0'
-        ].join(',')
-
-        async function convertir() {
-            await fs.rm(output, { force: true })
-            await exec(ffmpeg, [
-                '-hide_banner', '-loglevel', 'error', '-y',
-                '-color_range', rango, '-i', entrada,
-                '-t', String(info.duration), '-map', `0:${indice}`,
-                '-vf', filtro, '-an', '-sn', '-dn',
-                '-c:v', 'libwebp_anim', '-lossless', '0',
-                '-quality', String(perfil.quality),
-                '-compression_level', '4', '-loop', '0',
-                '-threads', '2', output
-            ], { timeout: restante(), maxBuffer: 2 * 1024 * 1024 })
-        }
-
-        try {
-            await convertir()
-        } catch (error) {
-            ultimoError = error
-            const detalle = detalleError(error)
-            if (/ENOSPC|no space left/i.test(detalle)) throw error
-            if (/Invalid color range/i.test(detalle) && !reparado) {
-                reparado = true
-                const bsf = { h264: 'h264_metadata', hevc: 'hevc_metadata' }[info.videoCodec]
-                if (bsf) {
-                    try {
-                        const limpio = path.join(folder, 'color-fixed.mp4')
-                        await exec(ffmpeg, [
-                            '-hide_banner', '-loglevel', 'error', '-y',
-                            '-i', source, '-map', `0:${info.videoIndex}`,
-                            '-t', String(info.duration), '-c:v', 'copy',
-                            '-bsf:v', `${bsf}=video_full_range_flag=${rango === 'pc' ? 1 : 0}`,
-                            '-color_range', rango, '-an', '-sn', '-dn', limpio
-                        ], { timeout: restante(), maxBuffer: 2 * 1024 * 1024 })
-                        entrada = limpio
-                        indice = 0
-                        await convertir()
-                        ultimoError = null
-                    } catch (fallo) {
-                        ultimoError = fallo
-                        console.error('[SU V3.1] Reparación de color:', detalleError(fallo))
-                        continue
-                    }
-                } else {
-                    continue
-                }
-            } else {
-                console.error('[SU V3.1] Perfil fallido:', detalle)
-                continue
+        const intentos = motor ? [[motor, modo]] : candidatos.flatMap(bin => [[bin, 'auto'], [bin, 'full'], [bin, 'limited']])
+        let correcto = false
+        for (const [bin, rango] of intentos) {
+            try {
+                await fs.rm(output, { force: true })
+                const filtro = [
+                    `fps=${perfil.fps}`,
+                    'scale=512:512:force_original_aspect_ratio=decrease:out_range=tv',
+                    'setsar=1', 'format=yuva420p',
+                    'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0'
+                ].join(',')
+                await exec(bin, [
+                    '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                    ...(rango === 'auto' ? [] : ['-color_range', rango === 'full' ? 'pc' : 'tv']),
+                    '-i', source, '-t', String(info.duration), '-map', `0:${info.videoIndex}`,
+                    '-vf', filtro, '-an', '-sn', '-dn', '-c:v', 'libwebp_anim',
+                    '-pix_fmt', 'yuva420p', '-lossless', '0', '-quality', String(perfil.quality),
+                    '-compression_level', '4', '-loop', '0', '-threads', '2', output
+                ], { timeout: restante(), maxBuffer: 2 * 1024 * 1024 })
+                motor = bin; modo = rango; correcto = true
+                console.log(`[SU V3.2] Conversión: ${path.basename(bin)} | rango ${rango}`)
+                break
+            } catch (error) {
+                ultimoError = error
+                if (/ENOSPC|no space left/i.test(detalleError(error))) throw error
+                console.warn(`[SU V3.2] Conversión ${rango}:`, detalleError(error).split('\n')[0])
             }
         }
+        if (!correcto) throw ultimoError || new Error('VIDEO_CONVERSION_FAILED')
         convertido = true
 
         const stat = await fs.stat(output)
@@ -1577,7 +1545,7 @@ const handler = async (
         if (entrada) {
 
             console.log(
-                '[SU V3.1] Procesando enlace de YouTube.'
+                '[SU V3.2] Procesando enlace de YouTube.'
             )
 
             source = await descargarEnlace(
@@ -1588,7 +1556,7 @@ const handler = async (
         } else {
 
             console.log(
-                '[SU V3.1] Procesando video de WhatsApp.'
+                '[SU V3.2] Procesando video de WhatsApp.'
             )
 
             source = await descargarMedia(
@@ -1603,7 +1571,7 @@ const handler = async (
         )
 
         console.log(
-            `[SU V3.1] Duración: ${info.duration}s`
+            `[SU V3.2] Duración: ${info.duration}s`
         )
 
         const sticker = await crearSticker(
@@ -1632,7 +1600,7 @@ const handler = async (
     } catch (error) {
 
         console.error(
-            '[SU V3.1] ERROR:',
+            '[SU V3.2] ERROR:',
             detalleError(error)
         )
 
@@ -1672,13 +1640,13 @@ const handler = async (
                 )
 
                 console.log(
-                    '[SU V3.1] Archivos temporales eliminados.'
+                    '[SU V3.2] Archivos temporales eliminados.'
                 )
 
             } catch (error) {
 
                 console.error(
-                    '[SU V3.1] Error de limpieza:',
+                    '[SU V3.2] Error de limpieza:',
                     detalleError(error)
                 )
             }
@@ -1703,7 +1671,7 @@ handler.command =
 handler.group = true
 
 console.log(
-    '[SU V3.1] SOUND STICKER cargado correctamente.'
+    '[SU V3.2] SOUND STICKER cargado correctamente.'
 )
 
 export default handler

@@ -1,7 +1,7 @@
 
 /**
  * 📂 plugins/sticker.js
- * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.1 AUTO TRIM
+ * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.2 COLOR FIX
  *
  * 📚 .ss — Menú de stickers
  * ✂️ .s — Sticker normal
@@ -908,19 +908,58 @@ async function procesarVideo(media, textoPNG, tempDir) {
     const info = await analizarVideo(input)
     const stream = info.streams.find(v => v.codec_type === 'video' && !v.disposition?.attached_pic)
     if (textoPNG) await fs.writeFile(overlay, textoPNG)
-    for (const [fps, quality] of [[15,75],[12,55],[10,40],[8,25]]) {
-        const base = `[0:${stream.index}]fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`
-        const filtro = textoPNG ? `${base}[base];[base][1:v]overlay=0:0:format=auto[v]` : `${base}[v]`
-        await exec(ffmpeg, [ '-hide_banner','-loglevel','error','-nostdin','-y','-i',input,
-            ...(textoPNG ? ['-i',overlay] : []), '-filter_complex_threads','1','-filter_complex',filtro,
-            '-map','[v]','-an','-sn','-dn','-t',String(Math.min(MAX_DURATION, Number(info.format.duration))),'-c:v','libwebp_anim',
-            '-quality',String(quality),'-compression_level','4','-loop','0','-threads','2',output
-        ], {timeout:60000,maxBuffer:1024*1024})
-        const webp = await fs.readFile(output)
-        const meta = await sharp(webp).metadata()
-        if (meta.format !== 'webp' || !meta.width || !meta.height) throw new Error('INVALID_STICKER')
-        if (webp.length <= 480*1024) return webp
+    const inicio = Date.now()
+    const rango = stream.color_range === 'pc' ? 'pc' : 'tv'
+    const perfiles = [[15,75],[12,55],[10,40],[8,25]]
+    const intentos = [{ bin: ffmpeg, source: input, index: stream.index, rango: null },
+        { bin: ffmpeg, source: input, index: stream.index, rango }]
+    // Un FFmpeg del sistema puede tener correcciones ausentes en el binario npm.
+    intentos.push({ bin: 'ffmpeg', source: input, index: stream.index, rango })
+    let ultimoError = null
+    let convertido = false
+    const ejecutar = (bin, args) => {
+        const restante = 120000 - (Date.now() - inicio)
+        if (restante <= 0) throw new Error('VIDEO_TIMEOUT')
+        return exec(bin, args, {timeout: Math.min(45000, restante), maxBuffer: 1024*1024, killSignal: 'SIGKILL'})
     }
+    const codec = stream.codec_name
+    const bsf = codec === 'h264' ? 'h264_metadata' : codec === 'hevc' ? 'hevc_metadata' : null
+    if (bsf) {
+        const reparado = path.join(tempDir, 'color.mp4')
+        try {
+            await ejecutar(ffmpeg, ['-hide_banner','-loglevel','error','-nostdin','-y','-i',input,
+                '-map',`0:${stream.index}`,'-t',String(MAX_DURATION),'-c:v','copy',
+                '-bsf:v',`${bsf}=video_full_range_flag=${rango === 'pc' ? 1 : 0}`, '-color_range',rango,reparado])
+            intentos.splice(2,0,{bin:ffmpeg,source:reparado,index:0,rango})
+        } catch (error) {
+            console.warn('[STICKER V2.2] No se pudo normalizar el encabezado de color.')
+        }
+    }
+    for (const intento of intentos) {
+        for (const [fps, quality] of perfiles) {
+            const base = `[0:${intento.index}]fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,format=yuva420p,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`
+            const filtro = textoPNG ? `${base}[base];[base][1:v]overlay=0:0:format=yuv420:alpha=straight,format=yuva420p[v]` : `${base}[v]`
+            try {
+                await fs.rm(output,{force:true})
+                await ejecutar(intento.bin, ['-hide_banner','-loglevel','error','-nostdin','-y',
+                    ...(intento.rango ? ['-color_range',intento.rango] : []), '-i',intento.source,
+                    ...(textoPNG ? ['-i',overlay] : []), '-filter_complex_threads','1','-filter_complex',filtro,
+                    '-map','[v]','-an','-sn','-dn','-t',String(Math.min(MAX_DURATION,Number(info.format.duration))),
+                    '-c:v','libwebp_anim','-quality',String(quality),'-compression_level','4','-loop','0','-threads','2',output])
+                const webp = await fs.readFile(output)
+                const meta = await sharp(webp).metadata()
+                if (meta.format !== 'webp' || meta.width !== 512 || (meta.pageHeight || meta.height) !== 512) throw new Error('INVALID_STICKER')
+                convertido = true
+                if (webp.length <= 475*1024) return webp
+            } catch (error) {
+                ultimoError = error
+                console.warn('[STICKER V2.2] Conversión alternativa:', String(error.stderr || error.code || error.message).slice(0,500))
+                break
+            }
+        }
+    }
+    if (!convertido && ultimoError) throw ultimoError
+
     throw new Error('STICKER_TOO_LARGE')
 }
 

@@ -1,7 +1,7 @@
 
 /**
  * 📂 plugins/sticker.js
- * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.0 DIRECT WEBP
+ * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.1 AUTO TRIM
  *
  * 📚 .ss — Menú de stickers
  * ✂️ .s — Sticker normal
@@ -122,7 +122,7 @@ const MENU = `
 ┃     existentes y animados.
 ┃
 ┃ 🎞️ Imágenes, GIF y videos
-┃ ⏱️ Máximo 8 segundos
+┃ ⏱️ Recorte automático a 8 segundos
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
@@ -159,7 +159,7 @@ const MENU = `
 ╭━━━〔 ⚙️ 𝑰𝑵𝑭𝑶𝑹𝑴𝑨𝑪𝑰Ó𝑵 〕━━━╮
 ┃
 ┃ 📝 Máximo: 150 caracteres
-┃ ⏱️ Duración: 8 segundos
+┃ ⏱️ Duración final: hasta 8 segundos
 ┃ 📦 Tamaño máximo: 20 MB
 ┃ 🏷️ Pack personalizado
 ┃ 🟢 Sin cooldown
@@ -889,7 +889,7 @@ async function analizarVideo(input) {
     }
 
     if (duration > MAX_DURATION) {
-        throw new Error('MAX_DURATION')
+        console.log('[STICKER] Recorte automático a 8 segundos.');
     }
 
     return info
@@ -913,7 +913,7 @@ async function procesarVideo(media, textoPNG, tempDir) {
         const filtro = textoPNG ? `${base}[base];[base][1:v]overlay=0:0:format=auto[v]` : `${base}[v]`
         await exec(ffmpeg, [ '-hide_banner','-loglevel','error','-nostdin','-y','-i',input,
             ...(textoPNG ? ['-i',overlay] : []), '-filter_complex_threads','1','-filter_complex',filtro,
-            '-map','[v]','-an','-sn','-dn','-t',String(MAX_DURATION),'-c:v','libwebp_anim',
+            '-map','[v]','-an','-sn','-dn','-t',String(Math.min(MAX_DURATION, Number(info.format.duration))),'-c:v','libwebp_anim',
             '-quality',String(quality),'-compression_level','4','-loop','0','-threads','2',output
         ], {timeout:60000,maxBuffer:1024*1024})
         const webp = await fs.readFile(output)
@@ -1070,12 +1070,7 @@ const handler = async (m, {
         )
     }
 
-    if (Number(msg.seconds || 0) > MAX_DURATION) {
 
-        return m.reply(
-            '☁️ El video no puede durar más de 8 segundos.'
-        )
-    }
 
     if (Number(msg.fileLength || 0) > MAX_SIZE) {
 

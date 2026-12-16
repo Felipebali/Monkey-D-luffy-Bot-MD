@@ -1,8 +1,8 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — PREGUNTA ULTRA V2.1
- * Free Random Edition
+ * WHATSAPP-BOT — PREGUNTA ULTRA V3.1
+ * Sin Filtro Edition
  * ============================================================
  *
  * Sin preguntas predefinidas.
@@ -37,6 +37,15 @@ const procesando = new Set()
 const historial = new Map()
 const historialRespuestas = new Map()
 const avisos = new Map()
+const identidadesCache = new Map()
+let pausaHasta = 0
+
+function timeout(p, ms = 1500) {
+    let timer
+    return Promise.race([Promise.resolve(p), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Timeout")), ms)
+    })]).finally(() => clearTimeout(timer))
+}
 
 // ============================================================
 // 🎲 RESPUESTAS UNIVERSALES
@@ -102,7 +111,97 @@ const RESPUESTAS = [
 
     '🍀 La suerte eligió a {user}.',
 
-    '🤷 El sorteo decidió: {user}.'
+    '🤷 El sorteo decidió: {user}.',
+    '🎲 El mate de la suerte eligió a {user}.',
+    '🎲 La tómbola del barrio señala a {user}.',
+    '🎲 El oráculo del grupo sorteó a {user}.',
+    '🎲 La computadora del azar eligió a {user}.',
+    '🎲 El comité imaginario sorteó a {user}.',
+    '🎲 La ruleta del Uruguay eligió a {user}.',
+    '🎲 El dado cayó del lado de {user}.',
+    '🎲 El universo tiró los dados y salió {user}.',
+    '🎲 La suerte anda de paseo con {user}.',
+    '🎲 El algoritmo del mate eligió a {user}.',
+    '🎲 El sombrero mágico seleccionó a {user}.',
+    '🎲 La máquina de la fortuna eligió a {user}.',
+    '🎲 El sorteo del día señala a {user}.',
+    '🎲 La moneda imaginaria eligió a {user}.',
+    '🎲 El destino de esta ronda eligió a {user}.',
+    '🎲 El bolillero señaló a {user}.',
+    '🎲 La ruleta intergaláctica eligió a {user}.',
+    '🎲 El azar hizo su jugada con {user}.',
+    '🎲 La calculadora de la suerte eligió a {user}.',
+    '🎲 El sorteo sorpresa eligió a {user}.',
+    '🎲 La fortuna del grupo señaló a {user}.',
+    '🎲 El radar del azar encontró a {user}.',
+    '🎲 El dado mágico eligió a {user}.',
+    '🎲 La ruleta del recreo eligió a {user}.',
+    '🎲 El sorteo relámpago señala a {user}.',
+    '🎲 El mate cósmico eligió a {user}.',
+    '🎲 La bolilla ganadora corresponde a {user}.',
+    '🎲 El universo hizo un sorteo y salió {user}.',
+    '🎲 La suerte de esta vuelta eligió a {user}.',
+    '🎲 El veredicto del azar señala a {user}.',
+    "😂 La ruleta no tiene la culpa de esta pelotudez, salió {user}.",
+    "💀 No me rompan las bolas, el algoritmo eligió a {user}.",
+    "🧉 Consulté con el Ministerio de la Boludez y salió {user}.",
+    "🎰 La timba decidió, ahora arréglense entre ustedes: {user}.",
+    "🗿 No tengo pruebas ni pienso buscarlas. El sorteo eligió a {user}.",
+    "🤖 Me programaron para estas boludeces. Hoy salió {user}.",
+    "🍿 Se armó el puterío: la ruleta eligió a {user}.",
+    "📢 Que se vaya todo al carajo, salió {user}.",
+    "🧉 La yerba estaba lavada y el destino señaló a {user}.",
+    "⚖️ El juzgado de las pelotudeces sorteó a {user}.",
+    "🎲 La puta madre, qué suspenso. Salió {user}.",
+    "📺 Interrumpimos esta novela de mierda para anunciar a {user}.",
+    "🛸 Hasta los extraterrestres quieren saber por qué salió {user}.",
+    "🧯 Traigan un extintor para este quilombo: salió {user}.",
+    "🥁 Redoble de tambores, manga de rompebolas: {user}.",
+    "🪄 Abracadabra, qué carajo hago acá. Salió {user}.",
+    "🐼 El panda tiró los dados y se lavó las manos: {user}.",
+    "🍺 La ruleta está de joda y eligió a {user}.",
+    "📡 Desde el satélite de las boludeces confirmamos: {user}.",
+    "🧉 Ni el mate me salva de este circo. Salió {user}.",
+    "🎭 Se abre el telón de este quilombo: {user}.",
+    "💸 Gasté electricidad en esta pavada y salió {user}.",
+    "🔮 Mi bola de cristal está hecha mierda, pero marca a {user}.",
+    "🚽 El algoritmo salió del baño con un resultado: {user}.",
+    "📜 Según el decreto nacional de la joda, salió {user}.",
+    "🎰 Que nadie venga a llorar al casino: salió {user}.",
+    "🦆 Hasta un pato entiende esta ruleta. Hoy toca {user}.",
+    "🎤 Se suspende el discurso presidencial para anunciar a {user}.",
+    "🧠 Quemé dos neuronas calculando esta boludez: {user}.",
+    "🧉 Bo, dejen de hacer tanto quilombo. Salió {user}.",
+    "💥 El sorteo explotó como una garrafa de chistes: {user}.",
+    "🤡 El circo abrió las puertas y la tómbola eligió a {user}.",
+    "🗳️ Con cero votos y mucho chamuyo, el azar eligió a {user}.",
+    "🧻 El certificado oficial de esta pavada lleva el nombre de {user}.",
+    "📣 No hay devolución ni garantía, salió {user}.",
+    "🦴 El perro del algoritmo trajo un papelito: {user}.",
+    "🚀 La NASA gastó un presupuesto imaginario para sortear a {user}.",
+    "🎬 Netflix no quiso comprar este quilombo. Salió {user}.",
+    "🐌 Hasta un caracol llegó antes que mi respuesta: {user}.",
+    "⚡ La ruleta hizo cortocircuito de tanto boludeo: {user}.",
+    "🧉 El mate dictó sentencia: hoy la joda sigue con {user}.",
+    "🪙 Tiré una moneda al aire y cayó en este desastre: {user}.",
+    "🧙 El brujo se fue a la mierda y dejó escrito {user}.",
+    "📻 Radio Quilombo FM anuncia el resultado: {user}.",
+    "🧨 Que empiece el despelote, la suerte eligió a {user}.",
+    "🍕 Ni una porción de pizza me pagan por esto. Salió {user}.",
+    "🛒 En la caja del supermercado del azar salió {user}.",
+    "🎪 La tómbola del barrio se puso las pilas: {user}.",
+    "💀 La paciencia del bot murió, pero el sorteo sigue: {user}.",
+    "🧊 Pongan hielo al servidor, que salió {user}.",
+    "🧉 La República Oriental del Boludeo presenta a {user}.",
+    "🧮 Hice cuentas al pedo, el azar eligió a {user}.",
+    "🛎️ Servicio de atención al quilombo: salió {user}.",
+    "🎮 El joystick del destino eligió a {user}.",
+    "🧹 Barrí las excusas y encontré el resultado: {user}.",
+    "🐸 El sapo de la suerte croó el nombre de {user}.",
+    "🥴 Qué manera de gastar internet al santo pedo: {user}.",
+    "🗿 El oráculo se cagó de risa y sorteó a {user}.",
+    "🎯 Sin vueltas ni tanta mierda: salió {user}.",
+    "🍿 Agarren los pochoclos, que el sorteo eligió a {user}."
 ]
 
 // ============================================================
@@ -121,7 +220,7 @@ function juegosActivos(chatId) {
 
     return Boolean(
         chat &&
-        chat.games &&
+        (chat.games === true || (chat.games === undefined && chat.juegos === true)) &&
         chat.juegos !== false
     )
 }
@@ -156,6 +255,7 @@ async function avisarDesactivados(
     if (avisos.has(m.chat)) return
 
     avisos.set(m.chat, ahora)
+    limitarMapa(avisos)
 
     try {
 
@@ -227,13 +327,15 @@ async function obtenerIdentidades(conn, valor) {
     if (!jid) return ids
 
     ids.add(jid)
+    const cached = identidadesCache.get(jid)
+    if (cached && cached.vence > Date.now()) return new Set(cached.ids)
 
     try {
 
         if (typeof conn.decodeJid === 'function') {
 
             const decoded = normalizarJid(
-                await conn.decodeJid(jid)
+                await timeout(conn.decodeJid(jid))
             )
 
             if (decoded) ids.add(decoded)
@@ -256,7 +358,7 @@ async function obtenerIdentidades(conn, valor) {
             ) {
 
                 const pn = normalizarJid(
-                    await mapping.getPNForLID(jid)
+                    await timeout(mapping.getPNForLID(jid))
                 )
 
                 if (pn) ids.add(pn)
@@ -267,9 +369,8 @@ async function obtenerIdentidades(conn, valor) {
                 typeof mapping.getLIDForPN === 'function'
             ) {
 
-                const lid = normalizarJid(
-                    await mapping.getLIDForPN(jid)
-                )
+                const raw = await timeout(mapping.getLIDForPN(jid))
+                const lid = normalizarJid(/^\d+$/.test(String(raw)) ? raw + "@lid" : raw)
 
                 if (lid) ids.add(lid)
             }
@@ -277,6 +378,11 @@ async function obtenerIdentidades(conn, valor) {
 
     } catch (error) {}
 
+    if (ids.size > 1) {
+        identidadesCache.delete(jid)
+        identidadesCache.set(jid, { ids: [...ids], vence: Date.now() + 300000 })
+        while (identidadesCache.size > 5000) identidadesCache.delete(identidadesCache.keys().next().value)
+    }
     return ids
 }
 
@@ -297,7 +403,8 @@ async function obtenerProtegidos(conn, m) {
         valores.push(
             conn.user.id,
             conn.user.lid,
-            conn.user.jid
+            conn.user.jid,
+            conn.user.phoneNumber
         )
     }
 
@@ -305,7 +412,7 @@ async function obtenerProtegidos(conn, m) {
 
     if (CONFIG.excluirAutor) {
 
-        valores.push(m.sender)
+        valores.push(m.sender, m.senderPn, m.senderLid, m.key?.participant, m.key?.participantAlt)
     }
 
     // Excluir owners.
@@ -360,9 +467,7 @@ async function obtenerParticipantes(
 
     if (!Array.isArray(lista) || !lista.length) {
 
-        const metadata = await conn.groupMetadata(
-            m.chat
-        )
+        const metadata = await timeout(conn.groupMetadata(m.chat), 5000)
 
         lista = metadata.participants || []
     }
@@ -376,32 +481,25 @@ async function obtenerParticipantes(
 
     const disponibles = []
 
-    for (const participante of lista) {
+    const resueltos = []
+    for (let i = 0; i < lista.length; i += 16) {
+        resueltos.push(...await Promise.all(lista.slice(i, i + 16).map(async p => {
+            const jid = normalizarJid(p?.id || p?.jid || p)
+            return { participante: p, jid, ids: await obtenerIdentidades(conn, jid) }
+        })))
+    }
+    for (const { participante, jid, ids } of resueltos) {
 
         if (!participante) continue
 
-        const jid = normalizarJid(
-
-            participante.id ||
-
-            participante.jid ||
-
-            participante
-        )
-
         if (!jid) continue
-
-        const ids = await obtenerIdentidades(
-            conn,
-            jid
-        )
 
         const pn = normalizarJid(
             participante.phoneNumber
         )
 
         const lid = normalizarJid(
-            participante.lid
+            /^\d+$/.test(String(participante.lid)) ? participante.lid + "@lid" : participante.lid
         )
 
         if (pn) ids.add(pn)
@@ -515,7 +613,7 @@ function sortearParticipante(
 function obtenerRespuesta(chat) {
 
     let usadas =
-        historialRespuestas.get(chat) || []
+        [...(historialRespuestas.get(chat) || [])]
 
     const anterior =
         usadas[usadas.length - 1]
@@ -600,7 +698,7 @@ const handler = async (m, {
     // 👥 EXCLUSIVAMENTE EN GRUPOS
     // ========================================================
 
-    if (!conn || !m.isGroup) return
+    if (!conn || !m.isGroup || Date.now() < pausaHasta) return
 
     if (!String(m.chat || '').endsWith('@g.us')) {
 
@@ -750,6 +848,8 @@ const handler = async (m, {
         // 🎲 ELEGIR PARTICIPANTE ALEATORIO
         // ====================================================
 
+        const anteriorHistorial = historial.get(m.chat)
+        const anteriorRespuestas = historialRespuestas.get(m.chat)
         const elegido = sortearParticipante(
 
             m.chat,
@@ -776,6 +876,7 @@ const handler = async (m, {
         // 📤 ENVIAR UN ÚNICO MENSAJE
         // ====================================================
 
+        try {
         await conn.sendMessage(
 
             m.chat,
@@ -791,8 +892,16 @@ const handler = async (m, {
             }
         )
 
+        } catch (error) {
+            if (anteriorHistorial) historial.set(m.chat, anteriorHistorial)
+            else historial.delete(m.chat)
+            if (anteriorRespuestas) historialRespuestas.set(m.chat, anteriorRespuestas)
+            else historialRespuestas.delete(m.chat)
+            throw error
+        }
     } catch (error) {
 
+        if (/\b429\b|rate.?limit|too many requests/i.test([error?.message, error?.output?.statusCode, error?.statusCode].join(" "))) pausaHasta = Date.now() + 900000
         // Silencio total ante errores.
         // Sin registros de consola.
         // Sin spam de errores.
@@ -818,9 +927,5 @@ handler.command =
     /^(pregunta|preguntar|quien|quién)$/i
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

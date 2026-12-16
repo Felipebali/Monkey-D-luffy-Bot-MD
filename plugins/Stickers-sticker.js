@@ -1,7 +1,7 @@
 
 /**
  * 📂 plugins/sticker.js
- * 🤖 WHATSAPP-BOT — STICKER SYSTEM
+ * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.0 DIRECT WEBP
  *
  * 📚 .ss — Menú de stickers
  * ✂️ .s — Sticker normal
@@ -899,94 +899,71 @@ async function analizarVideo(input) {
 // 🎞️ PROCESAR VIDEO CON TEXTO
 // ============================================================
 
-async function procesarVideo(
-    media,
-    textoPNG,
-    tempDir
-) {
-
-    if (!ffmpeg || !ffprobe?.path) {
-        throw new Error('FFMPEG_MISSING')
-    }
-
-    const input = path.join(
-        tempDir,
-        'entrada.media'
-    )
-
-    const overlay = path.join(
-        tempDir,
-        'texto.png'
-    )
-
-    const output = path.join(
-        tempDir,
-        'sticker-video.mp4'
-    )
-
+async function procesarVideo(media, textoPNG, tempDir) {
+    if (!ffmpeg || !ffprobe?.path) throw new Error('FFMPEG_MISSING')
+    const input = path.join(tempDir, 'entrada.media')
+    const overlay = path.join(tempDir, 'texto.png')
+    const output = path.join(tempDir, 'salida.webp')
     await fs.writeFile(input, media)
-    await fs.writeFile(overlay, textoPNG)
+    const info = await analizarVideo(input)
+    const stream = info.streams.find(v => v.codec_type === 'video' && !v.disposition?.attached_pic)
+    if (textoPNG) await fs.writeFile(overlay, textoPNG)
+    for (const [fps, quality] of [[15,75],[12,55],[10,40],[8,25]]) {
+        const base = `[0:${stream.index}]fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1`
+        const filtro = textoPNG ? `${base}[base];[base][1:v]overlay=0:0:format=auto[v]` : `${base}[v]`
+        await exec(ffmpeg, [ '-hide_banner','-loglevel','error','-nostdin','-y','-i',input,
+            ...(textoPNG ? ['-i',overlay] : []), '-filter_complex_threads','1','-filter_complex',filtro,
+            '-map','[v]','-an','-sn','-dn','-t',String(MAX_DURATION),'-c:v','libwebp_anim',
+            '-quality',String(quality),'-compression_level','4','-loop','0','-threads','2',output
+        ], {timeout:60000,maxBuffer:1024*1024})
+        const webp = await fs.readFile(output)
+        const meta = await sharp(webp).metadata()
+        if (meta.format !== 'webp' || !meta.width || !meta.height) throw new Error('INVALID_STICKER')
+        if (webp.length <= 480*1024) return webp
+    }
+    throw new Error('STICKER_TOO_LARGE')
+}
 
-    await analizarVideo(input)
+// Agregar EXIF sin volver a codificar los fotogramas.
+async function aplicarPack(webp, packname, author) {
+    const meta = await sharp(webp).metadata()
+    if (meta.format !== 'webp' || webp.toString('ascii',0,4) !== 'RIFF' || webp.toString('ascii',8,12) !== 'WEBP') throw new Error('INVALID_STICKER')
+    const chunks = []
+    let vp8x = null
+    const chunk = (tag, data) => {
+        const h = Buffer.alloc(8); h.write(tag,0,'ascii'); h.writeUInt32LE(data.length,4)
+        return Buffer.concat([h,data,Buffer.alloc(data.length % 2)])
+    }
+    for (let i=12; i+8<=webp.length;) {
+        const tag=webp.toString('ascii',i,i+4), n=webp.readUInt32LE(i+4), end=i+8+n+(n%2)
+        if (end>webp.length) throw new Error('INVALID_STICKER')
+        if (tag==='VP8X') vp8x=Buffer.from(webp.subarray(i+8,i+8+n))
+        else if (tag!=='EXIF') chunks.push(webp.subarray(i,end))
+        i=end
+    }
+    if (!vp8x) {
+        vp8x=Buffer.alloc(10)
+        vp8x[0]=(meta.hasAlpha?16:0)|(meta.pages>1?2:0)
+        vp8x.writeUIntLE(meta.width-1,4,3)
+        vp8x.writeUIntLE((meta.pageHeight || meta.height)-1,7,3)
+    }
+    if (vp8x.length!==10) throw new Error('INVALID_STICKER')
+    vp8x[0] |= 8
+    const json=Buffer.from(JSON.stringify({'sticker-pack-id':'whatsapp-bot','sticker-pack-name':String(packname).slice(0,128),'sticker-pack-publisher':String(author).slice(0,128),emojis:['🐾']}))
+    const exif=Buffer.from([0x49,0x49,0x2a,0,8,0,0,0,1,0,0x41,0x57,7,0,0,0,0,0,22,0,0,0])
+    exif.writeUInt32LE(json.length,14)
+    const body=Buffer.concat([Buffer.from('WEBP'),chunk('VP8X',vp8x),...chunks,chunk('EXIF',Buffer.concat([exif,json]))])
+    const head=Buffer.alloc(8); head.write('RIFF'); head.writeUInt32LE(body.length,4)
+    return Buffer.concat([head,body])
+}
 
-    const filtro = [
-
-        '[0:v]',
-
-        'fps=15,',
-
-        'scale=512:512:',
-
-        'force_original_aspect_ratio=decrease,',
-
-        'pad=512:512:(ow-iw)/2:(oh-ih)/2:',
-
-        'color=black,',
-
-        'setsar=1[base];',
-
-        '[base][1:v]',
-
-        'overlay=0:0:format=auto[v]'
-
-    ].join('')
-
-    await exec(
-        ffmpeg,
-        [
-            '-hide_banner',
-            '-loglevel', 'error',
-            '-y',
-
-            '-i', input,
-            '-i', overlay,
-
-            '-filter_complex_threads', '1',
-            '-filter_complex', filtro,
-
-            '-map', '[v]',
-            '-an',
-
-            '-t', String(MAX_DURATION),
-
-            '-c:v', 'libx264',
-            '-preset', 'ultrafast',
-            '-crf', '23',
-
-            '-pix_fmt', 'yuv420p',
-            '-threads', '2',
-
-            '-movflags', '+faststart',
-
-            output
-        ],
-        {
-            timeout: 60000,
-            maxBuffer: 1024 * 1024
-        }
-    )
-
-    return fs.readFile(output)
+async function imagenWebp(media, textoPNG) {
+    const base = textoPNG ? await procesarImagen(media,textoPNG) : await sharp(media,{limitInputPixels:25000000}).rotate().resize(512,512,{fit:'contain',background:{r:0,g:0,b:0,alpha:0}}).ensureAlpha().png().toBuffer()
+    for (const quality of [85,65,45,25,10]) {
+        const webp=await sharp(base).webp({quality,alphaQuality:70}).toBuffer()
+        if(webp.length<=95*1024) return webp
+    }
+    throw new Error('STICKER_TOO_LARGE')
 }
 
 // ============================================================
@@ -1001,7 +978,7 @@ const handler = async (m, {
     usedPrefix = '.'
 }) => {
 
-    if (!m.isGroup) return
+    if (!m.isGroup || !String(m.chat || "").endsWith("@g.us")) return
 
     command = command.toLowerCase()
 
@@ -1219,115 +1196,18 @@ const handler = async (m, {
             // ✂️ STICKER NORMAL — .s
             // ================================================
 
-            if (!conTexto) {
-
-                if (esVideo) {
-
-                    tempDir = await fs.mkdtemp(
-                        path.join(
-                            os.tmpdir(),
-                            'whatsapp-sticker-'
-                        )
-                    )
-
-                    const archivo = path.join(
-                        tempDir,
-                        'entrada.media'
-                    )
-
-                    await fs.writeFile(archivo, media)
-
-                    await analizarVideo(archivo)
-                }
-
-                stiker = await sticker(
-                    media,
-                    false,
-                    packname,
-                    author
-                )
-
+            const textoPNG = conTexto ? crearTexto(opciones) : null
+            let resultado
+            if (esVideo) {
+                tempDir = await fs.mkdtemp(path.join(os.tmpdir(),'whatsapp-sticker-'))
+                resultado = await procesarVideo(media,textoPNG,tempDir)
+            } else if (esAnimado) {
+                const transparente = textoPNG || await sharp({create:{width:512,height:512,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer()
+                resultado = await procesarWebpAnimado(media,transparente,metadata)
             } else {
-
-                // ============================================
-                // 📝 STICKER CON TEXTO — .st
-                // ============================================
-
-                const textoPNG = crearTexto(opciones)
-
-                let resultado
-
-                // VIDEO MP4
-
-                if (esVideo) {
-
-                    tempDir = await fs.mkdtemp(
-                        path.join(
-                            os.tmpdir(),
-                            'whatsapp-st-'
-                        )
-                    )
-
-                    resultado = await procesarVideo(
-                        media,
-                        textoPNG,
-                        tempDir
-                    )
-
-                // STICKER WEBP O GIF ANIMADO
-
-                } else if (esAnimado) {
-
-                    resultado = await procesarWebpAnimado(
-                        media,
-                        textoPNG,
-                        metadata
-                    )
-
-                // IMAGEN O STICKER NORMAL
-
-                } else {
-
-                    resultado = await procesarImagen(
-                        media,
-                        textoPNG
-                    )
-                }
-
-                // ============================================
-                // 🏷️ APLICAR PACK Y AUTOR
-                // ============================================
-
-                stiker = await sticker(
-                    resultado,
-                    false,
-                    packname,
-                    author
-                )
-
-                // Comprobar que la librería no haya
-                // eliminado la animación del sticker.
-
-                if (esAnimado && !esVideo) {
-
-                    const finalMetadata =
-                        await sharp(stiker).metadata()
-
-                    if (
-                        Number(finalMetadata.pages || 1) < 2
-                    ) {
-
-                        console.warn(
-                            '[STICKER] La librería eliminó la animación.'
-                        )
-
-                        // Priorizar conservar la animación.
-                        // En este caso puede perderse el pack.
-
-                        stiker = resultado
-                    }
-                }
+                resultado = await imagenWebp(media,textoPNG)
             }
+            stiker = await aplicarPack(resultado,packname,author)
         }
 
         // ====================================================
@@ -1398,7 +1278,7 @@ const handler = async (m, {
             case 'STICKER_TOO_LARGE':
 
                 return m.reply(
-                    '❌ El sticker animado es demasiado pesado.'
+                    '❌ El sticker es demasiado pesado.'
                 )
 
             case 'ANIMATION_UNSUPPORTED':
@@ -1471,7 +1351,5 @@ handler.command =
     /^(ss|s|sticker|stiker|st|stickertexto|stickermeme|smeme)$/i
 
 handler.group = true
-handler.register = false
-handler.limit = false
 
 export default handler

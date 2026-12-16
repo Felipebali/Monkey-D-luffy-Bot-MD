@@ -1,6 +1,6 @@
 // 📂 plugins/grupo-contador.js
-// 🏆 CONTADOR ULTRA V1.1
-// Owner Only Edition
+// 🏆 CONTADOR ULTRA V2.0
+// Members Only Edition
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
 
 import fs from 'node:fs'
@@ -171,11 +171,13 @@ function obtenerChat(jid) {
 
 function normalizarJid(value) {
 
-    const jid = String(value || '')
+    let jid = String(value || '')
         .trim()
         .toLowerCase()
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?[\d -]+$/.test(jid)) jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
 
     return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
         ? jid
@@ -554,7 +556,57 @@ function registrarMensaje(grupo, ids, sender) {
 // 📈 OBTENER RANKING
 // ============================================================
 
-function obtenerRanking(grupo) {
+// Roles actuales: caché breve para el contador, consulta fresca para rankings.
+const roles = new Map()
+const consultasRoles = new Map()
+function idsPersona(p) {
+    if (typeof p === 'string') return obtenerIds(p)
+    return obtenerIds(p?.id, p?.jid, p?.phoneNumber, p?.pn,
+        /^\d+$/.test(String(p?.lid || '')) ? p.lid + '@lid' : p?.lid)
+}
+function idsOwners() {
+    return obtenerIds((Array.isArray(global.owner) ? global.owner : []).map(o =>
+        Array.isArray(o) ? o[0] : typeof o === 'object' && o ? o.id || o.number || o.numero || o.jid : o))
+}
+async function rolesGrupo(conn, jid, fresco = false) {
+    const previo = roles.get(jid)
+    if (!fresco && previo?.conn === conn && previo.vence > Date.now()) return previo.lista
+    const pendiente = consultasRoles.get(jid)
+    if (pendiente?.conn === conn) return pendiente.tarea
+    const tarea = (async () => {
+        const meta = await conTimeout(Promise.resolve().then(() => conn.groupMetadata(jid)), 8000)
+        if (!Array.isArray(meta?.participants) || !meta.participants.length) throw new Error('Roles no disponibles')
+        const protegidos = obtenerIds(idsOwners(), idsPersona(conn.user), meta.owner)
+        const lista = []
+        for (const p of meta.participants) {
+            const ids = idsPersona(p)
+            if (!identidadValida(ids)) continue
+            const admin = Boolean(p.admin || p.isAdmin || p.isSuperAdmin)
+            lista.push({ ids, admin })
+            if (admin) protegidos.push(...ids)
+        }
+        // Resolver solo identidades protegidas, no todos los miembros.
+        const unicos = [...new Set(protegidos)]
+        for (let i = 0; i < unicos.length; i += 12) {
+            const res = await Promise.all(unicos.slice(i, i + 12).map(id => resolverIdentidad(conn, {sender:id})))
+            protegidos.push(...res.flat())
+        }
+        const excluidos = [...new Set(protegidos)]
+        const comunes = lista.filter(p => !p.admin && !coinciden(p.ids, excluidos)).map(p => p.ids)
+        roles.set(jid, {conn, lista: comunes, vence: Date.now() + 15000})
+        while (roles.size > 1000) roles.delete(roles.keys().next().value)
+        return comunes
+    })()
+    consultasRoles.set(jid, {conn, tarea})
+    try { return await tarea } finally {
+        if (consultasRoles.get(jid)?.tarea === tarea) consultasRoles.delete(jid)
+    }
+}
+function miembroComun(ids, comunes) {
+    return !coinciden(ids, idsOwners()) && comunes.some(p => coinciden(p, ids))
+}
+
+function obtenerRanking(grupo, comunes) {
 
     return Object.entries(grupo.usuarios)
 
@@ -580,7 +632,7 @@ function obtenerRanking(grupo) {
 
         .filter(usuario =>
             usuario.mencion &&
-            usuario.mensajes > 0
+            usuario.mensajes > 0 && miembroComun(usuario.ids, comunes)
         )
 
         .sort((a, b) =>
@@ -659,6 +711,7 @@ const handler = async (m, {
 
             const grupo = obtenerGrupo(m.chat)
 
+            const comunes = await rolesGrupo(conn, m.chat, true)
             chat.contador =
                 chat.contador !== true
 
@@ -669,8 +722,7 @@ const handler = async (m, {
 
             marcarGuardado()
 
-            const ranking =
-                obtenerRanking(grupo)
+            const ranking = obtenerRanking(grupo, comunes)
 
             const total = ranking.reduce(
                 (suma, user) =>
@@ -695,7 +747,7 @@ ${chat.contador
 ━━━━━━━━━━━━━━━━━━━━━━
 
 📊 *Mensajes:* ${formato(total)}
-👥 *Usuarios registrados:* ${ranking.length}
+👥 *Miembros comunes:* ${ranking.length}
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
@@ -706,8 +758,9 @@ ${chat.contador
 
 💾 Las estadísticas se conservan.
 👑 Comandos exclusivos de owners.
+🛡️ Owners y admins excluidos del contador.
 
-> Owner Only Edition V1.1
+> Members Only Edition V2.0
 `.trim()
 
             return m.reply(mensaje)
@@ -768,7 +821,8 @@ ${chat.contador
 
         const grupo = obtenerGrupo(m.chat)
 
-        const ranking = obtenerRanking(grupo)
+        const comunes = await rolesGrupo(conn, m.chat, true)
+        const ranking = obtenerRanking(grupo, comunes)
 
         const total = ranking.reduce(
             (suma, user) =>
@@ -846,12 +900,12 @@ ${lista}
 ━━━━━━━━━━━━━━━━━━━━━━
 
 📊 *Total:* ${formato(total)} mensajes
-👥 *Usuarios registrados:* ${ranking.length}
+👥 *Miembros comunes:* ${ranking.length}
 ⚙️ *Contador:* ${estado}
 
 📅 *Desde:* ${fecha(grupo.inicio)}
 
-> Owner Only Edition V1.1
+> Members Only Edition V2.0
 `.trim()
 
             return conn.sendMessage(
@@ -908,7 +962,7 @@ ${fecha(usuario.ultimo)}
 
 🔥 ¡Nadie supera su actividad!
 
-📊 Total del grupo: *${formato(total)}*
+📊 Total de miembros comunes: *${formato(total)}*
 
 ⚙️ Contador: ${estado}
 
@@ -944,6 +998,8 @@ ${fecha(usuario.ultimo)}
                     '⚠️ No pude identificar tu usuario.'
                 )
             }
+
+            if (!miembroComun(ids, comunes)) return m.reply('👑 Owners y administradores están excluidos de las estadísticas.')
 
             const posicion = ranking.findIndex(
                 usuario =>
@@ -1014,7 +1070,7 @@ ${fecha(usuario?.ultimo)}
 
 // ============================================================
 // 📨 CONTADOR AUTOMÁTICO
-// Registra mensajes de todos los integrantes.
+// Registra mensajes de integrantes comunes.
 // No aplica restricciones de owner.
 // ============================================================
 
@@ -1040,6 +1096,9 @@ handler.all = async function (m) {
         )
 
         if (!ids.length) return
+
+        const comunes = await rolesGrupo(this, m.chat)
+        if (!miembroComun(ids, comunes)) return
 
         const actual =
             global.db?.data?.chats?.[m.chat]

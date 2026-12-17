@@ -1333,7 +1333,8 @@ async function kickUser(
     refs,
     meta,
     avisar = true,
-    confirmados = null
+    confirmados = null,
+    avisoCorto = false
 ) {
     if (!autorizado(chat) || paused()) {
         return 'omitido'
@@ -1467,7 +1468,13 @@ async function kickUser(
         }
 
         if (avisar) {
-            avisoExpulsion(conn, chat, panel(
+            avisoExpulsion(conn, chat, avisoCorto ? panel(
+                '🚫 *USUARIO ELIMINADO*',
+                `👤 Usuario: ${tag(user)}
+📝 Motivo: ${motivoConfirmado}
+
+✅ Expulsado por bloqueo global.`
+            ) : panel(
                 '🚫 *LISTA NEGRA*',
                 `👤 Usuario: ${tag(user)}
 📝 Motivo: ${motivoConfirmado}
@@ -1639,7 +1646,9 @@ async function revisarGrupos(
                 chat,
                 identidad,
                 meta,
-                true
+                true,
+                null,
+                tarea.tipo === 'mencion'
             )
 
             if (chat === origen) {
@@ -1747,7 +1756,10 @@ ${resultado.revisados === 0
         return
     }
 
-    // Informe simplificado por mención o cita.
+    // La mención solo recibe avisos de expulsión confirmada.
+    if (tipo === 'mencion') return
+
+    // Informe simplificado por cita.
 
     let estado =
         '🔒 Bloqueo registrado correctamente.'
@@ -1990,7 +2002,15 @@ async function bloquear(
     await enviar(
         conn,
         m.chat,
-        panel(
+        selected.tipo === 'mencion'
+            ? panel(
+                '🚫 *LISTA NEGRA*',
+                `👤 Usuario: ${tag(jid)}
+📝 Motivo: ${reason}
+
+🔒 Usuario agregado a la lista negra.`
+            )
+            : panel(
             '🚫 *BLOQUEO REGISTRADO*',
             `👤 Usuario: ${tag(jid)}
 ${detalleTelefono(found.a)}
@@ -2067,6 +2087,7 @@ function iniciarProcesador() {
                         )
 
                         if (
+                            tarea.tipo !== 'mencion' &&
                             !tarea.cancelado &&
                             buscar(
                                 readDB(),

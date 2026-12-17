@@ -1,9 +1,13 @@
 
 import fs from 'fs'
 import path from 'path'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import writeFileAtomic from 'write-file-atomic'
+import { z } from 'zod'
 
 // ============================================================
-// ⚠️ WHATSAPP-BOT — SISTEMA DE ADVERTENCIAS V2.0 — SMART IDENTITY
+// ⚠️ WHATSAPP-BOT — SISTEMA DE ADVERTENCIAS V3.0 — SMART MODERATION
 // ============================================================
 
 const DATA_PATH = path.join(process.cwd(), 'data')
@@ -12,6 +16,25 @@ const WARNS_FILE = path.join(DATA_PATH, 'warns.json')
 const WARN_LIMIT = 3
 const AUTO_REMOVE = true
 const MAX_HISTORY = 50
+
+const schema = z.record(z.string(), z.record(z.string(), z.object({
+  count: z.number().int().nonnegative(),
+  motivos: z.array(z.object({ motivo: z.string().optional(), fecha: z.string().optional(), admin: z.string().optional() }).passthrough()),
+  ids: z.array(z.string()).optional()
+}).passthrough()))
+const STATE = Symbol.for('whatsapp-bot.warn.v3')
+if (!globalThis[STATE]) globalThis[STATE] = {
+  queue: new PQueue({ concurrency: 1 }),
+  seen: new LRUCache({ max: 10000, ttl: 600000 }),
+  aliases: new LRUCache({ max: 5000, ttl: 300000 }),
+  pause: 0
+}
+const state = globalThis[STATE]
+function rateLimit(error) {
+  const limited = Number(error?.output?.statusCode || error?.statusCode || error?.status) === 429 || /too many requests|rate.overlimit|\b429\b/i.test(String(error?.message || ''))
+  if (limited) state.pause = Date.now() + 900000
+  return limited
+}
 
 // ============================================================
 // 📁 BASE DE DATOS
@@ -28,9 +51,8 @@ function loadWarns() {
     const data = fs.readFileSync(WARNS_FILE, 'utf8')
     const parsed = JSON.parse(data)
 
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed
-      : {}
+    if (!schema.safeParse(parsed).success) throw new Error('Base de advertencias inválida; no se modificó.')
+    return parsed
   } catch (error) {
     console.error('[WARN] Error leyendo la base:', error)
     throw error
@@ -38,19 +60,12 @@ function loadWarns() {
 }
 
 function saveWarns(data) {
-  const tempFile = `${WARNS_FILE}.tmp`
-
   try {
-    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8')
-    fs.renameSync(tempFile, WARNS_FILE)
+    if (!schema.safeParse(data).success) throw new Error('Registro inválido.')
+    writeFileAtomic.sync(WARNS_FILE, JSON.stringify(data, null, 2), { mode: 0o600 })
     return true
   } catch (error) {
-    console.error('[WARN] Error guardando la base:', error)
-
-    try {
-      if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile)
-    } catch {}
-
+    console.error('[WARN] Error guardando:', error.message)
     return false
   }
 }
@@ -110,24 +125,28 @@ function aliases(values) {
 }
 
 function participantIds(p) {
-  return aliases([p.id, p.jid, p.lid, p.pn, p.phoneNumber])
+  return aliases([p.id, p.jid, /^\d+$/.test(String(p.lid)) ? p.lid + '@lid' : p.lid, p.pn, p.phoneNumber])
 }
 
 async function resolveIds(conn, participants, values) {
   const ids = new Set(aliases(values))
   const mapping = conn.signalRepository?.lidMapping
   await Promise.all([...ids].map(async id => {
+    const cached = state.aliases.get(id)
+    if (cached && participants.some(p => cached.every(a => participantIds(p).includes(a)))) { cached.forEach(a => ids.add(a)); return }
     let timer
     try {
       const task = id.endsWith('@lid')
         ? mapping?.getPNForLID?.(id)
         : mapping?.getLIDForPN?.(id)
-      const alias = validJid(await Promise.race([
+      const raw = await Promise.race([
         Promise.resolve(task),
         new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500) })
-      ]))
-      if (alias) ids.add(alias)
-    } catch {} finally { clearTimeout(timer) }
+      ])
+      const domain = id.endsWith('@lid') ? 's.whatsapp.net' : 'lid'
+      const alias = validJid(/^\d+$/.test(String(raw)) ? raw + '@' + domain : raw)
+      if (alias?.endsWith('@' + domain)) ids.add(alias)
+    } catch (error) { rateLimit(error) } finally { clearTimeout(timer) }
   }))
   const matches = participants.filter(p => participantIds(p).some(id => ids.has(id)))
   if (matches.length > 1) throw new Error('Identidad ambigua.')
@@ -137,6 +156,7 @@ async function resolveIds(conn, participants, values) {
       result.filter(id => id.endsWith('@s.whatsapp.net')).length > 1) {
     throw new Error('Identidad ambigua.')
   }
+  if (matches.length === 1 && result.length === 2) for (const id of result) state.aliases.set(id, result)
   return { ids: result, participant: matches[0] }
 }
 
@@ -230,6 +250,7 @@ async function getParticipants(conn, chat) {
     const metadata = await conn.groupMetadata(chat)
     return metadata?.participants || []
   } catch (error) {
+    rateLimit(error)
     console.error('[WARN] No se pudo consultar el grupo:', error)
     return null
   }
@@ -305,6 +326,7 @@ const ejecutarHandler = async (
     const bot = await resolveIds(conn, participants, [conn.user?.id, conn.user?.lid])
     const owners = Array.isArray(global.owner) ? global.owner : [global.owner]
     const protectedIds = await Promise.all(owners.map(o => resolveIds(conn, participants, [Array.isArray(o) ? o[0] : o])))
+    if (!protectedIds.length || protectedIds.some(o => !o.ids.length || !o.ids.some(id => identity.ids.some(t => t.split('@')[1] === id.split('@')[1]))) || !bot.participant) return m.reply('⚠️ No pude verificar las identidades protegidas.')
     if ([bot, ...protectedIds].some(o => o.ids.some(id => identity.ids.includes(id)))) {
       return m.reply('🛡️ No se puede advertir al bot ni a un owner.')
     }
@@ -363,7 +385,16 @@ const ejecutarHandler = async (
         // Avisar antes de intentar la expulsión.
         await send(conn, m, warningMessage, [identity.jid])
 
-        const result = await conn.groupParticipantsUpdate(m.chat, [identity.jid], 'remove')
+        if (Date.now() < state.pause) throw new Error('Moderación pausada temporalmente.')
+        const current = await getParticipants(conn, m.chat)
+        if (!current) throw new Error('Permisos no verificados.')
+        const target = await resolveIds(conn, current, identity.ids)
+        const currentBot = await resolveIds(conn, current, [conn.user?.id, conn.user?.lid])
+        const actor = await resolveIds(conn, current, [m.sender, m.key?.participant, m.key?.participantAlt])
+        const currentOwners = await Promise.all(owners.map(o => resolveIds(conn, current, [Array.isArray(o) ? o[0] : o])))
+        if (!target.participant || ['admin','superadmin'].includes(target.participant.admin) || !['admin','superadmin'].includes(currentBot.participant?.admin) || (!isROwner && !['admin','superadmin'].includes(actor.participant?.admin)) || !currentOwners.length || currentOwners.some(o => !o.ids.some(id => target.ids.some(t => t.split('@')[1] === id.split('@')[1])) || o.ids.some(id => target.ids.includes(id))) || currentBot.ids.some(id => target.ids.includes(id)) || Date.now() < state.pause) throw new Error('Protecciones o permisos cambiaron.')
+        const result = await conn.groupParticipantsUpdate(m.chat, [target.participant.id || target.participant.jid], 'remove')
+        if (Array.isArray(result) && result.some(rateLimit)) throw new Error('Límite 429.')
         if (!Array.isArray(result) || !result.some(r => Number(r.status) === 200)) {
           const fresh = await getParticipants(conn, m.chat)
           if (!fresh || fresh.some(p => participantIds(p).some(id => identity.ids.includes(id)))) throw new Error('Expulsión no confirmada.')
@@ -378,6 +409,7 @@ const ejecutarHandler = async (
 
         return
       } catch (error) {
+        rateLimit(error)
         console.error('[WARN] Error al expulsar:', error)
 
         // Se conservan las advertencias si falla la expulsión.
@@ -651,14 +683,17 @@ const ejecutarHandler = async (
 // 📌 COMANDOS
 // ============================================================
 
-const LOCK = Symbol.for('whatsapp-bot.warn.v2.queue')
-if (!globalThis[LOCK]) globalThis[LOCK] = Promise.resolve()
 const handler = async (m, context) => {
-  const task = globalThis[LOCK].then(() => ejecutarHandler(m, context))
-  globalThis[LOCK] = task.catch(() => {})
-  try { return await task } catch (error) {
-    console.error('[WARN V2]', error.message)
-    return m.reply('⚠️ ' + error.message)
+  const key = m.key?.id ? `${m.chat}:${m.key.id}` : null
+  if (key && state.seen.has(key)) return
+  if (state.queue.size + state.queue.pending >= 100) return m.reply('⏳ Sistema ocupado. Intentá nuevamente.')
+  if (key) state.seen.set(key, true)
+  try {
+    return await state.queue.add(() => ejecutarHandler(m, context))
+  } catch (error) {
+    rateLimit(error)
+    console.error('[WARN V3]', error.message)
+    return m.reply('⚠️ No pude completar la operación.')
   }
 }
 

@@ -1,7 +1,7 @@
 /**
  * 📂 plugins/play10.js
  * 🎧 WHATSAPP-BOT
- * PLAY10 V1.2 — COOKIE DIAGNOSTIC
+ * PLAY10 V1.3 — COOKIE DIAGNOSTIC
  * SMART DOWNLOAD FIX · SIN PAUSA GLOBAL
  * Node.js 24 · Baileys ESM
  */
@@ -656,39 +656,73 @@ async function ejecutarYTDLP(argumentos, timeout) {
 
 async function detectarCookies(diagnostico = []) {
     if (!CONFIG.usarCookies) return null
-    const bases = [...new Set([ROOT, process.cwd(), '/home/container'])]
-    const rutas = []
-    if (process.env.YOUTUBE_COOKIES_FILE) rutas.push(path.resolve(process.env.YOUTUBE_COOKIES_FILE))
-    for (const base of bases) {
-        for (const nombre of ['cookies.txt', 'youtube-cookies.txt', 'cookies/cookies.txt', 'cookies/youtube.txt', 'database/cookies.txt', 'plugins/cookies.txt']) {
-            rutas.push(path.join(base, nombre))
-        }
+
+    const rutas = [
+        path.join(ROOT, 'cookies.txt'),
+        path.join(ROOT, 'youtube-cookies.txt'),
+        path.join(ROOT, 'cookies', 'cookies.txt'),
+        path.join(ROOT, 'cookies', 'youtube.txt'),
+        path.join(ROOT, 'database', 'cookies.txt'),
+        path.join(process.cwd(), 'cookies.txt'),
+        '/home/container/cookies.txt'
+    ]
+
+    if (process.env.YOUTUBE_COOKIES_FILE) {
+        rutas.unshift(
+            process.env.YOUTUBE_COOKIES_FILE
+        )
     }
+
     for (const ruta of new Set(rutas)) {
-        const etiqueta = path.relative(ROOT, ruta)
         try {
             const info = await fs.stat(ruta)
-            if (!info.isFile() || info.size < 30 || info.size > 5 * 1024 * 1024) {
-                diagnostico.push(etiqueta + ': tamaño o tipo inválido')
-                continue
+
+            if (
+                !info.isFile() ||
+                info.size < 30 ||
+                info.size > 5 * 1024 * 1024
+            ) continue
+
+            const contenido = await fs.readFile(
+                ruta,
+                'utf8'
+            )
+
+            const lineas = contenido
+                .replace(/^\uFEFF/, '')
+                .split(/\r?\n/)
+
+            const formatoValido = lineas.some(
+                linea =>
+                    /^#\s*(Netscape HTTP|HTTP) Cookie File/i
+                        .test(linea)
+            )
+
+            if (!formatoValido) { diagnostico.push(ruta + ": encabezado inválido"); continue }
+
+            const tieneYoutube = lineas.some(linea => {
+                const campos = linea
+                    .replace(/^#HttpOnly_/, '')
+                    .split('\t')
+
+                return (
+                    campos.length >= 7 &&
+                    /(^|\.)youtube\.com$/i
+                        .test(campos[0])
+                )
+            })
+
+            if (tieneYoutube) {
+                diagnostico.push(ruta + ": formato válido")
+                return ruta
             }
-            const contenido = await fs.readFile(ruta, 'utf8')
-            const lineas = contenido.replace(/^\uFEFF/, '').split(/\r?\n/)
-            if (!/^#\s*(Netscape HTTP|HTTP) Cookie File/i.test(lineas[0] || '')) {
-                diagnostico.push(etiqueta + ': encabezado Netscape inválido')
-                continue
-            }
-            const filas = lineas.map(l => l.replace(/^#HttpOnly_/, '').split('\t')).filter(c => c.length === 7 && /(^|\.)youtube\.com$/i.test(c[0]) && c[5] && c[6])
-            if (!filas.length) {
-                diagnostico.push(etiqueta + ': sin filas válidas de YouTube')
-                continue
-            }
-            diagnostico.push(etiqueta + ': formato válido (' + filas.length + ' filas de YouTube)')
-            return ruta
+            diagnostico.push(ruta + ": sin cookies de YouTube")
+
         } catch (error) {
-            diagnostico.push(etiqueta + ': ' + (error.code === 'ENOENT' ? 'no existe' : 'no se pudo leer'))
+            diagnostico.push(ruta + ": " + (error.code || "error de lectura"))
         }
     }
+
     return null
 }
 

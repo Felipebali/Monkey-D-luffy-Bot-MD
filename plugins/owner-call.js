@@ -1,8 +1,8 @@
 
 /**
  * WHATSAPP-BOT
- * CALL TRACKER V1.1
- * OWNER EXCLUSIVE EDITION
+ * CALL TRACKER V1.2
+ * HAND NOTIFICATION EDITION
  *
  * Comandos exclusivos para owners:
  *
@@ -28,8 +28,9 @@ const FILE = path.resolve(
     'database/registro-llamadas.json'
 )
 
+// Reiniciar el proceso al sustituir el plugin.
 const KEY = Symbol.for(
-    'whatsapp-bot.call-tracker.v11'
+    'whatsapp-bot.call-tracker.v12'
 )
 
 const CONFIG = {
@@ -593,78 +594,62 @@ function instalar(conn) {
 
     memoria.conexiones.add(conn.ev)
 
-    conn.ev.on('call', llamadas => {
-        const lista = Array.isArray(llamadas)
-            ? llamadas
-            : [llamadas]
-
-        for (const llamada of lista) {
-            if (!llamada) continue
-
-            const chat = [
-                llamada.groupJid,
-                llamada.chatId,
-                llamada.remoteJid,
-                llamada.from
-            ].find(id =>
-                String(id || '').endsWith('@g.us')
-            )
-
-            if (
-                CONFIG.diagnostico &&
-                (chat || llamada.isGroup)
-            ) {
-                console.log(
-                    '[CALL TRACKER] Evento grupal:',
-                    {
-                        id: llamada.id,
-                        status: llamada.status,
-                        isGroup: llamada.isGroup,
-                        chat,
-                        from: llamada.from,
-                        creator: llamada.creator,
-                        caller: llamada.caller,
-                        participant: llamada.participant,
-                        isVideo: llamada.isVideo
-                    }
-                )
+    // No sumar ofertas convencionales al contador de manos.
+    // Solo registrar una pulsación cuando exista un evento inequívoco.
+    const diagnosticar = (origen, objeto) => {
+        if (!CONFIG.diagnostico || !objeto) return
+        const vistos = new WeakSet()
+        const recorrer = (v, ruta = '', nivel = 0) => {
+            if (!v || typeof v !== 'object' || nivel > 7 ||
+                ArrayBuffer.isView(v) || vistos.has(v)) return
+            vistos.add(v)
+            const attrs = v.attrs || {}
+            const key = v.key || {}
+            const campos = Object.keys(v).filter(k =>
+                /call|voicechat|raise.?hand|notify|notification/i.test(k))
+            const etiqueta = String(v.tag || '')
+            const tipo = String(attrs.type || '')
+            const relevante = campos.length ||
+                /call|voice|hand|notify/i.test(etiqueta + ' ' + tipo) ||
+                v.isGroup === true || origen === 'call'
+            if (relevante) {
+                // No imprimir mensajes, tokens, claves ni contenido binario.
+                const seguros = {}
+                for (const k of ['id','from','participant','creator','caller','call-id','call-creator','group-jid','type','t','jid','notify-id']) {
+                    if (typeof attrs[k] === 'string') seguros[k] = attrs[k]
+                }
+                console.log('[CALL TRACKER] HAND TRACE:', {
+                    origen, ruta, etiqueta, campos, attrs: seguros,
+                    chat: key.remoteJid || v.groupJid || v.chatId,
+                    autor: key.participant || v.creator || v.caller || v.from,
+                    id: key.id || v.id, status: v.status,
+                    stub: v.messageStubType,
+                    hijos: Array.isArray(v.content) ? v.content.map(x => x?.tag).filter(Boolean) : []
+                })
             }
-
-            // Solo contabilizar ofertas de llamada.
-            // No contar aceptaciones ni finalizaciones.
-
-            if (llamada.status !== 'offer') {
-                continue
+            for (const [k, x] of Object.entries(v)) {
+                if (/^(quotedMessage|contextInfo|conversation|text|caption|mediaKey|enc|ciphertext)$/i.test(k)) continue
+                if (x && typeof x === 'object') recorrer(x, ruta + '/' + k, nivel + 1)
             }
-
-            if (!chat) continue
-
-            const autor = [
-                llamada.creator,
-                llamada.caller,
-                llamada.participant,
-                llamada.from
-            ].map(normalizar).find(Boolean)
-
-            if (!autor) continue
-
-            registrar(conn, {
-                chat,
-                autor,
-                id: llamada.id,
-                video: llamada.isVideo,
-                origen: 'call.offer'
-            }).catch(error => {
-                console.error(
-                    '[CALL TRACKER]',
-                    error.message
-                )
-            })
         }
-    })
+        try { recorrer(objeto) } catch (e) {
+            console.error('[CALL TRACKER] TRACE:', e.message)
+        }
+    }
+    conn.ev.on('call', v => diagnosticar('call', v))
+    conn.ev.on('messages.upsert', v => diagnosticar('messages.upsert', v))
+    conn.ev.on('messages.update', v => diagnosticar('messages.update', v))
+    if (typeof conn.ws?.on === 'function') {
+        for (const evento of ['CB:call', 'CB:notification', 'CB:message']) {
+            conn.ws.on(evento, v => diagnosticar(evento, v))
+        }
+        console.log('[CALL TRACKER] Diagnóstico de socket instalado.')
+    } else {
+        console.log('[CALL TRACKER] Socket interno no disponible.')
+    }
 
     console.log(
-        '[CALL TRACKER V1.1] Detector instalado.'
+        '[CALL TRACKER V1.2] Detector instalado.'
     )
 }
 
@@ -766,7 +751,7 @@ const handler = async (m, {
                 text: activo
                     ? '╭━━〔 📞 CALL TRACKER 〕━━╮\n\n' +
                       '🟢 *REGISTRO ACTIVADO*\n\n' +
-                      '📊 Se registrarán las llamadas grupales detectadas.\n\n' +
+                      '📊 Diagnóstico de notificaciones de mano activado. El contador espera un evento confirmado.\n\n' +
                       '👑 Acceso exclusivo para propietarios.\n\n' +
                       '╰━━〔 WHATSAPP-BOT 〕━━╯'
                     : '╭━━〔 📞 CALL TRACKER 〕━━╮\n\n' +
@@ -809,28 +794,19 @@ const handler = async (m, {
         // ====================================================
 
         if (cmd === 'llamadas') {
-            const menciones = Array.isArray(
-                m.mentionedJid
-            )
-                ? m.mentionedJid
-                : []
-
+            const ctx = m.msg?.contextInfo || m.message?.extendedTextMessage?.contextInfo || m.fakeObj?.message?.extendedTextMessage?.contextInfo || {}
+            const menciones = unicos([
+                ...(Array.isArray(m.mentionedJid) ? m.mentionedJid : []),
+                ...(Array.isArray(ctx.mentionedJid) ? ctx.mentionedJid : [])
+            ])
             if (menciones.length > 1) {
-                return m.reply(
-                    '⚠️ Mencioná solamente a un usuario.'
-                )
+                const grupos = await Promise.all(menciones.map(jid => resolver(conn, miembros, jid)))
+                if (!grupos.every(ids => coincide(ids, grupos[0]))) return m.reply('⚠️ Mencioná solamente a un usuario.')
             }
-
-            const objetivo =
-                menciones[0] ||
-                m.quoted?.sender ||
-                m.sender
-
-            const ids = await resolver(
-                conn,
-                miembros,
-                objetivo
-            )
+            const citados = unicos([m.quoted?.sender, m.quoted?.key?.participant, m.quoted?.key?.participantAlt, ctx.quotedMessage ? ctx.participant : null])
+            const objetivo = menciones[0] || citados[0] || m.sender
+            if (!menciones.length && (m.quoted || ctx.quotedMessage) && !citados.length) return m.reply('⚠️ No pude identificar al usuario citado.')
+            const ids = await resolver(conn, miembros, ...(menciones.length ? menciones : citados.length ? citados : [m.sender, m.key?.participant, m.key?.participantAlt]))
 
             if (!ids.length) {
                 return m.reply(
@@ -891,7 +867,7 @@ const handler = async (m, {
                 `🕒 Primera llamada:\n${fechaVisible(stats.primera)}\n\n` +
                 `🕒 Última llamada:\n${fechaVisible(stats.ultima)}\n\n` +
                 `🔘 Registro: ${g.activo ? 'Activo' : 'Desactivado'}\n\n` +
-                '👑 Consulta exclusiva para owners.\n\n' +
+                '👑 Consulta exclusiva para owners.\n⚠️ Historial anterior; detección de manos en diagnóstico.\n\n' +
                 '╰━━〔 WHATSAPP-BOT 〕━━╯'
 
             return conn.sendMessage(chat, {
@@ -994,7 +970,7 @@ const handler = async (m, {
                     `\n\n📊 Total del grupo: ${total}` +
                     `\n👥 Usuarios registrados: ${registros.length}` +
                     `\n🔘 Registro: ${g.activo ? 'Activo' : 'Desactivado'}` +
-                    '\n\n👑 Consulta exclusiva para owners.' +
+                    '\n\n👑 Consulta exclusiva para owners.\n⚠️ Historial anterior; detección de manos en diagnóstico.' +
                     '\n\n╰━━〔 WHATSAPP-BOT 〕━━╯',
 
                 mentions: [
@@ -1005,7 +981,7 @@ const handler = async (m, {
 
     } catch (error) {
         console.error(
-            '[CALL TRACKER V1.1]',
+            '[CALL TRACKER V1.2]',
             error.message
         )
 
@@ -1078,6 +1054,7 @@ handler.all = async function (m, contexto = {}) {
             /quiere hablar ahora|[úu]nete a la conversaci[óo]n/i
                 .test(texto)
 
+        if (stub === 2 && !tipos.length) return
         if (!posibleLlamada && !stub) return
 
         console.log(

@@ -2,7 +2,7 @@
 /**
  * 📂 plugins/antilink.js
  * 🛡️ WHATSAPP-BOT
- * ANTILINK V2.0 — WARNING FIRST
+ * ANTILINK V3.0 — SMART PROTECTION
  *
  * • Elimina el mensaje.
  * • Advierte al infractor.
@@ -16,6 +16,13 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import LinkifyIt from 'linkify-it'
+import { parse } from 'tldts'
+import writeFileAtomic from 'write-file-atomic'
+
+const linkify = new LinkifyIt()
 
 const DIR = './database'
 const FILE = path.join(DIR, 'antilink.json')
@@ -23,12 +30,15 @@ const FILE = path.join(DIR, 'antilink.json')
 const ESPERA_EXPULSION = 2000
 const PAUSA_429 = 15 * 60 * 1000
 
-const KEY = Symbol.for('whatsapp-bot.antilink.v2')
+const KEY = Symbol.for('whatsapp-bot.antilink.v3')
 
 if (!globalThis[KEY]) {
   globalThis[KEY] = {
     activos: new Set(),
-    pausa: 0
+    pausa: 0,
+    cola: new PQueue({ concurrency: 1, interval: 1500, intervalCap: 1 }),
+    vistos: new LRUCache({ max: 10000, ttl: 600000 }),
+    codigos: new LRUCache({ max: 500, ttl: 30000 })
   }
 }
 
@@ -65,13 +75,7 @@ function cargarConfig() {
 }
 
 function guardarConfig(data) {
-  fs.writeFileSync(
-    FILE + '.tmp',
-    JSON.stringify(data, null, 2),
-    { mode: 0o600 }
-  )
-
-  fs.renameSync(FILE + '.tmp', FILE)
+  writeFileAtomic.sync(FILE, JSON.stringify(data, null, 2), { mode: 0o600 })
 }
 
 // ============================================================
@@ -139,15 +143,24 @@ function limpiarTexto(texto) {
 }
 
 function obtenerEnlaces(texto) {
-  const regex =
-    /(?:^|[^a-z0-9_.-])(?:https?:\/\/)?(?:chat\.whatsapp\.com\/(?:invite\/)?|whatsapp\.com\/invite\/)([a-z0-9]{20,24})(?![a-z0-9])/gi
-
-  return [
-    ...new Set(
-      [...texto.matchAll(regex)]
-        .map(item => item[1])
-    )
-  ]
+  const candidatos = (linkify.match(texto) || []).map(x => x.url)
+  // Respaldo para invitaciones sin esquema.
+  const regex = /(?:^|[^a-z0-9_.@/-])((?:https?:\/\/)?(?:chat\.whatsapp\.com\/(?:invite\/)?|whatsapp\.com\/invite\/)[a-z0-9]{20,24})(?![a-z0-9])/gi
+  for (const m of texto.matchAll(regex)) candidatos.push(m[1])
+  const codigos = new Set()
+  for (const candidato of candidatos) {
+    try {
+      const url = new URL(/^https?:\/\//i.test(candidato) ? candidato : 'https://' + candidato)
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) continue
+      if (parse(url.hostname).domain !== 'whatsapp.com') continue
+      const ruta = url.hostname === 'chat.whatsapp.com'
+        ? /^\/(?:invite\/)?([a-z0-9]{20,24})\/?$/i
+        : url.hostname === 'whatsapp.com' ? /^\/invite\/([a-z0-9]{20,24})\/?$/i : null
+      const match = ruta && url.pathname.match(ruta)
+      if (match) codigos.add(match[1])
+    } catch {}
+  }
+  return [...codigos]
 }
 
 // ============================================================
@@ -166,7 +179,9 @@ function obtenerTexto(m) {
       contenido.viewOnceMessage?.message ||
       contenido.viewOnceMessageV2?.message ||
       contenido.viewOnceMessageV2Extension?.message ||
-      contenido.documentWithCaptionMessage?.message
+      contenido.documentWithCaptionMessage?.message ||
+      contenido.editedMessage?.message ||
+      contenido.protocolMessage?.editedMessage
 
     if (!interno) break
 
@@ -262,6 +277,7 @@ async function resolver(conn, miembros, ...valores) {
             }
           }
 
+          if (jid.endsWith('@s.whatsapp.net') && /^\d+$/.test(String(alias))) alias = String(alias) + '@lid'
           const id = normalizar(alias)
 
           if (id) ids.add(id)
@@ -469,8 +485,8 @@ const handler = async (m, { conn }) => {
 
     await conn.sendMessage(chat, {
       text: nuevoEstado
-        ? '✅ *ANTILINK ACTIVADO*\n\n🚫 Se eliminarán los enlaces de otros grupos.\n\n⚠️ El infractor recibirá una advertencia antes de ser expulsado.\n\n🛡️ Administradores y owners están exentos.'
-        : '🔕 *ANTILINK DESACTIVADO*\n\nLos enlaces de invitación ya no serán moderados.'
+        ? '🛡️ *ANTILINK ACTIVADO*\nInvitaciones externas bloqueadas.\nAdmins y owners protegidos.'
+        : '🔕 *ANTILINK DESACTIVADO*'
     })
 
   } catch (error) {
@@ -498,8 +514,7 @@ handler.before = async function (m, contexto = {}) {
 
   if (
     m.fromMe ||
-    m.key?.fromMe ||
-    m.isBaileys
+    m.key?.fromMe
   ) {
     return
   }
@@ -529,11 +544,14 @@ handler.before = async function (m, contexto = {}) {
     // 🛡️ VERIFICAR PROTECCIONES
     // ========================================================
 
-    const permisos = await verificar(
-      conn,
-      chat,
-      m
-    )
+    const evento = `${chat}:${m.key.id}:${enlaces.join(',')}`
+    if (memoria.vistos.has(evento)) return
+    if (memoria.cola.size >= 100) return
+    memoria.vistos.set(evento, true)
+    await memoria.cola.add(async () => {
+    if (Date.now() < memoria.pausa || cargarConfig().grupos[chat] !== true) return
+    if (contexto.isOwner || contexto.isROwner || contexto.isAdmin) return
+    const permisos = await verificar(conn, chat, m)
 
     if (!permisos.autor) return
     if (permisos.protegido) return
@@ -559,11 +577,14 @@ handler.before = async function (m, contexto = {}) {
 
     memoria.activos.add(clave)
     bloqueo = clave
+    try {
 
     // ========================================================
     // 🔐 PERMITIR EL ENLACE DEL GRUPO ACTUAL
     // ========================================================
 
+    const previo = memoria.codigos.get(chat)
+    if (previo && enlaces.every(codigo => codigo === previo)) return
     const codigoActual = await timeout(
       conn.groupInviteCode(chat),
       5000
@@ -573,6 +594,7 @@ handler.before = async function (m, contexto = {}) {
     // no expulsar por error.
 
     if (!codigoActual) return
+    memoria.codigos.set(chat, codigoActual)
 
     const enlacesExternos = enlaces.filter(
       codigo => codigo !== codigoActual
@@ -620,16 +642,11 @@ handler.before = async function (m, contexto = {}) {
     // ⚠️ PASO 2 — ENVIAR ADVERTENCIA
     // ========================================================
 
-    const aviso =
-      '🚫 *ANTILINK*\n\n' +
-      `👤 Usuario: @${autor.split('@')[0]}\n\n` +
-      '⚠️ No se permite compartir enlaces de otros grupos.\n\n' +
-      (
-        borrado
-          ? '🗑️ Mensaje eliminado.'
-          : '⚠️ No pude eliminar el mensaje.'
-      ) +
-      '\n\n⛔ Serás expulsado del grupo.'
+    const aviso = '🚫 *ENLACE NO PERMITIDO*\n\n' +
+      `👤 @${autor.split('@')[0]}\n` +
+      'Invitación externa detectada.\n' +
+      (borrado ? '🗑️ Mensaje eliminado.\n' : '⚠️ No pude eliminar el mensaje.\n') +
+      '⛔ Expulsión en 2 segundos.'
 
     await conn.sendMessage(chat, {
       text: aviso,
@@ -670,6 +687,9 @@ handler.before = async function (m, contexto = {}) {
     )
 
     if (!objetivo) return
+    const codigoFinal = await timeout(conn.groupInviteCode(chat), 5000)
+    if (!codigoFinal || enlaces.every(codigo => codigo === codigoFinal)) return
+    if (cargarConfig().grupos[chat] !== true || Date.now() < memoria.pausa) return
 
     // ========================================================
     // ⛔ PASO 4 — EXPULSAR
@@ -719,6 +739,8 @@ handler.before = async function (m, contexto = {}) {
       }
     }
 
+    } finally { memoria.activos.delete(clave); bloqueo = null }
+    })
   } catch (error) {
     registrarError(error)
 

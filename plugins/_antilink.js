@@ -2,7 +2,7 @@
 /**
  * 📂 plugins/antilink.js
  * 🛡️ WHATSAPP-BOT
- * ANTILINK V3.0 — SMART PROTECTION
+ * ANTILINK V3.1 — SMART PROTECTION FIX
  *
  * • Elimina el mensaje.
  * • Advierte al infractor.
@@ -18,11 +18,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
-import LinkifyIt from 'linkify-it'
 import { parse } from 'tldts'
 import writeFileAtomic from 'write-file-atomic'
 
-const linkify = new LinkifyIt()
+// Extraer URLs completas antes de validar el dominio real.
+function extraerURLs(texto) {
+  const regex = /(?:https?:\/\/[^\s<>"'`]+|(?:^|[\s(\[\{])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s<>"'`]*)?)/gi
+  return Array.from(texto.matchAll(regex), m => {
+    const valor = m[0].trim().replace(/^[([{]+/, '').replace(/[.,;!?)\]}]+$/, '')
+    return { url: /^https?:\/\//i.test(valor) ? valor : 'https://' + valor }
+  })
+}
+
 
 const DIR = './database'
 const FILE = path.join(DIR, 'antilink.json')
@@ -143,10 +150,7 @@ function limpiarTexto(texto) {
 }
 
 function obtenerEnlaces(texto) {
-  const candidatos = (linkify.match(texto) || []).map(x => x.url)
-  // Respaldo para invitaciones sin esquema.
-  const regex = /(?:^|[^a-z0-9_.@/-])((?:https?:\/\/)?(?:chat\.whatsapp\.com\/(?:invite\/)?|whatsapp\.com\/invite\/)[a-z0-9]{20,24})(?![a-z0-9])/gi
-  for (const m of texto.matchAll(regex)) candidatos.push(m[1])
+  const candidatos = (extraerURLs(texto)).map(x => x.url)
   const codigos = new Set()
   for (const candidato of candidatos) {
     try {

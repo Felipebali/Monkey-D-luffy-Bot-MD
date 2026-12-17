@@ -44,8 +44,7 @@ const CONFIG = {
     maxCola: 500,
     maxCache: 5000,
     cacheIdentidad: 60 * 60 * 1000,
-    cacheNegativa: 120000,
-    registrosPagina: 25
+    cacheNegativa: 120000
 }
 
 const KEY = Symbol.for(
@@ -1028,57 +1027,19 @@ async function verLista(
         return
     }
 
-    const paginas = Math.ceil(
-        list.length /
-        CONFIG.registrosPagina
-    )
-
-    const pagina = input
-        ? Number(input)
-        : 1
-
-    if (
-        !Number.isInteger(pagina) ||
-        pagina < 1 ||
-        pagina > paginas
-    ) {
-        await enviar(
-            conn,
-            m.chat,
-            `⚠️ Usá *.vln 1* hasta *.vln ${paginas}*.`
-        )
-
-        return
-    }
-
-    const inicio =
-        (pagina - 1) *
-        CONFIG.registrosPagina
-
-    const registros = list.slice(
-        inicio,
-        inicio + CONFIG.registrosPagina
-    )
+    const registros = list
 
     const cuerpo =
         `👥 *Bloqueados:* ${list.length}\n\n` +
 
         registros.map(([jid, data], i) =>
-`*${inicio + i + 1}.* ${tag(jid)}
+`*${i + 1}.* ${tag(jid)}
 ${detalleTelefono(rids(jid, data))}
 📝 ${motivo(data.reason)}
 📅 ${fecha(data.addedAt)}`
         ).join('\n\n') +
 
-        `\n\n📄 Página: ${pagina}/${paginas}` +
-
-        '\n💡 Liberar: *.unln número*' +
-
-        (
-            pagina < paginas
-                ? `\n➡️ Siguiente: *.vln ${pagina + 1}*`
-                : ''
-        )
+        '\n\n💡 Liberar: *.unln número*'
 
     await enviar(
         conn,

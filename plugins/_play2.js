@@ -3,8 +3,8 @@
  * 📂 plugins/_play2.js
  * 🤖 WHATSAPP-BOT
  *
- * 🎬 PLAY2 ULTRA V2.1
- * CLEAN CONSOLE EDITION
+ * 🎬 PLAY2 ULTRA V3.0
+ * PREMIUM VIDEO EDITION
  *
  * ✅ Descarga optimizada
  * ✅ Consola limpia
@@ -19,6 +19,10 @@
  * 🚫 Sin spam
  */
 
+import { fileTypeFromFile } from 'file-type'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import yts from 'yt-search'
 import ffmpeg from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
 
@@ -48,8 +52,8 @@ const CONFIG = {
     cooldown: 300000,
     maxConcurrent: 2,
 
-    videoQuality: 480,
-    documentQuality: 720,
+    videoQuality: 720,
+    documentQuality: 1080,
 
     maxVideo: 50 * 1024 * 1024,
     maxDocument: 100 * 1024 * 1024,
@@ -83,7 +87,7 @@ const CONFIG = {
 // ============================================================
 
 const REGISTRO = Symbol.for(
-    'whatsapp-bot.play2.v2'
+    'whatsapp-bot.play2.v3'
 )
 
 if (!global[REGISTRO]) {
@@ -92,7 +96,8 @@ if (!global[REGISTRO]) {
         usuarios: new Set(),
         cooldowns: new Map(),
         avisos: new Map(),
-        cache: new Map()
+        cache: new LRUCache({ max: CONFIG.maxCache, ttl: CONFIG.cacheDuration }),
+        cola: new PQueue({ concurrency: CONFIG.maxConcurrent })
     }
 }
 
@@ -1086,6 +1091,22 @@ async function buscarVideo(query, cookies) {
         return video
     }
 
+    // Búsqueda ligera; yt-dlp sigue validando y descargando.
+    let candidatosYT = []
+    try {
+        const encontrados = await conTimeout(yts(query), 15000)
+        candidatosYT = (encontrados.videos || []).filter(v =>
+            /^[A-Za-z0-9_-]{11}$/.test(v.videoId || '') &&
+            Number(v.seconds) > 0 && Number(v.seconds) <= CONFIG.maxDuration && !v.live
+        )
+    } catch {}
+    if (candidatosYT.length) {
+        const v = candidatosYT[0]
+        const video = normalizarVideo({ id: v.videoId, title: v.title,
+            channel: v.author?.name, duration: v.seconds })
+        guardarCache(query, cookies, video)
+        return video
+    }
     // Buscar hasta cinco resultados.
 
     const salida = await ejecutarYTDLP(
@@ -1453,6 +1474,10 @@ function obtenerFFprobe() {
 
 async function analizarVideo(file) {
 
+    const real = await fileTypeFromFile(file)
+    if (!real || !['mp4', 'm4v', 'mov', 'webm', 'mkv'].includes(real.ext)) {
+        throw new Error('Video inválido: formato real no compatible.')
+    }
     const ejecutable = obtenerFFprobe()
 
     if (!ejecutable) {
@@ -1517,7 +1542,11 @@ async function analizarVideo(file) {
     return {
 
         file,
-
+        realType: real.ext,
+        fps: (() => {
+            const [a,b] = String(video.avg_frame_rate || '0/1').split('/').map(Number)
+            return b > 0 && Number.isFinite(a/b) ? a/b : 0
+        })(),
         size: stats.size,
 
         width: Number(video.width || 0),
@@ -1570,8 +1599,8 @@ function validarDuracion(info) {
 function dimensionesPermitidas(info, documento) {
 
     const maxWidth = documento
-        ? 1280
-        : 854
+        ? 1920
+        : 1280
 
     const maxHeight = documento
         ? CONFIG.documentQuality
@@ -1615,7 +1644,7 @@ function compatible(info, maxSize, documento) {
 
     return (
 
-        path.extname(info.file)
+        info.realType === 'mp4' && path.extname(info.file)
             .toLowerCase() === '.mp4' &&
 
         info.format.split(',')
@@ -1762,7 +1791,8 @@ async function convertirCompleto(
     original,
     output,
     documento,
-    maxSize
+    maxSize,
+    factor = 1
 ) {
 
     const quality = documento
@@ -1772,8 +1802,8 @@ async function convertirCompleto(
         : CONFIG.videoQuality
 
     const maxWidth = documento
-        ? 1280
-        : 854
+        ? 1920
+        : 1280
 
     const totalBitrate = Math.floor(
 
@@ -1793,8 +1823,8 @@ async function convertirCompleto(
         150,
 
         Math.min(
-            documento ? 2000 : 1200,
-            totalBitrate - audioBitrate
+            documento ? 3500 : 2200,
+            Math.floor((totalBitrate - audioBitrate) * factor)
         )
     )
 
@@ -1822,7 +1852,7 @@ async function convertirCompleto(
 
         '-pix_fmt', 'yuv420p',
 
-        '-r', '30',
+        ...(original.fps > 60 ? ['-r', '60'] : []),
 
         '-b:v', `${bitrate}k`,
 
@@ -2046,13 +2076,17 @@ async function prepararVideo(
     // 🎥 MODO 4: CONVERSIÓN COMPLETA
     // ========================================================
 
-    const resultado = await convertirCompleto(
+    let resultado = await convertirCompleto(
         original,
         output,
         documento,
         maxSize
     )
 
+    if (resultado.size > maxSize) {
+        resultado = await convertirCompleto(original, output, documento, maxSize,
+            Math.min(0.75, maxSize / resultado.size * 0.85))
+    }
     if (
         !resultadoValido(
             original,
@@ -2087,15 +2121,10 @@ async function enviarVideo(
     documento
 ) {
 
-    const caption =
-
-        `🎬 *${video.title}*\n` +
-
-        `⏱️ ${duracion(resultado.duration)} │ ` +
-
-        `📐 ${resultado.width}×${resultado.height} │ ` +
-
-        `📦 ${mb(resultado.size)} MB`
+    const caption = `🎬 *${video.title}*\n` +
+        `${video.author}\n` +
+        `⏱ ${duracion(resultado.duration)} · ${resultado.width}×${resultado.height} · ${mb(resultado.size)} MB` +
+        (resultado.fps > 0 ? ` · ${Math.round(resultado.fps)} FPS` : '')
 
     // ========================================================
     // 📁 ENVÍO COMO DOCUMENTO
@@ -2256,9 +2285,9 @@ function crearMenu(prefijo) {
 
         '',
 
-        '🎥 Video: hasta 480p / 50 MB',
+        '🎥 Video: hasta 720p / 50 MB',
 
-        '📁 Documento: hasta 720p / 100 MB',
+        '📁 Documento: hasta 1080p / 100 MB',
 
         '⏱️ Máximo: 7 minutos',
 
@@ -2395,19 +2424,15 @@ const handler = async (m, contexto = {}) => {
 
     // ========================================================
     // 🛡️ PROTECCIÓN CONTRA SPAM
-    // Máximo una descarga por grupo.
-    // Máximo dos descargas globales.
+    // Cola compartida: múltiples usuarios del mismo grupo.
+    // Dos tareas activas; las demás esperan.
     // ========================================================
 
     if (
 
-        memoria.grupos.has(m.chat) ||
-
         identidades.some(
             jid => memoria.usuarios.has(jid)
-        ) ||
-
-        memoria.grupos.size >= CONFIG.maxConcurrent
+        )
 
     ) {
 
@@ -2416,7 +2441,10 @@ const handler = async (m, contexto = {}) => {
         return
     }
 
-    memoria.grupos.add(m.chat)
+    if (memoria.cola.size >= 30) {
+        await react(conn, m, '⏳')
+        return m.reply('⏳ Cola llena. Probá más tarde.')
+    }
 
     for (const jid of identidades) {
 
@@ -2428,6 +2456,8 @@ const handler = async (m, contexto = {}) => {
     let etapa = 'Preparación'
 
     try {
+        if (memoria.cola.pending >= CONFIG.maxConcurrent) await react(conn, m, '⏳')
+        await memoria.cola.add(async () => {
 
         // ====================================================
         // 🎬 REACCIÓN INICIAL
@@ -2605,6 +2635,7 @@ const handler = async (m, contexto = {}) => {
             true
         )
 
+        })
     } catch (error) {
 
         // ====================================================
@@ -2664,7 +2695,6 @@ const handler = async (m, contexto = {}) => {
 
         // Liberar recursos.
 
-        memoria.grupos.delete(m.chat)
 
         for (const jid of identidades) {
 

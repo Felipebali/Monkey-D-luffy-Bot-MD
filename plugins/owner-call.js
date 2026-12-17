@@ -1,7 +1,7 @@
 
 /**
  * WHATSAPP-BOT
- * CALL TRACKER V1.2
+ * CALL TRACKER V1.3
  * HAND NOTIFICATION EDITION
  *
  * Comandos exclusivos para owners:
@@ -30,7 +30,7 @@ const FILE = path.resolve(
 
 // Reiniciar el proceso al sustituir el plugin.
 const KEY = Symbol.for(
-    'whatsapp-bot.call-tracker.v12'
+    'whatsapp-bot.call-tracker.v13'
 )
 
 const CONFIG = {
@@ -585,72 +585,66 @@ async function registrar(conn, evento) {
 // 📡 DETECTOR NATIVO DE BAILEYS
 // ============================================================
 
+// Diagnóstico estructural: nunca interpretar notify como una mano.
 function instalar(conn) {
-    if (!conn?.ev) return
-
-    if (memoria.conexiones.has(conn.ev)) {
-        return
-    }
-
+    if (!conn?.ev || memoria.conexiones.has(conn.ev)) return
     memoria.conexiones.add(conn.ev)
-
-    // No sumar ofertas convencionales al contador de manos.
-    // Solo registrar una pulsación cuando exista un evento inequívoco.
-    const diagnosticar = (origen, objeto) => {
-        if (!CONFIG.diagnostico || !objeto) return
-        const vistos = new WeakSet()
-        const recorrer = (v, ruta = '', nivel = 0) => {
-            if (!v || typeof v !== 'object' || nivel > 7 ||
-                ArrayBuffer.isView(v) || vistos.has(v)) return
-            vistos.add(v)
-            const attrs = v.attrs || {}
-            const key = v.key || {}
-            const campos = Object.keys(v).filter(k =>
-                /call|voicechat|raise.?hand|notify|notification/i.test(k))
-            const etiqueta = String(v.tag || '')
-            const tipo = String(attrs.type || '')
-            const relevante = campos.length ||
-                /call|voice|hand|notify/i.test(etiqueta + ' ' + tipo) ||
-                v.isGroup === true || origen === 'call'
-            if (relevante) {
-                // No imprimir mensajes, tokens, claves ni contenido binario.
-                const seguros = {}
-                for (const k of ['id','from','participant','creator','caller','call-id','call-creator','group-jid','type','t','jid','notify-id']) {
-                    if (typeof attrs[k] === 'string') seguros[k] = attrs[k]
-                }
-                console.log('[CALL TRACKER] HAND TRACE:', {
-                    origen, ruta, etiqueta, campos, attrs: seguros,
-                    chat: key.remoteJid || v.groupJid || v.chatId,
-                    autor: key.participant || v.creator || v.caller || v.from,
-                    id: key.id || v.id, status: v.status,
-                    stub: v.messageStubType,
-                    hijos: Array.isArray(v.content) ? v.content.map(x => x?.tag).filter(Boolean) : []
-                })
-            }
-            for (const [k, x] of Object.entries(v)) {
-                if (/^(quotedMessage|contextInfo|conversation|text|caption|mediaKey|enc|ciphertext)$/i.test(k)) continue
-                if (x && typeof x === 'object') recorrer(x, ruta + '/' + k, nivel + 1)
-            }
+    const activos = chat => String(chat || '').endsWith('@g.us') &&
+        cargar().grupos[chat]?.activo === true
+    const camposSeguros = new Set(['id','from','to','participant','participant_alt',
+        'participantAlt','sender','sender_lid','sender_pn','creator','caller',
+        'call-id','call-creator','group-jid','jid','type','subtype','action',
+        'status','t','notify-id','notification-id','event','category','class'])
+    function estructura(n, profundidad = 0) {
+        if (!n || typeof n !== 'object' || profundidad > 5) return null
+        const attrs = {}
+        for (const [k,v] of Object.entries(n.attrs || {})) {
+            if (camposSeguros.has(k) && typeof v === 'string' && v.length <= 128) attrs[k] = v
         }
-        try { recorrer(objeto) } catch (e) {
-            console.error('[CALL TRACKER] TRACE:', e.message)
-        }
+        return { tag: n.tag, attrs, campos: Object.keys(n.attrs || {}),
+            hijos: Array.isArray(n.content) ? n.content.slice(0,30).map(x => estructura(x, profundidad+1)).filter(Boolean) : [] }
     }
-    conn.ev.on('call', v => diagnosticar('call', v))
-    conn.ev.on('messages.upsert', v => diagnosticar('messages.upsert', v))
-    conn.ev.on('messages.update', v => diagnosticar('messages.update', v))
+    const seguro = (fn) => v => {
+        try { fn(v) } catch(e) { console.error('[CALL TRACKER] TRACE:', e.message) }
+    }
     if (typeof conn.ws?.on === 'function') {
-        for (const evento of ['CB:call', 'CB:notification', 'CB:message']) {
-            conn.ws.on(evento, v => diagnosticar(evento, v))
+        for (const origen of ['CB:message','CB:notification','CB:call']) {
+            conn.ws.on(origen, seguro(n => {
+                const a = n?.attrs || {}
+                const chat = [a.from,a.to,a['group-jid'],a.jid].find(x => String(x || '').endsWith('@g.us'))
+                if (!CONFIG.diagnostico || !activos(chat)) return
+                console.log('[CALL TRACKER] HAND NODE:', JSON.stringify({origen,chat,
+                    autor: normalizar(a.participant || a['call-creator'] || a.creator),
+                    nodo: estructura(n)}))
+            }))
         }
-        console.log('[CALL TRACKER] Diagnóstico de socket instalado.')
-    } else {
-        console.log('[CALL TRACKER] Socket interno no disponible.')
     }
-
-    console.log(
-        '[CALL TRACKER V1.2] Detector instalado.'
-    )
+    const mensaje = (origen, m) => {
+        const key = m?.key || {}
+        if (!CONFIG.diagnostico || !activos(key.remoteJid)) return
+        const v = m.update || m
+        let msg = v.message || {}
+        for(let i=0;i<6;i++) {
+            const inner = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message
+            if (!inner) break
+            msg = inner
+        }
+        const tipos = Object.keys(msg)
+        const detalles = tipos.filter(k => /call|voice|hand|protocol|notification/i.test(k)).map(k => ({tipo:k,campos:Object.keys(msg[k] || {}), tipoInterno: typeof msg[k]?.type === 'number' ? msg[k].type : undefined}))
+        console.log('[CALL TRACKER] HAND MESSAGE:', JSON.stringify({origen,chat:key.remoteJid,id:key.id,
+            autor:key.participant,alternativo:key.participantAlt,tipos,stub:v.messageStubType,detalles}))
+    }
+    conn.ev.on('messages.upsert', seguro(v => { for(const m of v?.messages || []) mensaje('upsert',m) }))
+    conn.ev.on('messages.update', seguro(v => { for(const m of Array.isArray(v)?v:[]) mensaje('update',m) }))
+    conn.ev.on('call', seguro(v => {
+        for(const c of Array.isArray(v)?v:[v]) {
+            if (!c || !CONFIG.diagnostico) continue
+            const chat = [c.groupJid,c.chatId,c.remoteJid,c.from].find(x => String(x || '').endsWith('@g.us'))
+            if (!activos(chat)) continue
+            console.log('[CALL TRACKER] HAND CALL:', JSON.stringify({chat,id:c.id,status:c.status,creator:c.creator,caller:c.caller,from:c.from,campos:Object.keys(c)}))
+        }
+    }))
+    console.log('[CALL TRACKER V1.3] Diagnóstico instalado. Contador de manos pendiente de firma confirmada.')
 }
 
 // ============================================================
@@ -981,7 +975,7 @@ const handler = async (m, {
 
     } catch (error) {
         console.error(
-            '[CALL TRACKER V1.2]',
+            '[CALL TRACKER V1.3]',
             error.message
         )
 
@@ -996,87 +990,7 @@ const handler = async (m, {
 // ============================================================
 
 handler.all = async function (m, contexto = {}) {
-    const conn = contexto.conn || this
-
-    // El detector automático no tiene restricciones
-    // de owner, porque debe registrar a todos.
-
-    instalar(conn)
-
-    const chat = m.chat || m.key?.remoteJid
-
-    if (!String(chat || '').endsWith('@g.us')) {
-        return
-    }
-
-    if (m.fromMe || m.key?.fromMe) return
-
-    if (!CONFIG.diagnostico) return
-
-    try {
-        const data = cargar()
-
-        if (!data.grupos[chat]?.activo) return
-
-        let mensaje =
-            m.message ||
-            m.fakeObj?.message ||
-            {}
-
-        for (let i = 0; i < 6; i++) {
-            const interno =
-                mensaje.ephemeralMessage?.message ||
-                mensaje.viewOnceMessage?.message ||
-                mensaje.viewOnceMessageV2?.message ||
-                mensaje.viewOnceMessageV2Extension?.message
-
-            if (!interno) break
-
-            mensaje = interno
-        }
-
-        const tipos = Object.keys(mensaje)
-
-        const texto = String(
-            m.text ||
-            m.msg?.text ||
-            ''
-        )
-
-        const stub =
-            m.messageStubType ||
-            m.fakeObj?.messageStubType
-
-        const posibleLlamada =
-            tipos.some(tipo =>
-                /call/i.test(tipo)
-            ) ||
-            /quiere hablar ahora|[úu]nete a la conversaci[óo]n/i
-                .test(texto)
-
-        if (stub === 2 && !tipos.length) return
-        if (!posibleLlamada && !stub) return
-
-        console.log(
-            '[CALL TRACKER] Notificación de sistema:',
-            {
-                chat,
-                autor: m.sender,
-                id: m.key?.id,
-                tipos,
-                stub,
-                parametros:
-                    m.messageStubParameters ||
-                    m.fakeObj?.messageStubParameters
-            }
-        )
-
-    } catch (error) {
-        console.error(
-            '[CALL TRACKER] Diagnóstico:',
-            error.message
-        )
-    }
+    instalar(contexto.conn || this)
 }
 
 // ============================================================

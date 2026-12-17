@@ -1,172 +1,724 @@
-
 /**
  * 📂 plugins/mute.js
- * 🤖 WHATSAPP-BOT — MUTE AUTOMÁTICO
+ * 🤖 WHATSAPP-BOT
  *
- * Comandos:
- * .mute
- * .silenciar
- * .unmute
- * .desilenciar
+ * 🔇 MUTE V2.0 — SMART SILENCE
  *
- * ✅ Silencia por grupo
- * ✅ Borra mensajes automáticamente
- * ✅ Soporta número y LID
- * ✅ Protege owners
- * ✅ Admins exentos
- * ✅ Sin mensajes de advertencia al muteado
- *
- * IMPORTANTE:
- * El bot debe ser administrador.
- * handler.js debe ejecutar handler.before
- * para cada mensaje entrante.
+ * • Identidades PN / LID.
+ * • Menciones y mensajes citados.
+ * • Caché inteligente de identidades.
+ * • Cola de eliminación automática.
+ * • Protección contra errores 429.
+ * • Validación de registros con Zod.
+ * • Owners y administradores protegidos.
+ * • Sin mensajes al usuario silenciado.
+ * • Conserva la base de datos original.
+ * • Node.js 24.
  */
 
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import { z } from 'zod'
+
 // ============================================================
-// 🗃️ BASE DE DATOS
+// ⚙️ CONFIGURACIÓN
 // ============================================================
+
+const CONFIG = {
+    cacheIdentidad: 5 * 60 * 1000,
+    cacheMensajes: 10 * 60 * 1000,
+
+    maxIdentidades: 10000,
+    maxMensajes: 20000,
+
+    maxCola: 150,
+    concurrencia: 1,
+    intervalo: 1000,
+
+    timeoutMetadata: 8000,
+    timeoutIdentidad: 1500,
+
+    pausa429: 15 * 60 * 1000,
+
+    maxEdadMensaje: 60000
+}
+
+// ============================================================
+// 🧠 MEMORIA GLOBAL
+// ============================================================
+
+const KEY = Symbol.for(
+    'whatsapp-bot.mute.v2'
+)
+
+if (!globalThis[KEY]) {
+    globalThis[KEY] = {
+        pausa: 0,
+
+        pendientes: new Set(),
+
+        identidades: new LRUCache({
+            max: CONFIG.maxIdentidades,
+            ttl: CONFIG.cacheIdentidad
+        }),
+
+        procesados: new LRUCache({
+            max: CONFIG.maxMensajes,
+            ttl: CONFIG.cacheMensajes
+        }),
+
+        errores: new LRUCache({
+            max: 100,
+            ttl: 60000
+        }),
+
+        cola: new PQueue({
+            concurrency: CONFIG.concurrencia,
+            intervalCap: 1,
+            interval: CONFIG.intervalo
+        })
+    }
+}
+
+const memoria = globalThis[KEY]
+
+// ============================================================
+// 🗃️ VALIDACIÓN DE BASE DE DATOS
+// ============================================================
+
+const esquemaMute = z.record(
+    z.string(),
+    z.boolean()
+)
 
 function database() {
-  global.db = global.db || {}
-  global.db.data = global.db.data || {}
-  global.db.data.chats = global.db.data.chats || {}
+    const data = global.db?.data
 
-  return global.db.data.chats
-}
-
-function groupData(chat) {
-  const chats = database()
-
-  chats[chat] = chats[chat] || {}
-  chats[chat].mutedUsers =
-    chats[chat].mutedUsers || {}
-
-  return chats[chat]
-}
-
-// ============================================================
-// 🪪 IDENTIFICADORES
-// ============================================================
-
-function normalize(jid, conn) {
-  if (!jid) return ''
-
-  try {
-    return conn.decodeJid(String(jid)) ||
-      String(jid)
-  } catch {
-    return String(jid)
-  }
-}
-
-function userPart(jid) {
-  return String(jid || '').split('@')[0].split(':')[0]
-}
-
-function sameJid(a, b, conn) {
-  const x = normalize(a, conn)
-  const y = normalize(b, conn)
-
-  if (!x || !y) return false
-
-  if (x === y) return true
-
-  const xd = x.split('@')[1]
-  const yd = y.split('@')[1]
-
-  return xd === yd &&
-    userPart(x) === userPart(y)
-}
-
-// ============================================================
-// 👑 PROTEGER OWNERS
-// ============================================================
-
-function isProtected(jid, conn) {
-  const owners = global.owner || []
-
-  return owners.some(entry => {
-    const value = Array.isArray(entry)
-      ? entry[0]
-      : entry
-
-    const raw = String(value || '')
-
-    const ownerJid = raw.includes('@')
-      ? raw
-      : `${raw.replace(/\D/g, '')}@s.whatsapp.net`
-
-    return sameJid(
-      jid,
-      ownerJid,
-      conn
-    )
-  })
-}
-
-// ============================================================
-// 🔎 OBTENER PARTICIPANTE
-// ============================================================
-
-function findParticipant(meta, jid, conn) {
-  return meta?.participants?.find(p => {
-    return [
-      p.id,
-      p.lid,
-      p.phoneNumber,
-      p.jid
-    ].some(value => sameJid(value, jid, conn))
-  })
-}
-
-function participantIds(p, conn) {
-  if (!p) return []
-
-  return [
-    p.id,
-    p.lid,
-    p.phoneNumber,
-    p.jid
-  ]
-    .filter(Boolean)
-    .map(jid => normalize(jid, conn))
-}
-
-// ============================================================
-// 🔐 ADMINISTRADORES
-// ============================================================
-
-function isParticipantAdmin(p) {
-  return (
-    p?.admin === 'admin' ||
-    p?.admin === 'superadmin'
-  )
-}
-
-// ============================================================
-// 🔇 GUARDAR MUTE
-// ============================================================
-
-function setMute(chat, ids, value) {
-  const group = groupData(chat)
-
-  for (const jid of ids) {
-    if (!jid) continue
-
-    if (value) {
-      group.mutedUsers[jid] = true
-    } else {
-      delete group.mutedUsers[jid]
+    if (!data) {
+        throw new Error(
+            'Base de datos global no disponible.'
+        )
     }
-  }
+
+    if (!data.chats) {
+        data.chats = {}
+    }
+
+    return data.chats
 }
+
+function groupData(chat, crear = false) {
+    const chats = database()
+
+    if (!chats[chat]) {
+        if (!crear) return null
+
+        chats[chat] = {}
+    }
+
+    const grupo = chats[chat]
+
+    if (grupo.mutedUsers == null) {
+        if (!crear) return null
+
+        grupo.mutedUsers = {}
+    }
+
+    const resultado = esquemaMute.safeParse(
+        grupo.mutedUsers
+    )
+
+    if (!resultado.success) {
+        throw new Error(
+            'Registro mutedUsers inválido.'
+        )
+    }
+
+    return grupo
+}
+
+// ============================================================
+// ⏳ TIMEOUT
+// ============================================================
+
+async function timeout(promesa, ms) {
+    let timer
+
+    try {
+        return await Promise.race([
+            Promise.resolve(promesa),
+
+            new Promise(resolve => {
+                timer = setTimeout(
+                    () => resolve(null),
+                    ms
+                )
+            })
+        ])
+
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+// ============================================================
+// 📡 PROTECCIÓN CONTRA ERRORES 429
+// ============================================================
+
+function detectar429(error) {
+    const status =
+        error?.output?.statusCode ||
+        error?.statusCode ||
+        error?.status
+
+    return (
+        Number(status) === 429 ||
+        /too many requests|rate.overlimit|\b429\b/i.test(
+            String(error?.message || '')
+        )
+    )
+}
+
+function registrarError(etapa, error) {
+    if (detectar429(error)) {
+        memoria.pausa =
+            Date.now() + CONFIG.pausa429
+
+        if (!memoria.errores.has('429')) {
+            memoria.errores.set('429', true)
+
+            console.warn(
+                '[MUTE] Pausa temporal por límite de WhatsApp.'
+            )
+        }
+
+        return
+    }
+
+    const mensaje = String(
+        error?.message || 'Error desconocido'
+    )
+        .replace(/[\r\n]+/g, ' ')
+        .slice(0, 180)
+
+    const clave = `${etapa}:${mensaje}`
+
+    if (memoria.errores.has(clave)) return
+
+    memoria.errores.set(clave, true)
+
+    console.error(
+        `[MUTE] ${etapa}: ${mensaje}`
+    )
+}
+
+// ============================================================
+// 🪪 NORMALIZAR IDENTIDADES
+// ============================================================
+
+function normalizar(
+    valor,
+    dominio = 's.whatsapp.net'
+) {
+    if (!valor) return ''
+
+    let jid = String(valor)
+        .trim()
+        .toLowerCase()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+
+    if (/^\+?\d+$/.test(jid)) {
+        jid =
+            jid.replace(/^\+/, '') +
+            '@' +
+            dominio
+    }
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
+}
+
+function unicos(valores) {
+    return [
+        ...new Set(
+            valores
+                .map(id => normalizar(id))
+                .filter(Boolean)
+        )
+    ]
+}
+
+function coincide(a, b) {
+    return a.some(id => b.includes(id))
+}
+
+function idsParticipante(p) {
+    if (!p) return []
+
+    return unicos([
+        p.id,
+        p.jid,
+        p.pn,
+        p.phoneNumber,
+        normalizar(p.lid, 'lid')
+    ])
+}
+
+function identidadValida(ids) {
+    const pn = ids.filter(id =>
+        id.endsWith('@s.whatsapp.net')
+    )
+
+    const lid = ids.filter(id =>
+        id.endsWith('@lid')
+    )
+
+    return (
+        ids.length > 0 &&
+        pn.length <= 1 &&
+        lid.length <= 1
+    )
+}
+
+// ============================================================
+// 🔄 RESOLVER IDENTIDADES PN / LID
+// ============================================================
+
+async function resolver(
+    conn,
+    miembros,
+    ...valores
+) {
+    const ids = new Set(
+        unicos(valores)
+    )
+
+    if (!ids.size) return []
+
+    const mapping =
+        conn.signalRepository?.lidMapping
+
+    if (mapping) {
+        await Promise.all(
+            [...ids].map(async jid => {
+                try {
+                    let alias = null
+
+                    if (jid.endsWith('@lid')) {
+                        if (
+                            typeof mapping.getPNForLID ===
+                            'function'
+                        ) {
+                            alias = await timeout(
+                                mapping.getPNForLID(jid),
+                                CONFIG.timeoutIdentidad
+                            )
+
+                            alias = normalizar(
+                                alias,
+                                's.whatsapp.net'
+                            )
+
+                            if (
+                                alias &&
+                                !alias.endsWith('@s.whatsapp.net')
+                            ) {
+                                alias = null
+                            }
+                        }
+
+                    } else {
+                        if (
+                            typeof mapping.getLIDForPN ===
+                            'function'
+                        ) {
+                            alias = await timeout(
+                                mapping.getLIDForPN(jid),
+                                CONFIG.timeoutIdentidad
+                            )
+
+                            alias = normalizar(
+                                alias,
+                                'lid'
+                            )
+
+                            if (
+                                alias &&
+                                !alias.endsWith('@lid')
+                            ) {
+                                alias = null
+                            }
+                        }
+                    }
+
+                    if (alias) {
+                        ids.add(alias)
+                    }
+
+                } catch (error) {
+                    if (detectar429(error)) {
+                        registrarError(
+                            'Identidad',
+                            error
+                        )
+                    }
+                }
+            })
+        )
+    }
+
+    const encontrados = miembros.filter(p =>
+        coincide(
+            idsParticipante(p),
+            [...ids]
+        )
+    )
+
+    if (encontrados.length > 1) {
+        return []
+    }
+
+    if (encontrados.length === 1) {
+        for (
+            const id of idsParticipante(
+                encontrados[0]
+            )
+        ) {
+            ids.add(id)
+        }
+    }
+
+    const resultado = [...ids]
+
+    return identidadValida(resultado)
+        ? resultado
+        : []
+}
+
+// ============================================================
+// ⚡ CACHÉ DE IDENTIDADES
+// ============================================================
+
+function guardarIdentidad(chat, ids) {
+    if (!identidadValida(ids)) return
+
+    if (ids.length < 2) return
+
+    for (const id of ids) {
+        memoria.identidades.set(
+            `${chat}:${id}`,
+            [...ids]
+        )
+    }
+}
+
+function obtenerIdentidadCache(chat, ids) {
+    const resultado = new Set(ids)
+
+    for (const id of ids) {
+        const guardados =
+            memoria.identidades.get(
+                `${chat}:${id}`
+            )
+
+        if (!Array.isArray(guardados)) {
+            continue
+        }
+
+        for (const alias of guardados) {
+            resultado.add(alias)
+        }
+    }
+
+    const identidades = [...resultado]
+
+    return identidadValida(identidades)
+        ? identidades
+        : ids
+}
+
+// ============================================================
+// 👑 OWNERS
+// ============================================================
+
+async function obtenerOwners(
+    conn,
+    miembros
+) {
+    const lista = Array.isArray(global.owner)
+        ? global.owner
+        : [global.owner]
+
+    const originales = unicos(
+        lista.map(owner =>
+            Array.isArray(owner)
+                ? owner[0]
+                : owner
+        )
+    )
+
+    const resueltos = await Promise.all(
+        originales.map(id =>
+            resolver(
+                conn,
+                miembros,
+                id
+            )
+        )
+    )
+
+    return originales.map((id, i) =>
+        unicos([
+            id,
+            ...resueltos[i]
+        ])
+    )
+}
+
+// ============================================================
+// 🛡️ ADMINISTRADORES
+// ============================================================
+
+function esAdmin(p) {
+    return Boolean(
+        p?.admin === 'admin' ||
+        p?.admin === 'superadmin' ||
+        p?.isAdmin === true ||
+        p?.isSuperAdmin === true
+    )
+}
+
+function buscarParticipante(
+    miembros,
+    ids
+) {
+    const encontrados = miembros.filter(p =>
+        coincide(
+            idsParticipante(p),
+            ids
+        )
+    )
+
+    return encontrados.length === 1
+        ? encontrados[0]
+        : null
+}
+
+// ============================================================
+// 📋 METADATA DEL GRUPO
+// ============================================================
+
+async function metadataGrupo(conn, chat) {
+    const metadata = await timeout(
+        conn.groupMetadata(chat),
+        CONFIG.timeoutMetadata
+    )
+
+    if (
+        !Array.isArray(
+            metadata?.participants
+        )
+    ) {
+        throw new Error(
+            'No pude consultar los participantes.'
+        )
+    }
+
+    return metadata
+}
+
+// ============================================================
+// 🔐 VERIFICAR IDENTIDAD Y PERMISOS
+// ============================================================
+
+async function verificar(
+    conn,
+    chat,
+    identidades,
+    metadata = null
+) {
+    const meta =
+        metadata ||
+        await metadataGrupo(conn, chat)
+
+    const miembros =
+        meta.participants
+
+    const [
+        usuarioIds,
+        botIds,
+        owners
+    ] = await Promise.all([
+
+        resolver(
+            conn,
+            miembros,
+            ...identidades
+        ),
+
+        resolver(
+            conn,
+            miembros,
+            conn.user?.id,
+            conn.user?.jid,
+            normalizar(conn.user?.lid, 'lid')
+        ),
+
+        obtenerOwners(
+            conn,
+            miembros
+        )
+    ])
+
+    const usuario = buscarParticipante(
+        miembros,
+        usuarioIds
+    )
+
+    const bot = buscarParticipante(
+        miembros,
+        botIds
+    )
+
+    const owner = owners.some(ids =>
+        coincide(ids, usuarioIds)
+    )
+
+    const ownerIncierto =
+        owners.length === 0 ||
+        owners.some(ids => {
+            if (coincide(ids, usuarioIds)) {
+                return false
+            }
+
+            return !ids.some(id =>
+                usuarioIds.some(usuarioId =>
+                    id.split('@')[1] ===
+                    usuarioId.split('@')[1]
+                )
+            )
+        })
+
+    const creador = coincide(
+        usuarioIds,
+        unicos([
+            meta.owner,
+            meta.ownerPn
+        ])
+    )
+
+    const esBot = coincide(
+        usuarioIds,
+        botIds
+    )
+
+    if (usuario) {
+        guardarIdentidad(
+            chat,
+            usuarioIds
+        )
+    }
+
+    return {
+        usuario,
+        usuarioIds,
+        bot,
+        botIds,
+        owner,
+        ownerIncierto,
+        creador,
+        esBot,
+
+        protegido:
+            owner ||
+            ownerIncierto ||
+            creador ||
+            esBot ||
+            esAdmin(usuario)
+    }
+}
+
+// ============================================================
+// 🔇 REGISTROS DEL MUTE
+// ============================================================
 
 function hasMute(chat, ids) {
-  const group = groupData(chat)
+    const grupo = groupData(chat)
 
-  return ids.some(jid => {
-    return Boolean(group.mutedUsers[jid])
-  })
+    if (!grupo) return false
+
+    const registros =
+        grupo.mutedUsers
+
+    return ids.some(id =>
+        Object.hasOwn(registros, id) &&
+        registros[id] === true
+    )
+}
+
+function setMute(chat, ids, value) {
+    const grupo = groupData(
+        chat,
+        true
+    )
+
+    const registros =
+        grupo.mutedUsers
+
+    // También reconoce claves antiguas
+    // que tengan identificadores de dispositivo.
+
+    for (const clave of Object.keys(registros)) {
+        if (
+            ids.includes(
+                normalizar(clave)
+            )
+        ) {
+            delete registros[clave]
+        }
+    }
+
+    if (value) {
+        for (const id of ids) {
+            registros[id] = true
+        }
+    }
+}
+
+// ============================================================
+// 👤 OBTENER USUARIO MENCIONADO O CITADO
+// ============================================================
+
+function obtenerObjetivo(m) {
+    const mencionado =
+        m.mentionedJid?.[0]
+
+    if (mencionado) {
+        return unicos([
+            mencionado
+        ])
+    }
+
+    if (m.quoted) {
+        return unicos([
+            m.quoted.sender,
+            m.quoted.senderAlt,
+            m.quoted.key?.participant,
+            m.quoted.key?.participantAlt
+        ])
+    }
+
+    return []
+}
+
+async function reaccionar(m, emoji) {
+    try {
+        if (typeof m.react === 'function') {
+            await m.react(emoji)
+        }
+    } catch {}
 }
 
 // ============================================================
@@ -174,236 +726,488 @@ function hasMute(chat, ids) {
 // ============================================================
 
 const handler = async (
-  m,
-  {
-    conn,
-    command,
-    usedPrefix = '.',
-    isAdmin,
-    isBotAdmin,
-    isOwner,
-    isROwner
-  }
+    m,
+    contexto = {}
 ) => {
-  if (!m.isGroup) {
-    return m.reply(
-      '❌ Este comando solo funciona en grupos.'
-    )
-  }
+    const conn = contexto.conn
 
-  if (!isAdmin && !isOwner && !isROwner) {
-    return m.reply(
-      '⚠️ Solo los administradores pueden usar este comando.'
-    )
-  }
+    const chat =
+        m.chat ||
+        m.key?.remoteJid
 
-  if (!isBotAdmin) {
-    return m.reply(
-      '⚠️ Necesito ser administrador para borrar mensajes.'
-    )
-  }
+    if (
+        !conn ||
+        !String(chat || '').endsWith('@g.us')
+    ) {
+        return
+    }
 
-  let who =
-    m.mentionedJid?.[0] ||
-    m.quoted?.sender
+    const command = String(
+        contexto.command || ''
+    ).toLowerCase()
 
-  if (!who) {
-    return m.reply(
-      `✏️ Uso: ${usedPrefix}${command} @usuario\n` +
-      `También podés responder a un mensaje.`
-    )
-  }
+    const usedPrefix =
+        contexto.usedPrefix || '.'
 
-  who = normalize(who, conn)
+    const unmute = [
+        'unmute',
+        'desilenciar'
+    ].includes(command)
 
-  if (isProtected(who, conn)) {
-    await m.react('❌').catch(() => {})
+    try {
+        const metadata =
+            await metadataGrupo(
+                conn,
+                chat
+            )
 
-    return m.reply(
-      '👑 No podés silenciar a un owner.'
-    )
-  }
+        const permisos = await verificar(
+            conn,
+            chat,
+            unicos([
+                m.sender,
+                m.senderAlt,
+                m.key?.participant,
+                m.key?.participantAlt
+            ]),
+            metadata
+        )
 
-  let meta
+        const autorizado =
+            contexto.isOwner ||
+            contexto.isROwner ||
+            permisos.owner ||
+            esAdmin(permisos.usuario)
 
-  try {
-    meta = await conn.groupMetadata(m.chat)
-  } catch (error) {
-    console.error(
-      '[MUTE] Error obteniendo grupo:',
-      error
-    )
+        if (!autorizado) {
+            return m.reply(
+                '⚠️ Solo los administradores pueden usar este comando.'
+            )
+        }
 
-    return m.reply(
-      '❌ No pude consultar los participantes.'
-    )
-  }
+        if (
+            !unmute &&
+            !esAdmin(permisos.bot)
+        ) {
+            return m.reply(
+                '⚠️ Necesito ser administrador para borrar mensajes.'
+            )
+        }
 
-  const participant = findParticipant(
-    meta,
-    who,
-    conn
-  )
+        const objetivo =
+            obtenerObjetivo(m)
 
-  if (!participant) {
-    return m.reply(
-      '❌ No encontré al usuario en el grupo.'
-    )
-  }
+        if (!objetivo.length) {
+            return m.reply(
+                `✏️ Uso: ${usedPrefix}${command} @usuario\n` +
+                'También podés responder a un mensaje.'
+            )
+        }
 
-  if (isParticipantAdmin(participant)) {
-    return m.reply(
-      '⚠️ No podés silenciar a un administrador.'
-    )
-  }
+        const resultado = await verificar(
+            conn,
+            chat,
+            objetivo,
+            metadata
+        )
 
-  const ids = [
-    who,
-    ...participantIds(participant, conn)
-  ]
+        if (
+            !resultado.usuario ||
+            !resultado.usuarioIds.length
+        ) {
+            return m.reply(
+                '❌ No encontré al usuario en el grupo.'
+            )
+        }
 
-  const unmute = [
-    'unmute',
-    'desilenciar'
-  ].includes(String(command).toLowerCase())
+        // Las protecciones impiden silenciar,
+        // pero permiten limpiar un mute anterior.
 
-  setMute(
-    m.chat,
-    ids,
-    !unmute
-  )
+        if (!unmute) {
+            if (resultado.owner) {
+                await reaccionar(m, '❌')
 
-  console.log(
-    `[MUTE] ${unmute ? 'Desilenciado' : 'Silenciado'}:`,
-    ids
-  )
+                return m.reply(
+                    '👑 No podés silenciar a un owner.'
+                )
+            }
 
-  await m.react('✅').catch(() => {})
+            if (resultado.ownerIncierto) {
+                return m.reply(
+                    '⚠️ No pude verificar la identidad del usuario.'
+                )
+            }
 
-  return m.reply(
-    unmute
-      ? '🔊 Usuario desilenciado correctamente.'
-      : '🔇 Usuario silenciado correctamente. Sus próximos mensajes serán eliminados.'
-  )
+            if (
+                resultado.creador ||
+                esAdmin(resultado.usuario)
+            ) {
+                return m.reply(
+                    '⚠️ No podés silenciar a un administrador.'
+                )
+            }
+
+            if (resultado.esBot) {
+                return m.reply(
+                    '⚠️ No podés silenciar al bot.'
+                )
+            }
+        }
+
+        if (
+            !unmute &&
+            Date.now() < memoria.pausa
+        ) {
+            return m.reply(
+                '⏳ El sistema de mute está temporalmente pausado.'
+            )
+        }
+
+        const ids =
+            resultado.usuarioIds
+
+        const idsCache =
+            obtenerIdentidadCache(
+                chat,
+                ids
+            )
+
+        // Para desilenciar se incluyen los alias
+        // conocidos, sin mezclar identidades
+        // contradictorias.
+
+        setMute(
+            chat,
+            unmute ? idsCache : ids,
+            !unmute
+        )
+
+        guardarIdentidad(
+            chat,
+            ids
+        )
+
+        console.log(
+            `[MUTE] ${unmute ? 'Desilenciado' : 'Silenciado'}:`,
+            ids
+        )
+
+        await reaccionar(m, '✅')
+
+        return m.reply(
+            unmute
+
+                ? '🔊 Usuario desilenciado correctamente.'
+
+                : '🔇 Usuario silenciado correctamente. Sus próximos mensajes serán eliminados.'
+        )
+
+    } catch (error) {
+        registrarError(
+            'Comando',
+            error
+        )
+
+        return m.reply(
+            '❌ No pude actualizar el mute.'
+        )
+    }
 }
 
 // ============================================================
-// 🚨 BEFORE — BORRADO AUTOMÁTICO
+// 🗑️ ELIMINACIÓN AUTOMÁTICA
 // ============================================================
 
-handler.before = async function (
-  m,
-  { conn, isBotAdmin }
+async function eliminarMensaje(
+    conn,
+    chat,
+    key,
+    identidades,
+    clave,
+    recibido
 ) {
-  try {
-    if (!m.isGroup) return
-    if (!m.sender) return
-    if (!m.key?.id) return
-    if (!m.message) return
-    if (m.fromMe || m.key.fromMe) return
-
-    const group = groupData(m.chat)
-
-    if (!Object.keys(group.mutedUsers).length) {
-      return
+    if (Date.now() < memoria.pausa) {
+        return
     }
 
-    const sender = normalize(
-      m.sender,
-      conn
+    if (
+        Date.now() - recibido >
+        CONFIG.maxEdadMensaje
+    ) {
+        return
+    }
+
+    const grupo = groupData(chat)
+
+    if (!grupo) return
+
+    if (
+        !Object.values(
+            grupo.mutedUsers
+        ).some(value => value === true)
+    ) {
+        return
+    }
+
+    // Los permisos siempre se comprueban
+    // nuevamente antes de borrar.
+
+    const permisos = await verificar(
+        conn,
+        chat,
+        identidades
     )
 
-    const meta = await conn.groupMetadata(m.chat)
+    if (!permisos.usuario) return
+    if (permisos.protegido) return
+    if (!esAdmin(permisos.bot)) return
 
-    const participant = findParticipant(
-      meta,
-      sender,
-      conn
-    )
-
-    const ids = [
-      sender,
-      m.key.participant,
-      m.key.participantAlt,
-      m.senderAlt,
-      ...participantIds(participant, conn)
-    ]
-      .filter(Boolean)
-      .map(jid => normalize(jid, conn))
-
-    if (!hasMute(m.chat, ids)) {
-      return
+    if (
+        !hasMute(
+            chat,
+            permisos.usuarioIds
+        )
+    ) {
+        return
     }
 
-    // 👑 Owners protegidos
-    if (ids.some(jid => isProtected(jid, conn))) {
-      return
+    if (Date.now() < memoria.pausa) {
+        return
     }
 
-    // 🛡️ Administradores exentos
-    if (isParticipantAdmin(participant)) {
-      return
+    if (
+        Date.now() - recibido >
+        CONFIG.maxEdadMensaje
+    ) {
+        return
     }
 
-    if (!isBotAdmin) {
-      console.warn(
-        '[MUTE] No puedo borrar: bot sin admin.'
-      )
-      return
+    const participante =
+        key.participant ||
+        permisos.usuario.id ||
+        permisos.usuario.jid
+
+    if (!participante) return
+
+    if (
+        !permisos.usuarioIds.includes(
+            normalizar(participante)
+        )
+    ) {
+        return
     }
-
-    // ======================================================
-    // 🗑️ BORRAR MENSAJE
-    // ======================================================
-
-    const participantJid =
-      m.key.participant ||
-      m.sender
 
     const deleteKey = {
-      remoteJid: m.chat,
-      fromMe: false,
-      id: m.key.id,
-      participant: participantJid
+        ...key,
+        remoteJid: chat,
+        fromMe: false,
+        id: key.id,
+        participant: participante
     }
 
     await conn.sendMessage(
-      m.chat,
-      {
-        delete: deleteKey
-      }
+        chat,
+        {
+            delete: deleteKey
+        }
+    )
+
+    memoria.procesados.set(
+        clave,
+        true
     )
 
     console.log(
-      `[MUTE] Mensaje eliminado de ${sender}`
+        '[MUTE] 🗑️ Solicitud de eliminación enviada.'
     )
-
-  } catch (error) {
-    console.error(
-      '[MUTE] Error borrando mensaje:',
-      error?.message || error
-    )
-  }
 }
 
 // ============================================================
-// ⚙️ CONFIGURACIÓN
+// 🚨 DETECCIÓN AUTOMÁTICA
+// ============================================================
+
+handler.before = async function (
+    m,
+    contexto = {}
+) {
+    const conn =
+        contexto.conn || this
+
+    const chat =
+        m.chat ||
+        m.key?.remoteJid
+
+    if (
+        !conn ||
+        !String(chat || '').endsWith('@g.us')
+    ) {
+        return
+    }
+
+    if (!m.key?.id) return
+    if (!m.message) return
+
+    if (
+        m.fromMe ||
+        m.key?.fromMe
+    ) {
+        return
+    }
+
+    if (
+        contexto.isOwner ||
+        contexto.isROwner ||
+        contexto.isAdmin
+    ) {
+        return
+    }
+
+    if (
+        Date.now() < memoria.pausa
+    ) {
+        return
+    }
+
+    try {
+        const grupo = groupData(chat)
+
+        if (!grupo) return
+
+        const silenciados =
+            Object.keys(
+                grupo.mutedUsers
+            ).filter(id =>
+                grupo.mutedUsers[id] === true
+            )
+
+        if (!silenciados.length) {
+            return
+        }
+
+        const identidades = unicos([
+            m.sender,
+            m.senderAlt,
+            m.key?.participant,
+            m.key?.participantAlt,
+            m.participant
+        ])
+
+        if (
+            !identidadValida(identidades)
+        ) {
+            return
+        }
+
+        const cache =
+            obtenerIdentidadCache(
+                chat,
+                identidades
+            )
+
+        const posibleMute =
+            hasMute(chat, cache)
+
+        // Si no coincide directamente, solo
+        // consultar cuando falte resolver PN/LID.
+
+        if (
+            !posibleMute &&
+            cache.length === 2
+        ) {
+            return
+        }
+
+        const clave =
+            `${chat}:${m.key.id}`
+
+        if (
+            memoria.procesados.has(clave) ||
+            memoria.pendientes.has(clave)
+        ) {
+            return
+        }
+
+        const cantidad =
+            memoria.cola.size +
+            memoria.cola.pending
+
+        if (
+            cantidad >= CONFIG.maxCola
+        ) {
+            return
+        }
+
+        const recibido =
+            Date.now()
+
+        const key = {
+            ...m.key
+        }
+
+        memoria.pendientes.add(
+            clave
+        )
+
+        // No bloquear el dispatcher principal.
+
+        memoria.cola.add(async () => {
+            try {
+                await eliminarMensaje(
+                    conn,
+                    chat,
+                    key,
+                    identidades,
+                    clave,
+                    recibido
+                )
+
+            } catch (error) {
+                registrarError(
+                    'Eliminar mensaje',
+                    error
+                )
+
+            } finally {
+                memoria.pendientes.delete(
+                    clave
+                )
+            }
+
+        }).catch(error => {
+            memoria.pendientes.delete(
+                clave
+            )
+
+            registrarError(
+                'Cola',
+                error
+            )
+        })
+
+    } catch (error) {
+        registrarError(
+            'Detección',
+            error
+        )
+    }
+}
+
+// ============================================================
+// 📌 EXPORTACIÓN
 // ============================================================
 
 handler.help = [
-  'mute',
-  'silenciar',
-  'unmute',
-  'desilenciar'
+    'mute',
+    'silenciar',
+    'unmute',
+    'desilenciar'
 ]
 
 handler.tags = ['group']
 
 handler.command =
-  /^(mute|silenciar|unmute|desilenciar)$/i
+    /^(mute|silenciar|unmute|desilenciar)$/i
 
 handler.group = true
-handler.admin = true
-handler.botAdmin = true
 
 export default handler

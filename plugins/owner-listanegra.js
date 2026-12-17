@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V4.9 ULTRA RESISTANCE EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V5.0 SMART PHONE IDENTITY EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -12,6 +12,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max'
 
 // ============================================================
 // ⚙️ GRUPOS AUTORIZADOS
@@ -120,6 +121,39 @@ function normalize(
     return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
         ? jid
         : ''
+}
+
+// Validación telefónica independiente del mapeo PN/LID.
+function informacionNumero(value) {
+    const jid = normalize(value)
+    if (!jid.endsWith('@s.whatsapp.net')) return null
+    const phone = parsePhoneNumberFromString('+' + jid.split('@')[0])
+    if (!phone) return null
+    return {
+        valido: phone.isValid(),
+        posible: phone.isPossible(),
+        pais: phone.country || '',
+        internacional: phone.formatInternational(),
+        prefijo: '+' + phone.countryCallingCode,
+        tipo: phone.getType() || ''
+    }
+}
+
+const nombresPaises = new Intl.DisplayNames(['es'], { type: 'region' })
+const tiposTelefono = {
+    MOBILE: 'Celular', FIXED_LINE: 'Fijo',
+    FIXED_LINE_OR_MOBILE: 'Fijo o celular', VOIP: 'VoIP',
+    TOLL_FREE: 'Gratuito', PREMIUM_RATE: 'Tarifa especial',
+    PERSONAL_NUMBER: 'Personal', SHARED_COST: 'Costo compartido',
+    UAN: 'Acceso universal', PAGER: 'Buscapersonas', VOICEMAIL: 'Buzón de voz'
+}
+
+function detalleTelefono(refs) {
+    const pn = ids(refs).find(j => j.endsWith('@s.whatsapp.net'))
+    const info = informacionNumero(pn)
+    if (!info) return '🌎 País: No disponible\n📱 Tipo: No disponible'
+    const pais = info.pais ? nombresPaises.of(info.pais) : 'Desconocido'
+    return `🌎 País del número: ${pais}\n📱 Tipo: ${tiposTelefono[info.tipo] || 'Desconocido'}\n☎️ Prefijo: ${info.prefijo}\n🛡️ Formato: ${info.valido ? 'Válido' : 'No validado'}`
 }
 
 function ids(...values) {
@@ -855,8 +889,9 @@ function seleccionar(m, cmd, input, list) {
         }
     }
 
-    const first =
-        input.split(/\s+/)[0] || ''
+    const formateado = input.match(/^\+\d[\d ()-]*\d(?=\s|$)/)?.[0]
+    const first = formateado || input.split(/\s+/)[0] || ''
+    const directo = formateado ? first.replace(/[^+0-9]/g, '') : first
 
     const contexts = [
         m.msg?.contextInfo,
@@ -881,7 +916,7 @@ function seleccionar(m, cmd, input, list) {
     // Número o JID directo.
 
     if (
-        /^\+?[1-9]\d{6,14}$/.test(first) ||
+        /^\+?[1-9]\d{6,14}$/.test(directo) ||
         /^\d+@(lid|s\.whatsapp\.net|c\.us)$/i
             .test(first)
     ) {
@@ -891,8 +926,16 @@ function seleccionar(m, cmd, input, list) {
             )
         }
 
+        let refs = ids(directo)
+        if (cmd === 'ln' && refs[0]?.endsWith('@s.whatsapp.net')) {
+            const info = informacionNumero(refs[0])
+            if (!info?.valido) {
+                throw Error('Número internacional inválido. Incluí el prefijo del país.')
+            }
+            refs = ids(info.internacional.replace(/[^+0-9]/g, ''))
+        }
         return {
-            refs: ids(first),
+            refs,
             reason: input
                 .slice(first.length)
                 .trim(),
@@ -1022,6 +1065,7 @@ async function verLista(
 
         registros.map(([jid, data], i) =>
 `*${inicio + i + 1}.* ${tag(jid)}
+${detalleTelefono(rids(jid, data))}
 📝 ${motivo(data.reason)}
 📅 ${fecha(data.addedAt)}`
         ).join('\n\n') +
@@ -1949,6 +1993,7 @@ async function bloquear(
         panel(
             '🚫 *BLOQUEO REGISTRADO*',
             `👤 Usuario: ${tag(jid)}
+${detalleTelefono(found.a)}
 📝 Motivo: ${reason}
 
 🔒 Usuario agregado a la lista negra.

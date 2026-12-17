@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 
 // ============================================================
-// ⚠️ WHATSAPP-BOT — SISTEMA DE ADVERTENCIAS
+// ⚠️ WHATSAPP-BOT — SISTEMA DE ADVERTENCIAS V2.0 — SMART IDENTITY
 // ============================================================
 
 const DATA_PATH = path.join(process.cwd(), 'data')
@@ -33,7 +33,7 @@ function loadWarns() {
       : {}
   } catch (error) {
     console.error('[WARN] Error leyendo la base:', error)
-    return {}
+    throw error
   }
 }
 
@@ -98,12 +98,77 @@ function getUserWarn(warns, jid) {
   return warns[jid]
 }
 
-function getTarget(m) {
-  return normalizeJid(
-    m.mentionedJid?.[0] ||
-    m.quoted?.sender ||
-    null
-  )
+function validJid(value) {
+  let id = normalizeJid(value)
+  if (!id) return null
+  if (/^\+?\d+$/.test(id)) id = id.replace(/^\+/, '') + '@s.whatsapp.net'
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(id) ? id : null
+}
+
+function aliases(values) {
+  return [...new Set(values.map(validJid).filter(Boolean))]
+}
+
+function participantIds(p) {
+  return aliases([p.id, p.jid, p.lid, p.pn, p.phoneNumber])
+}
+
+async function resolveIds(conn, participants, values) {
+  const ids = new Set(aliases(values))
+  const mapping = conn.signalRepository?.lidMapping
+  await Promise.all([...ids].map(async id => {
+    let timer
+    try {
+      const task = id.endsWith('@lid')
+        ? mapping?.getPNForLID?.(id)
+        : mapping?.getLIDForPN?.(id)
+      const alias = validJid(await Promise.race([
+        Promise.resolve(task),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500) })
+      ]))
+      if (alias) ids.add(alias)
+    } catch {} finally { clearTimeout(timer) }
+  }))
+  const matches = participants.filter(p => participantIds(p).some(id => ids.has(id)))
+  if (matches.length > 1) throw new Error('Identidad ambigua.')
+  if (matches.length === 1) participantIds(matches[0]).forEach(id => ids.add(id))
+  const result = [...ids]
+  if (result.filter(id => id.endsWith('@lid')).length > 1 ||
+      result.filter(id => id.endsWith('@s.whatsapp.net')).length > 1) {
+    throw new Error('Identidad ambigua.')
+  }
+  return { ids: result, participant: matches[0] }
+}
+
+async function getTarget(conn, m, warns) {
+  const ctx = m.msg?.contextInfo || m.message?.extendedTextMessage?.contextInfo || {}
+  const mentions = aliases([...(m.mentionedJid || []), ...(ctx.mentionedJid || [])])
+  if (mentions.length > 1) throw new Error('Mencioná solamente a un usuario.')
+  const q = m.quoted
+  const values = mentions.length ? mentions : [q?.sender, q?.key?.participant,
+    q?.key?.participantAlt, q?.participant, q?.senderPn, q?.senderLid,
+    ctx.quotedMessage ? ctx.participant : null]
+  if (!aliases(values).length) return null
+  const participants = await getParticipants(conn, m.chat)
+  if (!participants) throw new Error('No pude verificar los participantes del grupo.')
+  const { ids, participant } = await resolveIds(conn, participants, values)
+  const keys = Object.keys(warns).filter(key => ids.includes(validJid(key)) ||
+    aliases(warns[key]?.ids || []).some(id => ids.includes(id)))
+  const all = aliases([...ids, ...keys, ...keys.flatMap(key => warns[key]?.ids || [])])
+  if (all.filter(id => id.endsWith('@lid')).length > 1 ||
+      all.filter(id => id.endsWith('@s.whatsapp.net')).length > 1) throw new Error('Registros ambiguos.')
+  const key = all.find(id => id.endsWith('@s.whatsapp.net')) || all[0]
+  if (keys.length) {
+    const merged = { count: 0, motivos: [], ids: all }
+    for (const old of keys) {
+      merged.count += getCount(warns[old])
+      merged.motivos.push(...(Array.isArray(warns[old].motivos) ? warns[old].motivos : []))
+      delete warns[old]
+    }
+    merged.motivos = merged.motivos.slice(-MAX_HISTORY)
+    warns[key] = merged
+  }
+  return { key, ids: all, participant, jid: validJid(participant?.id || participant?.jid) || ids[0] }
 }
 
 function getReason(text, jid) {
@@ -186,7 +251,7 @@ function findParticipant(participants, jid) {
 // ⚠️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (
+const ejecutarHandler = async (
   m,
   {
     conn,
@@ -222,7 +287,8 @@ const handler = async (
       return m.reply('🛡️ Solo los administradores pueden dar advertencias.')
     }
 
-    const user = getTarget(m)
+    const identity = await getTarget(conn, m, warns)
+    const user = identity?.key
 
     if (!user) {
       return m.reply(
@@ -232,26 +298,17 @@ const handler = async (
       )
     }
 
-    const botJid = normalizeJid(conn.user?.id)
-
-    if (user === botJid) {
-      return m.reply('🤖 No podés advertir al propio bot.')
-    }
-
+    const targetParticipant = identity.participant
+    if (!targetParticipant) return m.reply('❌ Ese usuario no figura como participante del grupo.')
     const participants = await getParticipants(conn, m.chat)
-
-    if (!participants) {
-      return m.reply('❌ No pude verificar los participantes del grupo.')
+    if (!participants) return m.reply('❌ No pude verificar los participantes.')
+    const bot = await resolveIds(conn, participants, [conn.user?.id, conn.user?.lid])
+    const owners = Array.isArray(global.owner) ? global.owner : [global.owner]
+    const protectedIds = await Promise.all(owners.map(o => resolveIds(conn, participants, [Array.isArray(o) ? o[0] : o])))
+    if ([bot, ...protectedIds].some(o => o.ids.some(id => identity.ids.includes(id)))) {
+      return m.reply('🛡️ No se puede advertir al bot ni a un owner.')
     }
-
-    const targetParticipant = findParticipant(participants, user)
-
-    if (!targetParticipant) {
-      return m.reply('❌ Ese usuario no figura como participante del grupo.')
-    }
-
-    if (targetParticipant.admin === 'admin' ||
-        targetParticipant.admin === 'superadmin') {
+    if (['admin', 'superadmin'].includes(targetParticipant.admin)) {
       return m.reply('🛡️ No se puede advertir a un administrador del grupo.')
     }
 
@@ -261,10 +318,13 @@ const handler = async (
       )
     }
 
-    const motivo = getReason(text, user)
+    let motivo = String(text || '')
+    for (const id of identity.ids) motivo = motivo.replace(new RegExp('@' + id.split('@')[0] + '\\b', 'g'), '')
+    motivo = motivo.trim() || 'No se especificó un motivo.'
     const fecha = getDate()
 
     const userWarn = getUserWarn(warns, user)
+    userWarn.ids = identity.ids
 
     const oldCount = getCount(userWarn)
     const newCount = oldCount + 1
@@ -293,7 +353,7 @@ const handler = async (
     if (newCount >= WARN_LIMIT && AUTO_REMOVE) {
       const warningMessage =
         getHeader('LÍMITE DE ADVERTENCIAS') +
-        `👤 *Usuario:* ${getTag(user)}\n` +
+        `👤 *Usuario:* ${getTag(identity.jid)}\n` +
         `📋 *Advertencias:* ${newCount}/${WARN_LIMIT}\n` +
         `📝 *Último motivo:* ${motivo}\n\n` +
         '🚫 Se alcanzó el límite establecido.\n' +
@@ -301,13 +361,13 @@ const handler = async (
 
       try {
         // Avisar antes de intentar la expulsión.
-        await send(conn, m, warningMessage, [user])
+        await send(conn, m, warningMessage, [identity.jid])
 
-        await conn.groupParticipantsUpdate(
-          m.chat,
-          [user],
-          'remove'
-        )
+        const result = await conn.groupParticipantsUpdate(m.chat, [identity.jid], 'remove')
+        if (!Array.isArray(result) || !result.some(r => Number(r.status) === 200)) {
+          const fresh = await getParticipants(conn, m.chat)
+          if (!fresh || fresh.some(p => participantIds(p).some(id => identity.ids.includes(id)))) throw new Error('Expulsión no confirmada.')
+        }
 
         // Borrar el registro solo después de una expulsión exitosa.
         delete warns[user]
@@ -325,12 +385,12 @@ const handler = async (
           conn,
           m,
           getHeader('EXPULSIÓN NO REALIZADA') +
-          `👤 *Usuario:* ${getTag(user)}\n` +
+          `👤 *Usuario:* ${getTag(identity.jid)}\n` +
           `📋 *Advertencias:* ${newCount}/${WARN_LIMIT}\n\n` +
           '❌ No se pudo expulsar al usuario.\n' +
           '⚠️ Las advertencias se conservaron.\n' +
           '🛡️ Revisá los permisos del bot.',
-          [user]
+          [identity.jid]
         )
       }
     }
@@ -343,7 +403,7 @@ const handler = async (
 
     const mensaje =
       getHeader('ADVERTENCIA REGISTRADA') +
-      `👤 *Usuario:* ${getTag(user)}\n` +
+      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
       `🛡️ *Aplicada por:* ${getTag(m.sender)}\n` +
       `📝 *Motivo:* ${motivo}\n` +
       `📅 *Fecha:* ${fecha}\n\n` +
@@ -353,7 +413,7 @@ const handler = async (
         ? '📌 Respetá las reglas del grupo para evitar nuevas sanciones.'
         : '⚠️ Se alcanzó el límite, pero la expulsión automática está desactivada.')
 
-    return send(conn, m, mensaje, [user, m.sender])
+    return send(conn, m, mensaje, [identity.jid, m.sender])
   }
 
   // ==========================================================
@@ -369,7 +429,8 @@ const handler = async (
       return m.reply('🛡️ Solo los administradores o el dueño pueden retirar advertencias.')
     }
 
-    const target = getTarget(m)
+    const identity = await getTarget(conn, m, warns)
+    const target = identity?.key
 
     if (!target) {
       return m.reply('⚠️ Mencioná al usuario o respondé a uno de sus mensajes.')
@@ -382,8 +443,8 @@ const handler = async (
         conn,
         m,
         getHeader('SIN ADVERTENCIAS') +
-        `✅ ${getTag(target)} no tiene advertencias registradas.`,
-        [target]
+        `✅ ${getTag(identity.jid)} no tiene advertencias registradas.`,
+        [identity.jid]
       )
     }
 
@@ -409,11 +470,11 @@ const handler = async (
       conn,
       m,
       getHeader('ADVERTENCIA RETIRADA') +
-      `👤 *Usuario:* ${getTag(target)}\n` +
+      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
       `🛡️ *Gestionado por:* ${getTag(m.sender)}\n\n` +
       `📊 *Advertencias actuales:* ${count}/${WARN_LIMIT}\n` +
       '✅ La modificación fue guardada correctamente.',
-      [target, m.sender]
+      [identity.jid, m.sender]
     )
   }
 
@@ -422,7 +483,8 @@ const handler = async (
   // ==========================================================
 
   else if (['warninfo', 'infowarn'].includes(cmd)) {
-    const target = getTarget(m)
+    const identity = await getTarget(conn, m, warns)
+    const target = identity?.key
 
     if (!target) {
       return m.reply('⚠️ Mencioná a un usuario o respondé a su mensaje.')
@@ -435,11 +497,13 @@ const handler = async (
         conn,
         m,
         getHeader('INFORMACIÓN DE ADVERTENCIAS') +
-        `👤 *Usuario:* ${getTag(target)}\n\n` +
+        `👤 *Usuario:* ${getTag(identity.jid)}\n\n` +
         '✅ No tiene advertencias registradas.',
-        [target]
+        [identity.jid]
       )
     }
+
+    if (!saveWarns(db)) return m.reply('❌ No pude guardar la identidad verificada.')
 
     const history = (userWarn.motivos || [])
       .slice(-10)
@@ -453,10 +517,10 @@ const handler = async (
       conn,
       m,
       getHeader('INFORMACIÓN DE ADVERTENCIAS') +
-      `👤 *Usuario:* ${getTag(target)}\n` +
+      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
       `📊 *Total:* ${getCount(userWarn)}/${WARN_LIMIT}\n\n` +
       `📜 *Últimos registros:*\n${history}`,
-      [target]
+      [identity.jid]
     )
   }
 
@@ -511,7 +575,8 @@ const handler = async (
       return m.reply('🛡️ Solo los administradores o el dueño pueden realizar esta acción.')
     }
 
-    const target = getTarget(m)
+    const identity = await getTarget(conn, m, warns)
+    const target = identity?.key
 
     if (!target) {
       return m.reply('⚠️ Mencioná a un usuario o respondé a su mensaje.')
@@ -531,10 +596,10 @@ const handler = async (
       conn,
       m,
       getHeader('REGISTRO LIMPIADO') +
-      `👤 *Usuario:* ${getTag(target)}\n` +
+      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
       `🛡️ *Gestionado por:* ${getTag(m.sender)}\n\n` +
       '🧹 Se eliminaron todas sus advertencias.',
-      [target, m.sender]
+      [identity.jid, m.sender]
     )
   }
 
@@ -586,6 +651,17 @@ const handler = async (
 // 📌 COMANDOS
 // ============================================================
 
+const LOCK = Symbol.for('whatsapp-bot.warn.v2.queue')
+if (!globalThis[LOCK]) globalThis[LOCK] = Promise.resolve()
+const handler = async (m, context) => {
+  const task = globalThis[LOCK].then(() => ejecutarHandler(m, context))
+  globalThis[LOCK] = task.catch(() => {})
+  try { return await task } catch (error) {
+    console.error('[WARN V2]', error.message)
+    return m.reply('⚠️ ' + error.message)
+  }
+}
+
 handler.command = [
   'advertencia',
   'ad',
@@ -610,7 +686,5 @@ handler.command = [
 
 handler.tags = ['grupo']
 handler.group = true
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

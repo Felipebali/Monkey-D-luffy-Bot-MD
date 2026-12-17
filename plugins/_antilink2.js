@@ -2,7 +2,7 @@
  * 📂 plugins/_antilink2.js
  * 🤖 WHATSAPP-BOT
  *
- * 🛡️ ANTILINK2 V2.0
+ * 🛡️ ANTILINK2 V2.1 — FIX
  * SMART SOCIAL PROTECTION
  *
  * • Instagram, TikTok y YouTube.
@@ -20,7 +20,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import LinkifyIt from 'linkify-it'
 import { getDomain } from 'tldts'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
@@ -44,13 +43,16 @@ const CONFIG = {
 const DIR = './database'
 const FILE = path.join(DIR, 'antilink2.json')
 
-const linkify = new LinkifyIt()
+// Extraer URLs completas antes de validar el dominio real.
+function extraerURLs(texto) {
+  const regex = /(?:https?:\/\/[^\s<>"'`]+|(?:^|[\s(\[\{])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s<>"'`]*)?)/gi
+  return Array.from(texto.matchAll(regex), m => {
+    const valor = m[0].trim().replace(/^[([{]+/, '').replace(/[.,;!?)\]}]+$/, '')
+    return { url: /^https?:\/\//i.test(valor) ? valor : 'https://' + valor }
+  })
+}
 
-linkify.set({
-  fuzzyLink: true,
-  fuzzyEmail: false,
-  fuzzyIP: false
-})
+
 
 // ============================================================
 // 🌐 PLATAFORMAS BLOQUEADAS
@@ -267,7 +269,7 @@ function detectarPlataformas(texto) {
 
   if (!limpio) return []
 
-  const enlaces = linkify.match(limpio) || []
+  const enlaces = extraerURLs(limpio)
   const encontrados = new Set()
 
   for (const enlace of enlaces) {
@@ -281,6 +283,8 @@ function detectarPlataformas(texto) {
       ) {
         continue
       }
+
+      if (url.username || url.password) continue
 
       const hostname = url.hostname
         .toLowerCase()

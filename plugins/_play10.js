@@ -1,12 +1,13 @@
 /**
  * 📂 plugins/play10.js
  * 🎧 WHATSAPP-BOT
- * PLAY10 V1.3 — COOKIE DIAGNOSTIC
+ * PLAY10 V1.4 — MUSIC METADATA ULTRA
  * SMART DOWNLOAD FIX · SIN PAUSA GLOBAL
  * Node.js 24 · Baileys ESM
  */
 
 import { fileTypeFromFile } from 'file-type'
+import { parseFile } from 'music-metadata'
 import ffmpeg from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
 import axios from 'axios'
@@ -1554,11 +1555,43 @@ async function validarAudio(archivo) {
         )
     }
 
-    return {
+    let metadata = null
+    try {
+        metadata = await parseFile(archivo, { duration: true, skipCovers: false })
+    } catch {
+        playLog('MUSIC-METADATA: análisis no disponible; validación FFprobe conservada.')
+    }
+    const formato = metadata?.format || {}
+    const etiquetas = metadata?.common || {}
+    const real = Number(formato.duration)
+    if (Number.isFinite(real) && real > CONFIG.maxDuration + 2) {
+        throw new Error('Duración no permitida.')
+    }
+    const positivo = (...valores) => valores.map(Number).find(n => Number.isFinite(n) && n > 0) || null
+    const infoAudio = {
         duration: segundos,
         size: info.size,
-        codec: audio.codec_name
+        codec: audio.codec_name,
+        bitrate: positivo(formato.bitrate, audio.bit_rate, data.format?.bit_rate),
+        sampleRate: positivo(formato.sampleRate, audio.sample_rate),
+        channels: positivo(formato.numberOfChannels, audio.channels),
+        title: limpiar(etiquetas.title, 180),
+        artist: limpiar(etiquetas.artist, 100),
+        album: limpiar(etiquetas.album, 100),
+        year: limpiar(etiquetas.year, 10),
+        genre: limpiar(etiquetas.genre?.join(', '), 100),
+        metadataOK: Boolean(metadata),
+        cover: null
     }
+    const portada = etiquetas.picture?.find(p => p.data?.length && p.data.length <= 5 * 1024 * 1024)
+    if (portada) {
+        try {
+            infoAudio.cover = await sharp(Buffer.from(portada.data), { limitInputPixels: 16000000 })
+                .resize(870, 490, { fit: 'contain', background: '#101820' }).jpeg({ quality: 90 }).toBuffer()
+        } catch {}
+    }
+    playLog(`MUSIC-METADATA: ${infoAudio.metadataOK ? 'OK' : 'FFprobe fallback'} | ${calidadAudio(infoAudio)} | ${duracionTexto(segundos)}`, true)
+    return infoAudio
 }
 
 // ============================================================
@@ -1680,336 +1713,56 @@ function ajustarTexto(ctx, texto, ancho) {
 // 🎧 TARJETA MUSICAL PREMIUM
 // ============================================================
 
+function calidadAudio(info) {
+    return [ 'MP3', info.bitrate ? `${Math.round(info.bitrate / 1000)} kbps` : null,
+        info.sampleRate ? `${(info.sampleRate / 1000).toFixed(1)} kHz` : null,
+        info.channels === 2 ? 'Estéreo' : info.channels === 1 ? 'Mono' : info.channels ? `${info.channels} canales` : null
+    ].filter(Boolean).join(' · ')
+}
+
 async function crearTarjeta(video, info, miniatura) {
-    const canvas = createCanvas(1000, 1100)
-
+    const canvas = createCanvas(1000, 1180)
     const ctx = canvas.getContext('2d')
-
-    // 🌌 FONDO PREMIUM
-
-    const fondo = ctx.createLinearGradient(
-        0, 0, 1000, 1100
-    )
-
-    fondo.addColorStop(0, '#080808')
-    fondo.addColorStop(0.5, '#151515')
-    fondo.addColorStop(1, '#073a24')
-
+    const fondo = ctx.createLinearGradient(0, 0, 1000, 1180)
+    fondo.addColorStop(0, '#102c30')
+    fondo.addColorStop(0.55, '#101820')
+    fondo.addColorStop(1, '#07100f')
     ctx.fillStyle = fondo
-
-    ctx.fillRect(0, 0, 1000, 1100)
-
-    const brillo = ctx.createRadialGradient(
-        800, 200, 10,
-        800, 200, 650
-    )
-
-    brillo.addColorStop(
-        0,
-        'rgba(30,215,96,0.22)'
-    )
-
-    brillo.addColorStop(
-        1,
-        'rgba(30,215,96,0)'
-    )
-
-    ctx.fillStyle = brillo
-
-    ctx.fillRect(0, 0, 1000, 1100)
-
-    rectRedondeado(
-        ctx,
-        25, 25, 950, 1050, 40
-    )
-
-    ctx.strokeStyle = '#1ed760'
-
-    ctx.lineWidth = 3
-
-    ctx.stroke()
-
-    // 🎵 ENCABEZADO
-
-    ctx.textAlign = 'left'
-
-    ctx.fillStyle = '#1ed760'
-
-    ctx.font = 'bold 28px Roboto, sans-serif'
-
-    ctx.fillText(
-        'WHATSAPP-BOT',
-        65, 85
-    )
-
-    ctx.fillStyle = '#ffffff'
-
-    ctx.font = 'bold 54px Roboto, sans-serif'
-
-    ctx.fillText(
-        'PLAY10 MUSIC ULTRA',
-        65, 150
-    )
-
-    // 🖼️ PORTADA
-
+    ctx.fillRect(0, 0, 1000, 1180)
+    const texto = (valor, x, y, size, color = '#ffffff', bold = false, max = 870) => {
+        ctx.font = `${bold ? 'bold ' : ''}${size}px Roboto, sans-serif`
+        ctx.fillStyle = color
+        ctx.fillText(ajustarTexto(ctx, valor, max), x, y)
+    }
+    const panel = (x,y,w,h,r,color) => { rectRedondeado(ctx,x,y,w,h,r); ctx.fillStyle=color; ctx.fill() }
+    texto('WHATSAPP-BOT  /  PLAY10', 65, 78, 25, '#65e6b2', true)
+    texto('MUSIC METADATA', 65, 143, 53, '#ffffff', true)
+    panel(65,180,870,490,28,'#203b3b')
     ctx.save()
-
-    rectRedondeado(
-        ctx,
-        65, 190, 870, 490, 28
-    )
-
-    ctx.clip()
-
-    ctx.fillStyle = '#153e2a'
-
-    ctx.fillRect(
-        65, 190, 870, 490
-    )
-
+    rectRedondeado(ctx,65,180,870,490,28); ctx.clip()
     let cargada = false
-
-    if (miniatura) {
-        try {
-            const imagen = await loadImage(
-                miniatura
-            )
-
-            ctx.drawImage(
-                imagen,
-                65, 190, 870, 490
-            )
-
-            cargada = true
-
-        } catch {}
+    for (const fuente of [info.cover, miniatura]) {
+        if (!fuente) continue
+        try { const img = await loadImage(fuente); ctx.drawImage(img,65,180,870,490); cargada = true; break } catch {}
     }
-
-    // 💿 PORTADA ALTERNATIVA
-
     if (!cargada) {
-        ctx.fillStyle = '#1ed760'
-
-        ctx.beginPath()
-
-        ctx.arc(
-            500, 435, 160,
-            0, Math.PI * 2
-        )
-
-        ctx.fill()
-
-        ctx.fillStyle = '#101010'
-
-        ctx.beginPath()
-
-        ctx.arc(
-            500, 435, 125,
-            0, Math.PI * 2
-        )
-
-        ctx.fill()
-
-        ctx.strokeStyle = '#555555'
-
-        ctx.lineWidth = 3
-
-        for (let r = 50; r <= 110; r += 15) {
-            ctx.beginPath()
-
-            ctx.arc(
-                500, 435, r,
-                0, Math.PI * 2
-            )
-
-            ctx.stroke()
-        }
-
-        ctx.fillStyle = '#1ed760'
-
-        ctx.beginPath()
-
-        ctx.arc(
-            500, 435, 30,
-            0, Math.PI * 2
-        )
-
-        ctx.fill()
-
-        ctx.fillStyle = '#101010'
-
-        ctx.beginPath()
-
-        ctx.arc(
-            500, 435, 8,
-            0, Math.PI * 2
-        )
-
-        ctx.fill()
+        ctx.fillStyle='#65e6b2'; ctx.beginPath(); ctx.arc(500,425,155,0,Math.PI*2); ctx.fill()
+        ctx.fillStyle='#101820'; ctx.beginPath(); ctx.arc(500,425,125,0,Math.PI*2); ctx.fill()
+        ctx.fillStyle='#65e6b2'; ctx.beginPath(); ctx.arc(500,425,30,0,Math.PI*2); ctx.fill()
     }
-
     ctx.restore()
-
-    // 🎵 TÍTULO
-
-    ctx.textAlign = 'left'
-
-    ctx.fillStyle = '#ffffff'
-
-    ctx.font = 'bold 44px Roboto, sans-serif'
-
-    ctx.fillText(
-        ajustarTexto(ctx, video.title, 870),
-        65, 745
-    )
-
-    // 🎤 ARTISTA
-
-    ctx.fillStyle = '#b6b6b6'
-
-    ctx.font = '30px Roboto, sans-serif'
-
-    ctx.fillText(
-        ajustarTexto(ctx, video.author, 870),
-        65, 795
-    )
-
-    // 🎚️ ONDA MUSICAL
-
-    for (let i = 0; i < 100; i++) {
-        const altura =
-            8 +
-            Math.abs(
-                Math.sin(i * 0.65) *
-                Math.cos(i * 0.17)
-            ) * 35
-
-        ctx.fillStyle = i < 5
-            ? '#1ed760'
-            : '#686868'
-
-        rectRedondeado(
-            ctx,
-            65 + i * 8.7,
-            835 - altura / 2,
-            4,
-            altura,
-            2
-        )
-
-        ctx.fill()
-    }
-
-    // ⏱️ DURACIÓN
-
-    ctx.fillStyle = '#ffffff'
-
-    ctx.font = '24px Roboto, sans-serif'
-
-    ctx.textAlign = 'left'
-
-    ctx.fillText(
-        '0:00',
-        65, 885
-    )
-
-    ctx.textAlign = 'right'
-
-    ctx.fillText(
-        duracionTexto(info.duration),
-        935, 885
-    )
-
-    // ▶️ BOTÓN PLAY
-
-    ctx.beginPath()
-
-    ctx.arc(
-        500, 940, 44,
-        0, Math.PI * 2
-    )
-
-    ctx.fillStyle = '#1ed760'
-
-    ctx.fill()
-
-    ctx.beginPath()
-
-    ctx.moveTo(488, 918)
-
-    ctx.lineTo(488, 962)
-
-    ctx.lineTo(522, 940)
-
-    ctx.closePath()
-
-    ctx.fillStyle = '#101010'
-
-    ctx.fill()
-
-    // ⏮️ BOTÓN ANTERIOR
-
-    ctx.fillStyle = '#ffffff'
-
-    ctx.fillRect(
-        345, 923, 5, 34
-    )
-
-    ctx.beginPath()
-
-    ctx.moveTo(350, 940)
-
-    ctx.lineTo(375, 923)
-
-    ctx.lineTo(375, 957)
-
-    ctx.closePath()
-
-    ctx.fill()
-
-    // ⏭️ BOTÓN SIGUIENTE
-
-    ctx.fillRect(
-        650, 923, 5, 34
-    )
-
-    ctx.beginPath()
-
-    ctx.moveTo(650, 940)
-
-    ctx.lineTo(625, 923)
-
-    ctx.lineTo(625, 957)
-
-    ctx.closePath()
-
-    ctx.fill()
-
-    // 📊 INFORMACIÓN INFERIOR
-
-    ctx.textAlign = 'left'
-
-    ctx.fillStyle = '#b6b6b6'
-
-    ctx.font = '23px Roboto, sans-serif'
-
-    ctx.fillText(
-        'MP3 • 192 KBPS',
-        65, 1020
-    )
-
-    ctx.textAlign = 'right'
-
-    ctx.fillText(
-        tamañoTexto(info.size),
-        935, 1020
-    )
-
-    return canvas.toBuffer(
-        'image/jpeg',
-        88
-    )
+    texto(info.title || video.title,65,735,43,'#ffffff',true)
+    texto(info.artist || video.author,65,785,30,'#a8c6c4')
+    texto([info.album,info.year].filter(Boolean).join(' · ') || 'Audio de YouTube',65,827,24,'#a8c6c4')
+    panel(65,860,870,7,3,'#35504e')
+    panel(65,860,12,7,3,'#65e6b2')
+    texto('0:00',65,903,23,'#a8c6c4')
+    ctx.textAlign='right'; texto(duracionTexto(info.duration),935,903,23,'#ffffff'); ctx.textAlign='left'
+    const datos = [ ['BITRATE',info.bitrate ? `${Math.round(info.bitrate/1000)} kbps` : 'N/D'], ['FRECUENCIA',info.sampleRate ? `${(info.sampleRate/1000).toFixed(1)} kHz` : 'N/D'], ['CANALES',info.channels===2?'Estéreo':info.channels===1?'Mono':String(info.channels || 'N/D')] ]
+    datos.forEach(([label,value],i)=>{const x=65+i*295;panel(x,930,280,100,18,'#203333');texto(label,x+18,962,19,'#a8c6c4',true,244);texto(value,x+18,1003,30,'#ffffff',true,244)})
+    texto(`MP3  ·  ${tamañoTexto(info.size)}`,65,1085,27,'#65e6b2',true)
+    texto(info.metadataOK ? 'FILE-TYPE  /  FFPROBE  /  MUSIC-METADATA' : 'FILE-TYPE  /  FFPROBE',65,1138,22,'#a8c6c4',true)
+    return canvas.toBuffer('image/jpeg', 88)
 }
 
 // ============================================================
@@ -2087,9 +1840,16 @@ async function enviarAudio(
                         {
                             image: imagen,
 
-                            caption:
-                                `🎵 *${video.title}*\n` +
-                                `⏱️ ${duracionTexto(info.duration)}\n🛡️ FILE-TYPE: MP3 / audio/mpeg`
+                            caption: [
+                                '🎧 *PLAY10 MUSIC ULTRA*', '',
+                                `🎵 *${info.title || video.title}*`,
+                                `🎤 ${info.artist || video.author}`,
+                                ...(info.album ? [`💿 ${info.album}${info.year ? ' · ' + info.year : ''}`] : []),
+                                ...(info.genre ? [`🎼 ${info.genre}`] : []),
+                                `⏱️ ${duracionTexto(info.duration)}  •  ${tamañoTexto(info.size)}`,
+                                `🎚️ ${calidadAudio(info)}`, '',
+                                info.metadataOK ? '✓ Audio analizado con Music Metadata' : '✓ Audio validado con FFprobe'
+                            ].join('\n')
                         },
 
                         {
@@ -2235,7 +1995,7 @@ function crearMenu(prefijo) {
 
         '',
 
-        '🎵 MP3 • 192 kbps',
+        '🎵 MP3 • Music Metadata',
 
         '⏱️ Máximo: 7 minutos',
 
@@ -2318,9 +2078,10 @@ const handler = async (m, contexto = {}) => {
             const info = await validarAudio(archivo)
             const falso = path.join(dir, 'falso.mp3')
             await fs.writeFile(falso, 'Esto no es un MP3')
-            const detectado = await fileTypeFromFile(falso)
+            const detectado = await fileTypeFromFile(falso).catch(error => { if (error.name === 'EndOfStreamError') return undefined; throw error })
+            if (!info.metadataOK) throw new Error('MUSIC-METADATA: prueba local fallida')
             if (detectado?.ext === 'mp3') throw new Error('Prueba negativa fallida')
-            await responder(conn, m, `🛡️ *PLAY10 TEST*\n\n✅ FILE-TYPE: mp3 / audio/mpeg\n✅ FFprobe: ${info.codec}\n✅ Archivo falso no reconocido como MP3\n🍪 Sin YouTube ni cookies`)
+            await responder(conn, m, `🛡️ *PLAY10 TEST*\n\n✅ FILE-TYPE: mp3 / audio/mpeg\n✅ FFprobe: ${info.codec}\n✅ MUSIC-METADATA: ${calidadAudio(info)}\n✅ Archivo falso no reconocido como MP3\n🍪 Sin YouTube ni cookies`)
         } catch (error) {
             logError('Validación', error)
             await responder(conn, m, '❌ Prueba local fallida. Revisá la consola.')

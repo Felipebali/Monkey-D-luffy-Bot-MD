@@ -1,8 +1,10 @@
 /**
- * FAKE KICK TEST V3.0
+ * FAKE KICK TEST V3.1
  * Prueba de relayMessage
  * Comando: .testkick
+ * Cualquier grupo.
  * Solo owners.
+ * Sin expulsiones.
  */
 
 const handler = async (m, {
@@ -15,15 +17,6 @@ const handler = async (m, {
     if (!isOwner && !isROwner) return
 
     try {
-
-        const metadata =
-            await conn.groupMetadata(m.chat)
-
-        if (metadata.subject !== 'TEST FAKE KICK') {
-            return m.reply(
-                '⚠️ Usá el grupo TEST FAKE KICK.'
-            )
-        }
 
         let baileys
 
@@ -46,15 +39,13 @@ const handler = async (m, {
         const mensaje =
             proto.Message.decode(bytes)
 
-        // No transmitir campos de expulsión.
-
         if (Object.hasOwn(mensaje, 'messageStubType')) {
             throw new Error(
                 'Campo inesperado. Envío cancelado.'
             )
         }
 
-        console.log('[FAKE KICK V3]', {
+        console.log('[FAKE KICK V3.1]', {
             eventoOriginal: 28,
             eventoConservado: false,
             bytes: bytes.length,
@@ -67,12 +58,15 @@ const handler = async (m, {
             {}
         )
 
-        console.log('[FAKE KICK V3] Enviado:', resultado)
+        console.log(
+            '[FAKE KICK V3.1] Enviado:',
+            resultado
+        )
 
     } catch (error) {
 
         console.error(
-            '[FAKE KICK V3] ERROR:',
+            '[FAKE KICK V3.1] ERROR:',
             error?.message || error
         )
     }

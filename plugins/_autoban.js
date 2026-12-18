@@ -1,8 +1,9 @@
 /**
- * FAKE KICK — PRUEBA DE PROTOCOLO
+ * FAKE KICK TEST V2.0
+ * Diagnóstico WebMessageInfo
  * Comando: .testkick
  * Solo owners.
- * Sin expulsiones ni alteraciones del grupo.
+ * Prueba local sin expulsiones.
  */
 
 const handler = async (m, {
@@ -33,46 +34,75 @@ const handler = async (m, {
                 ?.GROUP_PARTICIPANT_REMOVE
 
         if (typeof tipo !== 'number') {
-            throw new Error('Evento no disponible')
+            throw new Error(
+                'Evento de expulsión no disponible.'
+            )
         }
 
-        // Prueba local, sin transmitir datos.
+        // Datos de prueba exclusivamente locales.
 
-        const mensaje = {
-            conversation: 'Prueba',
-            messageStubType: tipo
+        const evento = {
+            key: {
+                remoteJid: '0@g.us',
+                fromMe: true,
+                id: 'FAKE-KICK-TEST'
+            },
+
+            messageTimestamp: Math.floor(Date.now() / 1000),
+
+            messageStubType: tipo,
+
+            messageStubParameters: [
+                '0@s.whatsapp.net'
+            ]
         }
 
         const codificado =
-            proto.Message.encode(mensaje).finish()
+            proto.WebMessageInfo.encode(evento).finish()
 
         const resultado =
-            proto.Message.decode(codificado)
+            proto.WebMessageInfo.decode(codificado)
 
-        const conservado = Object.hasOwn(
-            resultado,
-            'messageStubType'
-        )
+        const conservado =
+            Object.hasOwn(resultado, 'messageStubType') &&
+            resultado.messageStubType === tipo
 
-        console.log('[FAKE KICK TEST]', {
+        const parametros =
+            resultado.messageStubParameters || []
+
+        console.log('[FAKE KICK V2 TEST]', {
             eventoDisponible: true,
-            tipoEvento: tipo,
-            eventoConservado: conservado
+            tipoOriginal: tipo,
+            tipoDecodificado: resultado.messageStubType,
+            eventoConservado: conservado,
+            parametrosConservados: parametros.length > 0,
+            bytes: codificado.length,
+            transmision: false,
+            expulsion: false
         })
 
         await conn.sendMessage(m.chat, {
-            text:
-                '🧪 *PRUEBA FAKE KICK*\n\n' +
-                'Evento disponible: ✅\n' +
-                'Código: ' + tipo + '\n' +
-                'Conservado en mensaje: ' +
-                (conservado ? '✅' : '❌') +
-                '\n\nNingún usuario fue expulsado.'
+            text: [
+                '🧪 *FAKE KICK TEST V2.0*',
+                '',
+                'Evento: ' + tipo,
+                'Codificado: ✅',
+                'Evento conservado: ' +
+                    (conservado ? '✅' : '❌'),
+                'Parámetros conservados: ' +
+                    (parametros.length ? '✅' : '❌'),
+                'Bytes: ' + codificado.length,
+                '',
+                '🛡️ Prueba local completada.'
+            ].join('\n')
         })
 
     } catch (error) {
 
-        console.error('[FAKE KICK TEST]', error)
+        console.error(
+            '[FAKE KICK V2 TEST]',
+            error?.message || error
+        )
 
         await m.reply(
             '❌ Error: ' + error.message

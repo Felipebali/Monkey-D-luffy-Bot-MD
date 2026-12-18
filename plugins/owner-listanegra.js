@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.0 SMART PHONE IDENTITY EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V5.4 — MOTIVO EDITABLE
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -1039,7 +1039,7 @@ ${detalleTelefono(rids(jid, data))}
 📅 ${fecha(data.addedAt)}`
         ).join('\n\n') +
 
-        '\n\n💡 Liberar: *.unln número*'
+        '\n\n💡 Liberar: *.unln número*\n📝 Editar motivo: *.motivo número texto*'
 
     await enviar(
         conn,
@@ -1074,6 +1074,35 @@ function cancelarPendientes(refs) {
 // ============================================================
 // 🕊️ .UNLN — LIBERACIÓN RÁPIDA
 // ============================================================
+
+async function actualizarMotivo(conn, m, input) {
+    const match = input.match(/^([1-9]\d{0,5})\s+([\s\S]+)$/)
+    if (!match || !match[2].trim()) {
+        return enviar(conn, m.chat, '⚠️ Uso: .motivo 21 nuevo motivo')
+    }
+
+    const db = readDB()
+    const item = lista(db)[Number(match[1]) - 1]
+    if (!item) return enviar(conn, m.chat, '⚠️ Registro inexistente. Consultá .vln.')
+
+    const [jid, registro] = item
+    const anterior = motivo(registro.reason)
+    const nuevo = motivo(match[2])
+    const found = buscar(db, rids(jid, registro))
+    for (const [key, data] of found.hits) {
+        db[key] = { ...data, reason: nuevo }
+    }
+    saveDB(db)
+
+    for (const tarea of mem.revisiones.values()) {
+        if (same(tarea.refs, found.a)) tarea.reason = nuevo
+    }
+
+    await enviar(conn, m.chat, panel(
+        '📝 *MOTIVO ACTUALIZADO*',
+        `👤 Usuario: ${tag(jid)}\n📋 Registro: ${match[1]}\n\n📝 Anterior: ${anterior}\n📝 Nuevo: ${nuevo}\n\n🔒 Bloqueo global activo.`
+    ), [jid])
+}
 
 async function liberar(
     conn,
@@ -1694,7 +1723,7 @@ async function ejecutarRevision(tarea) {
             panel(
                 '🚫 *LISTA NEGRA*',
                 `👤 Usuario: ${tag(jid)}
-📝 Motivo: ${motivo(reason)}
+📝 Motivo: ${motivo(buscar(readDB(), refs).hits[0]?.[1]?.reason || reason)}
 
 🔒 Bloqueo registrado correctamente.
 
@@ -1761,7 +1790,7 @@ ${resultado.revisados === 0
         panel(
             '🚫 *LISTA NEGRA*',
             `👤 Usuario: ${tag(jid)}
-📝 Motivo: ${motivo(reason)}
+📝 Motivo: ${motivo(buscar(readDB(), refs).hits[0]?.[1]?.reason || reason)}
 
 ${estado}`
         ),
@@ -2504,7 +2533,7 @@ const handler = async (
         .replace(/^\./, '')
 
     if (
-        !['ln', 'unln', 'vln', 'clrn', 'analizar']
+        !['ln', 'unln', 'vln', 'clrn', 'analizar', 'motivo']
             .includes(cmd)
     ) {
         return
@@ -2535,6 +2564,11 @@ const handler = async (
     try {
         // 🚀 Operaciones locales.
         // No dependen de la cola de expulsión.
+
+        if (cmd === 'motivo') {
+            await actualizarMotivo(conn, m, input)
+            return
+        }
 
         if (cmd === 'analizar') {
             await solicitarAnalisis(conn, m)
@@ -2661,7 +2695,7 @@ handler.before = async function (
 // ============================================================
 
 handler.command =
-    /^(ln|unln|vln|clrn|analizar)$/i
+    /^(ln|unln|vln|clrn|analizar|motivo)$/i
 
 handler.help = [
     'ln @usuario [motivo]',
@@ -2670,7 +2704,7 @@ handler.help = [
     'unln +número',
     'unln número',
     'vln',
-    'vln página',
+    'motivo número texto',
     'clrn',
     'analizar'
 ]

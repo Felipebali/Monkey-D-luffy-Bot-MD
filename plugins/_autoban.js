@@ -1,78 +1,87 @@
 /**
- * FAKE KICK TEST V3.1
- * Prueba de relayMessage
- * Comando: .testkick
- * Cualquier grupo.
- * Solo owners.
- * Sin expulsiones.
+ * FAKE KICK V4.0 — VIRTUAL EVENT
+ * WHATSAPP-BOT | Node.js 24 | ESM
+ *
+ * Activadores: y / Y / .y / .Y
+ * Exclusivo para owners.
+ * Evento virtual de expulsión.
+ * Sin expulsiones reales.
  */
 
-const handler = async (m, {
-    conn,
-    isOwner,
-    isROwner
-}) => {
+import { randomInt, randomUUID } from 'node:crypto'
+import { LRUCache } from 'lru-cache'
 
-    if (!m.isGroup) return
-    if (!isOwner && !isROwner) return
+const ACTIVADOR = /^\s*\.?y\s*$/i
+const NOMBRE_BOT = 'BOT 2.0'
 
-    try {
+const cooldown = new LRUCache({
+    max: 5000,
+    ttl: 5000
+})
 
-        let baileys
+const anteriores = new LRUCache({
+    max: 5000,
+    ttl: 3600000
+})
 
-        try {
-            baileys = await import('@whiskeysockets/baileys')
-        } catch {
-            baileys = await import('baileys')
-        }
+const procesando = new Set()
 
-        const { proto } = baileys
+// ============================================================
+// IDENTIFICADORES PN / LID
+// ============================================================
 
-        const original = {
-            conversation: 'Prueba de aviso mediante relayMessage',
-            messageStubType: 28
-        }
+function normalizar(value, domain = 's.whatsapp.net') {
 
-        const bytes =
-            proto.Message.encode(original).finish()
+    let jid = String(value || '')
+        .trim()
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
 
-        const mensaje =
-            proto.Message.decode(bytes)
-
-        if (Object.hasOwn(mensaje, 'messageStubType')) {
-            throw new Error(
-                'Campo inesperado. Envío cancelado.'
-            )
-        }
-
-        console.log('[FAKE KICK V3.1]', {
-            eventoOriginal: 28,
-            eventoConservado: false,
-            bytes: bytes.length,
-            metodo: 'relayMessage'
-        })
-
-        const resultado = await conn.relayMessage(
-            m.chat,
-            mensaje,
-            {}
-        )
-
-        console.log(
-            '[FAKE KICK V3.1] Enviado:',
-            resultado
-        )
-
-    } catch (error) {
-
-        console.error(
-            '[FAKE KICK V3.1] ERROR:',
-            error?.message || error
-        )
+    if (/^\+?\d+$/.test(jid)) {
+        jid = jid.replace(/\D/g, '') + '@' + domain
     }
+
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
+        ? jid
+        : ''
 }
 
-handler.command = ['testkick']
-handler.group = true
+function identificadores(p) {
 
-export default handler
+    return [...new Set([
+        normalizar(p?.id),
+        normalizar(p?.jid),
+        normalizar(p?.lid, 'lid'),
+        normalizar(p?.phoneNumber),
+        normalizar(p?.pn)
+    ].filter(Boolean))]
+}
+
+function obtenerOwners() {
+
+    return (global.owner || [])
+        .map(entry => {
+
+            const value = Array.isArray(entry)
+                ? entry[0]
+                : typeof entry === 'object' && entry
+                    ? entry.id || entry.jid || entry.number
+                    : entry
+
+            return normalizar(value)
+        })
+        .filter(Boolean)
+}
+
+// ============================================================
+// CREAR EVENTO VIRTUAL
+// ============================================================
+
+async function crearEvento(chat, bot, usuario) {
+
+    let baileys
+
+    try {
+        baileys = await import('@whiskeysockets/baileys')
+    } catch {
+        baileys = await import

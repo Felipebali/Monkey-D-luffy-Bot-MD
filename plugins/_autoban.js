@@ -1,22 +1,9 @@
 /**
- * FAKE KICK V3.0
- * WHATSAPP-BOT | Node.js 24 | ESM
- *
- * Activadores: y / Y / .y / .Y
+ * FAKE KICK — PRUEBA DE PROTOCOLO
+ * Comando: .testkick
  * Solo owners.
- * Sin expulsiones reales.
+ * Sin expulsiones ni alteraciones del grupo.
  */
-
-import { LRUCache } from 'lru-cache'
-
-const ACTIVADOR = /^\s*\.?y\s*$/i
-
-const cooldown = new LRUCache({
-    max: 5000,
-    ttl: 5000
-})
-
-const procesando = new Set()
 
 const handler = async (m, {
     conn,
@@ -25,47 +12,75 @@ const handler = async (m, {
 }) => {
 
     if (!m.isGroup) return
-
-    if (
-        !isOwner &&
-        !isROwner &&
-        !m.key?.fromMe
-    ) return
-
-    const texto = String(m.text || '').trim()
-
-    if (!ACTIVADOR.test(texto)) return
-
-    const chat = m.chat
-
-    if (cooldown.has(chat)) return
-    if (procesando.has(chat)) return
-
-    procesando.add(chat)
-    cooldown.set(chat, true)
+    if (!isOwner && !isROwner) return
 
     try {
 
-        await conn.sendMessage(chat, {
-            text: '_BOT 2.0 te quitó_'
+        let baileys
+
+        try {
+            baileys = await import('@whiskeysockets/baileys')
+        } catch {
+            baileys = await import('baileys')
+        }
+
+        const { proto } = baileys
+
+        const tipo =
+            proto.WebMessageInfo?.StubType
+                ?.GROUP_PARTICIPANT_REMOVE ??
+            baileys.WAMessageStubType
+                ?.GROUP_PARTICIPANT_REMOVE
+
+        if (typeof tipo !== 'number') {
+            throw new Error('Evento no disponible')
+        }
+
+        // Prueba local, sin transmitir datos.
+
+        const mensaje = {
+            conversation: 'Prueba',
+            messageStubType: tipo
+        }
+
+        const codificado =
+            proto.Message.encode(mensaje).finish()
+
+        const resultado =
+            proto.Message.decode(codificado)
+
+        const conservado = Object.hasOwn(
+            resultado,
+            'messageStubType'
+        )
+
+        console.log('[FAKE KICK TEST]', {
+            eventoDisponible: true,
+            tipoEvento: tipo,
+            eventoConservado: conservado
+        })
+
+        await conn.sendMessage(m.chat, {
+            text:
+                '🧪 *PRUEBA FAKE KICK*\n\n' +
+                'Evento disponible: ✅\n' +
+                'Código: ' + tipo + '\n' +
+                'Conservado en mensaje: ' +
+                (conservado ? '✅' : '❌') +
+                '\n\nNingún usuario fue expulsado.'
         })
 
     } catch (error) {
 
-        console.error(
-            '[AUTOBAN]',
-            error?.message || error
+        console.error('[FAKE KICK TEST]', error)
+
+        await m.reply(
+            '❌ Error: ' + error.message
         )
-
-    } finally {
-
-        procesando.delete(chat)
-
     }
 }
 
-handler.customPrefix = ACTIVADOR
-handler.command = new RegExp()
+handler.command = ['testkick']
 handler.group = true
 
 export default handler

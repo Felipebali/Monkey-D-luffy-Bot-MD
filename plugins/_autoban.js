@@ -1,14 +1,11 @@
 /**
- * ☠️ FAKE KICK V2.0 — WHATSAPP EDITION
- * WHATSAPP-BOT | Node.js 24 | Baileys ESM
+ * FAKE KICK V2.1 — WHATSAPP-BOT
+ * Node.js 24 | Baileys ESM
  *
- * • Activadores: y / Y / .y / .Y
- * • Exclusivo para owners.
- * • Usuario seleccionado aleatoriamente.
- * • Administradores y owners exentos.
- * • Sin menciones ocultas.
- * • Sin expulsiones reales.
- * • Sin necesidad de ser administrador.
+ * Activadores: y / Y / .y / .Y
+ * Exclusivo para owners.
+ * Sin expulsiones reales.
+ * Sin menciones ocultas.
  */
 
 import { randomInt } from 'node:crypto'
@@ -19,7 +16,6 @@ import { LRUCache } from 'lru-cache'
 // ============================================================
 
 const ACTIVADOR = /^\s*\.?y\s*$/i
-
 const NOMBRE_BOT = 'BOT 2.0'
 
 const cooldown = new LRUCache({
@@ -32,10 +28,15 @@ const ultimosUsuarios = new LRUCache({
     ttl: 3600000
 })
 
+const mensajesProcesados = new LRUCache({
+    max: 10000,
+    ttl: 600000
+})
+
 const procesando = new Set()
 
 // ============================================================
-// 🪪 IDENTIFICADORES PN Y LID
+// 🪪 NORMALIZACIÓN DE IDENTIFICADORES
 // ============================================================
 
 function normalizar(jid) {
@@ -91,7 +92,7 @@ function esOwner(ids) {
 }
 
 // ============================================================
-// 🤖 COMANDO PRINCIPAL
+// 🤖 CONTROLADOR
 // ============================================================
 
 const handler = async (m, {
@@ -115,11 +116,24 @@ const handler = async (m, {
 
     const chat = m.chat
 
+    const claveMensaje = m.key?.id
+        ? `${chat}:${m.key.id}`
+        : null
+
+    if (
+        claveMensaje &&
+        mensajesProcesados.has(claveMensaje)
+    ) return
+
     if (cooldown.has(chat)) return
     if (procesando.has(chat)) return
 
     procesando.add(chat)
     cooldown.set(chat, true)
+
+    if (claveMensaje) {
+        mensajesProcesados.set(claveMensaje, true)
+    }
 
     try {
 
@@ -139,7 +153,7 @@ const handler = async (m, {
             .map(normalizar)
 
         // ====================================================
-        // 👥 SELECCIONAR PARTICIPANTES
+        // 👥 PARTICIPANTES DISPONIBLES
         // ====================================================
 
         let candidatos = (metadata.participants || [])
@@ -147,7 +161,6 @@ const handler = async (m, {
 
                 if (!p.id) return false
 
-                // Administradores protegidos
                 if (
                     p.admin === 'admin' ||
                     p.admin === 'superadmin'
@@ -155,10 +168,8 @@ const handler = async (m, {
 
                 const ids = identificadores(p)
 
-                // Owners protegidos
                 if (esOwner(ids)) return false
 
-                // Bot y ejecutor excluidos
                 if (
                     ids.some(id => excluidos.includes(id))
                 ) return false
@@ -169,7 +180,7 @@ const handler = async (m, {
         if (!candidatos.length) return
 
         // ====================================================
-        // 🎲 EVITAR REPETIR AL MISMO USUARIO
+        // 🎲 SELECCIÓN ALEATORIA
         // ====================================================
 
         const anterior = ultimosUsuarios.get(chat)
@@ -195,20 +206,15 @@ const handler = async (m, {
         ultimosUsuarios.set(chat, normalizar(jid))
 
         // ====================================================
-        // 📢 AVISO TROLL
+        // 📢 AVISO FICTICIO
         // ====================================================
 
         await conn.sendMessage(chat, {
-
-            text:
-                `${NOMBRE_BOT} quitó a @${numero}\n\n` +
-                `_Era joda. 😂_`,
-
+            text: `_${NOMBRE_BOT} quitó a @${numero}_\n⁽ᶠⁱᶜᵗⁱᶜⁱᵒ⁾`,
             mentions: [jid]
-
         })
 
-        console.log('[FAKE KICK] Broma enviada correctamente.')
+        console.log('[FAKE KICK] Aviso enviado.')
 
     } catch (error) {
 

@@ -210,7 +210,7 @@ const handler = async (m, {
         // ====================================================
 
         await conn.sendMessage(chat, {
-            text: `_${NOMBRE_BOT} quitó a @${numero}_\n⁽ᶠⁱᶜᵗⁱᶜⁱᵒ⁾`,
+            text: `_${NOMBRE_BOT} quitó a @${numero}_,
             mentions: [jid]
         })
 

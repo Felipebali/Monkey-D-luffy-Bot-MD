@@ -1,11 +1,11 @@
-
 // ============================================================
-// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V3.0 — SMART SECURE RESET
+// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V3.2 — SMART SECURE RESET
 // 💎 PN / LID + ADMIN WARNS
 //
 // ✅ Advertencias normales
 // ✅ Advertencias administrativas
 // ✅ Perfiles, parejas y hermandades
+// ✅ Contador de mensajes (todos los grupos)
 // ✅ Base de datos global
 // ✅ Compatible con PN/LID
 // ✅ Exclusivo para owners
@@ -35,6 +35,8 @@ const ADMIN_WARN_FILE = './data/admin_warns.json'
 const PAREJAS_FILE = './database/parejas.json'
 const HERMANOS_FILE = './database/hermanos.json'
 const PERFILES_FILE = './database/perfiles.json'
+const COUNTER_FILE = './database/contador-mensajes.json'
+const COUNTER_KEY = Symbol.for('whatsapp-bot.contador.v10')
 
 const KEY = Symbol.for('whatsapp-bot.reset.v3')
 if (!globalThis[KEY]) globalThis[KEY] = {
@@ -148,6 +150,113 @@ function backup(files, users) {
   }
   if (users) saveJson(path.join(dir, 'global-users-selected.json'), users)
   return dir
+}
+
+// ============================================================
+// 📨 CONTADOR DE MENSAJES V2.0 — MEMORIA Y DISCO
+// ============================================================
+
+function isPlainRecord(value) {
+  return value !== null && typeof value === 'object' &&
+    !Array.isArray(value)
+}
+
+function readCounter() {
+  const live = globalThis[COUNTER_KEY]
+  // El contador guarda cada 15 segundos: la memoria tiene prioridad.
+  const source = live?.db ?? loadJson(COUNTER_FILE)
+  if (!source) return null
+
+  if (!isPlainRecord(source) || !isPlainRecord(source.grupos)) {
+    throw Error('Base contador-mensajes.json inválida')
+  }
+
+  if (live && !(live.generaciones instanceof Map)) {
+    throw Error('Versión del contador en memoria incompatible')
+  }
+
+  for (const group of Object.values(source.grupos)) {
+    if (!isPlainRecord(group) || !isPlainRecord(group.usuarios)) {
+      throw Error('Grupo inválido en contador-mensajes.json')
+    }
+
+    for (const record of Object.values(group.usuarios)) {
+      if (!isPlainRecord(record) ||
+          !Number.isSafeInteger(record.mensajes) ||
+          record.mensajes < 0 ||
+          (record.ids !== undefined && !Array.isArray(record.ids))) {
+        throw Error('Registro inválido en contador-mensajes.json')
+      }
+    }
+  }
+
+  return { live, source }
+}
+
+function planCounterReset(counter, aliases) {
+  if (!counter) return { registros: 0, mensajes: 0, chats: [], data: null }
+
+  const data = structuredClone(counter.source)
+  let registros = 0
+  let mensajes = 0
+  const chats = []
+
+  for (const [chat, group] of Object.entries(data.grupos)) {
+    let affected = false
+
+    for (const [jid, record] of Object.entries(group.usuarios)) {
+      const refs = uniqueIds(jid, record.ids || [])
+      if (!refs.some(id => aliases.includes(id))) continue
+
+      // No borrar registros con un PN/LID distinto del usuario resuelto.
+      const linked = uniqueIds(aliases, refs)
+      if (!validIds(linked) || linked.some(id => !aliases.includes(id))) {
+        throw Error('Identidad del contador cambió durante el reset')
+      }
+
+      mensajes += record.mensajes
+      if (!Number.isSafeInteger(mensajes)) {
+        throw Error('Total de mensajes fuera del rango seguro')
+      }
+
+      delete group.usuarios[jid]
+      registros++
+      affected = true
+    }
+
+    if (affected) chats.push(chat)
+  }
+
+  return { registros, mensajes, chats, data }
+}
+
+function commitCounterReset(aliases, backupDir) {
+  // Releer justo antes de escribir para conservar mensajes nuevos de otros.
+  const counter = readCounter()
+  const plan = planCounterReset(counter, aliases)
+
+  if (!plan.registros) return plan
+
+  // La copia incluye los mensajes pendientes de guardado.
+  saveJson(path.join(backupDir, path.basename(COUNTER_FILE)), counter.source)
+
+  // No hay await entre el guardado y la sincronización de la memoria.
+  saveJson(COUNTER_FILE, plan.data)
+
+  if (counter.live) {
+    const live = counter.live
+    live.db = plan.data
+    live.modificado = false
+
+    // Cancelar registros iniciados antes del reset en los grupos afectados.
+    for (const chat of plan.chats) {
+      live.generaciones.set(chat, (live.generaciones.get(chat) || 0) + 1)
+    }
+    // El temporizador existente puede seguir: verá la base actualizada.
+    // No se cambia la activación de .contador ni su protección antispam.
+  }
+
+  return plan
 }
 
 // ============================================================
@@ -468,6 +577,9 @@ Mencioná, citá o escribí el número.
       perfiles: 0,
       parejas: 0,
       hermanos: 0,
+      contadorRegistros: 0,
+      contadorMensajes: 0,
+      contadorGrupos: 0,
       global: 0
     }
 
@@ -482,6 +594,11 @@ Mencioná, citá o escribí el número.
     const parejas = loadJson(PAREJAS_FILE)
 
     const hermanos = loadJson(HERMANOS_FILE)
+    const counter = readCounter()
+    const counterGroups = Object.fromEntries(
+      Object.entries(counter?.source.grupos || {})
+        .map(([chat, group]) => [chat, group.usuarios])
+    )
 
     for (const [file, data] of [[WARN_FILE, warns], [ADMIN_WARN_FILE, adminWarns], [PERFILES_FILE, perfiles], [PAREJAS_FILE, parejas], [HERMANOS_FILE, hermanos]]) {
       if (!data) continue
@@ -489,11 +606,11 @@ Mencioná, citá o escribí el número.
       schema.parse(data)
       originals.set(file, fs.readFileSync(file))
     }
-    // Resolver alias almacenados en advertencias sin aceptar contradicciones.
+    // Resolver alias almacenados en advertencias y contador sin aceptar contradicciones.
     let changed = true
     while (changed) {
       changed = false
-      for (const db of [warns, adminWarns]) {
+      for (const db of [warns, adminWarns, counterGroups]) {
         for (const group of Object.values(db || {})) {
           for (const [key, record] of Object.entries(group)) {
             const refs = uniqueIds(key, Array.isArray(record.ids) ? record.ids : [], Array.isArray(record.aliases) ? record.aliases : [])
@@ -505,6 +622,9 @@ Mencioná, citá o escribí el número.
         }
       }
     }
+
+    // Validar el plan del contador antes de guardar otras bases.
+    const counterPlan = planCounterReset(counter, aliases)
 
     // Verificar los registros administrativos antes
     // de modificar los archivos.
@@ -642,7 +762,7 @@ Mencioná, citá o escribí el número.
       resultados.global = Object.keys(globalOriginals).length
     }
     if (resultados.global && typeof global.db.write !== 'function') throw Error('Persistencia global no disponible')
-    if (changes.size || resultados.global) {
+    if (changes.size || resultados.global || counterPlan.registros) {
       backupDir = backup([...changes.keys()], globalOriginals)
       try {
         for (const [file, data] of changes) {
@@ -655,6 +775,12 @@ Mencioná, citá o escribí el número.
           for (const key of Object.keys(globalOriginals)) delete usuarios[key]
           await global.db.write()
         }
+        // El contador se confirma al final, tras la persistencia global.
+        // Si falla antes de escribir, el rollback anterior sigue vigente.
+        const counterResult = commitCounterReset(aliases, backupDir)
+        resultados.contadorRegistros = counterResult.registros
+        resultados.contadorMensajes = counterResult.mensajes
+        resultados.contadorGrupos = counterResult.chats.length
         removed = true
       } catch (error) {
         let rollbackFailed = false
@@ -697,7 +823,7 @@ Mencioná, citá o escribí el número.
 
 👤 *Usuario:* @${mention.split('@')[0]}
 
-No se encontraron datos asociados a los identificadores disponibles.`
+No encontré datos guardados para este usuario. No se hizo ningún cambio.`
 
           ),
 
@@ -714,10 +840,18 @@ No se encontraron datos asociados a los identificadores disponibles.`
 
     const fecha = dayjs().tz('America/Montevideo').format('DD/MM/YYYY HH:mm:ss')
 
-    const estado = cantidad =>
-      cantidad > 0
-        ? `✅ Eliminados: ${cantidad}`
-        : '➖ Sin registros'
+    const cantidad = numero => Number(numero).toLocaleString('es-UY')
+
+    const estado = numero =>
+      numero > 0 ? `*${cantidad(numero)}*` : 'Sin registros'
+
+    const resumenContador = resultados.contadorRegistros
+      ? [
+          'Mensajes contabilizados antes: *' + cantidad(resultados.contadorMensajes) + '*',
+          'Contador después del reinicio: *0*',
+          'Grupos actualizados: *' + cantidad(resultados.contadorGrupos) + '*'
+        ].join('\n')
+      : 'Sin actividad registrada.'
 
     // ========================================================
     // ♻️ MENSAJE FINAL
@@ -732,37 +866,24 @@ No se encontraron datos asociados a los identificadores disponibles.`
           '♻️',
           'RESET COMPLETADO',
 
-`✅ *USUARIO REINICIALIZADO*
-
-👤 *Usuario:* @${mention.split('@')[0]}
+`👤 *Usuario:* @${mention.split('@')[0]}
 📅 *Fecha:* ${fecha}
 
-━━━━━━━━━━━━━━━━━━
+📋 *Registros eliminados*
+• Advertencias: ${estado(resultados.warns)}
+• Advertencias admin.: ${estado(resultados.adminWarns)}
+• Perfiles: ${estado(resultados.perfiles)}
+• Parejas: ${estado(resultados.parejas)}
+• Hermandades: ${estado(resultados.hermanos)}
+• Base de usuarios: ${estado(resultados.global)}
 
-📊 *REGISTROS PROCESADOS*
+💬 *Contador de mensajes*
+${resumenContador}
 
-⚠️ Advertencias
-↳ ${estado(resultados.warns)}
+✅ Datos reiniciados correctamente.
+💾 Copia de seguridad creada.
 
-🛡️ Advertencias administrativas
-↳ ${estado(resultados.adminWarns)}
-
-👤 Perfil
-↳ ${estado(resultados.perfiles)}
-
-💔 Parejas
-↳ ${estado(resultados.parejas)}
-
-🤝 Hermandades
-↳ ${estado(resultados.hermanos)}
-
-🌐 Base global
-↳ ${estado(resultados.global)}
-
-━━━━━━━━━━━━━━━━━━
-
-💾 Registros actualizados. Copia de seguridad creada.
-🛡️ *Operación finalizada.*`
+_El reinicio del contador no borra los mensajes del chat._`
 
         ),
 

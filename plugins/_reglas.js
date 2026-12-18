@@ -1,16 +1,8 @@
 /**
  * 📂 plugins/reglas.js
  * 🤖 WHATSAPP-BOT
- * 📜 REGLAS V2.0 FRIENDLY EDITION
+ * 📜 REGLAS V2.1 CASUAL EDITION
  */
-
-// @comando reglas
-// @acceso publico
-// @version V2.0 FRIENDLY EDITION
-// @categoria general
-// @novedad Reglamento disponible para todos los integrantes.
-// @novedad Nueva presentación más amigable y sencilla.
-// @novedad Eliminadas las restricciones de administrador.
 
 const handler = async (m, { conn, groupMetadata }) => {
 
@@ -22,37 +14,28 @@ const handler = async (m, { conn, groupMetadata }) => {
       groupMetadata || await conn.groupMetadata(m.chat)
 
     const nombreGrupo =
-      metadata?.subject?.trim() || 'Nuestra comunidad'
+      metadata?.subject?.trim() || 'El grupo'
 
     const descripcion =
       String(metadata?.desc || '').trim()
 
     const reglas = descripcion ||
-      'Todavía no tenemos reglas establecidas. 😅'
+      'Por ahora no hay reglas escritas jajaja. 😂'
 
     const texto = `
-╭━━━〔 📜 *REGLAS DEL GRUPO* 〕━━━⬣
-┃ 🤖 *WHATSAPP-BOT*
-╰━━━━━━━━━━━━━━━━━━━━⬣
+📌 *REGLAS DEL GRUPO*
 
-👥 *Grupo:* ${nombreGrupo}
+👥 *${nombreGrupo}*
 
-╭─〔 📋 *REGLAMENTO* 〕
-│
+──────────────────
+
 ${reglas}
-│
-╰━━━━━━━━━━━━━━━━━━━━
 
-💡 *Recordá:*
+──────────────────
 
-• Respetá a los demás.
-• Evitá el spam y las peleas.
-• Disfrutá del grupo y pasala bien.
+😎 Llévense bien, no armen quilombo al pedo y disfruten del grupo.
 
-🫶 Estamos acá para compartir, divertirnos
-y pasar buenos momentos.
-
-_¡Gracias por formar parte del grupo!_ ❤️
+_Pásenla lindo, gente._ 🫶
 `.trim()
 
     await conn.sendMessage(m.chat, {
@@ -74,7 +57,7 @@ _¡Gracias por formar parte del grupo!_ ❤️
     if (rateLimit) return
 
     await conn.sendMessage(m.chat, {
-      text: '😅 No pude obtener las reglas. Probá más tarde.'
+      text: '😅 No pude cargar las reglas, probá en un rato.'
     }).catch(() => {})
 
   }

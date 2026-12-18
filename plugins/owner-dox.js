@@ -1,19 +1,61 @@
 
 // 📂 plugins/doxear.js
-// ☠️ BLACK OPS V6.0 — ANUBIS PROTOCOL
+// ☠️ ANUBIS V7.0 — BLACK FILES / OMEGA PROTOCOL
 // 🔐 ROOT OWNER EDITION
 // 🧪 Laboratorio de simulación
 
 import { randomInt, randomBytes, createHash } from 'node:crypto'
+import { createCanvas } from '@napi-rs/canvas'
+import sharp from 'sharp'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import { z } from 'zod'
 
 const CONFIG = {
-    version: '6.0 BLACK OPS',
+    version: '7.0 BLACK OPS',
     reacciones: true,
     cooldown: 15000
 }
 
 const activos = new Set()
-const cooldowns = new Map()
+const cooldowns = new LRUCache({ max: 2000, ttl: CONFIG.cooldown })
+const vistos = new LRUCache({ max: 10000, ttl: 600000 })
+const cola = new PQueue({ concurrency: 2 })
+const esquema = z.object({ id: z.string(), ipv4: z.string().regex(/^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$/), hostname: z.string().endsWith('.invalid'), latencia: z.number(), integridad: z.number().min(0).max(100) }).passthrough()
+
+async function tarjeta(d, modo) {
+    esquema.parse(d)
+    const c = createCanvas(1000, 1260)
+    const g = c.getContext('2d')
+    g.fillStyle = '#090d12'; g.fillRect(0, 0, 1000, 1260)
+    const txt = (s,x,y,size=28,color='#e2e8f0') => { g.font = `${size}px monospace`; g.fillStyle=color; g.fillText(String(s),x,y) }
+    const line = y => { g.fillStyle='#263039'; g.fillRect(48,y,904,2) }
+    const green='#4ade80', red='#ef4444'
+    txt('ANUBIS / OMEGA PROTOCOL',48,70,36,red)
+    txt(modo === 'terminal' ? 'ROOT TERMINAL' : modo === 'expediente' ? 'BLACK ARCHIVE' : 'BLACK FILES',48,140,62)
+    txt('V7.0   /   INFORME FICTICIO',48,190,25,'#94a3b8')
+    line(220)
+    txt('CASE: '+d.id,48,265,30,green)
+    txt('CLASS: '+d.clasificacion,48,310,26)
+    txt(d.fecha,48,350,24)
+    line(380)
+    txt('01 / NETWORK INTELLIGENCE',48,425,29,red)
+    const rows = ['IPv4: '+d.ipv4,'IPv6: '+d.ipv6,'HOST: '+d.hostname,'ASN: '+d.asn+'   PORT: '+d.puerto,'NODE: '+d.nodo+'   PROTOCOL: '+d.protocolo]
+    rows.forEach((v,i)=>txt(v,48,475+i*42,27,green))
+    line(670)
+    txt('02 / DEVICE PROFILE',48,715,29,red)
+    txt(d.sistema+' / '+d.arquitectura,48,765)
+    txt('RAM: '+d.memoria+' GB   STORAGE: '+d.almacenamiento+' GB',48,810,26)
+    line(840)
+    txt('03 / NETWORK TELEMETRY',48,885,29,red)
+    txt('RTT '+d.latencia+'ms   PKT '+d.paquetes+'   LOSS '+d.perdida+'%',48,930,25,green)
+    for(let i=0;i<36;i++){const h=randomInt(8,65);g.fillStyle=green;g.fillRect(48+i*25,1020-h,13,h)}
+    txt('INTEGRITY / '+d.integridad+'%',48,1070,26)
+    g.fillStyle='#263039';g.fillRect(48,1090,904,12);g.fillStyle=green;g.fillRect(48,1090,904*d.integridad/100,12)
+    txt('PROCESS COMPLETED',48,1150,30,green)
+    txt('WHATSAPP-BOT / Datos ficticios, sin rastreo real',48,1210,23,'#94a3b8')
+    return sharp(c.toBuffer('image/png')).jpeg({quality:88}).toBuffer()
+}
 
 const elegir = a => a[randomInt(a.length)]
 
@@ -265,7 +307,7 @@ function blackOps(d, who) {
 \`\`\`
 ACCESS LEVEL: ROOT
 MODULE: NETWORK ANALYSIS
-ENGINE: ANUBIS V6.0
+ENGINE: ANUBIS V7.0
 STATUS: COMPLETED
 MODE: SYNTHETIC DATA
 \`\`\`
@@ -344,7 +386,7 @@ ${barra(d.integridad)} ${d.integridad}%
 Todos los datos técnicos son ficticios y no describen al participante real.
 
 ╔══════════════════╗
-    ☠️ *ANUBIS V6.0*
+    ☠️ *ANUBIS V7.0*
     *WHATSAPP-BOT*
 ╚══════════════════╝`
 }
@@ -439,7 +481,7 @@ function expediente(d, who) {
 Sin información privada real.
 
 ╰━━━━━━━━━━━━━━━━╯
-      ☠️ *BLACK OPS V6.0*`
+      ☠️ *BLACK OPS V7.0*`
 }
 
 // ============================================================
@@ -451,25 +493,25 @@ function menu(p) {
     return `╭━━〔 ☠️ *ANUBIS PROTOCOL* 〕━━╮
 
 🔐 ROOT OWNER EDITION
-🧪 Simulador de inteligencia informática
+🧪 Laboratorio de inteligencia informática
 
 ━━━━━━━━━━━━━━━━━━
 
 📡 *BLACK OPS*
-${p}doxear @usuario
+${p}doxear
 
 🖥️ *TERMINAL*
-${p}doxear terminal @usuario
+${p}doxear terminal
 
 📁 *EXPEDIENTE*
-${p}doxear expediente @usuario
+${p}doxear expediente
 
 🎲 *ALEATORIO*
-${p}doxear random @usuario
+${p}doxear random
 
 ━━━━━━━━━━━━━━━━━━
 
-💡 También podés citar un mensaje.
+💡 Informes ficticios generados localmente.
 
 ╰━━━━━━━━━━━━━━━━╯
       ⚙️ *WHATSAPP-BOT*`
@@ -488,29 +530,15 @@ const handler = async (
     }
 ) => {
 
-    if (!conn || !m.isGroup) return
+    if (!conn || !m.isGroup || !String(m.chat).endsWith('@g.us')) return
 
-    const ahora = Date.now()
-
-    for (const [chat, vence] of cooldowns) {
-
-        if (vence <= ahora) {
-            cooldowns.delete(chat)
-        }
-    }
-
-    if (activos.has(m.chat)) return
-
-    if (cooldowns.has(m.chat)) return
-
-    if (cooldowns.size >= 2000) return
-
+    const key = m.key?.id ? `${m.chat}:${m.key.id}` : ''
+    if (key && vistos.has(key)) return
+    if (activos.has(m.chat) || cooldowns.has(m.chat)) return
+    if (cola.size + cola.pending >= 12) return
     activos.add(m.chat)
-
-    cooldowns.set(
-        m.chat,
-        ahora + CONFIG.cooldown
-    )
+    cooldowns.set(m.chat, true)
+    if (key) vistos.set(key, true)
 
     try {
 
@@ -580,16 +608,13 @@ const handler = async (
                 mensaje = blackOps(datos, who)
         }
 
-        await conn.sendMessage(
-            m.chat,
-            {
-                text: mensaje,
-                mentions: [who]
-            },
-            {
-                quoted: m
-            }
-        )
+        const imagen = await cola.add(() => tarjeta(datos, modo === 'clasificado' ? 'expediente' : modo))
+        await conn.sendMessage(m.chat, {
+            image: imagen,
+            caption: modo === 'terminal' || modo === 'expediente' || modo === 'clasificado'
+                ? mensaje.replace(/(?:👤 )?Participante: @[^\n]+\n/g, '')
+                : `☠️ *ANUBIS V7.0 — BLACK FILES*\n📁 Expediente: ${datos.id}\n🔒 ${datos.clasificacion}\n\nInforme ficticio · Sin rastreo real.`
+        })
 
     } catch (error) {
 

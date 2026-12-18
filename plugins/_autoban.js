@@ -1,15 +1,14 @@
 /**
- * ☠️ TROLL V2.1 — DESCANSO URUGUAYO
+ * ☠️ FAKE KICK V2.0 — WHATSAPP EDITION
  * WHATSAPP-BOT | Node.js 24 | Baileys ESM
  *
- * • Con prefijo y sin prefijo.
- * • 30 respuestas aleatorias.
- * • Sin respuestas consecutivas repetidas.
- * • Menciones visibles.
- * • Protección antispam.
- * • Owners y administradores exentos.
- * • No expulsa ni sanciona usuarios.
- * • No requiere que el bot sea administrador.
+ * • Activadores: y / Y / .y / .Y
+ * • Exclusivo para owners.
+ * • Usuario seleccionado aleatoriamente.
+ * • Administradores y owners exentos.
+ * • Sin menciones ocultas.
+ * • Sin expulsiones reales.
+ * • Sin necesidad de ser administrador.
  */
 
 import { randomInt } from 'node:crypto'
@@ -19,208 +18,202 @@ import { LRUCache } from 'lru-cache'
 // ⚙️ CONFIGURACIÓN
 // ============================================================
 
-const COOLDOWN = 10_000
+const ACTIVADOR = /^\s*\.?y\s*$/i
 
-const ACTIVADORES =
-  /^\s*\.?\s*te\s+(?:(?:elimino|baneo|expulso|saco|echo|rajo|borro|bloqueo)|voy\s+a\s+(?:eliminar|banear|expulsar|sacar|echar|rajar|borrar|bloquear)|vas)(?:\s+del\s+grupo)?[.!?]*\s*$/i
+const NOMBRE_BOT = 'BOT 2.0'
 
-// ============================================================
-// 🧠 MEMORIA Y PROTECCIÓN ANTISPAM
-// ============================================================
-
-const cooldowns = new LRUCache({
+const cooldown = new LRUCache({
     max: 5000,
-    ttl: COOLDOWN
+    ttl: 5000
 })
 
-const mensajesProcesados = new LRUCache({
-    max: 10000,
-    ttl: 600_000
-})
-
-const ultimasRespuestas = new LRUCache({
+const ultimosUsuarios = new LRUCache({
     max: 5000,
-    ttl: 3_600_000
+    ttl: 3600000
 })
 
 const procesando = new Set()
 
 // ============================================================
-// ☠️ RESPUESTAS TROLL
+// 🪪 IDENTIFICADORES PN Y LID
 // ============================================================
 
-const RESPUESTAS = [
+function normalizar(jid) {
 
-    u => `¿A quién vas a eliminar, ${u}? JAJAJAJA. Bajá un cambio, administrador de Minecraft. 💀`,
+    return String(jid || '')
+        .replace(/:\d+@/, '@')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+}
 
-    u => `🚨 *AMENAZA DETECTADA*\n\n${u} activó el modo protagonista.\n\nResultado: puro humo.`,
+function identificadores(p) {
 
-    u => `Pará un poquito, ${u}. Casi me da miedo. 😂`,
+    return [
+        p?.id,
+        p?.jid,
+        p?.lid,
+        p?.phoneNumber
+    ]
+        .filter(Boolean)
+        .map(id => {
 
-    u => `${u}, dejá de romper las bolas y andá a tomar unos mates.`,
+            const raw = String(id)
 
-    u => `¿Me vas a eliminar? Mirá vos, ${u}. Qué momento cinematográfico. 🍿`,
-
-    u => `☠️ *PROCESANDO AMENAZA...*\n\nAutor: ${u}\nNivel de peligro: una lechuga.`,
-
-    u => `${u}, guardá un poco de autoridad para cuando juegues al GTA.`,
-
-    u => `JAJAJAJA, ${u}. Se levantó con ganas de administrar el planeta.`,
-
-    u => `⚠️ *ERROR 403*\n\n${u} intentó hacerse el jefe.\n\nPermiso denegado por exceso de humo.`,
-
-    u => `Uy, no. ${u} me va a eliminar. ¿Quién me presta un pañuelito? 😭`,
-
-    u => `${u}, no hagas tanto escándalo que estamos tranquilos, carajo.`,
-
-    u => `📋 *Informe de seguridad*\n\nSospechoso: ${u}\nAmenaza: dudosa.\nPresupuesto: dos caramelos.`,
-
-    u => `Bueno, ${u}, cuando termines tu discurso de villano seguimos hablando.`,
-
-    u => `${u}, mucho tráiler y poca película. 🎬`,
-
-    u => `Mirá cómo tiemblo, ${u}.\n\n🫨\n\nListo, ya se me pasó.`,
-
-    u => `📢 Atención: ${u} acaba de declarar una guerra contra un archivo JavaScript.`,
-
-    u => `¿Y este quilombo, ${u}? ¿Quién te dio el micrófono? 😂`,
-
-    u => `Tranqui, ${u}. Esto es WhatsApp, no una reunión de la mafia.`,
-
-    u => `${u}, dejá algo de dramatismo para la novela de las nueve.`,
-
-    u => `🖥️ *Analizando amenaza de ${u}...*\n\n██████████ 100%\n\nResultado: JAJAJAJA.`,
-
-    u => `${u}, te falta la música de villano y ya tenemos la película completa.`,
-
-    u => `No me rompas las pelotas, ${u}. Estoy trabajando. 🤖`,
-
-    u => `🚨 *ALERTA NACIONAL*\n\n${u} amenazó a un bot.\n\nEl país continúa funcionando normalmente.`,
-
-    u => `¿Terminaste, ${u}? Tengo otras estupideces que atender. 😂`,
-
-    u => `${u}, semejante amenaza y ni siquiera hubo efectos especiales.`,
-
-    u => `Dale, ${u}, eliminame. Pero primero dejame terminar el mate. 🧉`,
-
-    u => `⚖️ *TRIBUNAL DEL GRUPO*\n\nAcusado: ${u}\nDelito: hacerse el misterioso.\nSentencia: contar un chiste mejor.`,
-
-    u => `${u}, hoy amaneciste con el ego en modo avión.`,
-
-    u => `Qué miedo, la puta madre. ${u} desbloqueó el modo villano. 💀`,
-
-    u => `🥱 ${u}, avisame cuando empiece la parte interesante.`
-
-]
-
-// ============================================================
-// 🎲 SELECCIONAR RESPUESTA SIN REPETICIÓN
-// ============================================================
-
-function elegirRespuesta(chat, usuario) {
-
-    const anterior = ultimasRespuestas.get(chat)
-
-    let indice
-
-    if (typeof anterior === 'number') {
-
-        indice = randomInt(RESPUESTAS.length - 1)
-
-        if (indice >= anterior) {
-            indice++
-        }
-
-    } else {
-
-        indice = randomInt(RESPUESTAS.length)
-
-    }
-
-    ultimasRespuestas.set(chat, indice)
-
-    return RESPUESTAS[indice](usuario)
+            return normalizar(
+                raw.includes('@')
+                    ? raw
+                    : `${raw.replace(/\D/g, '')}@s.whatsapp.net`
+            )
+        })
 }
 
 // ============================================================
-// 🤖 CONTROLADOR PRINCIPAL
+// 👑 PROTECCIÓN DE OWNERS
+// ============================================================
+
+function esOwner(ids) {
+
+    return (global.owner || []).some(entry => {
+
+        const raw = String(
+            Array.isArray(entry)
+                ? entry[0]
+                : entry
+        )
+
+        const jid = normalizar(
+            raw.includes('@')
+                ? raw
+                : `${raw.replace(/\D/g, '')}@s.whatsapp.net`
+        )
+
+        return ids.includes(jid)
+    })
+}
+
+// ============================================================
+// 🤖 COMANDO PRINCIPAL
 // ============================================================
 
 const handler = async (m, {
     conn,
-    isAdmin,
     isOwner,
-    isROwner
+    isROwner,
+    groupMetadata
 }) => {
 
     if (!m.isGroup) return
 
     if (
-        isAdmin ||
-        isOwner ||
-        isROwner ||
-        m.fromMe ||
-        m.key?.fromMe
+        !isOwner &&
+        !isROwner &&
+        !m.key?.fromMe
     ) return
 
     const texto = String(m.text || '').trim()
 
-    if (!ACTIVADORES.test(texto)) return
+    if (!ACTIVADOR.test(texto)) return
 
     const chat = m.chat
 
-    const jid = m.key?.participant || m.sender
-
-    if (
-        typeof jid !== 'string' ||
-        !/^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(jid)
-    ) return
-
-    const mensajeId = m.key?.id
-
-    const claveMensaje = mensajeId
-        ? `${chat}:${mensajeId}`
-        : null
-
-    if (
-        claveMensaje &&
-        mensajesProcesados.has(claveMensaje)
-    ) return
-
+    if (cooldown.has(chat)) return
     if (procesando.has(chat)) return
 
-    if (cooldowns.has(chat)) return
-
     procesando.add(chat)
-
-    cooldowns.set(chat, true)
-
-    if (claveMensaje) {
-        mensajesProcesados.set(claveMensaje, true)
-    }
+    cooldown.set(chat, true)
 
     try {
 
-        const numero = jid
-            .split('@')[0]
-            .split(':')[0]
+        const metadata =
+            groupMetadata ||
+            await conn.groupMetadata(chat)
 
-        const usuario = `@${numero}`
+        const excluidos = [
+            m.sender,
+            m.key?.participant,
+            m.key?.participantAlt,
+            m.senderAlt,
+            conn.user?.id,
+            conn.user?.lid
+        ]
+            .filter(Boolean)
+            .map(normalizar)
 
-        const respuesta = elegirRespuesta(
-            chat,
-            usuario
-        )
+        // ====================================================
+        // 👥 SELECCIONAR PARTICIPANTES
+        // ====================================================
+
+        let candidatos = (metadata.participants || [])
+            .filter(p => {
+
+                if (!p.id) return false
+
+                // Administradores protegidos
+                if (
+                    p.admin === 'admin' ||
+                    p.admin === 'superadmin'
+                ) return false
+
+                const ids = identificadores(p)
+
+                // Owners protegidos
+                if (esOwner(ids)) return false
+
+                // Bot y ejecutor excluidos
+                if (
+                    ids.some(id => excluidos.includes(id))
+                ) return false
+
+                return true
+            })
+
+        if (!candidatos.length) return
+
+        // ====================================================
+        // 🎲 EVITAR REPETIR AL MISMO USUARIO
+        // ====================================================
+
+        const anterior = ultimosUsuarios.get(chat)
+
+        if (candidatos.length > 1 && anterior) {
+
+            const restantes = candidatos.filter(p =>
+                !identificadores(p).includes(anterior)
+            )
+
+            if (restantes.length) {
+                candidatos = restantes
+            }
+        }
+
+        const elegido =
+            candidatos[randomInt(candidatos.length)]
+
+        const jid = elegido.id
+
+        const numero = normalizar(jid).split('@')[0]
+
+        ultimosUsuarios.set(chat, normalizar(jid))
+
+        // ====================================================
+        // 📢 AVISO TROLL
+        // ====================================================
 
         await conn.sendMessage(chat, {
-            text: respuesta,
+
+            text:
+                `${NOMBRE_BOT} quitó a @${numero}\n\n` +
+                `_Era joda. 😂_`,
+
             mentions: [jid]
+
         })
+
+        console.log('[FAKE KICK] Broma enviada correctamente.')
 
     } catch (error) {
 
         console.error(
-            '[TROLL V2.1]',
+            '[FAKE KICK]',
             error?.message || error
         )
 
@@ -232,10 +225,10 @@ const handler = async (m, {
 }
 
 // ============================================================
-// 📌 ACTIVADORES CON PREFIJO Y SIN PREFIJO
+// 📌 EXPORTACIÓN
 // ============================================================
 
-handler.customPrefix = ACTIVADORES
+handler.customPrefix = ACTIVADOR
 handler.command = new RegExp()
 handler.group = true
 

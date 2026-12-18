@@ -1,6 +1,6 @@
 
 // ============================================================
-// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V2.1
+// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V3.0 — SMART SECURE RESET
 // 💎 PN / LID + ADMIN WARNS
 //
 // ✅ Advertencias normales
@@ -13,6 +13,18 @@
 // ============================================================
 
 import fs from 'node:fs'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import writeFileAtomic from 'write-file-atomic'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import pTimeout from 'p-timeout'
+import dayjs from 'dayjs'
+import utc from 'dayjs/plugin/utc.js'
+import timezone from 'dayjs/plugin/timezone.js'
+dayjs.extend(utc)
+dayjs.extend(timezone)
 
 // ============================================================
 // 📁 ARCHIVOS
@@ -24,7 +36,18 @@ const PAREJAS_FILE = './database/parejas.json'
 const HERMANOS_FILE = './database/hermanos.json'
 const PERFILES_FILE = './database/perfiles.json'
 
+const KEY = Symbol.for('whatsapp-bot.reset.v3')
+if (!globalThis[KEY]) globalThis[KEY] = {
+  queue: new PQueue({ concurrency: 1 }),
+  seen: new LRUCache({ max: 2000, ttl: 600000 }),
+  pause: 0
+}
+const state = globalThis[KEY]
 const locks = new Set()
+const objectSchema = z.record(z.string(), z.unknown())
+const groupedSchema = z.record(z.string(), z.record(z.string(), objectSchema))
+const files = [WARN_FILE, ADMIN_WARN_FILE, PERFILES_FILE, PAREJAS_FILE, HERMANOS_FILE]
+
 
 // ============================================================
 // 🆔 NORMALIZAR IDENTIFICADORES
@@ -112,15 +135,19 @@ function loadJson(file) {
 }
 
 function saveJson(file, data) {
-  const temp = file + '.tmp'
+  writeFileAtomic.sync(file, JSON.stringify(data, null, 2), { mode: 0o600 })
+}
 
-  fs.writeFileSync(
-    temp,
-    JSON.stringify(data, null, 2),
-    'utf8'
-  )
-
-  fs.renameSync(temp, file)
+function backup(files, users) {
+  const dir = path.resolve('database/reset-backups', randomUUID())
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  for (const file of files) {
+    if (fs.existsSync(file)) {
+      writeFileAtomic.sync(path.join(dir, path.basename(file)), fs.readFileSync(file), { mode: 0o600 })
+    }
+  }
+  if (users) saveJson(path.join(dir, 'global-users-selected.json'), users)
+  return dir
 }
 
 // ============================================================
@@ -280,13 +307,10 @@ async function getTarget(
 
   try {
 
-    meta = await conn.groupMetadata(m.chat)
+    meta = await pTimeout(conn.groupMetadata(m.chat), { milliseconds: 8000 })
 
-  } catch {
-
-    throw new Error(
-      'No pude comprobar los participantes del grupo.'
-    )
+  } catch (error) {
+    throw error
   }
 
   if (!Array.isArray(meta?.participants)) {
@@ -361,7 +385,7 @@ ${body}
 // 🚀 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (
+const ejecutar = async (
   m,
   {
     conn,
@@ -385,6 +409,12 @@ const handler = async (
   locks.add(m.chat)
 
   let removed = false
+  const changes = new Map()
+  const originals = new Map()
+  const committed = []
+  let backupDir
+  let globalAttempted = false
+  let globalOriginals = {}
 
   try {
 
@@ -453,6 +483,29 @@ Mencioná, citá o escribí el número.
 
     const hermanos = loadJson(HERMANOS_FILE)
 
+    for (const [file, data] of [[WARN_FILE, warns], [ADMIN_WARN_FILE, adminWarns], [PERFILES_FILE, perfiles], [PAREJAS_FILE, parejas], [HERMANOS_FILE, hermanos]]) {
+      if (!data) continue
+      const schema = file === WARN_FILE || file === ADMIN_WARN_FILE ? groupedSchema : z.record(z.string(), objectSchema)
+      schema.parse(data)
+      originals.set(file, fs.readFileSync(file))
+    }
+    // Resolver alias almacenados en advertencias sin aceptar contradicciones.
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const db of [warns, adminWarns]) {
+        for (const group of Object.values(db || {})) {
+          for (const [key, record] of Object.entries(group)) {
+            const refs = uniqueIds(key, Array.isArray(record.ids) ? record.ids : [], Array.isArray(record.aliases) ? record.aliases : [])
+            if (!refs.some(id => aliases.includes(id))) continue
+            const linked = uniqueIds(aliases, refs)
+            if (!validIds(linked)) throw Error('Identidades contradictorias')
+            if (linked.length !== aliases.length) { aliases.splice(0, aliases.length, ...linked); changed = true }
+          }
+        }
+      }
+    }
+
     // Verificar los registros administrativos antes
     // de modificar los archivos.
 
@@ -489,9 +542,8 @@ Mencioná, citá o escribí el número.
 
       if (resultados.warns > 0) {
 
-        saveJson(WARN_FILE, warns)
+        changes.set(WARN_FILE, warns)
 
-        removed = true
       }
     }
 
@@ -501,12 +553,8 @@ Mencioná, citá o escribí el número.
 
     if (resultados.adminWarns > 0) {
 
-      saveJson(
-        ADMIN_WARN_FILE,
-        adminWarns
-      )
+      changes.set(ADMIN_WARN_FILE, adminWarns)
 
-      removed = true
     }
 
     // ========================================================
@@ -526,12 +574,8 @@ Mencioná, citá o escribí el número.
 
       if (resultados.perfiles > 0) {
 
-        saveJson(
-          PERFILES_FILE,
-          perfiles
-        )
+        changes.set(PERFILES_FILE, perfiles)
 
-        removed = true
       }
     }
 
@@ -556,12 +600,8 @@ Mencioná, citá o escribí el número.
 
       if (resultados.parejas > 0) {
 
-        saveJson(
-          PAREJAS_FILE,
-          parejas
-        )
+        changes.set(PAREJAS_FILE, parejas)
 
-        removed = true
       }
     }
 
@@ -586,12 +626,8 @@ Mencioná, citá o escribí el número.
 
       if (resultados.hermanos > 0) {
 
-        saveJson(
-          HERMANOS_FILE,
-          hermanos
-        )
+        changes.set(HERMANOS_FILE, hermanos)
 
-        removed = true
       }
     }
 
@@ -600,30 +636,45 @@ Mencioná, citá o escribí el número.
     // ========================================================
 
     const usuarios = global.db?.data?.users
-
-    if (
-      usuarios &&
-      typeof usuarios === 'object' &&
-      !Array.isArray(usuarios)
-    ) {
-
-      for (const key of Object.keys(usuarios)) {
-
-        if (!matches(key)) continue
-
-        delete usuarios[key]
-
-        resultados.global++
-
+    if (usuarios != null) objectSchema.parse(usuarios)
+    if (usuarios) {
+      globalOriginals = Object.fromEntries(Object.entries(usuarios).filter(([key]) => matches(key)))
+      resultados.global = Object.keys(globalOriginals).length
+    }
+    if (resultados.global && typeof global.db.write !== 'function') throw Error('Persistencia global no disponible')
+    if (changes.size || resultados.global) {
+      backupDir = backup([...changes.keys()], globalOriginals)
+      try {
+        for (const [file, data] of changes) {
+          if (!fs.readFileSync(file).equals(originals.get(file))) throw Error('Base modificada durante el reset')
+          saveJson(file, data)
+          committed.push(file)
+        }
+        if (resultados.global) {
+          globalAttempted = true
+          for (const key of Object.keys(globalOriginals)) delete usuarios[key]
+          await global.db.write()
+        }
         removed = true
-      }
-
-      if (
-        resultados.global > 0 &&
-        typeof global.db.write === 'function'
-      ) {
-
-        await global.db.write()
+      } catch (error) {
+        let rollbackFailed = false
+        for (const file of committed.reverse()) {
+          try {
+            if (fs.readFileSync(file, 'utf8') !== JSON.stringify(changes.get(file), null, 2)) throw Error('Cambio concurrente')
+            writeFileAtomic.sync(file, originals.get(file), { mode: 0o600 })
+          } catch { rollbackFailed = true }
+        }
+        if (globalAttempted) {
+          try {
+            for (const [key, value] of Object.entries(globalOriginals)) {
+              if (Object.hasOwn(usuarios, key)) { rollbackFailed = true; continue }
+              usuarios[key] = value
+            }
+            await global.db.write()
+          } catch { rollbackFailed = true }
+        }
+        removed = rollbackFailed
+        throw error
       }
     }
 
@@ -661,12 +712,7 @@ No se encontraron datos asociados a los identificadores disponibles.`
     // 📅 FECHA Y HORA DE URUGUAY
     // ========================================================
 
-    const fecha = new Date().toLocaleString(
-      'es-UY',
-      {
-        timeZone: 'America/Montevideo'
-      }
-    )
+    const fecha = dayjs().tz('America/Montevideo').format('DD/MM/YYYY HH:mm:ss')
 
     const estado = cantidad =>
       cantidad > 0
@@ -715,7 +761,7 @@ No se encontraron datos asociados a los identificadores disponibles.`
 
 ━━━━━━━━━━━━━━━━━━
 
-💾 Registros actualizados.
+💾 Registros actualizados. Copia de seguridad creada.
 🛡️ *Operación finalizada.*`
 
         ),
@@ -749,6 +795,7 @@ No se encontraron datos asociados a los identificadores disponibles.`
       /rate[-_ ]?overlimit|too many requests|\b429\b/i
         .test(String(error?.message || ''))
 
+    if (rateLimited) state.pause = Date.now() + 900000
     if (!rateLimited) {
 
       try {
@@ -762,7 +809,7 @@ No se encontraron datos asociados a los identificadores disponibles.`
             'RESET INCOMPLETO',
 
             removed
-              ? 'Algunos registros pudieron eliminarse antes del error. Revisá las bases de datos.'
+              ? 'Revisá las bases de datos y la copia de seguridad: hubo un error durante la operación o su confirmación.'
               : 'No se pudo completar la operación.'
           ),
 
@@ -781,6 +828,17 @@ No se encontraron datos asociados a los identificadores disponibles.`
 // ============================================================
 // ⚙️ CONFIGURACIÓN
 // ============================================================
+
+const handler = async (m, context) => {
+  if (!m.isGroup || !String(m.chat).endsWith('@g.us')) return
+  if (Date.now() < state.pause) return
+  const id = m.key?.id || m.id
+  const key = id ? `${m.chat}:${id}` : null
+  if (key && state.seen.has(key)) return
+  if (state.queue.pending || state.queue.size) return
+  if (key) state.seen.set(key, true)
+  return state.queue.add(() => ejecutar(m, context))
+}
 
 handler.command = [
   'resetabsoluto',

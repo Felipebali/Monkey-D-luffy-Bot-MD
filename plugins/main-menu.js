@@ -1,10 +1,10 @@
 
 // 📂 plugins/main-menu.js
 // ============================================================
-// 🤖 WHATSAPP-BOT — MAIN MENU V12.1
+// 🤖 WHATSAPP-BOT — MAIN MENU V12.2
 // 👑 NEXT GENERATION FULL EDITION
 //
-// ✅ Todos los comandos originales
+// ✅ Menús originales y Perfil Ultra V3.1 actualizado
 // ✅ Menús de stickers completos
 // ✅ Sugerencias arriba de menús
 // ✅ Información dinámica
@@ -14,12 +14,17 @@
 // ✅ Rango del usuario
 // ✅ Contador de plugins
 // ✅ Protección antispam
-// ✅ Sin nuevas dependencias
+// ✅ Sin nuevas dependencias (lru-cache ya instalado)
+// ✅ Identidad PN/LID y contador de mensajes
+// ✅ Estado real de AntiLink y AntiLink2
 // ============================================================
+
+import fs from 'node:fs'
+import { LRUCache } from 'lru-cache'
 
 const botname = 'WhatsApp-Bot'
 const creador = 'Anónimo🐼'
-const versionBot = '12.1 ULTRA'
+const versionBot = '12.2 ULTRA'
 const edicion = 'NEXT GENERATION'
 
 // ============================================================
@@ -38,44 +43,20 @@ const CONFIG = {
 // ============================================================
 
 const REGISTRO = Symbol.for(
-    'whatsapp-bot.main-menu.v12'
+    'whatsapp-bot.main-menu.v12.2'
 )
 
 if (!global[REGISTRO]) {
     global[REGISTRO] = {
-        cooldowns: new Map(),
+        cooldowns: new LRUCache({
+            max: CONFIG.maxMemoria,
+            ttl: CONFIG.cooldown
+        }),
         activos: new Set()
     }
 }
 
 const memoria = global[REGISTRO]
-
-// ============================================================
-// 🧹 LIMPIAR MEMORIA
-// ============================================================
-
-function limpiarMemoria() {
-
-    const ahora = Date.now()
-
-    for (const [chat, vence] of memoria.cooldowns) {
-
-        if (vence <= ahora) {
-
-            memoria.cooldowns.delete(chat)
-        }
-    }
-
-    while (
-        memoria.cooldowns.size >
-        CONFIG.maxMemoria
-    ) {
-
-        memoria.cooldowns.delete(
-            memoria.cooldowns.keys().next().value
-        )
-    }
-}
 
 // ============================================================
 // 👤 LIMPIAR NOMBRE DEL USUARIO
@@ -102,43 +83,70 @@ function limpiarNombre(nombre) {
 // 👑 IDENTIFICAR RANGO
 // ============================================================
 
-function obtenerRango(m, contexto) {
+function normalizarJid(valor, dominio = 's.whatsapp.net') {
+    let id = String(valor ?? '').trim().toLowerCase()
+        .replace(/:\d+(?=@)/g, '')
+        .replace(/@c\.us$/, '@s.whatsapp.net')
 
-    if (
-        contexto.isROwner ||
-        m.fromMe ||
-        (m.key && m.key.fromMe)
-    ) {
-
-        return '👑 Owner principal'
+    if (/^\+?\d+$/.test(id)) {
+        id = id.replace(/^\+/, '') + '@' + dominio
     }
 
-    if (contexto.isOwner) {
-
-        return '💎 Owner'
-    }
-
-    if (contexto.isAdmin) {
-
-        return '🛡️ Administrador'
-    }
-
-    return '👤 Participante'
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(id) ? id : ''
 }
 
-// ============================================================
-// 👑 EXENCIÓN DE COOLDOWN
-// ============================================================
+function idsParticipante(p) {
+    return [
+        normalizarJid(p?.id),
+        normalizarJid(p?.jid),
+        normalizarJid(p?.phoneNumber),
+        normalizarJid(p?.pn),
+        normalizarJid(p?.lid, 'lid')
+    ].filter(Boolean)
+}
 
-function esPrivilegiado(m, contexto) {
+function obtenerRol(m, contexto) {
+    if (contexto.isROwner || m.fromMe || m.key?.fromMe) {
+        return { rango: '👑 Owner principal', owner: true, principal: true, admin: false }
+    }
 
-    return Boolean(
-        contexto.isROwner ||
-        contexto.isOwner ||
-        contexto.isAdmin ||
-        m.fromMe ||
-        (m.key && m.key.fromMe)
-    )
+    const ids = new Set([
+        m.sender,
+        m.senderAlt,
+        m.key?.participant,
+        m.key?.participantAlt
+    ].map(id => normalizarJid(id)).filter(Boolean))
+
+    // Vincular PN y LID únicamente mediante datos del participante.
+    const participantes = contexto.groupMetadata?.participants
+    const coincidencias = Array.isArray(participantes)
+        ? participantes.filter(p => idsParticipante(p).some(id => ids.has(id)))
+        : []
+    const miembro = coincidencias.length === 1 ? coincidencias[0] : null
+
+    if (miembro) {
+        for (const id of idsParticipante(miembro)) ids.add(id)
+    }
+
+    const owners = Array.isArray(global.owner) ? global.owner : []
+    const owner = contexto.isOwner || owners.some(entry => {
+        const raw = Array.isArray(entry) ? entry[0] : entry
+        const id = normalizarJid(
+            typeof raw === 'string' && !raw.includes('@')
+                ? raw.replace(/[\s()+-]/g, '') : raw
+        )
+        return id && ids.has(id)
+    })
+
+    if (owner) {
+        return { rango: '💎 Owner del bot', owner: true, principal: false, admin: false }
+    }
+
+    if (contexto.isAdmin || ['admin', 'superadmin'].includes(miembro?.admin)) {
+        return { rango: '🛡️ Administrador', owner: false, principal: false, admin: true }
+    }
+
+    return { rango: '👤 Participante', owner: false, principal: false, admin: false }
 }
 
 // ============================================================
@@ -293,6 +301,25 @@ function estadoFlag(chat, propiedad) {
     )
 }
 
+// AntiLink y AntiLink2 guardan su configuración por separado.
+function estadoAntilink(chat, propiedad) {
+    try {
+        const config = JSON.parse(
+            fs.readFileSync('./database/' + propiedad + '.json', 'utf8')
+        )
+        const grupos = config?.grupos
+        if (!grupos || typeof grupos !== 'object' || Array.isArray(grupos)) {
+            return '⚪ No disponible'
+        }
+        // Los plugins activan la moderación únicamente con true literal.
+        return estado(grupos[chat] === true)
+    } catch (error) {
+        if (error?.code === 'ENOENT') return '⚪ Sin configurar'
+        console.warn('[MENU] No se pudo leer ' + propiedad + ':', error?.message)
+        return '⚪ No disponible'
+    }
+}
+
 // ============================================================
 // 🛡️ PANEL DE ESTADO DEL GRUPO
 // ============================================================
@@ -322,7 +349,9 @@ function panelGrupo(m) {
 ┃ 🎮 Minijuegos: ${estado(juegos)}
 ┃ 🎭 Acciones: ${estado(juegos)}
 ┃ 🔞 Contenido +18: ${estado(nsfw)}
-┃ 🔗 Antilink: ${estadoFlag(chat, 'antilink')}
+┃ 🔗 Antilink: ${estadoAntilink(m.chat, 'antilink')}
+┃ 📵 Antilink2: ${estadoAntilink(m.chat, 'antilink2')}
+┃ 📊 Contador: ${estado(chat.contador === true)}
 ┃ 🛡️ Antifake: ${estadoFlag(chat, 'antifake')}
 ┃ 🚫 Antispam: ${estadoFlag(chat, 'antispam')}
 ┃ 👋 Bienvenida: ${estadoFlag(chat, 'welcome')}
@@ -347,10 +376,8 @@ const handler = async (m, contexto = {}) => {
 
     const chat = m.chat
 
-    limpiarMemoria()
-
-    const privilegiado =
-        esPrivilegiado(m, contexto)
+    const rol = obtenerRol(m, contexto)
+    const privilegiado = rol.owner || rol.admin
 
     // ========================================================
     // 🛡️ PROTECCIÓN ANTISPAM
@@ -363,8 +390,7 @@ const handler = async (m, contexto = {}) => {
 
     if (
         !privilegiado &&
-        (memoria.cooldowns.get(chat) || 0) >
-        Date.now()
+        memoria.cooldowns.has(chat)
     ) {
 
         return
@@ -374,10 +400,7 @@ const handler = async (m, contexto = {}) => {
 
     if (!privilegiado) {
 
-        memoria.cooldowns.set(
-            chat,
-            Date.now() + CONFIG.cooldown
-        )
+        memoria.cooldowns.set(chat, true)
     }
 
     let enviado = false
@@ -393,10 +416,7 @@ const handler = async (m, contexto = {}) => {
             m.pushName || m.name
         )
 
-        const rango = obtenerRango(
-            m,
-            contexto
-        )
+        const rango = rol.rango
 
         const activo = tiempoActivo()
 
@@ -406,8 +426,23 @@ const handler = async (m, contexto = {}) => {
 
         const panel = panelGrupo(m)
 
+        const herramientasOwner = rol.owner && m.isGroup ? `
+╭━━〔 👑 *HERRAMIENTAS OWNER* 〕━━╮
+┃
+┃ 📊 ${p}contador — Activar/desactivar
+┃ 🏆 ${p}topmensajes — Ranking
+┃ 👤 ${p}masactivo — Mayor actividad
+┃ ♻️ ${p}resetcontador — Reiniciar conteo
+┃
+┃ 🏅 ${p}otorgar — Dar insignia
+┃ 🗑️ ${p}quitar — Quitar insignia
+┃ ♻️ ${p}clearinsignias — Limpiar insignias
+${rol.principal ? '┃ ♻️ ' + p + 're @usuario — Reset de usuario\n' : ''}┃
+╰━━━━━━━━━━━━━━━━━━╯
+` : ''
+
         // ====================================================
-        // 📋 MENÚ PRINCIPAL V12.1
+        // 📋 MENÚ PRINCIPAL V12.2
         // ====================================================
 
         const menu = `
@@ -427,7 +462,7 @@ const handler = async (m, contexto = {}) => {
 ┃ 💎 Versión: ${versionBot}
 ┃ 🟢 Estado: Online
 ┃ ⏳ Activo: ${activo}
-┃ 🧩 Plugins activos: ${plugins}
+┃ 🧩 Plugins con comandos: ${plugins}
 ┃ 📅 Fecha: ${fecha}
 ┃ 🕐 Hora: ${hora}
 ┃ 🇺🇾 Uruguay
@@ -465,7 +500,7 @@ ${panel}
 ┃ └ Acciones, bromas y venganzas.
 ┃
 ┃ 👤 *${p}menuperfil*
-┃ └ Personalizá tu perfil ULTRA.
+┃ └ Tu tarjeta de perfil y ajustes.
 ┃
 ┃ 🌟 *${p}menupj*
 ┃ └ Menú de personajes.
@@ -501,16 +536,13 @@ ${panel}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 👤 *PERFIL ULTRA V2* 〕━━╮
+╭━━〔 👤 *PERFIL ULTRA V3.1* 〕━━╮
 ┃
 ┃ 🪪 ${p}perfil — Tarjeta de perfil
 ┃ 📄 ${p}perfil texto — Perfil sin imagen
 ┃ 🎂 ${p}setbr — Cumpleaños
 ┃ 📝 ${p}bio — Biografía
 ┃ 🚻 ${p}genero — Género
-┃ 🎨 ${p}temaperfil — Diseños
-┃ 🌈 ${p}setcolor — Cambiar tema
-┃ 🤖 ${p}avatar — Avatares
 ┃ 🔐 ${p}privacidad — Privacidad
 ┃ 🏆 ${p}logros — Estadísticas
 ┃ 🏅 ${p}insignias — Insignias
@@ -519,14 +551,14 @@ ${panel}
 ┃ ${p}setbr 31/12/1998
 ┃ ${p}bio Disfrutando la vida
 ┃ ${p}genero Masculino
-┃ ${p}temaperfil neon
-┃ ${p}avatar panda
 ┃ ${p}privacidad ocultar edad
 ┃
-┃ ✨ 8 temas premium.
-┃ 🤖 40 combinaciones de avatares.
+┃ 🎨 Diseño automático de tarjeta:
+┃ 🟢 Usuario · 🔵 Administrador
+┃ 🟡 Owner del bot
 ┃ ❤️ Parejas y hermanos.
 ┃ 🎮 Estadísticas de minijuegos.
+┃ 🖼️ Foto de perfil en la tarjeta.
 ┃
 ┃ 📚 Menú completo:
 ┃ *${p}menuperfil*
@@ -719,6 +751,7 @@ ${panel}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
+${herramientasOwner}
 ╭━━〔 📌 *INFORMACIÓN IMPORTANTE* 〕━━╮
 ┃
 ┃ 🎮 Los juegos y las acciones
@@ -814,7 +847,8 @@ ${panel}
             } catch {}
         }
 
-    } catch {
+    } catch (error) {
+        console.error('[MENU]', error?.message || error)
 
         // ====================================================
         // ❌ ERROR CONTROLADO SIN SPAM

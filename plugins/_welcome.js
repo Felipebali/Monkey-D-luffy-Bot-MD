@@ -944,7 +944,7 @@ ${menciones}
 
 ━━━━━━━━━━━━━━━━━━━━━━
 ${welcome
-    ? '📌 *No es obligatorio presentarse.*\nSi querés, podés hacerlo cuando tengas ganas.\n\n✨ Disfrutá tu estadía.'
+    ? '📌 *No es obligatorio presentarse.'
     : '🌙 Que tengas un buen camino.'}
 ━━━━━━━━━━━━━━━━━━━━━━
 

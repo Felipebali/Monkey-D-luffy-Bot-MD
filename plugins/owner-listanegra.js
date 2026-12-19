@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.4 — MOTIVO EDITABLE
+// 🤖 WHATSAPP-BOT — BLACKLIST V5.5 — SMART RECHECK
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -8,6 +8,7 @@
 // 🛡️ Protección de owners
 // 🔄 Cola de autoexpulsiones
 // 🔒 Protección contra errores 429
+// 🔄 Reintentos PN/LID reales y avisos independientes
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -39,6 +40,10 @@ const CONFIG = {
     antispam: 15000,
     pausa429: 15 * 60 * 1000,
     timeoutLid: 1500,
+    timeoutLidReintento: 4000,
+    reintentosIdentidad: 2,
+    intentosAviso: 5,
+    esperaInformeAvisos: 12000,
     timeoutMetadata: 10000,
     cooldownIntento: 60000,
     maxCola: 500,
@@ -254,116 +259,110 @@ function limpiarCache(map) {
 // 🔗 RESOLVER IDENTIDADES PN/LID
 // ============================================================
 
-async function resolver(conn, refs, reintento = false) {
-    const base = ids(refs)
+function recordarPar(a, b) {
+    const par = ids(a, b)
+    if (!valid(par) || par.length !== 2) return false
 
-    if (!valid(base)) {
-        throw Error('Identidad ambigua')
+    limpiarCache(mem.identidades)
+    const [x, y] = par
+    const conflicto = (jid, otro) => {
+        const previo = mem.identidades.get(jid)
+        return previo && previo.expira > Date.now() &&
+            (previo.conflicto || (previo.value && previo.value !== otro))
     }
 
+    if (conflicto(x, y) || conflicto(y, x)) {
+        const afectados = ids(x, y, mem.identidades.get(x)?.value, mem.identidades.get(y)?.value)
+        for (const jid of afectados) {
+            mem.identidades.set(jid, {
+                value: '', conflicto: true,
+                expira: Date.now() + CONFIG.cacheNegativa
+            })
+        }
+        throw Error('Mapeo PN/LID contradictorio')
+    }
+
+    const expira = Date.now() + CONFIG.cacheIdentidad
+    mem.identidades.set(x, { value: y, expira })
+    mem.identidades.set(y, { value: x, expira })
+    return true
+}
+
+function aprenderMetadata(meta) {
+    if (!Array.isArray(meta?.participants)) return
+    for (const p of meta.participants) {
+        const par = pids(p)
+        if (!valid(par) || par.length !== 2) continue
+        try { recordarPar(par[0], par[1]) }
+        catch (error) {
+            console.warn('[BLACKLIST IDENTIDAD]', error.message)
+        }
+    }
+}
+
+async function resolver(conn, refs, reintento = false) {
+    const base = ids(refs)
+    if (!valid(base)) throw Error('Identidad ambigua')
+
+    limpiarCache(mem.identidades)
+    if (base.some(jid => mem.identidades.get(jid)?.conflicto)) {
+        throw Error('Mapeo PN/LID contradictorio')
+    }
     if (base.length === 2) {
+        const conflicto = base.some(jid => {
+            const otro = mem.identidades.get(jid)?.value
+            return otro && !base.includes(otro)
+        })
+        if (conflicto) throw Error('Mapeo PN/LID contradictorio')
         return base
     }
 
-    const mapping =
-        conn.signalRepository?.lidMapping
+    const mapping = conn.signalRepository?.lidMapping
+    const jid = base[0]
+    const cache = mem.identidades.get(jid)
 
-    if (!mapping) return base
-
-    limpiarCache(mem.identidades)
-
-    const encontrados = []
-
-    for (const jid of base) {
-        const cache = mem.identidades.get(jid)
-
-        if (cache && cache.expira > Date.now() ) {
-            if (cache.value) {
-                encontrados.push(cache.value)
-            }
-
-            continue
+    if (cache?.value) {
+        const result = ids(base, cache.value)
+        if (!valid(result) || mem.identidades.get(cache.value)?.conflicto) {
+            throw Error('Mapeo PN/LID contradictorio')
         }
-
-        if (paused()) continue
-
-        try {
-            const esLid = jid.endsWith('@lid')
-
-            const domain = esLid
-                ? 's.whatsapp.net'
-                : 'lid'
-
-            const method = esLid
-                ? mapping.getPNForLID
-                : mapping.getLIDForPN
-
-            if (typeof method !== 'function') {
-                continue
-            }
-
-            const result = await timeout(
-                () => method.call(mapping, jid),
-                CONFIG.timeoutLid,
-                null
-            )
-
-            const normalized =
-                normalize(result, domain)
-
-            if (
-                normalized &&
-                normalized.endsWith('@' + domain)
-            ) {
-                const previo = mem.identidades.get(normalized)
-                if (previo?.value && previo.expira > Date.now() && previo.value !== jid) {
-                    throw Error('Mapeo PN/LID contradictorio')
-                }
-                encontrados.push(normalized)
-
-                mem.identidades.set(jid, {
-                    value: normalized,
-                    expira: Date.now() +
-                        CONFIG.cacheIdentidad
-                })
-
-                mem.identidades.set(normalized, {
-                    value: jid,
-                    expira: Date.now() +
-                        CONFIG.cacheIdentidad
-                })
-
-            } else {
-                mem.identidades.set(jid, {
-                    value: '',
-                    expira: Date.now() +
-                        CONFIG.cacheNegativa
-                })
-            }
-
-        } catch (error) {
-            if (rate(error)) {
-                pause()
-                throw error
-            }
-
-            if (/contradictorio/.test(error.message)) throw error
-            console.warn(
-                '[BLACKLIST LID]',
-                error.message
-            )
-        }
+        return result
     }
 
-    const result = ids(base, encontrados)
+    // Un reintento real ignora la caché negativa; no borra coincidencias válidas.
+    if (cache && !reintento) return base
+    if (!mapping || paused()) return base
 
-    if (!valid(result)) {
-        throw Error(
-            'Identidad PN/LID contradictoria'
+    const esLid = jid.endsWith('@lid')
+    const domain = esLid ? 's.whatsapp.net' : 'lid'
+    const method = esLid ? mapping.getPNForLID : mapping.getLIDForPN
+    if (typeof method !== 'function') return base
+
+    try {
+        const result = await timeout(
+            () => method.call(mapping, jid),
+            reintento ? CONFIG.timeoutLidReintento : CONFIG.timeoutLid,
+            null
         )
-    }
+        const normalized = normalize(result, domain)
+        if (normalized && normalized.endsWith('@' + domain)) {
+            recordarPar(jid, normalized)
+            return ids(jid, normalized)
+        }
 
-    return result
+        mem.identidades.set(jid, {
+            value: '',
+            expira: Date.now() + CONFIG.cacheNegativa
+        })
+    } catch (error) {
+        if (rate(error)) {
+            pause()
+            throw error
+        }
+        if (/contradictorio/i.test(error.message)) throw error
+        console.warn('[BLACKLIST LID]', error.message)
+    }
+    return base
 }
 
 // ============================================================
@@ -426,7 +425,8 @@ async function protegido(
     conn,
     meta,
     p,
-    refs
+    refs,
+    reintento = false
 ) {
     const propietarios = owners()
     const bot = pids(conn.user)
@@ -440,7 +440,9 @@ async function protegido(
     }
 
     if (
-        p?.admin === 'superadmin' ||
+        ['admin', 'superadmin'].includes(p?.admin) ||
+        p?.admin === true ||
+        p?.isAdmin === true ||
         p?.isSuperAdmin === true
     ) {
         return true
@@ -455,7 +457,8 @@ async function protegido(
     for (const entry of protegidos) {
         let linked = await resolver(
             conn,
-            entry
+            entry,
+            reintento
         )
 
         const member = persona(meta, linked)
@@ -709,12 +712,14 @@ function api(fn) {
 }
 
 async function metadata(conn, chat) {
-    return await api(() =>
+    const meta = await api(() =>
         timeout(
             () => conn.groupMetadata(chat),
             CONFIG.timeoutMetadata
         )
     )
+    aprenderMetadata(meta)
+    return meta
 }
 
 // ============================================================
@@ -778,13 +783,23 @@ async function enviar(
     }
 }
 
-// Cola independiente de avisos confirmados (no repite expulsiones).
+// Cola independiente de avisos confirmados; nunca repite expulsiones.
 if (!mem.avisosPendientes) mem.avisosPendientes = []
 
 function avisoExpulsion(conn, chat, text, mentions) {
-    if (!autorizado(chat)) return
-    mem.avisosPendientes.push({ conn, chat, text, mentions, intentos: 0 })
+    if (!autorizado(chat)) return { estado: 'cancelado' }
+    const item = {
+        conn, chat, text, mentions,
+        intentos: 0, proximo: Date.now(), estado: 'pendiente'
+    }
+    mem.avisosPendientes.push(item)
+    // Recalcular el turno: un chat en cooldown no bloquea a los demás.
+    if (mem.timerAvisos) {
+        clearTimeout(mem.timerAvisos)
+        mem.timerAvisos = null
+    }
     procesarAvisos()
+    return item
 }
 
 function procesarAvisos() {
@@ -793,34 +808,76 @@ function procesarAvisos() {
         mem.timerAvisos = setTimeout(() => {
             mem.timerAvisos = null
             procesarAvisos()
-        }, Math.max(1000, ms))
+        }, Math.max(100, ms))
         mem.timerAvisos.unref?.()
     }
-    if (paused()) { esperar(mem.pausa - Date.now() + 1000); return }
-    const item = mem.avisosPendientes[0]
-    const restante = (mem.avisos.get(item.chat) || 0) - Date.now()
-    if (restante > 0) { esperar(restante); return }
+    if (paused()) {
+        esperar(mem.pausa - Date.now() + 1000)
+        return
+    }
+
+    const finalizar = (item, estado) => {
+        item.estado = estado
+        const i = mem.avisosPendientes.indexOf(item)
+        if (i >= 0) mem.avisosPendientes.splice(i, 1)
+    }
+
+    for (const item of [...mem.avisosPendientes]) {
+        if (!autorizado(item.chat)) finalizar(item, 'cancelado')
+    }
+    if (!mem.avisosPendientes.length) return
+
+    const ahora = Date.now()
+    const vence = item => Math.max(item.proximo || 0, mem.avisos.get(item.chat) || 0)
+    const item = mem.avisosPendientes.find(a => vence(a) <= ahora)
+    if (!item) {
+        esperar(Math.min(...mem.avisosPendientes.map(vence)) - ahora)
+        return
+    }
+
     mem.enviandoAvisos = true
     Promise.resolve().then(async () => {
-        if (!autorizado(item.chat)) { mem.avisosPendientes.shift(); return }
+        if (!autorizado(item.chat)) { finalizar(item, 'cancelado'); return }
         if (paused()) return
+
         const ok = await enviar(item.conn, item.chat, item.text, item.mentions)
         if (ok) {
-            mem.avisosPendientes.shift()
             limpiarCache(mem.avisos)
             mem.avisos.set(item.chat, Date.now() + CONFIG.antispam)
+            finalizar(item, 'enviado')
         } else if (!paused()) {
-            item.intentos++
-            if (item.intentos >= 3) {
-                mem.avisosPendientes.shift()
-                console.warn('[BLACKLIST] Aviso no enviado tras 3 intentos:', item.chat)
+            item.intentos = (item.intentos || 0) + 1
+            if (item.intentos >= CONFIG.intentosAviso) {
+                finalizar(item, 'fallido')
+                console.warn('[BLACKLIST] Aviso no enviado tras ' + item.intentos + ' intentos:', item.chat)
+            } else {
+                item.proximo = Date.now() + CONFIG.antispam * Math.min(4, 2 ** (item.intentos - 1))
+                // Conservar el antispam incluso cuando falla un envío.
+                limpiarCache(mem.avisos)
+                mem.avisos.set(item.chat, Date.now() + CONFIG.antispam)
             }
         }
-    }).catch(error => console.warn('[BLACKLIST AVISOS]', error.message))
-    .finally(() => {
+    }).catch(error => {
+        item.intentos = (item.intentos || 0) + 1
+        if (item.intentos >= CONFIG.intentosAviso) finalizar(item, 'fallido')
+        else item.proximo = Date.now() + CONFIG.antispam
+        console.warn('[BLACKLIST AVISOS]', error.message)
+    }).finally(() => {
         mem.enviandoAvisos = false
-        if (mem.avisosPendientes.length) esperar(paused() ? mem.pausa - Date.now() + 1000 : CONFIG.antispam)
+        if (mem.avisosPendientes.length) esperar(1000)
     })
+}
+
+async function estadoAvisos(avisos) {
+    const limite = Date.now() + CONFIG.esperaInformeAvisos
+    while (!paused() && avisos.some(a => a.estado === 'pendiente') && Date.now() < limite) {
+        await sleep(Math.min(300, Math.max(0, limite - Date.now())))
+    }
+    return {
+        enviados: avisos.filter(a => a.estado === 'enviado').length,
+        pendientes: avisos.filter(a => a.estado === 'pendiente').length,
+        fallidos: avisos.filter(a => ['fallido', 'cancelado'].includes(a.estado)).length
+    }
 }
 
 // ============================================================
@@ -1324,7 +1381,8 @@ async function kickUser(
     meta,
     avisar = true,
     confirmados = null,
-    avisoCorto = false
+    avisoCorto = false,
+    reintento = false
 ) {
     if (!autorizado(chat) || paused()) {
         return 'omitido'
@@ -1345,16 +1403,23 @@ async function kickUser(
 
         const resolved = await resolver(
             conn,
-            refs
+            refs,
+            reintento
         )
 
         const p = persona(meta, resolved)
 
-        if (!p) return 'ausente'
+        if (!p) {
+            // No afirmar que salió si cambió el modo de identificación.
+            return meta.participants.every(member =>
+                valid(pids(member)) && comparable(resolved, pids(member))
+            ) ? 'ausente' : 'sin_resolver'
+        }
 
         const a = await resolver(
             conn,
-            ids(resolved, pids(p))
+            ids(resolved, pids(p)),
+            reintento
         )
 
         if (
@@ -1362,7 +1427,8 @@ async function kickUser(
                 conn,
                 meta,
                 p,
-                a
+                a,
+                reintento
             )
         ) {
             return 'protegido'
@@ -1370,7 +1436,8 @@ async function kickUser(
 
         const botRefs = await resolver(
             conn,
-            pids(conn.user)
+            pids(conn.user),
+            reintento
         )
 
         const bot = persona(meta, botRefs)
@@ -1486,6 +1553,9 @@ async function kickUser(
             error.message
         )
 
+        if (/identidad.*(sin resolver|ambigua|contradictoria)|mapeo.*contradictorio/i.test(error.message)) {
+            return 'sin_resolver'
+        }
         return 'fallo'
     }
 }
@@ -2342,109 +2412,171 @@ function auto(conn, m, refs) {
 async function analizarGrupos(conn, origen) {
     const r = { grupos: 0, coincidencias: 0, expulsados: 0,
         sinAdmin: 0, protegidos: 0, fallos: 0, sinResolver: 0,
-        liberados: 0, avisosFallidos: 0, reintentos: 0, incompleto: false }
+        liberados: 0, reintentos: 0, incompleto: false }
 
     const detalles = []
-    const bloqueadosRevisados = new Map()
+    const avisos = []
+
     for (const chat of GRUPOS_AUTORIZADOS) {
         if (paused()) { r.incompleto = true; break }
-        const d = { chat, nombre: chat, admin: 'sin verificar', verificados: 0, pendientes: 0, fallos: 0, completo: false }
+        const d = { chat, nombre: 'Grupo sin identificar', admin: 'sin verificar',
+            verificados: 0, pendientes: 0, fallos: 0, completo: false }
         detalles.push(d)
         const antes = { ...r }
         const confirmados = []
+
         try {
-            const meta = await metadata(conn, chat)
+            let meta = await metadata(conn, chat)
             if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
+            const originales = meta.participants.slice()
             r.grupos++
-            d.nombre = String(meta.subject || chat).replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 80)
-            try {
-                const botRefs = await resolver(conn, pids(conn.user))
-                const bot = persona(meta, botRefs)
-                if (bot) d.admin = (['admin', 'superadmin'].includes(bot.admin) || bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true) ? 'sí' : 'no'
-            } catch (error) {
-                if (rate(error)) pause()
+            d.nombre = String(meta.subject || 'Grupo').replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 80)
+
+            const verificarPermisos = async (forzar = false) => {
+                d.admin = 'sin verificar'
+                try {
+                    const botRefs = await resolver(conn, pids(conn.user), forzar)
+                    const bot = persona(meta, botRefs)
+                    if (bot) d.admin = (['admin', 'superadmin'].includes(bot.admin) ||
+                        bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true) ? 'sí' : 'no'
+                } catch (error) {
+                    if (rate(error)) pause()
+                }
             }
+            await verificarPermisos()
+
             const verificados = new Set()
+            const coincidencias = new Set()
             const marcar = p => { verificados.add(p); d.verificados = verificados.size }
-            const pendientes = []
-            const revisar = async (p, segundo = false) => {
+            // Caché de consultas de registros bloqueados, renovada en cada ronda.
+            const bloqueadosRevisados = new Map()
+
+            const revisar = async (original, segundo = false) => {
+                let refs = pids(original)
+                if (!valid(refs)) return false
+
+                if (segundo) {
+                    // Usar la identidad actual del grupo, no una copia vieja.
+                    let actual = persona(meta, refs)
+                    if (!actual) {
+                        refs = await resolver(conn, refs, true)
+                        actual = persona(meta, refs)
+                    }
+                    if (!actual) {
+                        // Solo declarar ausencia si todos son comparables con certeza.
+                        if (meta.participants.every(p => valid(pids(p)) && comparable(refs, pids(p)))) {
+                            marcar(original)
+                            return true
+                        }
+                        return false
+                    }
+                    refs = ids(refs, pids(actual))
+                    if (!valid(refs)) return false
+                }
+
                 const db = readDB()
                 const activos = lista(db)
-                if (!activos.length) { marcar(p); return }
-                let refs = pids(p)
-                if (!valid(refs)) {
-                    if (segundo) r.sinResolver++
-                    else pendientes.push(p)
-                    return
-                }
+                if (!activos.length) { marcar(original); return true }
+
                 let found = buscar(db, refs)
                 if (!found.hits.length && activos.some(([jid, data]) => !comparable(refs, rids(jid, data)))) {
                     refs = await resolver(conn, refs, segundo)
-                    // Resolver también el lado bloqueado, solo cuando no es comparable.
+
                     if (segundo && !paused()) {
                         for (const [jid, data] of lista(readDB())) {
                             const base = rids(jid, data)
                             if (!valid(base) || comparable(refs, base)) continue
-                            const clave = base.slice().sort().join("|")
+                            const clave = base.slice().sort().join('|')
                             let linked = bloqueadosRevisados.get(clave)
                             if (!linked) {
                                 linked = await resolver(conn, base, true)
                                 bloqueadosRevisados.set(clave, linked)
                             }
                             if (same(refs, linked)) {
+                                // Persistir alias solamente tras una coincidencia verificada.
                                 refs = ids(refs, linked)
                                 if (!valid(refs)) throw Error('Identidad contradictoria')
                                 break
                             }
-                            if (paused()) break
+                            if (paused()) return false
                         }
                     }
+
                     const actual = readDB()
                     found = buscar(actual, refs)
-                    if (!found.hits.length && lista(actual).some(([jid, data]) => !comparable(refs, bloqueadosRevisados.get(rids(jid, data).slice().sort().join("|")) || rids(jid, data)))) {
-                        if (segundo) r.sinResolver++
-                        else pendientes.push(p)
-                        return
-                    }
+                    if (!found.hits.length && lista(actual).some(([jid, data]) => {
+                        const base = rids(jid, data)
+                        return !valid(base) || !comparable(refs, bloqueadosRevisados.get(base.slice().sort().join('|')) || base)
+                    })) return false
                 }
-                marcar(p)
-                if (!found.hits.length) return
-                r.coincidencias++
-                const estado = await kickUser(conn, chat, found.a, meta, false, confirmados)
-                if (estado === 'expulsado') r.expulsados++
-                else if (estado === 'sin_admin') r.sinAdmin++
-                else if (estado === 'protegido') r.protegidos++
-                else if (estado === 'liberado' || estado === 'ausente') r.liberados++
-                else r.fallos++
+
+                if (found.hits.length) {
+                    if (!coincidencias.has(original)) {
+                        coincidencias.add(original)
+                        r.coincidencias++
+                    }
+                    // Metadatos nuevos antes de expulsar: no confiar en permisos viejos.
+                    const estado = await kickUser(conn, chat, found.a, null, false, confirmados, false, segundo)
+                    if (estado === 'sin_resolver') return false
+                    if (estado === 'expulsado') r.expulsados++
+                    else if (estado === 'sin_admin') r.sinAdmin++
+                    else if (estado === 'protegido') r.protegidos++
+                    else if (estado === 'liberado' || estado === 'ausente') r.liberados++
+                    else r.fallos++
+                }
+
+                marcar(original)
+                return true
             }
+
             const ejecutar = async (p, segundo) => {
-                try { await revisar(p, segundo) }
+                try { return await revisar(p, segundo) }
                 catch (error) {
                     if (rate(error)) pause()
+                    if (/identidad.*(sin resolver|ambigua|contradictoria)|mapeo.*contradictorio/i.test(error.message)) {
+                        return false
+                    }
                     r.fallos++
                     console.warn('[BLACKLIST ANALIZAR PARTICIPANTE]', error.message)
+                    return true
                 }
             }
-            for (const p of meta.participants) {
+
+            let pendientes = []
+            for (const p of originales) {
                 if (paused()) { r.incompleto = true; break }
-                await ejecutar(p, false)
+                if (!(await ejecutar(p, false))) pendientes.push(p)
             }
-            if (pendientes.length && !paused()) {
-                await sleep(CONFIG.intervalo)
-                // Una sola segunda revisión; no se repiten indefinidamente las consultas.
+
+            for (let ronda = 0; ronda < CONFIG.reintentosIdentidad &&
+                (pendientes.length || d.admin === 'sin verificar') && !paused(); ronda++) {
+                await sleep(CONFIG.intervalo * (ronda + 1))
+                if (paused()) break
+                try {
+                    const nuevo = await metadata(conn, chat)
+                    if (!Array.isArray(nuevo?.participants)) throw Error('Participantes no disponibles')
+                    meta = nuevo
+                    await verificarPermisos(true)
+                } catch (error) {
+                    if (rate(error)) pause()
+                    console.warn('[BLACKLIST REINTENTO METADATA]', error.message)
+                    continue
+                }
+
+                bloqueadosRevisados.clear()
+                const restantes = []
                 for (let i = 0; i < pendientes.length; i++) {
                     if (paused()) {
-                        r.sinResolver += pendientes.length - i
-                        r.incompleto = true
+                        restantes.push(...pendientes.slice(i))
                         break
                     }
                     r.reintentos++
-                    await ejecutar(pendientes[i], true)
+                    if (!(await ejecutar(pendientes[i], true))) restantes.push(pendientes[i])
                 }
-            } else if (pendientes.length) {
-                r.sinResolver += pendientes.length
+                pendientes = restantes
             }
-            d.completo = !paused() && d.verificados === meta.participants.length
+            r.sinResolver += pendientes.length
+            d.completo = !paused() && d.verificados === originales.length
         } catch (error) {
             if (rate(error)) pause()
             r.fallos++
@@ -2459,36 +2591,47 @@ async function analizarGrupos(conn, origen) {
                 const detalle = unicos.map((u, i) =>
                     `${i + 1}. ${tag(u.jid)}\n📝 Motivo: ${u.reason}`
                 ).join('\n\n')
-                const cuerpo = `Por orden del owner, se realizó un análisis de seguridad del grupo.\n\n${varios ? '🚫 *Usuarios expulsados:*' : '🚫 *Usuario expulsado:*'}\n\n${detalle}\n\n📊 Total de expulsados: ${unicos.length}\n🔒 Bloqueo global activo.`
-                avisoExpulsion(conn, chat, panel('🚨 *LIMPIEZA GLOBAL*', cuerpo), unicos.map(u => u.jid))
+                const cuerpo = `Se realizó un análisis de seguridad del grupo.\n\n${varios ? '🚫 *Usuarios expulsados:*' : '🚫 *Usuario expulsado:*'}\n\n${detalle}\n\n📊 Total de expulsados: ${unicos.length}\n🔒 Bloqueo global activo.`
+                avisos.push(avisoExpulsion(conn, chat, panel('🚨 *LIMPIEZA GLOBAL*', cuerpo), unicos.map(u => u.jid)))
             }
         }
     }
+
     const gruposSinAdmin = detalles.filter(d => d.admin === 'no').length
     const permisosPendientes = detalles.filter(d => d.admin === 'sin verificar').length
     const verificados = detalles.filter(d => d.completo && !d.fallos && !d.pendientes && d.admin === 'sí').length
-    const detalle = detalles.map(d => `${d.completo && !d.fallos && !d.pendientes && d.admin === 'sí' ? '🟢' : '🟡'} *${d.nombre}*\nID: ${d.chat}\nVerificadas: ${d.verificados} | Pendientes: ${d.pendientes}\nBot admin: ${d.admin} | Fallos: ${d.fallos}`).join('\n\n')
+    // Mostrar detalle solo si requiere atención; no repetir IDs de los grupos.
+    const detalle = detalles.filter(d => !d.completo || d.fallos || d.pendientes || d.admin !== 'sí')
+        .map(d => `🟡 *${d.nombre}*\nVerificadas: ${d.verificados} | Pendientes: ${d.pendientes}\nBot admin: ${d.admin} | Fallos: ${d.fallos}`).join('\n\n')
+
     if (gruposSinAdmin || permisosPendientes || verificados !== GRUPOS_AUTORIZADOS.size) r.incompleto = true
     if (paused() || r.grupos < GRUPOS_AUTORIZADOS.size || r.fallos || r.sinResolver || r.sinAdmin) r.incompleto = true
+
+    // Dar tiempo al primer envío; no frenar el análisis por un aviso en backoff.
+    const estado = await estadoAvisos(avisos)
+    const cierre = r.incompleto
+        ? '⚠️ Análisis incompleto. Las identidades dudosas no fueron expulsadas.'
+        : '✅ Análisis finalizado.'
+    const pieAvisos = estado.pendientes ? '\n⏳ Los avisos pendientes se reintentan automáticamente.' : ''
     await enviar(conn, origen, panel('🔎 *ANÁLISIS GLOBAL*',
         `👥 Grupos revisados: ${r.grupos}/${GRUPOS_AUTORIZADOS.size}
+🟢 Grupos verificados: ${verificados}/${GRUPOS_AUTORIZADOS.size}
 🔍 Coincidencias: ${r.coincidencias}
 🚫 Expulsiones: ${r.expulsados}
-⚠️ Sin administrador: ${r.sinAdmin}
 🛡️ Protegidos: ${r.protegidos}
 🕊️ Liberados o ausentes: ${r.liberados}
-🔄 Identidades revisadas nuevamente: ${r.reintentos}
+🔄 Reintentos de identidad: ${r.reintentos}
 🆔 Identidades sin resolver: ${r.sinResolver}
-❌ Fallos: ${r.fallos}
-📨 Avisos pendientes de envío: ${mem.avisosPendientes.length}
-🟢 Grupos verificados: ${verificados}/${GRUPOS_AUTORIZADOS.size}
-⚠️ Grupos sin admin: ${gruposSinAdmin}
+⚠️ Sin administrador: ${gruposSinAdmin}
 ❔ Permisos sin verificar: ${permisosPendientes}
+❌ Fallos: ${r.fallos}
 
-📋 *DETALLES POR GRUPO*
-${detalle || 'Sin grupos revisados.'}
+📨 *Avisos de este análisis*
+✅ Enviados: ${estado.enviados}
+⏳ Pendientes: ${estado.pendientes}
+❌ No enviados: ${estado.fallidos}${pieAvisos}
 
-${r.incompleto ? '⚠️ Análisis incompleto. Revisá los resultados y repetí cuando corresponda.' : '✅ Análisis finalizado.'}`))
+${detalle ? '📋 *GRUPOS QUE REQUIEREN REVISIÓN*\n' + detalle + '\n\n' : ''}${cierre}`))
 }
 
 async function solicitarAnalisis(conn, m) {
@@ -2552,7 +2695,7 @@ const handler = async (
             await enviar(
                 conn,
                 m.chat,
-                '🔒 *Comando exclusivo de owners.*'
+                '🔒 *No tenés autorización para usar este comando.*'
             )
         }
 

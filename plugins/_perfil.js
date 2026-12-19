@@ -1,11 +1,14 @@
-
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V2.2 — PRIVACY EDITION
+// 👑 PERFIL ULTRA V3.0 — TEXT & PRIVACY EDITION
 
 import fs from 'fs'
 import path from 'path'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomInt } from 'node:crypto'
+import writeFileAtomic from 'write-file-atomic'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import { z } from 'zod'
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -13,11 +16,24 @@ import { createHash, randomUUID } from 'node:crypto'
 
 const CONFIG = {
     maxConcurrent: 3,
-    photoBudget: 8000,
-    maxPhoto: 3 * 1024 * 1024
+    maxQueued: 15,
+    identityTTL: 60000
 }
 
 const processing = new Set()
+const queue = new PQueue({ concurrency: CONFIG.maxConcurrent })
+const identityCaches = new WeakMap()
+const jsonSchema = z.record(z.string(), z.unknown())
+
+function mappingCache(conn) {
+    if (!identityCaches.has(conn)) {
+        identityCaches.set(conn, new LRUCache({
+            max: 5000,
+            ttl: CONFIG.identityTTL
+        }))
+    }
+    return identityCaches.get(conn)
+}
 
 const DIR = './database'
 
@@ -30,14 +46,14 @@ const HERMANOS_FILE = path.join(DIR, 'hermanos.json')
 // ============================================================
 
 const THEMES = {
-    gold: ['Royal Gold', '#17130E', '#302514', '#F4CE72'],
-    neon: ['Cyber Neon', '#111229', '#26154C', '#C4A5FF'],
-    ocean: ['Ocean', '#071B30', '#133D58', '#70D5FA'],
-    love: ['Rose', '#261122', '#4C2139', '#FFA5C9'],
-    bosque: ['Emerald', '#0A211B', '#164035', '#75E5B3'],
-    galaxy: ['Galaxy', '#120E26', '#322344', '#B8A2F8'],
-    hielo: ['Ice', '#132330', '#284353', '#D2EAF9'],
-    fuego: ['Fire', '#271712', '#4B271B', '#FFAD72']
+    gold: ['Royal Gold', '👑'],
+    neon: ['Cyber Neon', '⚡'],
+    ocean: ['Ocean', '🌊'],
+    love: ['Rose', '🌹'],
+    bosque: ['Emerald', '🌿'],
+    galaxy: ['Galaxy', '🌌'],
+    hielo: ['Ice', '❄️'],
+    fuego: ['Fire', '🔥']
 }
 
 const AVATARS = [
@@ -96,7 +112,7 @@ for (const file of [
     HERMANOS_FILE
 ]) {
     if (!fs.existsSync(file)) {
-        fs.writeFileSync(file, '{}', 'utf8')
+        fs.writeFileSync(file, '{}', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
     }
 }
 
@@ -105,53 +121,29 @@ for (const file of [
 // ============================================================
 
 function loadJSON(file) {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'))
 
-    const data = JSON.parse(
-        fs.readFileSync(file, 'utf8')
-    )
-
-    if (
-        !data ||
-        typeof data !== 'object' ||
-        Array.isArray(data)
-    ) {
+    if (!jsonSchema.safeParse(data).success) {
         throw new Error('JSON inválido: ' + file)
     }
 
+    // Validar registros de perfiles, sin recortar campos de otras bases.
+    if (file === PERFIL_FILE) {
+        const valid = Object.entries(data).every(([key, value]) =>
+            !['__proto__', 'constructor', 'prototype'].includes(key) &&
+            value && typeof value === 'object' && !Array.isArray(value)
+        )
+        if (!valid) throw new Error('Registros de perfil inválidos: ' + file)
+    }
     return data
 }
 
 function saveJSON(file, data) {
-
-    // No sobrescribir un archivo dañado.
-
+    // No sobrescribir archivos dañados. Conservar copia anterior.
     loadJSON(file)
-
-    const temp = file + '.' + randomUUID() + '.tmp'
-    const backup = temp + '.bak'
-
-    try {
-
-        fs.copyFileSync(file, backup)
-
-        fs.renameSync(backup, file + '.bak')
-
-        fs.writeFileSync(
-            temp,
-            JSON.stringify(data, null, 2),
-            'utf8'
-        )
-
-        fs.renameSync(temp, file)
-
-    } finally {
-
-        for (const f of [temp, backup]) {
-            try {
-                fs.unlinkSync(f)
-            } catch {}
-        }
-    }
+    const contenido = JSON.stringify(data, null, 2)
+    writeFileAtomic.sync(file + '.bak', fs.readFileSync(file), { mode: 0o600 })
+    writeFileAtomic.sync(file, contenido, { mode: 0o600 })
 }
 
 function stamp(profile) {
@@ -222,18 +214,6 @@ function normalizeJid(value, conn) {
     let result = String(value)
         .trim()
         .replace(/^@/, '')
-
-    try {
-
-        if (
-            result.includes('@') &&
-            conn &&
-            typeof conn.decodeJid === 'function'
-        ) {
-            result = conn.decodeJid(result) || result
-        }
-
-    } catch {}
 
     if (result.includes('@')) {
 
@@ -314,48 +294,64 @@ function tag(user) {
         .split(':')[0]
 }
 
+function senderId(m, conn) {
+    return normalizeJid(m.key?.participant, conn) ||
+        normalizeJid(m.sender, conn)
+}
+
 function getTarget(m, conn) {
-
-    let mentions = []
-
-    if (Array.isArray(m.mentionedJid)) {
-
-        mentions = m.mentionedJid
-
-    } else if (Array.isArray(m.mentions)) {
-
-        mentions = m.mentions
-
-    } else if (
-        m.message &&
-        m.message.extendedTextMessage &&
-        m.message.extendedTextMessage.contextInfo
-    ) {
-
-        mentions =
-            m.message.extendedTextMessage
-                .contextInfo.mentionedJid || []
+    let contenido = m.message || {}
+    for (let i = 0; i < 5; i++) {
+        const interno =
+            contenido.ephemeralMessage?.message ||
+            contenido.viewOnceMessage?.message ||
+            contenido.viewOnceMessageV2?.message ||
+            contenido.viewOnceMessageV2Extension?.message ||
+            contenido.documentWithCaptionMessage?.message
+        if (!interno) break
+        contenido = interno
     }
+    const contexts = [
+        m.msg?.contextInfo,
+        contenido.extendedTextMessage?.contextInfo,
+        contenido.imageMessage?.contextInfo,
+        contenido.videoMessage?.contextInfo,
+        contenido.documentMessage?.contextInfo,
+        m.contextInfo
+    ].filter(Boolean)
 
-    return normalizeJid(
-        mentions[0] ||
-        (m.quoted && m.quoted.sender),
-        conn
-    )
+    const mentions = [
+        ...(Array.isArray(m.mentionedJid) ? m.mentionedJid : []),
+        ...(Array.isArray(m.mentions) ? m.mentions : []),
+        ...contexts.flatMap(ctx =>
+            Array.isArray(ctx.mentionedJid) ? ctx.mentionedJid : [])
+    ].map(id => normalizeJid(id, conn)).filter(Boolean)
+
+    if (mentions.length) return mentions[0]
+    const quoted = contexts.find(ctx => ctx.quotedMessage || ctx.stanzaId)
+
+    return normalizeJid(quoted?.participant, conn) ||
+        normalizeJid(m.quoted?.key?.participant, conn) ||
+        normalizeJid(m.quoted?.sender, conn)
 }
 
 function participantIds(p, conn) {
-
     if (!p) return []
+    const lid = /^\d+$/.test(String(p.lid || ''))
+        ? String(p.lid) + '@lid'
+        : p.lid
+    return [...new Set([
+        p.id || p.jid,
+        lid,
+        p.phoneNumber,
+        p.pn
+    ].map(v => normalizeJid(v, conn)).filter(Boolean))]
+}
 
-    return [
-        p.id,
-        p.jid,
-        p.lid,
-        p.phoneNumber
-    ]
-        .map(v => normalizeJid(v, conn))
-        .filter(Boolean)
+function compatibleIds(ids) {
+    const list = [...new Set(ids)]
+    return list.filter(id => id.endsWith('@lid')).length <= 1 &&
+        list.filter(id => id.endsWith('@s.whatsapp.net')).length <= 1
 }
 
 // ============================================================
@@ -369,7 +365,6 @@ async function identityContext(raw, m, extra) {
     for (const method of [
         'decodeJid',
         'sendMessage',
-        'profilePictureUrl',
         'getName'
     ]) {
 
@@ -401,15 +396,23 @@ async function identityContext(raw, m, extra) {
             }
         }
 
+        if (!compatibleIds([...ids])) {
+            throw new Error('Identidades PN/LID contradictorias')
+        }
+
         for (const id of ids) {
             groups.set(id, ids)
         }
     }
 
-    const ids = [
-        normalizeJid(m.sender, conn),
+    const primary = senderId(m, conn)
+    const alternate = normalizeJid(m.key?.participantAlt, conn)
+    if (primary && alternate) link([primary, alternate])
+
+    const ids = [...new Set([
+        primary,
         getTarget(m, conn)
-    ].filter(Boolean)
+    ].filter(Boolean))]
 
     const mapping =
         raw.signalRepository &&
@@ -443,17 +446,23 @@ async function identityContext(raw, m, extra) {
                 ? 'getPNForLID'
                 : 'getLIDForPN'
 
-            const alt =
-                mapping &&
-                typeof mapping[method] === 'function'
+            const cache = mappingCache(raw)
+            let alt = cache.get(id)
+            if (!alt && typeof mapping?.[method] === 'function') {
+                const resolved = await timed(
+                    () => mapping[method](id),
+                    1500
+                )
+                alt = normalizeJid(resolved, conn)
 
-                    ? await timed(
-                        () => mapping[method](id),
-                        1500
-                    )
-
-                    : null
-
+                // Solo almacenar correspondencias entre dominios distintos.
+                if (alt && alt.split('@')[1] !== id.split('@')[1]) {
+                    cache.set(id, alt)
+                    cache.set(alt, id)
+                } else {
+                    alt = null
+                }
+            }
             link([id, alt])
         }))
     ])
@@ -548,7 +557,7 @@ function profileName(id, m, conn) {
 
     const names = [
 
-        sameUser(id, m.sender, conn)
+        sameUser(id, senderId(m, conn), conn)
             ? m.pushName
             : '',
 
@@ -593,7 +602,7 @@ function ownerAllowed(m, conn, extra) {
     if (
         extra.isOwner ||
         extra.isROwner ||
-        m.fromMe
+        m.fromMe || m.key?.fromMe
     ) {
         return true
     }
@@ -608,7 +617,7 @@ function ownerAllowed(m, conn, extra) {
             ? owner[0]
             : owner
 
-        return sameUser(value, m.sender, conn)
+        return sameUser(value, senderId(m, conn), conn)
     })
 }
 
@@ -630,7 +639,7 @@ async function roleOf(m, conn, target, extra) {
     if (
         owner ||
         (
-            sameUser(target, m.sender, conn) &&
+            sameUser(target, senderId(m, conn), conn) &&
             ownerAllowed(m, conn, extra)
         )
     ) {
@@ -953,8 +962,11 @@ function privacyKeys(data, id, conn) {
                 continue
             }
 
+            const merged = [...known, ...ids.flatMap(v => aliases(v, conn))]
+            if (!compatibleIds(merged)) {
+                throw new Error('Privacidad con identidades contradictorias')
+            }
             keys.add(key)
-
             for (const v of ids) {
 
                 for (const alias of aliases(v, conn)) {
@@ -998,7 +1010,7 @@ function privacyProfile(data, id, conn) {
     }
 }
 
-// Verificar nuevamente antes de enviar una tarjeta.
+// Verificar nuevamente antes de enviar el perfil.
 
 function privacyStillCurrent(id, conn, snapshot) {
 
@@ -1297,248 +1309,7 @@ function gameStats(chat, id, conn) {
 }
 
 // ============================================================
-// 🎨 CARGAR CANVAS
-// ============================================================
-
-let canvasPromise
-
-function canvasLib() {
-
-    if (!canvasPromise) {
-
-        canvasPromise = import('@napi-rs/canvas')
-            .catch(() => null)
-    }
-
-    return canvasPromise
-}
-
-// ============================================================
-// 🖼️ DESCARGA SEGURA DE FOTOS
-// ============================================================
-
-function allowedPhoto(value) {
-
-    try {
-
-        const u = new URL(value)
-
-        return (
-
-            u.protocol === 'https:' &&
-
-            !u.username &&
-            !u.password &&
-            !u.port &&
-
-            [
-                'whatsapp.net',
-                'whatsapp.com',
-                'fbcdn.net'
-            ].some(domain =>
-
-                u.hostname === domain ||
-                u.hostname.endsWith('.' + domain)
-            )
-        )
-
-    } catch {
-        return false
-    }
-}
-
-async function downloadPhoto(url, ms) {
-
-    if (!allowedPhoto(url) || ms <= 0) {
-
-        return null
-    }
-
-    const response = await fetch(url, {
-
-        redirect: 'error',
-
-        signal: AbortSignal.timeout(ms)
-    })
-
-    if (
-        !response.ok ||
-        !response.body ||
-        Number(
-            response.headers.get('content-length')
-        ) > CONFIG.maxPhoto
-    ) {
-
-        if (response.body) {
-
-            await response.body.cancel()
-                .catch(() => {})
-        }
-
-        return null
-    }
-
-    const reader = response.body.getReader()
-
-    const chunks = []
-
-    let total = 0
-
-    try {
-
-        while (true) {
-
-            const { done, value } = await reader.read()
-
-            if (done) break
-
-            total += value.byteLength
-
-            if (total > CONFIG.maxPhoto) {
-
-                return null
-            }
-
-            chunks.push(Buffer.from(value))
-        }
-
-        return total
-            ? Buffer.concat(chunks, total)
-            : null
-
-    } finally {
-
-        await reader.cancel()
-            .catch(() => {})
-
-        reader.releaseLock()
-    }
-}
-
-async function photoOf(conn, id, lib) {
-
-    if (typeof conn.profilePictureUrl !== 'function') {
-        return null
-    }
-
-    const deadline =
-        Date.now() + CONFIG.photoBudget
-
-    for (const jid of aliases(id, conn).slice(0, 3)) {
-
-        try {
-
-            if (Date.now() >= deadline) break
-
-            const url = await timed(
-
-                () => conn.profilePictureUrl(jid, 'image'),
-
-                Math.min(
-                    3500,
-                    deadline - Date.now()
-                )
-            )
-
-            const buf = await downloadPhoto(
-
-                url,
-
-                Math.min(
-                    4000,
-                    deadline - Date.now()
-                )
-            )
-
-            if (!buf) continue
-
-            const sharp =
-                (await import('sharp')).default
-
-            const png = await sharp(buf, {
-
-                limitInputPixels: 16000000
-
-            })
-                .rotate()
-                .resize(384, 384, {
-                    fit: 'cover'
-                })
-                .png()
-                .toBuffer()
-
-            const image = await lib.loadImage(png)
-
-            if (image && image.width && image.height) {
-
-                return image
-            }
-
-        } catch {}
-    }
-
-    return null
-}
-
-// ============================================================
-// 🖌️ HERRAMIENTAS CANVAS
-// ============================================================
-
-function round(ctx, x, y, w, h, r) {
-
-    r = Math.min(r, w / 2, h / 2)
-
-    ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-
-    ctx.arcTo(x + w, y, x + w, y + h, r)
-
-    ctx.arcTo(x + w, y + h, x, y + h, r)
-
-    ctx.arcTo(x, y + h, x, y, r)
-
-    ctx.arcTo(x, y, x + w, y, r)
-
-    ctx.closePath()
-}
-
-function circle(ctx, x, y, r, color) {
-
-    ctx.beginPath()
-
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-
-    ctx.fillStyle = color
-
-    ctx.fill()
-}
-
-function poly(ctx, pts, color) {
-
-    ctx.beginPath()
-
-    pts.forEach(([x, y], i) => {
-
-        if (i) {
-
-            ctx.lineTo(x, y)
-
-        } else {
-
-            ctx.moveTo(x, y)
-        }
-    })
-
-    ctx.closePath()
-
-    ctx.fillStyle = color
-
-    ctx.fill()
-}
-
-// ============================================================
-// 🔤 TEXTOS ADAPTATIVOS
+// ✨ ESTILO DE TEXTO (sin imágenes ni descargas)
 // ============================================================
 
 const segmenter = new Intl.Segmenter('es', {
@@ -1572,640 +1343,22 @@ function clean(value, max = 500) {
         .join('')
 }
 
-function txt(
-    ctx,
-    value,
-    x,
-    y,
-    size,
-    color = '#F4F6FC',
-    bold = false,
-    max = 900,
-    align = 'left'
-) {
-
-    ctx.font =
-        `${bold ? 'bold ' : ''}${size}px sans-serif`
-
-    ctx.fillStyle = color
-
-    ctx.textAlign = align
-
-    ctx.textBaseline = 'middle'
-
-    const parts = chars(clean(value))
-
-    let s = parts.join('')
-
-    while (
-        parts.length &&
-        ctx.measureText(s).width > max
-    ) {
-
-        parts.pop()
-
-        s = parts.join('') + '…'
-    }
-
-    ctx.fillText(s, x, y)
-}
-
-function wrap(ctx, value, width, maxLines, size) {
-
-    ctx.font = `${size}px sans-serif`
-
-    const lines = []
-
-    let line = ''
-
-    for (const c of chars(clean(value))) {
-
-        if (
-            line &&
-            ctx.measureText(line + c).width > width
-        ) {
-
-            lines.push(line.trim())
-
-            line = c
-
-        } else {
-
-            line += c
-        }
-    }
-
-    if (line) lines.push(line.trim())
-
-    if (lines.length > maxLines) {
-
-        lines.length = maxLines
-
-        lines[maxLines - 1] += '…'
-    }
-
-    return lines
-}
-
-// ============================================================
-// 👑 TEMAS AUTOMÁTICOS
-// ============================================================
-
 function themeFor(profile, role) {
-
-    if (own(THEMES, profile.tema)) {
-
-        return THEMES[profile.tema]
-    }
-
-    return THEMES[
-
-        role.includes('Dueño')
-
-            ? 'gold'
-
-            : role.includes('Creador')
-
-                ? 'galaxy'
-
-                : role.includes('Administrador')
-
-                    ? 'ocean'
-
-                    : 'bosque'
-    ]
+    const key = role.includes('Dueño') ? 'gold'
+        : role.includes('Creador') ? 'galaxy'
+        : role.includes('Administrador') ? 'ocean'
+        : 'bosque'
+    return own(THEMES, profile.tema) ? THEMES[profile.tema] : THEMES[key]
 }
 
-// ============================================================
-// 🤖 GENERADOR DE AVATARES
-// ============================================================
-
-function drawAvatar(
-    ctx,
-    x,
-    y,
-    size,
-    profile,
-    id,
-    name,
-    photo
-) {
-
-    const seed = createHash('sha256')
-        .update(
-            id + '|' +
-            String(profile.avatarSeed || '')
-        )
-        .digest()
-
-    const palette = Object.values(THEMES)[
-
-        seed[0] % Object.keys(THEMES).length
-    ]
-
-    const [label, dark, mid, accent] = palette
-
-    const style =
-
-        AVATARS.includes(profile.avatar) &&
-        profile.avatar !== 'auto'
-
-            ? profile.avatar
-
-            : AVATARS[
-                1 + seed[1] % (AVATARS.length - 1)
-            ]
-
-    ctx.save()
-
-    ctx.translate(x, y)
-
-    ctx.scale(size / 100, size / 100)
-
-    ctx.beginPath()
-
-    ctx.arc(50, 50, 50, 0, Math.PI * 2)
-
-    ctx.clip()
-
-    const bg = ctx.createLinearGradient(
-        0, 0, 100, 100
-    )
-
-    bg.addColorStop(0, dark)
-    bg.addColorStop(1, mid)
-
-    ctx.fillStyle = bg
-
-    ctx.fillRect(0, 0, 100, 100)
-
-    let drawn = false
-
-    // Intentar utilizar la foto real.
-
-    if (photo) {
-
-        try {
-
-            const side = Math.min(
-                photo.width,
-                photo.height
-            )
-
-            ctx.drawImage(
-                photo,
-                (photo.width - side) / 2,
-                (photo.height - side) / 2,
-                side,
-                side,
-                0,
-                0,
-                100,
-                100
-            )
-
-            drawn = true
-
-        } catch {}
+function avatarFor(profile, name) {
+    const choices = { robot: '🤖', gato: '🐱', panda: '🐼' }
+    if (own(choices, profile.avatar)) return choices[profile.avatar]
+    if (profile.avatar === 'real' || profile.avatar === 'iniciales') {
+        return '〔' + (clean(name, 60).split(/\s+/).slice(0, 2)
+            .map(word => chars(word)[0] || '').join('').toUpperCase() || 'U') + '〕'
     }
-
-    // Generar avatar alternativo.
-
-    if (!drawn) {
-
-        // 🤖 ROBOT
-
-        if (style === 'robot') {
-
-            poly(ctx, [
-                [47, 17],
-                [53, 17],
-                [53, 34],
-                [47, 34]
-            ], accent)
-
-            circle(ctx, 50, 17, 5, accent)
-
-            round(ctx, 21, 31, 58, 49, 13)
-
-            ctx.fillStyle = accent
-
-            ctx.fill()
-
-            round(ctx, 28, 40, 44, 23, 8)
-
-            ctx.fillStyle = dark
-
-            ctx.fill()
-
-            circle(ctx, 39, 51, 5, '#FFFFFF')
-
-            circle(ctx, 61, 51, 5, '#FFFFFF')
-
-            round(ctx, 39, 69, 22, 4, 2)
-
-            ctx.fillStyle = dark
-
-            ctx.fill()
-
-        // 🐱 GATO
-
-        } else if (style === 'gato') {
-
-            poly(ctx, [
-                [22, 48],
-                [20, 19],
-                [43, 34],
-                [57, 34],
-                [80, 19],
-                [78, 48]
-            ], accent)
-
-            circle(ctx, 50, 55, 30, accent)
-
-            circle(ctx, 39, 51, 4, dark)
-
-            circle(ctx, 61, 51, 4, dark)
-
-            poly(ctx, [
-                [44, 62],
-                [56, 62],
-                [50, 69]
-            ], dark)
-
-        // 🐼 PANDA
-
-        } else if (style === 'panda') {
-
-            circle(ctx, 25, 28, 14, '#161A22')
-
-            circle(ctx, 75, 28, 14, '#161A22')
-
-            circle(ctx, 50, 54, 33, '#FFFFFF')
-
-            circle(ctx, 36, 51, 11, '#161A22')
-
-            circle(ctx, 64, 51, 11, '#161A22')
-
-            circle(ctx, 38, 48, 3, '#FFFFFF')
-
-            circle(ctx, 62, 48, 3, '#FFFFFF')
-
-            circle(ctx, 50, 67, 5, '#161A22')
-
-        // 👑 REAL
-
-        } else if (style === 'real') {
-
-            circle(ctx, 50, 52, 19, accent)
-
-            round(ctx, 23, 73, 54, 40, 20)
-
-            ctx.fillStyle = accent
-
-            ctx.fill()
-
-            poly(ctx, [
-                [27, 21],
-                [37, 29],
-                [50, 16],
-                [63, 29],
-                [73, 21],
-                [66, 39],
-                [34, 39]
-            ], '#FFE49B')
-
-        // 🔤 INICIALES
-
-        } else {
-
-            const initials = clean(name, 50)
-                .split(' ')
-                .slice(0, 2)
-                .map(v => chars(v)[0] || '')
-                .join('')
-                .toUpperCase() || 'U'
-
-            txt(
-                ctx,
-                initials,
-                50,
-                52,
-                38,
-                accent,
-                true,
-                80,
-                'center'
-            )
-        }
-    }
-
-    ctx.restore()
-}
-
-// ============================================================
-// 🎨 TARJETA PREMIUM — 1000 × 1480
-// ============================================================
-
-async function renderCard(lib, v, photo) {
-
-    const W = 1000
-    const H = 1480
-
-    const canvas = lib.createCanvas(W, H)
-
-    const ctx = canvas.getContext('2d')
-
-    const [
-        theme,
-        dark,
-        mid,
-        accent
-    ] = themeFor(v.profile, v.role)
-
-    // Fondo.
-
-    const bg = ctx.createLinearGradient(
-        0, 0, W, H
-    )
-
-    bg.addColorStop(0, dark)
-    bg.addColorStop(0.55, mid)
-    bg.addColorStop(1, '#090D15')
-
-    ctx.fillStyle = bg
-
-    ctx.fillRect(0, 0, W, H)
-
-    // Partículas.
-
-    for (let i = 0; i < 110; i++) {
-
-        ctx.globalAlpha =
-            0.14 + (i % 4) * 0.035
-
-        circle(
-            ctx,
-            25 + (i * 137) % 950,
-            25 + (i * 211) % 1430,
-            i % 4 === 0 ? 2.5 : 1.1,
-            accent
-        )
-    }
-
-    ctx.globalAlpha = 1
-
-    // Marco exterior.
-
-    round(ctx, 22, 22, 956, 1436, 38)
-
-    ctx.strokeStyle = accent
-
-    ctx.lineWidth = 2
-
-    ctx.stroke()
-
-    // Paneles internos.
-
-    const panel = (x, y, w, h) => {
-
-        round(ctx, x, y, w, h, 22)
-
-        ctx.fillStyle = '#FFFFFF0C'
-
-        ctx.fill()
-
-        ctx.strokeStyle = '#FFFFFF22'
-
-        ctx.lineWidth = 1.5
-
-        ctx.stroke()
-    }
-
-    // Encabezado.
-
-    txt(
-        ctx,
-        'W H A T S A P P - B O T',
-        500, 60, 25,
-        accent, true, 880, 'center'
-    )
-
-    txt(
-        ctx,
-        'PREMIUM IDENTITY / V2.2',
-        500, 99, 19,
-        '#D4DCE8', false, 880, 'center'
-    )
-
-    // Foto o avatar.
-
-    circle(ctx, 500, 230, 105, accent)
-
-    circle(ctx, 500, 230, 99, dark)
-
-    drawAvatar(
-        ctx,
-        405,
-        135,
-        190,
-        v.profile,
-        v.id,
-        v.name,
-        photo
-    )
-
-    // Nombre.
-
-    txt(
-        ctx,
-        v.name,
-        500, 361, 51,
-        '#FFFFFF', true, 880, 'center'
-    )
-
-    // Rol.
-
-    round(ctx, 295, 397, 410, 52, 26)
-
-    ctx.fillStyle = accent
-
-    ctx.fill()
-
-    txt(
-        ctx,
-        v.role.replace(/^[^\p{L}]+/u, ''),
-        500, 423, 24,
-        dark, true, 390, 'center'
-    )
-
-    // Biografía.
-
-    panel(52, 475, 896, 175)
-
-    txt(
-        ctx,
-        'BIOGRAFÍA',
-        78, 510, 22,
-        accent, true
-    )
-
-    const bio = wrap(ctx, v.bio, 840, 3, 30)
-
-    bio.forEach((line, i) => {
-
-        txt(
-            ctx,
-            line,
-            78, 552 + i * 31, 30,
-            '#FFFFFF', false, 840
-        )
-    })
-
-    // Datos personales.
-    // Estos valores ya respetan la privacidad.
-
-    const fields = [
-        ['EDAD', v.age],
-        ['SIGNO', v.sign],
-        ['CUMPLEAÑOS', v.birthday],
-        ['GÉNERO', v.gender]
-    ]
-
-    fields.forEach(([label, value], i) => {
-
-        const x = 52 + (i % 2) * 455
-
-        const y =
-            675 + Math.floor(i / 2) * 112
-
-        panel(x, y, 441, 100)
-
-        txt(
-            ctx,
-            label,
-            x + 22, y + 26, 18,
-            accent, true
-        )
-
-        txt(
-            ctx,
-            value,
-            x + 22, y + 66, 28,
-            '#FFFFFF', true, 395
-        )
-    })
-
-    // Relación.
-
-    panel(52, 910, 441, 178)
-
-    txt(
-        ctx,
-        'RELACIÓN',
-        76, 940, 21,
-        '#FFA5C9', true
-    )
-
-    txt(
-        ctx,
-        v.relationTitle,
-        76, 979, 28,
-        '#FFFFFF', true, 390
-    )
-
-    txt(
-        ctx,
-        v.relationDetail,
-        76, 1020, 24,
-        '#E0DDE6', false, 390
-    )
-
-    // Hermandad.
-
-    panel(507, 910, 441, 178)
-
-    txt(
-        ctx,
-        'HERMANDAD',
-        531, 940, 21,
-        '#9DC9FF', true
-    )
-
-    txt(
-        ctx,
-        v.brotherTitle,
-        531, 979, 28,
-        '#FFFFFF', true, 390
-    )
-
-    txt(
-        ctx,
-        v.brotherDetail,
-        531, 1020, 24,
-        '#E0DDE6', false, 390
-    )
-
-    // Insignias.
-
-    panel(52, 1111, 896, 120)
-
-    txt(
-        ctx,
-        'INSIGNIAS',
-        78, 1140, 21,
-        accent, true
-    )
-
-    txt(
-        ctx,
-        v.badgeText,
-        78, 1186, 28,
-        '#FFFFFF', true, 840
-    )
-
-    // Estadísticas.
-
-    panel(52, 1253, 896, 120)
-
-    txt(
-        ctx,
-        'ESTADÍSTICAS DEL GRUPO',
-        78, 1283, 21,
-        accent, true
-    )
-
-    txt(
-        ctx,
-        v.gameText,
-        78, 1329, 27,
-        '#FFFFFF', true, 840
-    )
-
-    // Registro.
-
-    txt(
-        ctx,
-        v.registered,
-        500, 1400, 20,
-        '#D1D5E0', false, 880, 'center'
-    )
-
-    // Pie de tarjeta.
-
-    txt(
-        ctx,
-        theme + ' • ' +
-        (
-            photo
-                ? 'Foto de perfil'
-                : 'Avatar generado'
-        ),
-        500, 1430, 18,
-        accent, false, 880, 'center'
-    )
-
-    return canvas.toBuffer('image/png')
+    return '👤'
 }
 
 // ============================================================
@@ -2230,7 +1383,9 @@ async function replyMention(
                 new Set(
                     mentions
                         .map(id => mentionId(id, conn))
-                        .filter(Boolean)
+                        .filter(id => id && new RegExp(
+                            '@' + id.split('@')[0] + '(?!\\d)'
+                        ).test(text))
                 )
             )
         },
@@ -2245,10 +1400,10 @@ async function replyMention(
 
 function menuPerfil(p) {
 
-    return `╭━━〔 👤 *PERFIL ULTRA V2.2* 〕━━╮
+    return `╭━━〔 👤 *PERFIL ULTRA V3.0* 〕━━╮
 ┃
 ┃ 🐾 WHATSAPP-BOT
-┃ 👑 Privacy Edition
+┃ 👑 Text & Privacy Edition
 ┃
 ┣━━━━━━━━━━━━━━━━━━╮
 ┃ ${p}perfil [@tag]
@@ -2272,7 +1427,7 @@ ${Object.entries(THEMES).map(
         '• ' + key + ' — ' + value[0]
 ).join('\n')}
 
-🤖 *AVATARES*
+🤖 *ICONOS DE TEXTO*
 
 • ${AVATARS.join('\n• ')}
 • azar
@@ -2280,7 +1435,6 @@ ${Object.entries(THEMES).map(
 🔐 *PRIVACIDAD*
 
 ${p}privacidad ocultar edad
-${p}privacidad ocultar foto
 ${p}privacidad ocultar bio
 ${p}privacidad ocultar genero
 ${p}privacidad ocultar cumple
@@ -2305,14 +1459,14 @@ ${p}quitar 1 @tag
 ${p}clearinsignias confirmar
 
 > 🐾 WHATSAPP-BOT
-> 👑 Privacy Edition`
+> 👑 Text & Privacy Edition`
 }
 
 // ============================================================
 // 🚀 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, extra = {}) => {
+const runHandler = async (m, extra = {}) => {
 
     const raw = extra.conn
 
@@ -2337,28 +1491,6 @@ const handler = async (m, extra = {}) => {
     }
 
     const p = extra.usedPrefix || '.'
-
-    const lock =
-        String(m.chat) + '|' + String(m.sender)
-
-    const heavy =
-        cmd === 'perfil' ||
-        cmd === 'logros'
-
-    if (
-        heavy &&
-        (
-            processing.has(lock) ||
-            processing.size >= CONFIG.maxConcurrent
-        )
-    ) {
-        return
-    }
-
-    if (heavy) {
-
-        processing.add(lock)
-    }
 
     let conn = raw
 
@@ -2394,7 +1526,7 @@ const handler = async (m, extra = {}) => {
             return await replyMention(
                 conn,
                 m,
-                `🧪 *PERFIL ULTRA V2.2 ACTIVO*
+                `🧪 *PERFIL ULTRA V3.0 ACTIVO*
 
 ✅ Plugin cargado.
 ✅ Sistema de respuestas disponible.
@@ -2413,7 +1545,7 @@ ${p}privacidad ocultar edad
 
         const perfiles = loadJSON(PERFIL_FILE)
 
-        const sender = normalizeJid(m.sender, conn)
+        const sender = senderId(m, conn)
 
         if (!sender) {
 
@@ -2474,6 +1606,11 @@ ${p}privacidad ocultar edad
 
                 const [action, field] = option.split(/\s+/)
 
+                if (field === 'foto' && ['ocultar', 'mostrar'].includes(action)) {
+                    return await replyMention(conn, m,
+                        '🔐 Esta versión no muestra ni consulta fotos de perfil.')
+                }
+
                 if (
                     !['ocultar', 'mostrar'].includes(action) ||
                     !(
@@ -2485,9 +1622,10 @@ ${p}privacidad ocultar edad
                     const list = PRIVATE_FIELDS.map(k =>
 
                         `• ${k}: ` +
-
                         (
-                            current[k] === true
+                            k === 'foto'
+                                ? 'No se consulta'
+                                : current[k] === true
 
                                 ? '🔒 Oculto'
 
@@ -2508,7 +1646,6 @@ ${list}
 📌 *Ejemplos:*
 
 ${p}privacidad ocultar edad
-${p}privacidad ocultar foto
 ${p}privacidad ocultar todo
 
 ${p}privacidad mostrar edad
@@ -2605,7 +1742,7 @@ Consultá tu perfil con *${p}perfil*.
                     return await replyMention(
                         conn,
                         m,
-                        `🤖 *AVATARES PREMIUM*
+                        `🤖 *ICONOS DE TEXTO*
 
 Actual: ${profile.avatar || 'auto'}
 
@@ -2618,15 +1755,15 @@ ${p}avatar gato
 ${p}avatar panda
 ${p}avatar azar
 
-El avatar se utiliza cuando la foto real está oculta o no está disponible.`
+El estilo aparece como emoji o iniciales; no se descargan fotos.
+Los modos real e iniciales muestran las iniciales.`
                     )
                 }
 
                 if (option === 'azar') {
 
-                    profile.avatar = 'auto'
-
-                    profile.avatarSeed = randomUUID()
+                    const estilos = ['robot', 'gato', 'panda', 'iniciales']
+                    profile.avatar = estilos[randomInt(estilos.length)]
 
                 } else {
 
@@ -2653,7 +1790,7 @@ El avatar se utiliza cuando la foto real está oculta o no está disponible.`
                     return await replyMention(
                         conn,
                         m,
-                        `🎨 *TEMAS PREMIUM*
+                        `🎨 *TEMAS DE TEXTO*
 
 Actual: ${profile.tema || 'auto'}
 
@@ -3349,18 +2486,6 @@ Volvé a usar *${p}perfil*.`
 
                     : 'Soltero/a'
 
-            const relationDetail = hidden('relaciones')
-
-                ? 'Información oculta'
-
-                : pareja
-
-                    ? daysSince(
-                        parejaInfo.relacionFecha
-                    ) + ' días juntos'
-
-                    : 'Sin pareja registrada'
-
             let relation = relationTitle
 
             if (pareja) {
@@ -3426,17 +2551,6 @@ Volvé a usar *${p}perfil*.`
             // 🏅 INFORMACIÓN DE INSIGNIAS
             // ================================================
 
-            const badgeText = hidden('insignias')
-
-                ? '🔒 Privadas'
-
-                : list.length
-
-                    ? list.length + ' • ' +
-                      list.slice(0, 2).join(' / ')
-
-                    : 'Sin insignias'
-
             const allBadges = hidden('insignias')
 
                 ? '🔒 Privadas'
@@ -3494,12 +2608,14 @@ Volvé a usar *${p}perfil*.`
             // 📋 TEXTO COMPLETO
             // ================================================
 
-            const body = `╭━━〔 👤 *PERFIL ULTRA V2.2* 〕━━╮
-┃
+            const [themeName, themeIcon] = themeFor(perfil, role)
+            const avatar = avatarFor(perfil, name)
+
+            const body = `╭━━〔 ${themeIcon} *PERFIL ULTRA* 〕━━╮
+┃ ${avatar} ${clean(name, 60)}
 ┃ ${tag(targetMention)}
-┃ ${clean(name, 60)}
 ┃ ${role}
-┃
+┃ Tema: ${themeName}
 ╰━━━━━━━━━━━━━━━━━━╯
 
 📝 *BIOGRAFÍA*
@@ -3542,145 +2658,9 @@ ${gameText}
 
 > 📚 ${p}menuperfil
 > 🐾 WHATSAPP-BOT
-> 👑 Privacy Edition`
+> 👑 Text & Privacy Edition`
 
-            // ================================================
-            // 🎨 DATOS DE CANVAS
-            // ================================================
-
-            const view = {
-
-                profile: perfil,
-
-                id: aliases(target, conn).find(v =>
-                    v.endsWith('@s.whatsapp.net')
-                ) || targetKey,
-
-                name,
-
-                role,
-
-                bio,
-
-                age: ageText,
-
-                sign,
-
-                birthday: birthdayText,
-
-                gender,
-
-                relationTitle,
-
-                relationDetail,
-
-                brotherTitle: hidden('relaciones')
-
-                    ? '🔒 Privados'
-
-                    : brothers.length + '/3 hermanos',
-
-                brotherDetail: hidden('relaciones')
-
-                    ? 'Información oculta'
-
-                    : brothers.length
-
-                        ? 'Nivel máximo: ' +
-                          Math.max(
-                              ...brothers.map(b => b.nivel)
-                          )
-
-                        : 'Sin hermanos registrados',
-
-                badgeText,
-
-                gameText,
-
-                registered
-            }
-
-            // ================================================
-            // 🖼️ GENERAR TARJETA
-            // ================================================
-
-            if (!/^texto(?:\s|$)/i.test(text)) {
-
-                const lib = await canvasLib()
-
-                if (lib) {
-
-                    try {
-
-                        // Si la foto está oculta,
-                        // ni siquiera se solicita.
-
-                        const photo = hidden('foto')
-
-                            ? null
-
-                            : await photoOf(
-                                conn,
-                                target,
-                                lib
-                            )
-
-                        const image = await renderCard(
-                            lib,
-                            view,
-                            photo
-                        )
-
-                        const caption = body.length <= 3000
-
-                            ? body
-
-                            : `👤 *PERFIL ULTRA V2.2*
-
-${tag(targetMention)}
-${role}
-
-${p}perfil texto para ver todos los detalles.`
-
-                        // Volver a verificar privacidad.
-                        // Evita enviar una tarjeta desactualizada.
-
-                        if (privacyChanged()) {
-
-                            return await retryPrivacy()
-                        }
-
-                        return await conn.sendMessage(
-
-                            m.chat,
-
-                            {
-                                image,
-
-                                caption,
-
-                                mentions: [
-                                    ...new Set(mentions)
-                                ]
-                            },
-
-                            { quoted: m }
-                        )
-
-                    } catch (error) {
-
-                        console.error(
-                            '[PERFIL] Canvas:',
-                            error.message
-                        )
-                    }
-                }
-            }
-
-            // ================================================
-            // 📄 FALLBACK EN TEXTO
-            // ================================================
-
+            // Respuesta exclusivamente en texto. Revalidar privacidad.
             if (privacyChanged()) {
 
                 return await retryPrivacy()
@@ -3724,12 +2704,24 @@ Revisá la consola del bot.`
             )
         }
 
+    }
+}
+
+const handler = async (m, extra = {}) => {
+    const command = String(extra.command || '').replace(/^[.!#/]/, '').trim().toLowerCase()
+
+    if (!['perfil', 'logros'].includes(command)) {
+        return runHandler(m, extra)
+    }
+
+    const lock = String(m.chat) + '|' + String(m.key?.participant || m.sender)
+    if (processing.has(lock) || queue.size >= CONFIG.maxQueued) return
+    processing.add(lock)
+
+    try {
+        return await queue.add(() => runHandler(m, extra))
     } finally {
-
-        if (heavy) {
-
-            processing.delete(lock)
-        }
+        processing.delete(lock)
     }
 }
 
@@ -3748,7 +2740,7 @@ handler.command =
     /^(perfil|setbr|bio|genero|otorgar|quitar|insignias|verinsignias|clearinsignias|clearins|probarbio|menuperfil|temaperfil|setcolor|avatar|privacidad|logros)$/i
 
 console.log(
-    '✅ [PERFIL] PERFIL ULTRA V2.2 — PRIVACY EDITION cargado correctamente'
+    '✅ [PERFIL] PERFIL ULTRA V3.0 — TEXT & PRIVACY EDITION cargado correctamente'
 )
 
 export default handler

@@ -944,7 +944,7 @@ ${menciones}
 
 ━━━━━━━━━━━━━━━━━━━━━━
 ${welcome
-    ? '📌 *No es obligatorio presentarse.'*
+    ? '📌 *No es obligatorio presentarse.*'
     : '🌙 Que tengas un buen camino.'}
 ━━━━━━━━━━━━━━━━━━━━━━
 

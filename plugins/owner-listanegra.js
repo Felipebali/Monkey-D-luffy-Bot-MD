@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.6 — IDENTITY DIAGNOSTIC
+// 🤖 WHATSAPP-BOT — BLACKLIST V5.7 — SMART IDENTITY
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -10,6 +10,8 @@
 // 🔒 Protección contra errores 429
 // 🔄 Reintentos PN/LID reales y avisos independientes
 // 🆔 Diagnóstico de identidades pendientes y revisión puntual
+// 💾 Pendientes persistentes y mapeos confirmados de la lista negra
+// 🔔 Evento lid-mapping.update (si está disponible)
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -35,6 +37,7 @@ const GRUPOS_AUTORIZADOS = new Set([
 // ============================================================
 
 const FILE = path.resolve('./database/blacklist.json')
+const PENDIENTES_FILE = path.resolve('./database/blacklist-pendientes.json')
 
 const CONFIG = {
     intervalo: 4000,
@@ -44,6 +47,7 @@ const CONFIG = {
     timeoutLidReintento: 4000,
     reintentosIdentidad: 2,
     maxPendientes: 1000,
+    retencionPendientes: 7 * 24 * 60 * 60 * 1000,
     cooldownPendiente: 60000,
     maxDetallePendientes: 15,
     intentosAviso: 5,
@@ -75,9 +79,12 @@ if (!globalThis[KEY]) {
 }
 
 const mem = globalThis[KEY]
-// Registros efímeros: nunca modifican una entrada de blacklist por sí solos.
+// Pendientes de revisión: nunca modifican una entrada de blacklist por sí solos.
 if (!(mem.pendientesIdentidad instanceof Map)) mem.pendientesIdentidad = new Map()
 if (!(mem.pendientesAuto instanceof Map)) mem.pendientesAuto = new Map()
+if (!(mem.listenersIdentidad instanceof WeakMap)) mem.listenersIdentidad = new WeakMap()
+const INSTANCIA_IDENTIDAD = Symbol('blacklist.v57.listener')
+
 try {
     const estado = JSON.parse(fs.readFileSync(FILE + '.pause.json', 'utf8'))
     if (Number.isFinite(estado.pausa) && estado.pausa > Date.now() && estado.pausa <= Date.now() + 3600000) {
@@ -295,12 +302,21 @@ function recordarPar(a, b) {
     return true
 }
 
-function aprenderMetadata(meta) {
+function aprenderMetadata(meta, guardar = false) {
     if (!Array.isArray(meta?.participants)) return
+    // Leer el índice una vez; escribir solamente si una pareja corresponde a un bloqueo.
+    let activos = []
+    if (guardar) {
+        try { activos = lista(readDB()).map(([jid, data]) => rids(jid, data)) }
+        catch (error) { console.warn('[BLACKLIST ALIAS]', error.message) }
+    }
     for (const p of meta.participants) {
         const par = pids(p)
         if (!valid(par) || par.length !== 2) continue
-        try { recordarPar(par[0], par[1]) }
+        try {
+            recordarPar(par[0], par[1])
+            if (activos.some(refs => same(refs, par))) persistirBloqueoConfirmado(par)
+        }
         catch (error) {
             console.warn('[BLACKLIST IDENTIDAD]', error.message)
         }
@@ -635,6 +651,25 @@ function guardarAliases(refs) {
     saveDB(db)
 }
 
+// Solo se persiste una pareja autenticada cuando corresponde a un bloqueo activo.
+// No crea registros de usuarios comunes ni reactiva bloqueos liberados.
+function persistirBloqueoConfirmado(par) {
+    if (!valid(par) || par.length !== 2) return false
+    try {
+        const db = readDB()
+        const found = buscar(db, par)
+        if (!found.hits.length) return false
+        const nuevo = found.hits.length > 1 || found.hits.some(([jid, data]) =>
+            par.some(id => !rids(jid, data).includes(id))
+        )
+        if (nuevo) guardarAliases(par)
+        return nuevo
+    } catch (error) {
+        console.warn('[BLACKLIST ALIAS]', error.message)
+        return false
+    }
+}
+
 // ============================================================
 // 🚨 PROTECCIÓN CONTRA ERRORES 429
 // ============================================================
@@ -725,7 +760,7 @@ async function metadata(conn, chat) {
             CONFIG.timeoutMetadata
         )
     )
-    aprenderMetadata(meta)
+    aprenderMetadata(meta, autorizado(chat))
     return meta
 }
 
@@ -1301,6 +1336,12 @@ async function liberar(
     }
 
     saveDB(db)
+    if (!lista(db).length) {
+        mem.pendientesIdentidad.clear()
+        mem.pendientesAuto.clear()
+        mem.pendientesSaturados = false
+        guardarPendientesDisco()
+    }
 
     // Cancelar expulsiones que todavía
     // no se hayan ejecutado.
@@ -1353,6 +1394,7 @@ async function limpiarLista(conn, m) {
     mem.pendientesIdentidad.clear()
     mem.pendientesAuto.clear()
     mem.pendientesSaturados = false
+    guardarPendientesDisco()
 
     for (const item of mem.revisiones.values()) {
         item.cancelado = true
@@ -2101,6 +2143,75 @@ ${detalleTelefono(found.a)}
 // 🆔 DIAGNÓSTICO DE IDENTIDADES PENDIENTES
 // ============================================================
 
+function guardarPendientesDisco() {
+    try {
+        const ahora = Date.now()
+        const items = []
+        for (const [key, item] of mem.pendientesIdentidad) {
+            if (!autorizado(item.chat) || ahora - item.actualizado > CONFIG.retencionPendientes) {
+                mem.pendientesIdentidad.delete(key)
+                mem.pendientesAuto.delete(key)
+                continue
+            }
+            items.push({
+                key, chat: item.chat, nombre: String(item.nombre || 'Grupo').slice(0, 80),
+                refs: ids(item.refs).slice(0, 4),
+                motivo: String(item.motivo || '').slice(0, 220),
+                intentos: Math.min(100000, Number(item.intentos) || 0),
+                actualizado: item.actualizado,
+                proximo: item.proximo || 0
+            })
+        }
+        fs.mkdirSync(path.dirname(PENDIENTES_FILE), { recursive: true })
+        const tmp = PENDIENTES_FILE + '.tmp'
+        fs.writeFileSync(tmp, JSON.stringify({ version: 1, items, saturados: Boolean(mem.pendientesSaturados) }, null, 2), { mode: 0o600 })
+        fs.chmodSync(tmp, 0o600)
+        fs.renameSync(tmp, PENDIENTES_FILE)
+    } catch (error) {
+        console.warn('[BLACKLIST PENDIENTES DISCO]', error.message)
+    }
+}
+
+function cargarPendientesDisco() {
+    if (mem.pendientesDiscoCargados) return
+    mem.pendientesDiscoCargados = true
+    try {
+        const data = JSON.parse(fs.readFileSync(PENDIENTES_FILE, 'utf8'))
+        if (data?.version !== 1 || !Array.isArray(data.items)) throw Error('Formato de pendientes inválido')
+        if (!lista(readDB()).length) {
+            mem.pendientesIdentidad.clear()
+            mem.pendientesAuto.clear()
+            mem.pendientesSaturados = false
+            guardarPendientesDisco()
+            return
+        }
+
+        const ahora = Date.now()
+        for (const [indice, raw] of data.items.slice(0, CONFIG.maxPendientes).entries()) {
+            if (!raw || !autorizado(raw.chat) || !Number.isFinite(raw.actualizado) ||
+                raw.actualizado > ahora || ahora - raw.actualizado > CONFIG.retencionPendientes ||
+                !Array.isArray(raw.refs) || raw.refs.length > 4) continue
+            const refs = ids(raw.refs)
+            if (raw.refs.length && refs.length !== raw.refs.length) continue
+            const key = clavePendiente(raw.chat, refs, indice + 1)
+            if (mem.pendientesIdentidad.has(key)) continue
+            if (mem.pendientesIdentidad.size >= CONFIG.maxPendientes) break
+            mem.pendientesIdentidad.set(key, {
+                key, chat: raw.chat, refs,
+                nombre: String(raw.nombre || 'Grupo').replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 80),
+                motivo: String(raw.motivo || 'Identidad pendiente.').replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 220),
+                intentos: Math.max(0, Math.min(100000, Number(raw.intentos) || 0)),
+                actualizado: raw.actualizado,
+                proximo: Math.min(ahora + CONFIG.cooldownPendiente, Number(raw.proximo) || 0)
+            })
+        }
+        mem.pendientesSaturados = Boolean(mem.pendientesSaturados || data.saturados)
+        guardarPendientesDisco()
+    } catch (error) {
+        if (error?.code !== 'ENOENT') console.warn('[BLACKLIST PENDIENTES DISCO]', error.message)
+    }
+}
+
 function clavePendiente(chat, refs, indice = 0) {
     return chat + ':' + (ids(refs).sort().join('|') || 'sin-identificador:' + indice)
 }
@@ -2140,12 +2251,14 @@ function registrarPendientes(chat, nombre, pendientes, razones, completo) {
             mem.pendientesSaturados = true
         }
     }
+    guardarPendientesDisco()
 }
 
 function quitarPendiente(item) {
     if (mem.pendientesIdentidad.get(item.key) === item) {
         mem.pendientesIdentidad.delete(item.key)
         mem.pendientesAuto.delete(item.key)
+        guardarPendientesDisco()
     }
     return true
 }
@@ -2153,14 +2266,21 @@ function quitarPendiente(item) {
 function cambiarPendiente(item, motivo) {
     item.motivo = motivo
     item.actualizado = Date.now()
+    guardarPendientesDisco()
     return 'pendiente'
 }
 
 // Solo acepta identificadores del remitente real; no texto ni menciones.
 function observarPendientes(conn, chat, refs) {
-    if (!conn || !autorizado(chat) || !valid(refs) || !mem.pendientesIdentidad.size) return false
+    if (!conn || !autorizado(chat) || !valid(refs)) return false
     if (refs.length === 2) {
-        try { recordarPar(refs[0], refs[1]) }
+        try {
+            const relevante = mem.pendientesIdentidad.size ||
+                buscar(readDB(), refs).hits.length
+            if (relevante) {
+                recordarPar(refs[0], refs[1])
+            }
+        }
         catch (error) {
             console.warn('[BLACKLIST DIAGNÓSTICO]', error.message)
             return false
@@ -2195,7 +2315,54 @@ function observarPendientes(conn, chat, refs) {
     return mismoGrupo
 }
 
-async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = new Map()) {
+function recibirMapeoBaileys(conn, dato) {
+    const pares = Array.isArray(dato) ? dato : [dato]
+    let programados = false
+    for (const item of pares.slice(0, CONFIG.maxCache)) {
+        try {
+            // LIDMapping { lid, pn }. Una señal por sí sola no prueba identidad.
+            const lid = normalize(item?.lid, 'lid')
+            const pn = normalize(item?.pn, 's.whatsapp.net')
+            if (!lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net')) continue
+            const par = ids(lid, pn)
+            if (!valid(par) || par.length !== 2) continue
+
+            const ahora = Date.now()
+            for (const p of mem.pendientesIdentidad.values()) {
+                if (!autorizado(p.chat) || !valid(p.refs) || !same(p.refs, par) ||
+                    !valid(ids(p.refs, par)) || mem.pendientesAuto.has(p.key)) continue
+                if (p.ultimoEvento && ahora - p.ultimoEvento < CONFIG.cooldownPendiente) continue
+                if (mem.pendientesAuto.size >= CONFIG.maxCola) break
+                p.ultimoEvento = ahora
+                p.proximo = ahora + CONFIG.cooldownPendiente
+                // No alimentar la caché ni escribir la lista negra con el evento.
+                // Exigir corroboración explícita mediante metadata del grupo.
+                mem.pendientesAuto.set(p.key, { conn, key: p.key, parEvento: par })
+                programados = true
+            }
+        } catch (error) {
+            console.warn('[BLACKLIST LID EVENTO]', error.message)
+        }
+    }
+    if (programados) iniciarProcesador()
+}
+
+function activarEventoIdentidad(conn) {
+    const ev = conn?.ev
+    if (!ev || typeof ev.on !== 'function') return
+    const anterior = mem.listenersIdentidad.get(ev)
+    if (anterior?.instancia === INSTANCIA_IDENTIDAD) return
+    if (anterior) {
+        const quitar = ev.off || ev.removeListener
+        if (typeof quitar !== 'function') return
+        quitar.call(ev, 'lid-mapping.update', anterior.listener)
+    }
+    const listener = dato => recibirMapeoBaileys(conn, dato)
+    ev.on('lid-mapping.update', listener)
+    mem.listenersIdentidad.set(ev, { instancia: INSTANCIA_IDENTIDAD, listener })
+}
+
+async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = new Map(), parEvento = null) {
     if (mem.pendientesIdentidad.get(item.key) !== item) return 'omitido'
     if (!autorizado(item.chat)) { quitarPendiente(item); return 'desautorizado' }
     if (paused()) return 'pendiente'
@@ -2216,6 +2383,17 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
             meta = await metadata(conn, item.chat)
             if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
             metadatos.set(item.chat, meta)
+        }
+        if (parEvento) {
+            const corroborados = meta.participants.filter(p => {
+                const reales = pids(p)
+                return valid(reales) && reales.length === 2 &&
+                    parEvento.every(id => reales.includes(id)) &&
+                    same(item.refs, reales)
+            })
+            if (corroborados.length !== 1) {
+                return cambiarPendiente(item, 'Nueva señal PN/LID recibida; falta confirmación explícita en el grupo.')
+            }
         }
         let refs = await resolver(conn, item.refs, true)
         let p = persona(meta, refs)
@@ -2449,7 +2627,7 @@ function iniciarProcesador() {
                     const [key, tarea] = pendienteAuto
                     mem.pendientesAuto.delete(key)
                     const item = mem.pendientesIdentidad.get(key)
-                    if (item) await revisarPendiente(tarea.conn, item)
+                    if (item) await revisarPendiente(tarea.conn, item, new Map(), new Map(), tarea.parEvento || null)
                     if (paused() && mem.pendientesIdentidad.has(key)) {
                         mem.pendientesAuto.set(key, tarea)
                     }
@@ -2998,6 +3176,7 @@ const handler = async (
         return
     }
 
+    activarEventoIdentidad(conn)
     const input = String(text).trim()
 
     try {
@@ -3094,6 +3273,7 @@ handler.all = async function (m) {
     // Evitar que el comando del owner
     // tenga que esperar una expulsión.
 
+    if (autorizado(m.chat)) activarEventoIdentidad(this)
     auto(
         this,
         m,
@@ -3118,6 +3298,7 @@ handler.before = async function (
         return false
     }
 
+    if (autorizado(m.chat)) activarEventoIdentidad(conn || this)
     for (
         const user of
         m.messageStubParameters || []
@@ -3156,5 +3337,9 @@ handler.help = [
 
 handler.tags = ['owner']
 handler.group = true
+
+// Recuperar pendientes una vez por arranque; compatibilidad con recargas.
+cargarPendientesDisco()
+if (global.conn?.ev) activarEventoIdentidad(global.conn)
 
 export default handler

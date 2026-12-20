@@ -1,6 +1,6 @@
 // 📂 plugins/grupo-contador.js
-// 🏆 CONTADOR ULTRA V2.0
-// Members Only Edition
+// 🏆 CONTADOR ULTRA V3.0
+// RETO DE ACTIVIDAD EDITION
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
 
 import fs from 'node:fs'
@@ -12,6 +12,12 @@ import path from 'node:path'
 
 const CONFIG = {
     maxRanking: 10,
+    // Meta por integrante, acumulada desde el último reset.
+    metaPremio: 2000,
+    mostrarPremio: true, // false: oculta TODO lo relacionado con el premio.
+    // No se envían avisos automáticos ni se entregan premios desde el bot.
+    cacheRoles: 15000,
+    cacheNegativa: 15000,
     maxDuplicados: 20000,
     tiempoDuplicados: 10 * 60 * 1000,
     intervaloGuardado: 15000,
@@ -40,6 +46,7 @@ if (!globalThis[KEY]) {
 }
 
 const memoria = globalThis[KEY]
+if (!(memoria.resolviendo instanceof Map)) memoria.resolviendo = new Map()
 
 // ============================================================
 // 📁 BASE DE DATOS
@@ -169,7 +176,7 @@ function obtenerChat(jid) {
 // 👤 NORMALIZACIÓN PN / LID
 // ============================================================
 
-function normalizarJid(value) {
+function normalizarJid(value, dominio = 's.whatsapp.net') {
 
     let jid = String(value || '')
         .trim()
@@ -177,7 +184,7 @@ function normalizarJid(value) {
         .replace(/:\d+@/, '@')
         .replace(/@c\.us$/, '@s.whatsapp.net')
 
-    if (/^\+?[\d -]+$/.test(jid)) jid = jid.replace(/\D/g, '') + '@s.whatsapp.net'
+    if (/^\+?[\d -]+$/.test(jid)) jid = jid.replace(/\D/g, '') + '@' + dominio
 
     return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
         ? jid
@@ -241,118 +248,78 @@ async function conTimeout(promesa, tiempo) {
 // 🔄 RESOLVER IDENTIDADES
 // ============================================================
 
-async function resolverIdentidad(conn, m) {
+function guardarIdentidad(ids) {
+    if (!identidadValida(ids)) return []
+    const ahora = Date.now()
+    // Una asociación conflictiva no debe fusionar estadísticas.
+    if (ids.length === 2 && ids.some(id => {
+        const previo = memoria.identidades.get(id)
+        return previo?.expira > ahora && previo.ids?.length === 2 &&
+            !identidadValida(obtenerIds(ids, previo.ids))
+    })) return []
 
-    const base = obtenerIds(
-        m.sender,
-        m.key?.participant,
-        m.key?.participantAlt
-    )
-
-    if (!identidadValida(base)) return []
-
-    if (base.length === 2) {
-        return base
+    for (const id of ids) {
+        const previo = memoria.identidades.get(id)
+        if (ids.length === 1 && previo?.expira > ahora && previo.ids?.length === 2) {
+            return previo.ids
+        }
+        memoria.identidades.delete(id)
+        memoria.identidades.set(id, {
+            ids,
+            expira: ahora + (ids.length === 2 ? CONFIG.cacheIdentidad : CONFIG.cacheNegativa)
+        })
     }
 
+    while (memoria.identidades.size > CONFIG.maxCache) {
+        memoria.identidades.delete(memoria.identidades.keys().next().value)
+    }
+    return ids
+}
+
+async function resolverIdentidad(conn, m) {
+    const base = obtenerIds(
+        m.sender, m.senderAlt, m.senderPn,
+        normalizarJid(m.senderLid, 'lid'),
+        m.key?.participant, m.key?.participantAlt,
+        m.key?.participantPn, normalizarJid(m.key?.participantLid, 'lid')
+    )
+    if (!identidadValida(base)) return []
+    if (base.length === 2) return guardarIdentidad(base)
+
     const jid = base[0]
-
     const cache = memoria.identidades.get(jid)
-
-    if (
-        cache &&
-        cache.expira > Date.now()
-    ) {
+    if (cache?.expira > Date.now() && cache.ids.includes(jid) && identidadValida(cache.ids)) {
         return cache.ids
     }
 
-    const mapping =
-        conn?.signalRepository?.lidMapping
-
-    let ids = base
-
-    try {
-
-        if (jid.endsWith('@lid')) {
-
-            if (
-                typeof mapping?.getPNForLID ===
-                'function'
-            ) {
-
-                const pn = await conTimeout(
-                    Promise.resolve(
-                        mapping.getPNForLID(jid)
-                    ),
+    const pendiente = memoria.resolviendo.get(jid)
+    if (pendiente?.conn === conn) return pendiente.tarea
+    const tarea = (async () => {
+        const mapping = conn?.signalRepository?.lidMapping
+        const esLid = jid.endsWith('@lid')
+        const dominio = esLid ? 's.whatsapp.net' : 'lid'
+        const method = esLid ? mapping?.getPNForLID : mapping?.getLIDForPN
+        let ids = base
+        if (typeof method === 'function') {
+            try {
+                const result = await conTimeout(
+                    Promise.resolve().then(() => method.call(mapping, jid)),
                     CONFIG.timeoutLid
                 )
-
-                const candidato = obtenerIds(
-                    jid,
-                    pn
-                )
-
-                if (identidadValida(candidato)) {
-                    ids = candidato
+                const par = normalizarJid(result, dominio)
+                if (par && par.endsWith('@' + dominio)) {
+                    const candidato = obtenerIds(jid, par)
+                    if (identidadValida(candidato)) ids = candidato
                 }
-            }
-
-        } else {
-
-            if (
-                typeof mapping?.getLIDForPN ===
-                'function'
-            ) {
-
-                const lid = await conTimeout(
-                    Promise.resolve(
-                        mapping.getLIDForPN(jid)
-                    ),
-                    CONFIG.timeoutLid
-                )
-
-                const candidato = obtenerIds(
-                    jid,
-                    lid
-                )
-
-                if (identidadValida(candidato)) {
-                    ids = candidato
-                }
-            }
+            } catch {}
         }
-
-    } catch {
-
-        // Mantener la identidad original.
+        return guardarIdentidad(ids)
+    })()
+    memoria.resolviendo.set(jid, { conn, tarea })
+    try { return await tarea }
+    finally {
+        if (memoria.resolviendo.get(jid)?.tarea === tarea) memoria.resolviendo.delete(jid)
     }
-
-    if (ids.length === 2) {
-
-        for (const id of ids) {
-
-            memoria.identidades.delete(id)
-
-            memoria.identidades.set(id, {
-                ids,
-                expira:
-                    Date.now() +
-                    CONFIG.cacheIdentidad
-            })
-        }
-    }
-
-    while (
-        memoria.identidades.size >
-        CONFIG.maxCache
-    ) {
-
-        memoria.identidades.delete(
-            memoria.identidades.keys().next().value
-        )
-    }
-
-    return ids
 }
 
 // ============================================================
@@ -576,12 +543,12 @@ async function rolesGrupo(conn, jid, fresco = false) {
     const tarea = (async () => {
         const meta = await conTimeout(Promise.resolve().then(() => conn.groupMetadata(jid)), 8000)
         if (!Array.isArray(meta?.participants) || !meta.participants.length) throw new Error('Roles no disponibles')
-        const protegidos = obtenerIds(idsOwners(), idsPersona(conn.user), meta.owner)
+        const protegidos = obtenerIds(idsOwners(), idsPersona(conn.user), meta.owner, meta.ownerPn)
         const lista = []
         for (const p of meta.participants) {
             const ids = idsPersona(p)
             if (!identidadValida(ids)) continue
-            const admin = Boolean(p.admin || p.isAdmin || p.isSuperAdmin)
+            const admin = p.admin === true || ['admin', 'superadmin'].includes(p.admin) || p.isAdmin === true || p.isSuperAdmin === true
             lista.push({ ids, admin })
             if (admin) protegidos.push(...ids)
         }
@@ -593,7 +560,7 @@ async function rolesGrupo(conn, jid, fresco = false) {
         }
         const excluidos = [...new Set(protegidos)]
         const comunes = lista.filter(p => !p.admin && !coinciden(p.ids, excluidos)).map(p => p.ids)
-        roles.set(jid, {conn, lista: comunes, vence: Date.now() + 15000})
+        roles.set(jid, {conn, lista: comunes, vence: Date.now() + CONFIG.cacheRoles})
         while (roles.size > 1000) roles.delete(roles.keys().next().value)
         return comunes
     })()
@@ -602,44 +569,46 @@ async function rolesGrupo(conn, jid, fresco = false) {
         if (consultasRoles.get(jid)?.tarea === tarea) consultasRoles.delete(jid)
     }
 }
+function participanteComun(ids, comunes) {
+    if (!identidadValida(ids) || coinciden(ids, idsOwners())) return null
+    const candidatos = comunes.filter(p => coinciden(p, ids))
+    if (candidatos.length !== 1 || !identidadValida(obtenerIds(ids, candidatos[0]))) return null
+    return candidatos[0]
+}
+
 function miembroComun(ids, comunes) {
-    return !coinciden(ids, idsOwners()) && comunes.some(p => coinciden(p, ids))
+    return Boolean(participanteComun(ids, comunes))
 }
 
 function obtenerRanking(grupo, comunes) {
+    const resultados = new Map()
+    for (const [jid, usuario] of Object.entries(grupo.usuarios || {})) {
+        if (!usuario || typeof usuario !== 'object') continue
+        const cantidad = Number(usuario.mensajes)
+        if (!Number.isSafeInteger(cantidad) || cantidad <= 0) continue
+        const ids = obtenerIds(jid, usuario.ids || [])
+        const miembro = participanteComun(ids, comunes)
+        if (!miembro) continue
+        const clave = miembro.find(id => id.endsWith('@s.whatsapp.net')) || miembro[0]
+        const anterior = resultados.get(clave)
+        const unidos = obtenerIds(ids, miembro, anterior?.ids || [])
+        if (!identidadValida(unidos)) continue
 
-    return Object.entries(grupo.usuarios)
-
-        .map(([jid, usuario]) => ({
-            jid,
-
-            mencion:
-                normalizarJid(usuario.mencion) ||
-                normalizarJid(jid),
-
-            ids: obtenerIds(
-                jid,
-                usuario.ids || []
-            ),
-
-            mensajes:
-                Number(usuario.mensajes) || 0,
-
-            primero: usuario.primero || 0,
-
-            ultimo: usuario.ultimo || 0
-        }))
-
-        .filter(usuario =>
-            usuario.mencion &&
-            usuario.mensajes > 0 && miembroComun(usuario.ids, comunes)
-        )
-
-        .sort((a, b) =>
-            b.mensajes - a.mensajes ||
-            a.primero - b.primero ||
-            a.jid.localeCompare(b.jid)
-        )
+        const primero = Number(usuario.primero) || 0
+        const ultimo = Number(usuario.ultimo) || 0
+        resultados.set(clave, {
+            jid: clave,
+            // La dirección real del participante en este grupo, no un alias antiguo.
+            mencion: miembro[0],
+            ids: unidos,
+            mensajes: cantidad + (anterior?.mensajes || 0),
+            primero: anterior?.primero && primero ? Math.min(anterior.primero, primero) : primero || anterior?.primero || 0,
+            ultimo: Math.max(ultimo, anterior?.ultimo || 0)
+        })
+    }
+    return [...resultados.values()].sort((a, b) =>
+        b.mensajes - a.mensajes || a.primero - b.primero || a.jid.localeCompare(b.jid)
+    )
 }
 
 function formato(numero) {
@@ -669,402 +638,224 @@ function etiqueta(jid) {
 }
 
 // ============================================================
+// 🎨 PRESENTACIÓN
+// ============================================================
+
+const linea = '━━━━━━━━━━━━━━━━━━━━━━'
+
+function panel(titulo, cuerpo) {
+    return `╭━━━━━━━━━━━━━━━━━━━━━━╮
+┃ 🤖 *WHATSAPP-BOT*
+┃ ${titulo}
+╰━━━━━━━━━━━━━━━━━━━━━━╯
+
+${cuerpo}`
+}
+
+function metaActiva() {
+    return CONFIG.mostrarPremio === true &&
+        Number.isSafeInteger(CONFIG.metaPremio) && CONFIG.metaPremio > 0
+}
+
+function premio() {
+    if (!metaActiva()) return ''
+    return `🎁 *PREMIO SORPRESA*
+Quien llegue a *${formato(CONFIG.metaPremio)} mensajes* recibirá un premio sorpresa.
+_¡Participá sin hacer spam!_`
+}
+
+function progreso(cantidad) {
+    if (!metaActiva()) return ''
+    const meta = CONFIG.metaPremio
+    const porc = Math.min(100, Math.max(0, cantidad / meta * 100))
+    const llenos = Math.floor(porc / 10)
+    const barra = '█'.repeat(llenos) + '░'.repeat(10 - llenos)
+
+    return `🎯 *Meta:* ${formato(cantidad)} / ${formato(meta)}
+${barra} ${Math.floor(porc)}%
+${cantidad >= meta ? '🎁 *¡Meta alcanzada!*' : 'Faltan *' + formato(meta - cantidad) + '* mensajes.'}`
+}
+
+function estadoContador(chat) {
+    return chat.contador === true ? '🟢 Activado' : '🔴 En pausa'
+}
+
+function sumarRanking(ranking) {
+    return ranking.reduce((suma, p) => suma + p.mensajes, 0)
+}
+
+function resumen(ranking, comunes, chat, grupo) {
+    const total = sumarRanking(ranking)
+    const n = ranking.length
+    const metas = metaActiva()
+        ? '\n🎁 Meta alcanzada: ' + formato(ranking.filter(p => p.mensajes >= CONFIG.metaPremio).length)
+        : ''
+    return `📨 Mensajes: *${formato(total)}*
+👥 Integrantes con actividad: *${formato(n)} / ${formato(comunes.length)}*
+📈 Promedio por participante activo: *${formato(n ? Math.round(total / n) : 0)}*${metas}
+⚙️ Contador: ${estadoContador(chat)}
+📅 Desde: ${fecha(grupo.inicio)}`
+}
+
+function porcentaje(cantidad, total) {
+    return (total > 0 ? cantidad / total * 100 : 0).toLocaleString('es-UY', {
+        minimumFractionDigits: 1, maximumFractionDigits: 1
+    }) + '%'
+}
+
+function conBloques(...partes) {
+    return partes.filter(Boolean).join('\n\n' + linea + '\n\n')
+}
+
+// ============================================================
 // 🚀 COMANDOS PRINCIPALES — SOLO OWNERS
 // ============================================================
 
-const handler = async (m, {
-    conn,
-    command,
-    isOwner,
-    isROwner
-}) => {
-
-    // Exclusivamente grupos.
-
-    if (!m.isGroup) return
-
-    if (
-        typeof m.chat !== 'string' ||
-        !m.chat.endsWith('@g.us')
-    ) return
-
-    // ========================================================
-    // 👑 PROTECCIÓN EXCLUSIVA DE OWNERS
-    // ========================================================
-
+const handler = async (m, { conn, command, isOwner, isROwner, usedPrefix = '.' }) => {
+    if (!conn || !m.isGroup || typeof m.chat !== 'string' || !m.chat.endsWith('@g.us')) return
     if (!isOwner && !isROwner) return
 
     const chat = obtenerChat(m.chat)
-
     if (!chat) return
-
-    const cmd = String(command || '')
-        .toLowerCase()
+    const cmd = String(command || '').toLowerCase()
+    const p = usedPrefix || '.'
 
     try {
-
-        // ====================================================
-        // ⚙️ ACTIVAR / DESACTIVAR
-        // ====================================================
-
         if (cmd === 'contador') {
-
             const grupo = obtenerGrupo(m.chat)
-
-            const comunes = await rolesGrupo(conn, m.chat, true)
-            chat.contador =
-                chat.contador !== true
-
-            memoria.generaciones.set(
-                m.chat,
-                (memoria.generaciones.get(m.chat) || 0) + 1
-            )
-
+            // El estado se puede modificar incluso si falla la consulta de estadísticas.
+            chat.contador = chat.contador !== true
+            memoria.generaciones.set(m.chat, (memoria.generaciones.get(m.chat) || 0) + 1)
             marcarGuardado()
+            let datos
+            try {
+                const comunes = await rolesGrupo(conn, m.chat, true)
+                datos = resumen(obtenerRanking(grupo, comunes), comunes, chat, grupo)
+            } catch {
+                datos = `⚙️ Contador: ${estadoContador(chat)}
+⚠️ Estadísticas temporalmente no disponibles.`
+            }
 
-            const ranking = obtenerRanking(grupo, comunes)
-
-            const total = ranking.reduce(
-                (suma, user) =>
-                    suma + user.mensajes,
-                0
-            )
-
-            const mensaje = `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 🤖 *WHATSAPP-BOT*
-┃ 📊 *CONTADOR ULTRA*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-${chat.contador
-    ? '🟢 *ACTIVADO*'
-    : '🔴 *DESACTIVADO*'}
-
-${chat.contador
-    ? '📨 Los mensajes comenzarán a contabilizarse.'
-    : '🔕 El contador quedó en pausa.'}
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-📊 *Mensajes:* ${formato(total)}
-👥 *Miembros comunes:* ${ranking.length}
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-🏆 *.topmensajes*
-👑 *.masactivo*
-👤 *.mismensajes*
-🗑️ *.resetcontador*
-
-💾 Las estadísticas se conservan.
-👑 Comandos exclusivos de owners.
-🛡️ Owners y admins excluidos del contador.
-
-> Members Only Edition V2.0
-`.trim()
-
-            return m.reply(mensaje)
+            return conn.sendMessage(m.chat, {
+                text: panel('📊 *CONTADOR DE ACTIVIDAD*', conBloques(
+                    chat.contador === true ? '✅ *Contador activado.*' : '💤 *Contador en pausa.*\nLos datos se conservan.',
+                    datos,
+                    chat.contador === true ? premio() : '',
+                    `🏆 ${p}topmensajes — Ranking
+👑 ${p}masactivo — Líder
+👤 ${p}mismensajes @usuario — Consultar
+🗑️ ${p}resetcontador — Reiniciar`
+                ))
+            })
         }
-
-        // ====================================================
-        // 🗑️ REINICIAR ESTADÍSTICAS
-        // ====================================================
 
         if (cmd === 'resetcontador') {
-
             const db = cargarDB()
-
-            memoria.generaciones.set(
-                m.chat,
-                (memoria.generaciones.get(m.chat) || 0) + 1
-            )
-
-            db.grupos[m.chat] = {
-                inicio: Date.now(),
-                usuarios: {}
-            }
-
+            memoria.generaciones.set(m.chat, (memoria.generaciones.get(m.chat) || 0) + 1)
+            db.grupos[m.chat] = { inicio: Date.now(), usuarios: {} }
             memoria.modificado = true
-
             guardarDB()
-
             if (memoria.modificado) {
-
                 marcarGuardado()
-
-                return m.reply(
-                    '⚠️ Estadísticas reiniciadas en memoria. El guardado está pendiente.'
-                )
+                return m.reply('⚠️ Estadísticas reiniciadas en memoria. El guardado sigue pendiente.')
             }
 
-            return m.reply(`
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 📊 *CONTADOR ULTRA*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-🗑️ *Estadísticas reiniciadas.*
-
-📨 Mensajes: *0*
-👥 Usuarios: *0*
-
-⚙️ Contador: ${chat.contador === true
-    ? '🟢 ACTIVADO'
-    : '🔴 DESACTIVADO'}
-
-> WHATSAPP-BOT
-`.trim())
+            return conn.sendMessage(m.chat, {
+                text: panel('♻️ *ESTADÍSTICAS REINICIADAS*', conBloques(
+                    `📨 Mensajes: *0*
+👥 Integrantes con actividad: *0*
+⚙️ Contador: ${estadoContador(chat)}`,
+                    chat.contador === true ? premio() : ''
+                ))
+            })
         }
-
-        // ====================================================
-        // 📊 CONSULTAS EXCLUSIVAS DE OWNERS
-        // ====================================================
 
         const grupo = obtenerGrupo(m.chat)
-
         const comunes = await rolesGrupo(conn, m.chat, true)
         const ranking = obtenerRanking(grupo, comunes)
+        const total = sumarRanking(ranking)
 
-        const total = ranking.reduce(
-            (suma, user) =>
-                suma + user.mensajes,
-            0
-        )
-
-        const estado =
-            chat.contador === true
-                ? '🟢 ACTIVADO'
-                : '🔴 DESACTIVADO'
-
-        if (!ranking.length) {
-
-            return m.reply(`
-📊 *CONTADOR ULTRA*
-
-Todavía no hay mensajes registrados.
-
-⚙️ Estado: ${estado}
-
-💡 Usá *.contador* para activarlo si está desactivado.
-`.trim())
-        }
-
-        // ====================================================
-        // 🏆 TOP DE MENSAJES
-        // ====================================================
-
-        if (
-            /^(topmensajes|topmsg|rankingmensajes)$/
-                .test(cmd)
-        ) {
-
-            const top = ranking.slice(
-                0,
-                CONFIG.maxRanking
-            )
-
-            const medallas = [
-                '🥇',
-                '🥈',
-                '🥉'
-            ]
-
-            const lista = top.map(
-                (usuario, i) => {
-
-                    const posicion =
-                        medallas[i] ||
-                        `*${i + 1}.*`
-
-                    return `${posicion} ${etiqueta(usuario.mencion)}
-└─ 📨 *${formato(usuario.mensajes)} mensajes*`
-                }
-            ).join('\n\n')
-
-            const primero = ranking[0]
-
-            const mensaje = `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 🏆 *TOP DE ACTIVIDAD*
-┃ 🤖 *WHATSAPP-BOT*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-${lista}
-
-━━━━━━━━━━━━━━━━━━━━━━
-👑 *USUARIO MÁS ACTIVO*
-━━━━━━━━━━━━━━━━━━━━━━
-
-👤 ${etiqueta(primero.mencion)}
-📨 *${formato(primero.mensajes)} mensajes*
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-📊 *Total:* ${formato(total)} mensajes
-👥 *Miembros comunes:* ${ranking.length}
-⚙️ *Contador:* ${estado}
-
-📅 *Desde:* ${fecha(grupo.inicio)}
-
-> Members Only Edition V2.0
-`.trim()
-
-            return conn.sendMessage(
-                m.chat,
-                {
-                    text: mensaje,
-
-                    mentions: [...new Set(
-                        top.map(
-                            user => user.mencion
-                        )
-                    )]
-                },
-                { quoted: m }
-            )
-        }
-
-        // ====================================================
-        // 👑 USUARIO MÁS ACTIVO
-        // ====================================================
-
-        if (
-            /^(masactivo|másactivo)$/.test(cmd)
-        ) {
-
-            const usuario = ranking[0]
-
-            const porcentaje = total
-                ? (
-                    usuario.mensajes /
-                    total * 100
-                ).toFixed(1)
-                : '0'
-
-            const mensaje = `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 👑 *USUARIO MÁS ACTIVO*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-🏆 *REY DE LA ACTIVIDAD*
-
-👤 ${etiqueta(usuario.mencion)}
-
-📨 *Mensajes:* ${formato(usuario.mensajes)}
-
-📊 *Participación:* ${porcentaje}%
-
-🥇 *Posición:* 1 de ${ranking.length}
-
-🕐 *Última actividad:*
-${fecha(usuario.ultimo)}
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-🔥 ¡Nadie supera su actividad!
-
-📊 Total de miembros comunes: *${formato(total)}*
-
-⚙️ Contador: ${estado}
-
-> WHATSAPP-BOT
-`.trim()
-
-            return conn.sendMessage(
-                m.chat,
-                {
-                    text: mensaje,
-                    mentions: [usuario.mencion]
-                },
-                { quoted: m }
-            )
-        }
-
-        // ====================================================
-        // 👤 MIS MENSAJES
-        // ====================================================
-
-        if (
-            /^(mismensajes|mismsg)$/.test(cmd)
-        ) {
-
-            const ids = await resolverIdentidad(
-                conn,
-                m
-            )
-
-            if (!ids.length) {
-
-                return m.reply(
-                    '⚠️ No pude identificar tu usuario.'
-                )
+        if (/^(mismensajes|mismsg)$/.test(cmd)) {
+            const mencionados = obtenerIds(m.mentionedJid || [])
+            const citado = obtenerIds(m.quoted?.sender, m.quoted?.senderAlt,
+                m.quoted?.key?.participant, m.quoted?.key?.participantAlt)
+            let refs = mencionados.length ? mencionados : citado.length ? citado : await resolverIdentidad(conn, m)
+            if (!identidadValida(refs)) return m.reply('⚠️ Mencioná o citá a un único integrante.')
+            let miembro = participanteComun(refs, comunes)
+            if (!miembro && refs.length === 1) {
+                refs = await resolverIdentidad(conn, { sender: refs[0] })
+                miembro = participanteComun(refs, comunes)
+            }
+            if (!miembro) {
+                return m.reply(`⚠️ Solo se contabilizan integrantes comunes.
+Mencioná a uno o respondé a su mensaje: *${p}mismensajes*.`)
             }
 
-            if (!miembroComun(ids, comunes)) return m.reply('👑 Owners y administradores están excluidos de las estadísticas.')
-
-            const posicion = ranking.findIndex(
-                usuario =>
-                    coinciden(usuario.ids, ids)
-            )
-
+            const posicion = ranking.findIndex(u => coinciden(u.ids, miembro))
             const usuario = ranking[posicion]
-
-            const cantidad =
-                usuario?.mensajes || 0
-
-            const porcentaje = total
-                ? (cantidad / total * 100)
-                    .toFixed(1)
-                : '0'
-
-            const mencion =
-                normalizarJid(m.sender) ||
-                ids[0]
-
-            const mensaje = `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 👤 *MI ACTIVIDAD*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-👤 *Usuario:* ${etiqueta(mencion)}
-
-📨 *Mensajes:* ${formato(cantidad)}
-
-🏆 *Posición:* ${posicion >= 0
-    ? `${posicion + 1} de ${ranking.length}`
-    : 'Sin posición'}
-
-📊 *Participación:* ${porcentaje}%
-
-🕐 *Última actividad:*
-${fecha(usuario?.ultimo)}
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-⚙️ Contador: ${estado}
-
-> WHATSAPP-BOT
-`.trim()
-
-            return conn.sendMessage(
-                m.chat,
-                {
-                    text: mensaje,
-                    mentions: [mencion]
-                },
-                { quoted: m }
-            )
+            const cantidad = usuario?.mensajes || 0
+            return conn.sendMessage(m.chat, {
+                text: panel('👤 *ACTIVIDAD DEL USUARIO*', conBloques(
+                    `👤 ${etiqueta(miembro[0])}
+📨 Mensajes: *${formato(cantidad)}*
+🏆 Posición: *${posicion >= 0 ? (posicion + 1) + ' de ' + ranking.length : 'Sin posición'}*
+📊 Participación: *${porcentaje(cantidad, total)}*
+🕐 Última actividad: ${fecha(usuario?.ultimo)}`,
+                    progreso(cantidad),
+                    `⚙️ Contador: ${estadoContador(chat)}`
+                )),
+                mentions: [miembro[0]]
+            })
         }
 
+        if (!ranking.length) {
+            return conn.sendMessage(m.chat, {
+                text: panel('📊 *ACTIVIDAD DEL GRUPO*', conBloques(
+                    'Todavía no hay mensajes registrados de integrantes comunes.',
+                    resumen(ranking, comunes, chat, grupo),
+                    chat.contador === true ? premio() : ''
+                ))
+            })
+        }
+
+        if (/^(topmensajes|topmsg|rankingmensajes)$/.test(cmd)) {
+            const top = ranking.slice(0, CONFIG.maxRanking)
+            const medallas = ['🥇', '🥈', '🥉']
+            const listado = top.map((u, i) =>
+                `${medallas[i] || (i + 1) + '.'} ${etiqueta(u.mencion)} — *${formato(u.mensajes)}*${metaActiva() && u.mensajes >= CONFIG.metaPremio ? ' 🎁' : ''}`
+            ).join('\n')
+            const primero = top[0]
+            const segundo = ranking[1]
+            const diferencia = segundo ? '\n📈 Ventaja sobre el segundo: ' + formato(primero.mensajes - segundo.mensajes) : ''
+            return conn.sendMessage(m.chat, {
+                text: panel('🏆 *RANKING DE ACTIVIDAD*', conBloques(
+                    listado,
+                    resumen(ranking, comunes, chat, grupo) + diferencia,
+                    metaActiva() ? progreso(primero.mensajes) + '\n\n' + premio() : ''
+                )),
+                mentions: [...new Set(top.map(u => u.mencion))]
+            })
+        }
+
+        if (/^(masactivo|másactivo)$/.test(cmd)) {
+            const primero = ranking[0]
+            const segundo = ranking[1]
+            return conn.sendMessage(m.chat, {
+                text: panel('👑 *USUARIO MÁS ACTIVO*', conBloques(
+                    `🥇 ${etiqueta(primero.mencion)}
+📨 Mensajes: *${formato(primero.mensajes)}*
+📊 Participación: *${porcentaje(primero.mensajes, total)}*
+🏆 Posición: *1 de ${ranking.length}*
+🕐 Última actividad: ${fecha(primero.ultimo)}${segundo ? '\n📈 Ventaja: ' + formato(primero.mensajes - segundo.mensajes) + ' mensajes' : ''}`,
+                    progreso(primero.mensajes),
+                    `⚙️ Contador: ${estadoContador(chat)}`
+                )),
+                mentions: [primero.mencion]
+            })
+        }
     } catch (error) {
-
-        console.error(
-            '[CONTADOR]',
-            error.message
-        )
-
-        return m.reply(
-            '⚠️ No pude consultar las estadísticas.'
-        )
+        console.error('[CONTADOR]', error.message)
+        return m.reply('⚠️ No pude consultar las estadísticas.')
     }
 }
 
@@ -1098,7 +889,10 @@ handler.all = async function (m) {
         if (!ids.length) return
 
         const comunes = await rolesGrupo(this, m.chat)
-        if (!miembroComun(ids, comunes)) return
+        const miembro = participanteComun(ids, comunes)
+        if (!miembro) return
+        const confirmados = obtenerIds(ids, miembro)
+        if (!identidadValida(confirmados)) return
 
         const actual =
             global.db?.data?.chats?.[m.chat]
@@ -1122,8 +916,8 @@ handler.all = async function (m) {
 
         registrarMensaje(
             grupo,
-            ids,
-            m.sender
+            confirmados,
+            miembro[0]
         )
 
     } catch (error) {

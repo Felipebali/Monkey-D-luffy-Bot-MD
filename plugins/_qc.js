@@ -2,13 +2,13 @@
 /**
  * 📂 plugins/_qc.js
  * ============================================================
- * WHATSAPP-BOT — QUOTE STICKER ULTRA V4.2
+ * WHATSAPP-BOT — QUOTE STICKER ULTRA V4.4
  * Premium Edition
  * ============================================================
  * 10 estilos premium.
  * Avatares aleatorios.
  * Compatible con PN / LID.
- * Fuentes alternativas y emojis a color (fuente local incluida).
+ * Fuentes alternativas y emojis a color (método de fuentes compartido con TTP).
  * WebP transparente de 512x512.
  * Sin cooldown.
  * Independiente de .juegos.
@@ -205,31 +205,65 @@ const bold = registerFont(
     'QCRobotoBold'
 )
 
-// Fuente local para funcionar incluso en contenedores Linux sin fuentes emoji.
-// Se registra con un alias propio para no depender del fallback del sistema.
-const EMOJI_FAMILY = 'QCColorEmoji'
-const emojiFont = (() => {
+// ============================================================
+// 😂 EMOJIS A COLOR — COMPATIBLE CON TTP V2.4
+// ============================================================
+// Reutiliza TTPEmoji si TTP ya cargó la fuente. Si QC inicia antes,
+// busca de manera independiente en las mismas rutas que TTP.
+// También acepta la fuente de la edición QC anterior, si existe.
+
+const EMOJI_ALIAS = 'TTPEmoji'
+let emojiFamily = 'Noto Color Emoji'
+
+function fontRegistered(family) {
+    try {
+        return typeof GlobalFonts.has === 'function' && GlobalFonts.has(family)
+    } catch {
+        return false
+    }
+}
+
+function loadEmojiFont() {
+    if (fontRegistered(EMOJI_ALIAS)) {
+        emojiFamily = EMOJI_ALIAS
+        console.log('[QC] Reutilizando fuente de emojis del TTP.')
+        return true
+    }
+
     const candidates = [
-        fileURLToPath(new URL('../assets/qc/NotoColorEmoji.ttf', import.meta.url)),
-        fileURLToPath(new URL('./qc-assets/NotoColorEmoji.ttf', import.meta.url)),
-        path.resolve('assets/qc/NotoColorEmoji.ttf'),
+        path.resolve(process.cwd(), 'fonts/NotoColorEmoji.ttf'),
+        path.resolve(process.cwd(), 'assets/fonts/NotoColorEmoji.ttf'),
+        path.resolve(process.cwd(), 'media/fonts/NotoColorEmoji.ttf'),
+        path.resolve(process.cwd(), 'src/fonts/NotoColorEmoji.ttf'),
         '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
-        '/usr/share/fonts/noto/NotoColorEmoji.ttf'
+        '/usr/share/fonts/noto/NotoColorEmoji.ttf',
+        '/usr/local/share/fonts/NotoColorEmoji.ttf',
+        'C:/Windows/Fonts/seguiemj.ttf',
+        path.resolve(process.cwd(), 'assets/qc/NotoColorEmoji.ttf'),
+        fileURLToPath(new URL('../assets/qc/NotoColorEmoji.ttf', import.meta.url)),
+        fileURLToPath(new URL('./qc-assets/NotoColorEmoji.ttf', import.meta.url))
     ]
 
     for (const fontFile of new Set(candidates)) {
         try {
             if (existsSync(fontFile) &&
-                GlobalFonts.registerFromPath(fontFile, EMOJI_FAMILY)) {
-                console.log('[QC] Fuente de emojis a color cargada.')
+                GlobalFonts.registerFromPath(fontFile, EMOJI_ALIAS)) {
+                emojiFamily = EMOJI_ALIAS
+                console.log('[QC] Fuente de emojis compatible con TTP cargada.')
                 return true
             }
         } catch {}
     }
 
-    console.warn('[QC] No se encontró NotoColorEmoji.ttf. Revisá assets/qc/.')
+    console.warn('[QC] Usando las fuentes de emojis del sistema, igual que TTP.')
     return false
-})()
+}
+
+loadEmojiFont()
+
+function fuenteEmoji(tam) {
+    return `400 ${tam}px "${emojiFamily}", "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif`
+}
 
 function setFont(ctx, size, strong = false) {
     const family = strong && bold
@@ -254,9 +288,9 @@ function isEmoji(part) {
 function richLayout(ctx, text) {
     const normalFont = ctx.font
     const size = Number(normalFont.match(/([\d.]+)px/)?.[1]) || 27
-    const colorFont = `${size}px "${EMOJI_FAMILY}", "Noto Color Emoji", sans-serif`
+    const colorFont = fuenteEmoji(size)
 
-    if (!emojiFont || !text || !/[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\u20E3\uFE0F]/u.test(text)) {
+    if (!text || !/[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\u20E3\uFE0F]/u.test(text)) {
         return [{ text, font: normalFont, width: ctx.measureText(text).width }]
     }
 
@@ -321,7 +355,7 @@ function drawRichText(ctx, text, x, y, maxWidth) {
 
 function menu(p) {
 
-    return `╭━━〔 💬 *QC ULTRA V4.2* 〕━━╮
+    return `╭━━〔 💬 *QC ULTRA V4.4* 〕━━╮
 ┃
 ┃ 📝 ${p}qc Hola mundo
 ┃ 💬 Citá un mensaje con ${p}qc
@@ -2004,6 +2038,11 @@ const handler = async (
         // ====================================================
         // 🎨 GENERAR IMAGEN
         // ====================================================
+
+        // TTP puede haberse cargado después de QC.
+        if (emojiFamily !== EMOJI_ALIAS && fontRegistered(EMOJI_ALIAS)) {
+            emojiFamily = EMOJI_ALIAS
+        }
 
         const png = generateQuote({
 

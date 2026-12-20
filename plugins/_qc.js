@@ -2,13 +2,13 @@
 /**
  * 📂 plugins/_qc.js
  * ============================================================
- * WHATSAPP-BOT — QUOTE STICKER ULTRA V4.1
+ * WHATSAPP-BOT — QUOTE STICKER ULTRA V4.2
  * Premium Edition
  * ============================================================
  * 10 estilos premium.
  * Avatares aleatorios.
  * Compatible con PN / LID.
- * Fuentes alternativas.
+ * Fuentes alternativas y emojis a color (fuente local incluida).
  * WebP transparente de 512x512.
  * Sin cooldown.
  * Independiente de .juegos.
@@ -25,6 +25,9 @@ import {
 import sharp from 'sharp'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 
 const require = createRequire(import.meta.url)
 
@@ -202,16 +205,114 @@ const bold = registerFont(
     'QCRobotoBold'
 )
 
-function setFont(ctx, size, strong = false) {
+// Fuente local para funcionar incluso en contenedores Linux sin fuentes emoji.
+// Se registra con un alias propio para no depender del fallback del sistema.
+const EMOJI_FAMILY = 'QCColorEmoji'
+const emojiFont = (() => {
+    const candidates = [
+        fileURLToPath(new URL('../assets/qc/NotoColorEmoji.ttf', import.meta.url)),
+        fileURLToPath(new URL('./qc-assets/NotoColorEmoji.ttf', import.meta.url)),
+        path.resolve('assets/qc/NotoColorEmoji.ttf'),
+        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
+        '/usr/share/fonts/noto/NotoColorEmoji.ttf'
+    ]
 
+    for (const fontFile of new Set(candidates)) {
+        try {
+            if (existsSync(fontFile) &&
+                GlobalFonts.registerFromPath(fontFile, EMOJI_FAMILY)) {
+                console.log('[QC] Fuente de emojis a color cargada.')
+                return true
+            }
+        } catch {}
+    }
+
+    console.warn('[QC] No se encontró NotoColorEmoji.ttf. Revisá assets/qc/.')
+    return false
+})()
+
+function setFont(ctx, size, strong = false) {
     const family = strong && bold
         ? 'QCRobotoBold'
         : regular
             ? 'QCRobotoRegular'
             : 'sans-serif'
 
+    // Los emojis se dibujan aparte: no poner su fuente en la cadena principal,
+    // porque algunas versiones de Skia eligen la fuente de emojis para letras.
     ctx.font =
-        `${strong && !bold ? 'bold ' : ''}${size}px ${family}, "Noto Color Emoji", sans-serif`
+        `${strong && !bold ? 'bold ' : ''}${size}px ${family}`
+}
+
+// Separa por grafemas, no por unidades UTF-16. Así conserva los tonos de piel,
+// banderas, corazones, teclas y secuencias unidas por ZWJ.
+function isEmoji(part) {
+    return !part.includes('\uFE0E') &&
+        /[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\u20E3\uFE0F]/u.test(part)
+}
+
+function richLayout(ctx, text) {
+    const normalFont = ctx.font
+    const size = Number(normalFont.match(/([\d.]+)px/)?.[1]) || 27
+    const colorFont = `${size}px "${EMOJI_FAMILY}", "Noto Color Emoji", sans-serif`
+
+    if (!emojiFont || !text || !/[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\u20E3\uFE0F]/u.test(text)) {
+        return [{ text, font: normalFont, width: ctx.measureText(text).width }]
+    }
+
+    const runs = []
+    let plain = ''
+    const flush = () => {
+        if (!plain) return
+        runs.push({ text: plain, font: normalFont })
+        plain = ''
+    }
+
+    for (const part of graphemes(text)) {
+        if (isEmoji(part)) {
+            flush()
+            // Cada emoji se dibuja completo, incluso cuando tiene varios codepoints.
+            runs.push({ text: part, font: colorFont })
+        } else {
+            plain += part
+        }
+    }
+    flush()
+
+    try {
+        for (const run of runs) {
+            ctx.font = run.font
+            run.width = ctx.measureText(run.text).width
+        }
+        return runs
+    } finally {
+        ctx.font = normalFont
+    }
+}
+
+function measureRichText(ctx, text) {
+    return richLayout(ctx, text).reduce((sum, run) => sum + run.width, 0)
+}
+
+function drawRichText(ctx, text, x, y, maxWidth) {
+    const runs = richLayout(ctx, text)
+    const width = runs.reduce((sum, run) => sum + run.width, 0)
+    if (!width) return
+
+    ctx.save()
+    try {
+        ctx.translate(x, y)
+        // Mismo criterio de ajuste horizontal que fillText(maxWidth).
+        if (width > maxWidth) ctx.scale(maxWidth / width, 1)
+        let offset = 0
+        for (const run of runs) {
+            ctx.font = run.font
+            ctx.fillText(run.text, offset, 0)
+            offset += run.width
+        }
+    } finally {
+        ctx.restore()
+    }
 }
 
 // ============================================================
@@ -220,7 +321,7 @@ function setFont(ctx, size, strong = false) {
 
 function menu(p) {
 
-    return `╭━━〔 💬 *QC ULTRA V4.1* 〕━━╮
+    return `╭━━〔 💬 *QC ULTRA V4.2* 〕━━╮
 ┃
 ┃ 📝 ${p}qc Hola mundo
 ┃ 💬 Citá un mensaje con ${p}qc
@@ -1209,7 +1310,7 @@ function wrapText(ctx, text, maxWidth) {
                 : word
 
             if (
-                ctx.measureText(test).width <= maxWidth
+                measureRichText(ctx, test) <= maxWidth
             ) {
 
                 line = test
@@ -1230,7 +1331,7 @@ function wrapText(ctx, text, maxWidth) {
 
                 if (
                     line &&
-                    ctx.measureText(line + part).width >
+                    measureRichText(ctx, line + part) >
                     maxWidth
                 ) {
 
@@ -1263,7 +1364,7 @@ function wrapText(ctx, text, maxWidth) {
 function truncate(ctx, text, maxWidth) {
 
     if (
-        ctx.measureText(text).width <= maxWidth
+        measureRichText(ctx, text) <= maxWidth
     ) {
 
         return text
@@ -1273,9 +1374,7 @@ function truncate(ctx, text, maxWidth) {
 
     while (
         parts.length &&
-        ctx.measureText(
-            parts.join('') + '…'
-        ).width > maxWidth
+        measureRichText(ctx, parts.join('') + '…') > maxWidth
     ) {
 
         parts.pop()
@@ -1394,7 +1493,7 @@ function generateQuote({
     const longest = Math.max(
 
         ...lines.map(
-            s => ctx.measureText(s).width
+            s => measureRichText(ctx, s)
         ),
 
         0
@@ -1422,7 +1521,7 @@ function generateQuote({
 
             longest + PAD * 2,
 
-            ctx.measureText(displayName).width +
+            measureRichText(ctx, displayName) +
             PAD * 2
         )
     )
@@ -1530,7 +1629,8 @@ function generateQuote({
 
     ctx.fillStyle = color
 
-    ctx.fillText(
+    drawRichText(
+        ctx,
         displayName,
         x + PAD,
         y + 37,
@@ -1550,7 +1650,8 @@ function generateQuote({
 
     for (const line of lines) {
 
-        ctx.fillText(
+        drawRichText(
+            ctx,
             line,
             x + PAD,
             ty,

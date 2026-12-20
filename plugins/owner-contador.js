@@ -1,6 +1,6 @@
 // 📂 plugins/grupo-contador.js
-// 🏆 CONTADOR ULTRA V3.0
-// RETO DE ACTIVIDAD EDITION
+// 🏆 CONTADOR ULTRA V3.1
+// RANKING PREMIUM EDITION
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
 
 import fs from 'node:fs'
@@ -644,10 +644,9 @@ function etiqueta(jid) {
 const linea = '━━━━━━━━━━━━━━━━━━━━━━'
 
 function panel(titulo, cuerpo) {
-    return `╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 🤖 *WHATSAPP-BOT*
-┃ ${titulo}
-╰━━━━━━━━━━━━━━━━━━━━━━╯
+    return `╭━━━〔 ${titulo} 〕
+┃ 🤖 WhatsApp-Bot
+╰━━━━━━━━━━━━━━━━━━━━━━
 
 ${cuerpo}`
 }
@@ -659,9 +658,11 @@ function metaActiva() {
 
 function premio() {
     if (!metaActiva()) return ''
-    return `🎁 *PREMIO SORPRESA*
-Quien llegue a *${formato(CONFIG.metaPremio)} mensajes* recibirá un premio sorpresa.
-_¡Participá sin hacer spam!_`
+    return `╭─〔 🎁 *PREMIO SORPRESA* 〕
+│ 🎯 Meta individual: *${formato(CONFIG.metaPremio)} mensajes*
+│ Quien alcance la meta recibirá un
+│ premio sorpresa.
+╰─ _¡Participá sin hacer spam!_`
 }
 
 function progreso(cantidad) {
@@ -671,8 +672,8 @@ function progreso(cantidad) {
     const llenos = Math.floor(porc / 10)
     const barra = '█'.repeat(llenos) + '░'.repeat(10 - llenos)
 
-    return `🎯 *Meta:* ${formato(cantidad)} / ${formato(meta)}
-${barra} ${Math.floor(porc)}%
+    return `🎯 *Progreso:* ${formato(cantidad)} / ${formato(meta)}
+${barra} *${Math.floor(porc)}%*
 ${cantidad >= meta ? '🎁 *¡Meta alcanzada!*' : 'Faltan *' + formato(meta - cantidad) + '* mensajes.'}`
 }
 
@@ -688,11 +689,12 @@ function resumen(ranking, comunes, chat, grupo) {
     const total = sumarRanking(ranking)
     const n = ranking.length
     const metas = metaActiva()
-        ? '\n🎁 Meta alcanzada: ' + formato(ranking.filter(p => p.mensajes >= CONFIG.metaPremio).length)
+        ? '\n🎁 Alcanzaron la meta: *' + formato(ranking.filter(p => p.mensajes >= CONFIG.metaPremio).length) + '*'
         : ''
-    return `📨 Mensajes: *${formato(total)}*
-👥 Integrantes con actividad: *${formato(n)} / ${formato(comunes.length)}*
-📈 Promedio por participante activo: *${formato(n ? Math.round(total / n) : 0)}*${metas}
+    return `📊 *RESUMEN DEL GRUPO*
+📨 Mensajes totales: *${formato(total)}*
+👥 Integrantes activos: *${formato(n)} / ${formato(comunes.length)}*
+📈 Promedio por integrante activo: *${formato(n ? Math.round(total / n) : 0)}*${metas}
 ⚙️ Contador: ${estadoContador(chat)}
 📅 Desde: ${fecha(grupo.inicio)}`
 }
@@ -739,8 +741,8 @@ const handler = async (m, { conn, command, isOwner, isROwner, usedPrefix = '.' }
             return conn.sendMessage(m.chat, {
                 text: panel('📊 *CONTADOR DE ACTIVIDAD*', conBloques(
                     chat.contador === true ? '✅ *Contador activado.*' : '💤 *Contador en pausa.*\nLos datos se conservan.',
-                    datos,
                     chat.contador === true ? premio() : '',
+                    datos,
                     `🏆 ${p}topmensajes — Ranking
 👑 ${p}masactivo — Líder
 👤 ${p}mismensajes @usuario — Consultar
@@ -762,10 +764,10 @@ const handler = async (m, { conn, command, isOwner, isROwner, usedPrefix = '.' }
 
             return conn.sendMessage(m.chat, {
                 text: panel('♻️ *ESTADÍSTICAS REINICIADAS*', conBloques(
+                    chat.contador === true ? premio() : '',
                     `📨 Mensajes: *0*
 👥 Integrantes con actividad: *0*
-⚙️ Contador: ${estadoContador(chat)}`,
-                    chat.contador === true ? premio() : ''
+⚙️ Contador: ${estadoContador(chat)}`
                 ))
             })
         }
@@ -796,12 +798,12 @@ Mencioná a uno o respondé a su mensaje: *${p}mismensajes*.`)
             const cantidad = usuario?.mensajes || 0
             return conn.sendMessage(m.chat, {
                 text: panel('👤 *ACTIVIDAD DEL USUARIO*', conBloques(
+                    progreso(cantidad),
                     `👤 ${etiqueta(miembro[0])}
 📨 Mensajes: *${formato(cantidad)}*
 🏆 Posición: *${posicion >= 0 ? (posicion + 1) + ' de ' + ranking.length : 'Sin posición'}*
 📊 Participación: *${porcentaje(cantidad, total)}*
 🕐 Última actividad: ${fecha(usuario?.ultimo)}`,
-                    progreso(cantidad),
                     `⚙️ Contador: ${estadoContador(chat)}`
                 )),
                 mentions: [miembro[0]]
@@ -811,9 +813,9 @@ Mencioná a uno o respondé a su mensaje: *${p}mismensajes*.`)
         if (!ranking.length) {
             return conn.sendMessage(m.chat, {
                 text: panel('📊 *ACTIVIDAD DEL GRUPO*', conBloques(
+                    chat.contador === true ? premio() : '',
                     'Todavía no hay mensajes registrados de integrantes comunes.',
-                    resumen(ranking, comunes, chat, grupo),
-                    chat.contador === true ? premio() : ''
+                    resumen(ranking, comunes, chat, grupo)
                 ))
             })
         }
@@ -821,17 +823,20 @@ Mencioná a uno o respondé a su mensaje: *${p}mismensajes*.`)
         if (/^(topmensajes|topmsg|rankingmensajes)$/.test(cmd)) {
             const top = ranking.slice(0, CONFIG.maxRanking)
             const medallas = ['🥇', '🥈', '🥉']
-            const listado = top.map((u, i) =>
-                `${medallas[i] || (i + 1) + '.'} ${etiqueta(u.mencion)} — *${formato(u.mensajes)}*${metaActiva() && u.mensajes >= CONFIG.metaPremio ? ' 🎁' : ''}`
-            ).join('\n')
+            const listado = top.map((u, i) => {
+                const puesto = medallas[i] || `*${String(i + 1).padStart(2, '0')}.*`
+                const logro = metaActiva() && u.mensajes >= CONFIG.metaPremio
+                    ? ' · 🎁 Meta alcanzada' : ''
+                return `${puesto} ${etiqueta(u.mencion)}\n╰─ 📨 *${formato(u.mensajes)} mensajes*${logro}`
+            }).join('\n\n')
             const primero = top[0]
             const segundo = ranking[1]
-            const diferencia = segundo ? '\n📈 Ventaja sobre el segundo: ' + formato(primero.mensajes - segundo.mensajes) : ''
+            const diferencia = segundo ? '\n📈 Ventaja del líder: *' + formato(primero.mensajes - segundo.mensajes) + ' mensajes*' : ''
             return conn.sendMessage(m.chat, {
                 text: panel('🏆 *RANKING DE ACTIVIDAD*', conBloques(
-                    listado,
-                    resumen(ranking, comunes, chat, grupo) + diferencia,
-                    metaActiva() ? progreso(primero.mensajes) + '\n\n' + premio() : ''
+                    metaActiva() ? premio() + '\n\n📈 *Así va el líder*\n' + progreso(primero.mensajes) : '',
+                    `🏅 *TOP ${top.length} — MÁS ACTIVOS*\n\n${listado}`,
+                    resumen(ranking, comunes, chat, grupo) + diferencia
                 )),
                 mentions: [...new Set(top.map(u => u.mencion))]
             })
@@ -842,12 +847,12 @@ Mencioná a uno o respondé a su mensaje: *${p}mismensajes*.`)
             const segundo = ranking[1]
             return conn.sendMessage(m.chat, {
                 text: panel('👑 *USUARIO MÁS ACTIVO*', conBloques(
+                    progreso(primero.mensajes),
                     `🥇 ${etiqueta(primero.mencion)}
 📨 Mensajes: *${formato(primero.mensajes)}*
 📊 Participación: *${porcentaje(primero.mensajes, total)}*
 🏆 Posición: *1 de ${ranking.length}*
 🕐 Última actividad: ${fecha(primero.ultimo)}${segundo ? '\n📈 Ventaja: ' + formato(primero.mensajes - segundo.mensajes) + ' mensajes' : ''}`,
-                    progreso(primero.mensajes),
                     `⚙️ Contador: ${estadoContador(chat)}`
                 )),
                 mentions: [primero.mencion]

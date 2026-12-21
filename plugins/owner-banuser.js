@@ -1,11 +1,12 @@
 /**
- * BANUSER ULTRA V2.0 — NATIVE EDITION | WhatsApp-Bot | Node 24 | ESM
- * .banuser @usuario [motivo] | .unbanuser #ID | .banlist
+ * BANUSER ULTRA V2.4 — NATIVE EDITION | WhatsApp-Bot | Node 24 | ESM
+ * .banuser @usuario [motivo] | .unbanuser #ID | .banlist | .clrban
  * Bloquea comandos reconocidos. No expulsa ni borra mensajes.
  * Usa user.banned del handler existente. No requiere modificar handler.js.
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { LRUCache } from 'lru-cache'
 import writeFileAtomic from 'write-file-atomic'
 
@@ -14,6 +15,7 @@ const GUARD = Symbol.for('whatsapp-bot.banuser.guard.v1')
 const NATIVE_MARK = 'banuserUltraNative'
 let lastUsers = null
 let lastSync = 0
+let lastSignature = null
 const SYNC_MS = 30_000
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
 const cache = new LRUCache({ max: 5000, ttl: 120_000 })
@@ -252,6 +254,18 @@ function nativeKeys(users, ids, includeExisting = false, m = null) {
     : []
   return uniq([...ids, ...raw, ...existing])
 }
+// El número visible puede volver a empezar cuando la lista queda vacía.
+// La generación interna distingue sanciones antiguas con el mismo número.
+function entryGeneration(entry) {
+  return entry.generation || entry.createdAt
+}
+function resetNumbering(d) {
+  if (d.entries.length) return false
+  d.nextId = 1
+  seen.clear()
+  notices.clear()
+  return true
+}
 function applyNative(entry, key, users) {
   if (!jid(key)) return
   let u = users[key]
@@ -260,13 +274,15 @@ function applyNative(entry, key, users) {
     u = users[key] = {}
   }
   let mark = u[NATIVE_MARK]
-  if (mark && mark.id !== entry.id) {
+  if (mark && (mark.id !== entry.id ||
+      (mark.generation && mark.generation !== entryGeneration(entry)))) {
     releaseNativeUser(u, mark)
     mark = u[NATIVE_MARK]
   }
   if (!mark) {
     mark = {
       id: entry.id,
+      generation: entryGeneration(entry),
       banned: snapshot(u, 'banned'),
       reason: snapshot(u, 'bannedReason'),
       antispam: snapshot(u, 'antispam'),
@@ -276,10 +292,11 @@ function applyNative(entry, key, users) {
     }
     u[NATIVE_MARK] = mark
   }
+  if (!mark.generation) mark.generation = entryGeneration(entry)
   // Si otro sistema cambió el motivo mientras estaba bloqueado, no lo
   // sobrescribimos. Al liberar, conservamos ese bloqueo independiente.
   if (mark.ownsReason && mark.appliedReason !== null &&
-      u.bannedReason !== mark.appliedReason) {
+      u.bannedReason !== mark.appliedReason && String(u.bannedReason || '').trim()) {
     mark.ownsReason = false
   }
   u.banned = true
@@ -298,10 +315,22 @@ function applyNative(entry, key, users) {
     mark.appliedAntispam = 3
   }
 }
+// Los motivos escritos por BANUSER tienen una firma propia. Permite
+// reparar flags antiguos aun si se perdió el objeto banuserUltraNative.
+function nativeBanId(u) {
+  const match = /^BANUSER #([0-9]{4,}) · /.exec(String(u?.bannedReason || ''))
+  if (!match) return null
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
 function releaseNativeUser(u, mark) {
-  if (!mark || typeof mark !== 'object') return
-  // No liberar un ban que otro plugin haya establecido posteriormente.
-  if (mark.ownsReason && u.bannedReason === mark.appliedReason) {
+  if (!mark || typeof mark !== 'object') return false
+  const brandedId = nativeBanId(u)
+  const emptyReason = !String(u.bannedReason || '').trim()
+  // No liberar un bloqueo distinto que haya establecido otro plugin.
+  if (mark.ownsReason && mark.appliedReason !== null &&
+      (u.bannedReason === mark.appliedReason ||
+       brandedId === mark.id || emptyReason)) {
     if (u.banned === true) restore(u, 'banned', mark.banned)
     restore(u, 'bannedReason', mark.reason)
   }
@@ -309,6 +338,44 @@ function releaseNativeUser(u, mark) {
     restore(u, 'antispam', mark.antispam)
   }
   delete u[NATIVE_MARK]
+  return true
+}
+function repairLegacyNative(u, active, key = '') {
+  if (!u || typeof u !== 'object') return false
+  const id = nativeBanId(u)
+  if (id === null) return false
+  const entry = active.get(id)
+  // Una sanción con número reutilizado no protege una marca del usuario
+  // anterior. La identidad y el motivo deben coincidir con la activa.
+  if (entry && (!key || entry.ids.includes(jid(key))) &&
+      u.bannedReason === 'BANUSER ' + idLabel(entry.id) + ' · ' + entry.reason) return false
+  u.banned = false
+  delete u.bannedReason
+  if (u.antispam === 3) u.antispam = 0
+  return true
+}
+function repairOrphanNative(u, active, key) {
+  if (!u || typeof u !== 'object') return false
+  let repaired = false
+  const mark = u[NATIVE_MARK]
+  const entry = mark ? active.get(mark.id) : null
+  if (mark && (!entry || !entry.ids.includes(jid(key)) ||
+      (mark.generation && mark.generation !== entryGeneration(entry)))) {
+    repaired = releaseNativeUser(u, mark)
+  }
+  if (!u[NATIVE_MARK]) repaired = repairLegacyNative(u, active, key) || repaired
+  return repaired
+}
+function listSignature(d) {
+  return d.nextId + ':' + d.entries.map(e => e.id + '=' + entryGeneration(e) + '=' + e.ids.join(',')).join('|')
+}
+function repairCurrentSender(d, m, ids) {
+  const users = nativeUsers()
+  if (!users) return
+  const active = new Map(d.entries.map(e => [e.id, e]))
+  for (const key of nativeKeys(users, ids, false, m)) {
+    repairOrphanNative(users[key], active, key)
+  }
 }
 function syncEntry(entry, ids = entry.ids, m = null, includeExisting = false) {
   const users = nativeUsers()
@@ -318,32 +385,43 @@ function syncEntry(entry, ids = entry.ids, m = null, includeExisting = false) {
 }
 function releaseEntry(entry) {
   const users = nativeUsers()
-  if (!users) return
+  if (!users) return 0
+  let repaired = 0
   for (const u of Object.values(users)) {
-    if (u && typeof u === 'object' && u[NATIVE_MARK]?.id === entry.id) {
-      releaseNativeUser(u, u[NATIVE_MARK])
+    if (!u || typeof u !== 'object') continue
+    let changed = false
+    if (u[NATIVE_MARK]?.id === entry.id) {
+      changed = releaseNativeUser(u, u[NATIVE_MARK])
     }
+    if (!u[NATIVE_MARK] && nativeBanId(u) === entry.id) {
+      changed = repairLegacyNative(u, new Map()) || changed
+    }
+    if (changed) repaired++
   }
+  return repaired
 }
 function reconcileNative(d, force = false, conn = null) {
   const users = nativeUsers()
-  if (!users) return
+  if (!users) return 0
   const now = Date.now()
-  if (!force && lastUsers === users && now - lastSync < SYNC_MS) return
-  lastUsers = users
-  lastSync = now
-  const active = new Set(d.entries.map(e => e.id))
-  // Recuperación al reiniciar, importar la base anterior o sufrir una
-  // interrupción entre el cambio de JSON y el guardado de global.db.
-  for (const u of Object.values(users)) {
-    if (u && typeof u === 'object' && u[NATIVE_MARK] &&
-        !active.has(u[NATIVE_MARK].id)) releaseNativeUser(u, u[NATIVE_MARK])
+  const signature = listSignature(d)
+  // Si cambia la lista, reconciliar inmediatamente; no esperar los 30 s.
+  if (!force && lastUsers === users && signature === lastSignature &&
+      now - lastSync < SYNC_MS) return 0
+  const active = new Map(d.entries.map(e => [e.id, e]))
+  let repaired = 0
+  for (const [key, u] of Object.entries(users)) {
+    if (repairOrphanNative(u, active, key)) repaired++
   }
   const owners = conn ? ownerIds(conn) : []
   for (const entry of d.entries) {
-    if (entry.ids.some(id => owners.includes(id))) releaseEntry(entry)
+    if (entry.ids.some(id => owners.includes(id))) repaired += releaseEntry(entry)
     else syncEntry(entry, entry.ids, null, true)
   }
+  lastUsers = users
+  lastSignature = signature
+  lastSync = now
+  return repaired
 }
 
 // Reconoce los comandos igual que el dispatcher habitual, incluyendo
@@ -381,6 +459,133 @@ function supportedCommand(m, conn) {
   return null
 }
 
+// ============================================================
+// AVISOS INDEPENDIENTES DEL ORDEN DE LOS PLUGINS
+// ============================================================
+
+// El dispatcher nativo puede retornar por user.antispam antes de llegar
+// a handler.before. Escuchar upsert también, sin tocar handler.js ni
+// reemplazar su listener. Ambos caminos comparten el mismo guard/seen.
+const NOTICE_LINK = Symbol.for('whatsapp-bot.banuser.notice-listener.v1')
+const noticeRegistry = globalThis[NOTICE_LINK] || {
+  emitters: new WeakMap(),
+  dispatch: null,
+  attachAll: null,
+  timer: null
+}
+globalThis[NOTICE_LINK] = noticeRegistry
+
+function noticePluginActive() {
+  return Object.values(global.plugins || {}).some(p =>
+    p === handler && !p.disabled)
+}
+
+function incomingText(raw) {
+  if (typeof raw?.text === 'string' && raw.text.trim()) return raw.text
+  if (typeof raw?.body === 'string' && raw.body.trim()) return raw.body
+  let node = raw?.message
+  // Solo envoltorios normales. No descargar medios ni abrir view-once.
+  for (let i = 0; i < 8 && node && typeof node === 'object'; i++) {
+    const items = [
+      node.conversation,
+      node.extendedTextMessage?.text,
+      node.imageMessage?.caption,
+      node.videoMessage?.caption,
+      node.documentMessage?.caption
+    ]
+    const text = items.find(v => typeof v === 'string' && v.trim())
+    if (text) return text
+    node = node.ephemeralMessage?.message || node.documentWithCaptionMessage?.message
+  }
+  return ''
+}
+
+function allowedNoticeConnection(conn, chat) {
+  const opts = global.opts || {}
+  if (opts.nyimak || opts.self || opts.swonly) return false
+  const data = global.db?.data?.chats?.[chat]
+  const own = jid(conn?.user?.jid || conn?.user?.id)
+  if (data?.primaryBot && jid(data.primaryBot) !== own) return false
+  const main = jid(global.conn?.user?.jid || global.conn?.user?.id)
+  if (data?.antiLag === true && own !== main) {
+    const allowed = Array.isArray(data.per) ? data.per.map(jid) : []
+    if (!allowed.includes(own)) return false
+  }
+  return true
+}
+function dispatcherBotMessage(m) {
+  const id = String(m.key?.id || m.id || '')
+  return m.isBaileys || id.startsWith('NJX-') ||
+    (id.startsWith('BAE5') && id.length === 16) ||
+    (id.startsWith('B24E') && id.length === 20)
+}
+async function observeUpsert(conn, update) {
+  // No repetir avisos por sincronización del historial o plugins retirados.
+  if (!noticePluginActive() || (update?.type && update.type !== 'notify') ||
+      !Array.isArray(update?.messages) || !nativeUsers()) return
+  for (const raw of update.messages) {
+    try {
+      if (!raw || raw.key?.fromMe || raw.fromMe || dispatcherBotMessage(raw)) continue
+      const chat = raw.key?.remoteJid || raw.chat
+      if (!group(chat) || !allowedNoticeConnection(conn, chat)) continue
+      const text = incomingText(raw)
+      if (!text || !raw.key?.id) continue
+      // No modificar raw: pertenece también al dispatcher del bot.
+      const m = { ...raw, chat, isGroup: true, text }
+      const matched = supportedCommand(m, conn)
+      if (!matched) continue
+      const metadata = conn.chats?.[chat]?.metadata || null
+      await banUserGuard(m, {
+        ...matched, conn, rawMetadata: metadata,
+        groupMetadata: metadata, participants: metadata?.participants || []
+      })
+    } catch (e) {
+      console.error('[BANUSER] Aviso de entrada:', e?.message || String(e))
+    }
+  }
+}
+function connectNoticeListener(conn) {
+  const ev = conn?.ev
+  if (!ev || typeof ev.on !== 'function' || typeof conn.sendMessage !== 'function') return false
+  // Un listener por emisor; al recargar el plugin, el listener anterior
+  // invoca la función nueva del registro global, sin duplicación.
+  const previous = noticeRegistry.emitters.get(ev)
+  if (previous) {
+    previous.conn = conn
+    return true
+  }
+  const state = { conn }
+  const onUpsert = update => {
+    Promise.resolve(noticeRegistry.dispatch?.(state.conn, update))
+      .catch(e => console.error('[BANUSER] Avisos:', e?.message || String(e)))
+  }
+  try {
+    ev.on('messages.upsert', onUpsert)
+    noticeRegistry.emitters.set(ev, state)
+    console.log('[BANUSER V2.4] Avisos vinculados a messages.upsert.')
+    return true
+  } catch (e) {
+    console.error('[BANUSER] No pude vincular avisos:', e?.message || String(e))
+    return false
+  }
+}
+function startNoticeListener() {
+  noticeRegistry.dispatch = observeUpsert
+  noticeRegistry.attachAll = () => {
+    if (!noticePluginActive()) return
+    connectNoticeListener(global.conn)
+    if (Array.isArray(global.conns)) {
+      for (const conn of global.conns) connectNoticeListener(conn)
+    }
+  }
+  // conn puede haberse creado antes o después de la importación.
+  connectNoticeListener(global.conn)
+  if (!noticeRegistry.timer) {
+    noticeRegistry.timer = setInterval(() => noticeRegistry.attachAll?.(), 2500)
+    if (typeof noticeRegistry.timer.unref === 'function') noticeRegistry.timer.unref()
+  }
+}
+
 function label(ids, ctx) {
   // Mención real únicamente cuando existe una identidad en el grupo actual.
   const p = rowsOf(ctx).find(row => memberIds(row).some(id => ids.includes(id)))
@@ -408,13 +613,22 @@ export async function banUserGuard(m, ctx) {
       const marks = new Set(nativeKeys(users, ids, true, m)
         .map(key => users[key]?.[NATIVE_MARK]?.id).filter(Number.isSafeInteger))
       for (const id of marks) releaseEntry({ id })
+      try { repairCurrentSender(read(), m, ids) } catch {}
     }
     return false
   }
   try {
     let d = read()
     reconcileNative(d, false, ctx.conn)
-    if (!d.entries.length) return false
+    if (!d.entries.length) {
+      const ids = await resolve(primary, senderAlternates(m, primary, ctx), ctx, false)
+      // Volver a leer, pues pudo haberse agregado un ban durante resolve.
+      d = read()
+      if (!d.entries.length) {
+        repairCurrentSender(d, m, ids)
+        return false
+      }
+    }
     const owners = ownerIds(ctx.conn)
     if (owners.includes(primary)) return false
     const needMapping = d.entries.some(e => e.ids.some(id => domain(id) !== domain(primary))) ||
@@ -433,14 +647,17 @@ export async function banUserGuard(m, ctx) {
     d = read()
     let entry
     try { entry = find(d, ids) } catch { entry = find(d, [primary]) }
-    if (!entry) return false
+    if (!entry) {
+      repairCurrentSender(d, m, ids)
+      return false
+    }
     // El bloqueo nativo es el que realmente corta el dispatcher sin
     // modificar handler.js. Aprender y aplicar todos los alias seguros.
     const safeIds = uniq([...entry.ids, ...ids.filter(id => !d.entries.some(e => e.id !== entry.id && e.ids.includes(id)))])
     if (new Set(safeIds.map(domain)).size === safeIds.length) syncEntry(entry, safeIds, m)
     else syncEntry(entry, entry.ids, m)
     const msgId = m.key?.id || m.id
-    const key = msgId ? chat + ':' + entry.id + ':' + msgId : ''
+    const key = msgId ? chat + ':' + entryGeneration(entry) + ':' + msgId : ''
     if (key && seen.has(key)) return true
     // El ban ya está confirmado. Una falla al contar o avisar jamás ejecuta el comando.
     if (key) seen.set(key, true)
@@ -453,7 +670,7 @@ export async function banUserGuard(m, ctx) {
       save(d)
     } catch (e) { console.error('[BANUSER] Registro de intento:', e.message) }
     if (!group(chat)) return true
-    const throttle = chat + ':' + entry.id
+    const throttle = chat + ':' + entryGeneration(entry)
     if (NOTICE_COOLDOWN_MS > 0) {
       if (notices.has(throttle)) return true
       notices.set(throttle, true)
@@ -465,7 +682,7 @@ export async function banUserGuard(m, ctx) {
       await say(ctx.conn, chat,
         '🚷 *ACCESO DENEGADO*\n\n@' + number(target) + ', ' + line +
         '\n\n🆔 Bloqueo ' + banNo + ' · 🚫 Comando rechazado.', [target])
-    } catch (e) { console.error('[BANUSER] Aviso:', e.message) }
+    } catch (e) { console.error('[BANUSER] No se pudo enviar el aviso:', e?.message || String(e)) }
     return true
   } catch (e) {
     console.error('[BANUSER] No se pudo consultar la base:', e.message)
@@ -476,6 +693,7 @@ export async function banUserGuard(m, ctx) {
 
 const handler = async (m, extra) => {
   const { conn, isROwner, command, text, usedPrefix = '.' } = extra
+  connectNoticeListener(conn)
   const chat = chatOf(m)
   if (!group(chat)) return
   try {
@@ -486,10 +704,41 @@ const handler = async (m, extra) => {
     const root = isROwner === true || m.key?.fromMe ||
       actorIds.some(id => ownerIds(conn).includes(id))
     if (!root) return say(conn, chat, '⛔ No tenés permiso para administrar estos bloqueos.')
+    if (command === 'clrban') {
+      const d = read()
+      const users = nativeUsers()
+      if (!users) return say(conn, chat, '⚠️ La base del bot no está disponible.')
+
+      const total = d.entries.length
+      // Primero guardar la lista vacía. Si falla el disco, no tocar
+      // los permisos. La lista vacía reinicia la numeración visible.
+      d.entries = []
+      resetNumbering(d)
+      save(d)
+
+      // Reparar todos los flags de BANUSER, incluidas marcas sin entrada
+      // y razones antiguas cuyo objeto auxiliar se perdió.
+      const repaired = reconcileNative(d, true, conn)
+      seen.clear()
+      notices.clear()
+
+      return say(conn, chat,
+        '🧹 *BANLIST LIMPIA*\n\n' +
+        '🔓 Bloqueos retirados: *' + total + '*\n' +
+        '🛠️ Registros de acceso reparados: *' + repaired + '*\n' +
+        '📋 Bloqueos activos: *0*\n\n' +
+        '✅ Se eliminaron todas las sanciones de BANUSER.')
+    }
     if (command === 'banlist') {
       const d = read()
+      const repaired = reconcileNative(d, true, conn)
+      if (!d.entries.length && d.nextId !== 1) {
+        resetNumbering(d)
+        save(d)
+      }
       if (!d.entries.length) return say(conn, chat,
-        header('📋 *BANLIST*') + '\n\n🟢 No hay usuarios bloqueados.')
+        header('📋 *BANLIST*') + '\n\n🟢 No hay usuarios bloqueados.' +
+        (repaired ? '\n🛠️ Registros de acceso reparados: *' + repaired + '*.' : ''))
       const rows = d.entries.slice().sort((a, b) => a.id - b.id).map(e =>
         idLabel(e.id) + ' · ' + human(e.ids) + '\n' +
         '📝 ' + e.reason + '\n' +
@@ -498,7 +747,7 @@ const handler = async (m, extra) => {
       const body = header('📋 *BANLIST*') + '\n\n' +
         '🔒 Bloqueados: *' + d.entries.length + '*\n' +
         '🚫 Intentos acumulados: *' + d.entries.reduce((sum, e) => sum + e.attempts, 0) + '*\n\n' +
-        rows.join('\n\n') + '\n\n🔓 Para liberar: ' + usedPrefix + 'unbanuser #ID'
+        rows.join('\n\n') + '\n\n🔓 Para liberar: ' + usedPrefix + 'unbanuser #ID' + '\n🧹 Limpiar todo: ' + usedPrefix + 'clrban'
       if (body.length <= 3800) return say(conn, chat, body)
       return conn.sendMessage(chat, {
         document: Buffer.from(body.replace(/\*/g, ''), 'utf8'),
@@ -519,12 +768,15 @@ const handler = async (m, extra) => {
       if (protection === 'unknown') return say(conn, chat, '⚠️ No pude verificar la identidad. Probá con el número internacional o citá un mensaje con identidad verificable.')
     }
     const d = read()
+    reconcileNative(d, true, conn)
     const existing = parsed.listId !== undefined ? d.entries.find(e => e.id === parsed.listId) : find(d, ids)
     if (unban) {
       if (!existing) return say(conn, chat, '⚠️ No hay un bloqueo activo con esa referencia. Consultá ' + usedPrefix + 'banlist.')
       d.entries = d.entries.filter(e => e.id !== existing.id)
+      resetNumbering(d)
       save(d)
       releaseEntry(existing)
+      if (!d.entries.length) reconcileNative(d, true, conn)
       const t = label(existing.ids, ctx)
       return say(conn, chat,
         header('🔓 *BANUSER · LIBERADO*') + '\n\n' +
@@ -536,9 +788,11 @@ const handler = async (m, extra) => {
       syncEntry(existing, existing.ids, null, true)
       return say(conn, chat, '⚠️ Ese usuario ya está bloqueado. Registro: *' + idLabel(existing.id) + '*.')
     }
+    // Migra una lista anterior ya vacía cuyo contador quedó en 2, 3, etc.
+    resetNumbering(d)
     if (d.nextId >= Number.MAX_SAFE_INTEGER) throw new Error('Límite de registros alcanzado')
     const entry = {
-      id: d.nextId++, ids, reason: clean(parsed.reason) || NO_REASON,
+      id: d.nextId++, generation: randomUUID(), ids, reason: clean(parsed.reason) || NO_REASON,
       createdAt: new Date().toISOString(), by: rawSender(m) || null,
       attempts: 0, lastAttemptAt: null
     }
@@ -564,6 +818,7 @@ const handler = async (m, extra) => {
 handler.before = async function (m, ctx = {}) {
   const conn = ctx.conn || this
   if (!m || !conn || m.isBaileys) return false
+  connectNoticeListener(conn)
   try {
     const users = nativeUsers()
     if (!users) return false
@@ -580,11 +835,13 @@ handler.before = async function (m, ctx = {}) {
 // Conserva compatibilidad si se instaló anteriormente un handler con guard.
 // La deduplicación evita un segundo aviso por el mismo mensaje.
 globalThis[GUARD] = banUserGuard
-console.log('[BANUSER V2.0] Bloqueo nativo preparado. Sin modificar handler.js.')
-handler.help = ['banuser', 'unbanuser', 'banlist']
+console.log('[BANUSER V2.4] Bloqueo nativo preparado. Sin modificar handler.js.')
+handler.help = ['banuser', 'unbanuser', 'banlist', 'clrban']
 handler.tags = ['owner']
-handler.command = /^(banuser|unbanuser|banlist)$/i
+handler.command = /^(banuser|unbanuser|banlist|clrban)$/i
 handler.group = true
 // Permiso root comprobado internamente para soportar PN/LID.
+
+startNoticeListener()
 
 export default handler

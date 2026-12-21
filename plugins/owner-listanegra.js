@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.7 — SMART IDENTITY
+// 🤖 WHATSAPP-BOT — BLACKLIST V5.8 — JOIN FIX
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -11,7 +11,8 @@
 // 🔄 Reintentos PN/LID reales y avisos independientes
 // 🆔 Diagnóstico de identidades pendientes y revisión puntual
 // 💾 Pendientes persistentes y mapeos confirmados de la lista negra
-// 🔔 Evento lid-mapping.update (si está disponible)
+// 🔔 Eventos de ingreso y mapeo PN/LID
+// 🔄 Reintentos de ingreso sin esperar a que el usuario hable
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -57,7 +58,9 @@ const CONFIG = {
     maxCola: 500,
     maxCache: 5000,
     cacheIdentidad: 60 * 60 * 1000,
-    cacheNegativa: 120000
+    cacheNegativa: 120000,
+    reintentosIngreso: [0, 1500, 4000, 9000, 18000],
+    maxIngresos: 500
 }
 
 const KEY = Symbol.for(
@@ -83,7 +86,14 @@ const mem = globalThis[KEY]
 if (!(mem.pendientesIdentidad instanceof Map)) mem.pendientesIdentidad = new Map()
 if (!(mem.pendientesAuto instanceof Map)) mem.pendientesAuto = new Map()
 if (!(mem.listenersIdentidad instanceof WeakMap)) mem.listenersIdentidad = new WeakMap()
-const INSTANCIA_IDENTIDAD = Symbol('blacklist.v57.listener')
+const INSTANCIA_IDENTIDAD = Symbol('blacklist.v58.listener')
+if (!(mem.ingresos instanceof Map)) mem.ingresos = new Map()
+if (!(mem.listenersIngreso instanceof WeakMap)) mem.listenersIngreso = new WeakMap()
+const INSTANCIA_INGRESO = Symbol('blacklist.v58.join')
+mem.instanciaIngreso = INSTANCIA_INGRESO
+if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
+if (mem.timerConexionIngreso) clearInterval(mem.timerConexionIngreso)
+mem.timerIngreso = null
 
 try {
     const estado = JSON.parse(fs.readFileSync(FILE + '.pause.json', 'utf8'))
@@ -1156,6 +1166,10 @@ ${detalleTelefono(rids(jid, data))}
 // ============================================================
 
 function cancelarPendientes(refs) {
+    for (const [key, item] of mem.ingresos) {
+        if (same(item.refs, refs)) mem.ingresos.delete(key)
+    }
+    programarIngresos()
     for (const [key, item] of mem.cola) {
         if (same(item.refs, refs)) {
             mem.cola.delete(key)
@@ -1391,6 +1405,8 @@ async function limpiarLista(conn, m) {
     saveDB(db)
 
     mem.cola.clear()
+    mem.ingresos.clear()
+    programarIngresos()
     mem.pendientesIdentidad.clear()
     mem.pendientesAuto.clear()
     mem.pendientesSaturados = false
@@ -2543,6 +2559,12 @@ function iniciarProcesador() {
     Promise.resolve()
         .then(async () => {
             while (!paused()) {
+                // Un ingreso listo tiene prioridad entre las tareas.
+                const ingreso = [...mem.ingresos.values()].find(item => item.proximo <= Date.now())
+                if (ingreso) {
+                    await procesarIngreso(ingreso)
+                    continue
+                }
                 if (mem.analisis) {
                     const tarea = mem.analisis
                     try {
@@ -2681,13 +2703,16 @@ function iniciarProcesador() {
                         continue
                     }
 
-                    await kickUser(
+                    const estado = await kickUser(
                         item.conn,
                         item.chat,
                         found.a,
                         null,
                         true
                     )
+                    if (['fallo', 'sin_resolver', 'ausente', 'omitido'].includes(estado)) {
+                        mem.intentos.set(intento, Date.now() + 10000)
+                    }
 
                 } catch (error) {
                     if (rate(error)) pause()
@@ -2718,6 +2743,7 @@ function iniciarProcesador() {
                 await enviar(tarea.conn, tarea.chat, '⚠️ Análisis pendiente cancelado por límite de WhatsApp. Repetí .analizar más tarde.')
             }
             mem.procesando = false
+            programarIngresos()
             if (paused()) programarReanudacion()
 
             if (
@@ -2749,6 +2775,15 @@ function auto(conn, m, refs) {
     }
 
     try {
+        // Si ya entró por el detector de ingresos, fusionar evidencia
+        // del remitente sin duplicar la cola ni la expulsión.
+        const ingreso = [...mem.ingresos.values()].find(item =>
+            item.chat === m.chat && same(item.refs, refs))
+        if (ingreso) {
+            const combinados = ids(ingreso.refs, refs)
+            if (valid(combinados)) ingreso.refs = combinados
+            return
+        }
         if (observarPendientes(conn, m.chat, refs)) return
 
         const db = readDB()
@@ -2865,6 +2900,272 @@ function auto(conn, m, refs) {
         )
     }
 }
+
+
+// ============================================================
+// 👥 INGRESOS DIRECTOS — EVENTO BAILEYS + STUB DE RESPALDO
+// ============================================================
+
+// Algunas versiones entregan JIDs; otras entregan objetos o JSON en stubs.
+// Nunca usar author, authorPn, m.sender ni quien agregó al participante.
+function refsIngreso(value) {
+    if (typeof value === 'string') {
+        const raw = value.trim()
+        if (raw.startsWith('{')) {
+            try { return refsIngreso(JSON.parse(raw)) } catch { return [] }
+        }
+        return ids(raw)
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+    return ids(
+        pids(value),
+        value.participant,
+        value.participantAlt,
+        value.participantPn,
+        normalize(value.participantLid, 'lid'),
+        typeof value.id === 'object' ? pids(value.id) : [],
+        typeof value.participant === 'object' ? pids(value.participant) : []
+    )
+}
+
+function ingresoPendiente(item, refs, nombre, razon) {
+    if (!valid(refs) || !autorizado(item.chat) || !lista(readDB()).length) return
+    const p = { id: refs[0] }
+    registrarPendientes(item.chat, nombre || item.chat, [p],
+        new Map([[p, { refs, motivo: razon }]]), false)
+}
+
+function limpiarPendientesIngreso(chat, refs) {
+    let cambio = false
+    for (const [key, pendiente] of mem.pendientesIdentidad) {
+        if (pendiente.chat !== chat || !same(pendiente.refs, refs)) continue
+        mem.pendientesIdentidad.delete(key)
+        mem.pendientesAuto.delete(key)
+        cambio = true
+    }
+    if (cambio) guardarPendientesDisco()
+}
+
+function programarIngresos() {
+    if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
+    mem.timerIngreso = null
+    if (!mem.ingresos.size) return
+    if (paused()) {
+        programarReanudacion()
+        return
+    }
+    const siguiente = Math.min(...[...mem.ingresos.values()].map(item => item.proximo))
+    // El finally del procesador vuelve a programar si ya hay trabajo activo.
+    if (mem.procesando && siguiente <= Date.now()) return
+    mem.timerIngreso = setTimeout(() => {
+        mem.timerIngreso = null
+        iniciarProcesador()
+    }, Math.max(0, siguiente - Date.now()))
+    mem.timerIngreso.unref?.()
+}
+
+function registrarIngreso(conn, chat, participantes) {
+    if (!conn || !autorizado(chat) || !Array.isArray(participantes)) return
+    try {
+        const db = readDB()
+        if (!lista(db).length) return
+        let payloadIncompleto = false
+        for (const value of participantes) {
+            const base = refsIngreso(value)
+            if (!valid(base)) {
+                payloadIncompleto = true
+                continue
+            }
+            const alias = base.map(jid => {
+                const cache = mem.identidades.get(jid)
+                return cache && cache.expira > Date.now() && !cache.conflicto ? cache.value : ''
+            })
+            const refs = ids(base, alias)
+            if (!valid(refs)) continue
+            const found = buscar(db, refs)
+            // Si todos los registros son comparables y no coinciden, no consultar.
+            if (!found.hits.length && !lista(db).some(([jid, data]) =>
+                !comparable(refs, rids(jid, data)))) continue
+            const identidad = found.a
+            const existente = [...mem.ingresos.values()].find(item =>
+                item.chat === chat && same(item.refs, identidad))
+            if (existente) {
+                const combinados = ids(existente.refs, identidad)
+                if (valid(combinados)) existente.refs = combinados
+                existente.conn = conn
+                continue
+            }
+            if (mem.ingresos.size >= CONFIG.maxIngresos) {
+                console.warn('[BLACKLIST INGRESO] Cola llena; revisión al hablar sigue activa.')
+                break
+            }
+            const key = clavePendiente(chat, identidad)
+            mem.ingresos.set(key, {
+                key, conn, chat, refs: identidad,
+                intentos: 0, proximo: Date.now()
+            })
+            // Una única tarea de ingreso, aunque lleguen stub, evento y mensaje.
+            for (const [k, item] of mem.cola) {
+                if (item.chat === chat && same(item.refs, identidad)) mem.cola.delete(k)
+            }
+        }
+        // Algunas versiones entregan parámetros ilegibles, por ejemplo
+        // "[object Object]". Revisar únicamente este grupo, sin usar al autor
+        // del evento como sustituto del participante.
+        if (payloadIncompleto || !participantes.length) {
+            const key = chat + ':ingreso-sin-identidad'
+            const anterior = mem.ingresos.get(key)
+            if (anterior) anterior.conn = conn
+            else if (mem.ingresos.size < CONFIG.maxIngresos) {
+                mem.ingresos.set(key, {
+                    key, conn, chat, refs: [], sinIdentidad: true,
+                    intentos: 0, proximo: Date.now()
+                })
+            }
+        }
+        if (!paused()) iniciarProcesador()
+        programarIngresos()
+    } catch (error) {
+        if (rate(error)) pause()
+        console.warn('[BLACKLIST INGRESO]', error.message)
+    }
+}
+
+async function procesarIngreso(item) {
+    let refs = item.refs
+    let nombre = item.chat
+    let razon = ''
+    let presente = false
+    let pendiente = false
+    let finalizado = false
+    const {conn, chat, key} = item
+    try {
+        if (!autorizado(chat) || !lista(readDB()).length) {
+            finalizado = true
+            return
+        }
+        if (paused()) return
+        // No aplicar el cooldown normal: un usuario expulsado puede volver a entrar.
+        // La metadata recién consultada confirma la presencia real y el JID de expulsión.
+        const meta = await metadata(conn, chat)
+        nombre = meta?.subject || chat
+        if (item.sinIdentidad) {
+            if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
+            const db = readDB()
+            // Nunca adivinar a partir del autor. Solo programar coincidencias
+            // verificables a partir de la metadata y los alias confirmados.
+            const encontrados = []
+            for (const p of meta.participants) {
+                const base = pids(p)
+                if (!valid(base)) continue
+                const alias = base.map(jid => {
+                    const cache = mem.identidades.get(jid)
+                    return cache && cache.expira > Date.now() && !cache.conflicto ? cache.value : ''
+                })
+                const reales = ids(base, alias)
+                if (!valid(reales)) continue
+                try {
+                    if (buscar(db, reales).hits.length) encontrados.push(p)
+                } catch {}
+            }
+            if (encontrados.length) registrarIngreso(conn, chat, encontrados)
+            // La primera metadata podría ser anterior al ingreso.
+            finalizado = item.intentos >= 2
+            return
+        }
+        refs = await resolver(conn, item.refs, true)
+        const p = persona(meta, refs)
+        if (!p) {
+            razon = 'La incorporación todavía no aparece con una identidad verificable en el grupo.'
+            pendiente = meta.participants.some(member =>
+                !valid(pids(member)) || !comparable(refs, pids(member)))
+            return
+        }
+        presente = true
+        refs = await resolver(conn, ids(refs, pids(p)), true)
+        if (!valid(refs)) throw Error('Identidad ambigua')
+        const db = readDB()
+        const found = buscar(db, refs)
+        if (!found.hits.length) {
+            pendiente = lista(db).some(([jid, data]) =>
+                !comparable(refs, rids(jid, data)))
+            if (!pendiente) {
+                finalizado = true
+                limpiarPendientesIngreso(chat, refs)
+                return
+            }
+            razon = 'Falta una relación PN/LID verificable después del ingreso.'
+            return
+        }
+        if (mem.ingresos.get(key) !== item) return
+        const estado = await kickUser(conn, chat, found.a, meta, true, null, true, true)
+        if (['expulsado', 'protegido', 'liberado'].includes(estado)) {
+            finalizado = true
+            limpiarPendientesIngreso(chat, found.a)
+            if (estado === 'expulsado') {
+                mem.intentos.set(chat + ':' + found.hits[0][0], Date.now() + CONFIG.cooldownIntento)
+                console.log('[BLACKLIST INGRESO] Expulsión confirmada:', chat)
+            }
+            return
+        }
+        pendiente = true
+        razon = estado === 'sin_admin'
+            ? 'Coincidencia confirmada, pero el bot no tiene permisos de administrador.'
+            : estado === 'sin_resolver'
+                ? 'No se pudo verificar identidad o protección al ingresar.'
+                : 'No se pudo completar la expulsión; se requiere otra verificación.'
+    } catch (error) {
+        if (rate(error)) pause()
+        pendiente = true
+        razon = 'No se pudo verificar el ingreso: ' + motivo(error.message)
+        console.warn('[BLACKLIST INGRESO]', error.message)
+    } finally {
+        if (mem.ingresos.get(key) === item) {
+            if (finalizado) {
+                mem.ingresos.delete(key)
+            } else if (!paused()) {
+                item.intentos++
+                const espera = CONFIG.reintentosIngreso[item.intentos]
+                if (espera == null) {
+                    mem.ingresos.delete(key)
+                    // No confundir una ausencia confirmada con identidad pendiente.
+                    // La detección normal y .pendientes siguen disponibles.
+                    if (pendiente || presente) {
+                        try { ingresoPendiente(item, refs, nombre, razon) }
+                        catch (error) { console.warn('[BLACKLIST INGRESO PENDIENTE]', error.message) }
+                    }
+                } else {
+                    item.proximo = Date.now() + espera
+                }
+            }
+        }
+    }
+}
+
+function activarEventoIngreso(conn) {
+    const ev = conn?.ev
+    if (!ev || typeof ev.on !== 'function') return
+    const anterior = mem.listenersIngreso.get(ev)
+    if (anterior?.instancia === INSTANCIA_INGRESO) return
+    if (anterior) {
+        const quitar = ev.off || ev.removeListener
+        if (typeof quitar === 'function') quitar.call(ev, 'group-participants.update', anterior.listener)
+    }
+    const listener = dato => {
+        // Incluso si el emisor no permite off(), las recargas inutilizan el callback viejo.
+        if (mem.instanciaIngreso !== INSTANCIA_INGRESO) return
+        if (String(dato?.action || '').toLowerCase() !== 'add') return
+        registrarIngreso(conn, dato.id, Array.isArray(dato.participants) ? dato.participants : [])
+    }
+    ev.on('group-participants.update', listener)
+    mem.listenersIngreso.set(ev, { instancia: INSTANCIA_INGRESO, listener })
+}
+
+function activarEventos(conn) {
+    activarEventoIdentidad(conn)
+    activarEventoIngreso(conn)
+}
+
 
 // ============================================================
 // 👑 COMANDOS PRINCIPALES
@@ -3176,7 +3477,7 @@ const handler = async (
         return
     }
 
-    activarEventoIdentidad(conn)
+    activarEventos(conn)
     const input = String(text).trim()
 
     try {
@@ -3261,6 +3562,7 @@ const handler = async (
 // ============================================================
 
 handler.all = async function (m) {
+    activarEventos(this)
     if (
         !m?.isGroup ||
         m.fromMe ||
@@ -3273,7 +3575,6 @@ handler.all = async function (m) {
     // Evitar que el comando del owner
     // tenga que esperar una expulsión.
 
-    if (autorizado(m.chat)) activarEventoIdentidad(this)
     auto(
         this,
         m,
@@ -3285,33 +3586,14 @@ handler.all = async function (m) {
 // 🚫 AUTOEXPULSIÓN AL INGRESAR
 // ============================================================
 
-handler.before = async function (
-    m,
-    { conn } = {}
-) {
-    if (
-        !m?.isGroup ||
-        ![27, 31].includes(
-            m.messageStubType
-        )
-    ) {
-        return false
+handler.before = async function (m, { conn } = {}) {
+    const conexion = conn || this
+    activarEventos(conexion)
+    const chat = m?.chat || m?.key?.remoteJid
+    const tipo = Number(m?.messageStubType)
+    if (autorizado(chat) && [27, 31].includes(tipo)) {
+        registrarIngreso(conexion, chat, m.messageStubParameters || [])
     }
-
-    if (autorizado(m.chat)) activarEventoIdentidad(conn || this)
-    for (
-        const user of
-        m.messageStubParameters || []
-    ) {
-        auto(
-            conn || this,
-            m,
-            typeof user === 'string'
-                ? ids(user)
-                : pids(user)
-        )
-    }
-
     return false
 }
 
@@ -3340,6 +3622,27 @@ handler.group = true
 
 // Recuperar pendientes una vez por arranque; compatibilidad con recargas.
 cargarPendientesDisco()
-if (global.conn?.ev) activarEventoIdentidad(global.conn)
+if (global.conn?.ev) activarEventos(global.conn)
+// Instalación sin esperar mensajes y recuperación tras reconexiones.
+// Un único temporizador por proceso; no realiza llamadas de red.
+let vistoEnPlugins = false
+mem.timerConexionIngreso = setInterval(() => {
+    if (mem.instanciaIngreso !== INSTANCIA_INGRESO) return
+    if (global.plugins && typeof global.plugins === 'object') {
+        const activo = Object.values(global.plugins).includes(handler)
+        if (activo) vistoEnPlugins = true
+        else if (vistoEnPlugins) {
+            clearInterval(mem.timerConexionIngreso)
+            mem.timerConexionIngreso = null
+            mem.instanciaIngreso = null
+            mem.ingresos.clear()
+            programarIngresos()
+            return
+        }
+    }
+    if (global.conn?.ev) activarEventos(global.conn)
+}, 2000)
+mem.timerConexionIngreso.unref?.()
+programarIngresos()
 
 export default handler

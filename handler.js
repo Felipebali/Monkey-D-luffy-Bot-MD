@@ -27,13 +27,95 @@ global.dfail = (type, m, conn) => {
     failureHandler(type, conn, m, global.comando);
 };
 
+// Recepción V2: inspeccionar solamente la estructura original del evento.
+// No abrir, descargar, guardar ni modificar el contenido de visualización única.
+export function detectarRecepcion(original) {
+    if (!original || typeof original !== 'object') return null
+
+    const envoltoriosUnicos = [
+        'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'
+    ]
+    const envoltorios = ['ephemeralMessage', 'documentWithCaptionMessage', ...envoltoriosUnicos]
+    const tipos = { imageMessage: 'Foto', videoMessage: 'Video', audioMessage: 'Audio' }
+    const vistos = new Set()
+    let unica = original.key?.isViewOnce === true || original.isViewOnce === true || original.viewOnce === true
+    let tipo = null
+
+    // Solo seguir envoltorios directos del mensaje, nunca mensajes citados.
+    function inspeccionar(nodo, profundidad = 0) {
+        if (!nodo || typeof nodo !== 'object' || profundidad > 12 || vistos.has(nodo)) return
+        vistos.add(nodo)
+        for (const [clave, etiqueta] of Object.entries(tipos)) {
+            if (nodo[clave] && typeof nodo[clave] === 'object') {
+                tipo = tipo || etiqueta
+                if (nodo[clave].viewOnce === true) unica = true
+            }
+        }
+        for (const clave of envoltorios) {
+            if (!nodo[clave]) continue
+            if (envoltoriosUnicos.includes(clave)) unica = true
+            inspeccionar(nodo[clave].message, profundidad + 1)
+        }
+    }
+    inspeccionar(original.message)
+
+    const parametros = Array.isArray(original.messageStubParameters)
+        ? original.messageStubParameters.filter(p => typeof p === 'string')
+        : []
+    const unicaNoDisponible = parametros.some(p => /^(view_once_unavailable(?:_fanout)?)$/i.test(p.trim()))
+    const ausente = parametros.some(p => /message absent from node/i.test(p))
+    if (unicaNoDisponible) unica = true
+
+    if (unica) {
+        return Object.freeze({
+            viewOnce: true,
+            tipo,
+            noDisponible: unicaNoDisponible || ausente || !tipo,
+            mensajeAusente: ausente || unicaNoDisponible
+        })
+    }
+    // Un stub genérico NO demuestra que haya sido una foto de una sola vez.
+    if (ausente) {
+        return Object.freeze({ viewOnce: false, tipo: null, noDisponible: true, mensajeAusente: true })
+    }
+    return null
+}
+
 export async function handler(chatUpdate) {
     this.msgqueque = this.msgqueque || []
-this.uptime = this.uptime || Date.now()
-if (!chatUpdate) return
+    this.uptime = this.uptime || Date.now()
+    if (!Array.isArray(chatUpdate?.messages)) return
 
+    // Conservar la clasificación antes de pushMessage/smsg y procesar todo el lote.
+    const entradas = chatUpdate.messages.filter(Boolean).map(original => ({
+        original, recepcion: detectarRecepcion(original)
+    }))
+
+    for (const { original, recepcion } of entradas) {
+        try {
+            // Registrar el evento aun si el serializador o un plugin lo descartaría.
+            if (recepcion && !global.opts?.noprint) {
+                try {
+                    await (await import('./lib/print.js')).default(original, this, recepcion)
+                } catch (e) {
+                    console.error('[RECEPCIÓN] Error al imprimir metadatos:', e?.message || String(e))
+                }
+            }
+
+            // Los avisos sin contenido son solo informativos; no son comandos.
+            if (recepcion?.noDisponible) continue
+
+            await procesarMensaje.call(this, { ...chatUpdate, messages: [original] }, recepcion)
+        } catch (e) {
+            // Un error de una entrada no debe impedir procesar las restantes.
+            console.error('[HANDLER] Error al procesar mensaje:', e?.message || String(e))
+        }
+    }
+}
+
+async function procesarMensaje(chatUpdate, recepcionOriginal) {
 this.pushMessage(chatUpdate.messages).catch(console.error)
-let m = chatUpdate.messages[chatUpdate.messages.length - 1]
+let m = chatUpdate.messages[0]
 if (!m) return
 
 // Manejo de botones con archivo externo
@@ -58,6 +140,9 @@ if (!universalWords.includes(firstWord) && this?.user?.jid !== chat.primaryBot) 
         m = smsg(this, m) || m
         if (!m)
             return
+
+        // Exponer únicamente información de clasificación a los plugins existentes.
+        if (recepcionOriginal) m.recepcionOriginal = recepcionOriginal
 
         sender = m.isGroup ? (m.key.participant ? m.key.participant : m.sender) : m.key.remoteJid;
 
@@ -375,9 +460,12 @@ if (!universalWords.includes(firstWord) && this?.user?.jid !== chat.primaryBot) 
         }
 
         try {
-            if (!opts['noprint']) await (await import(`./lib/print.js`)).default(m, this)
-        } catch (e) { 
-            console.log(m, m.quoted, e)
+            // Los eventos especiales ya se imprimieron a partir de sus metadatos.
+            if (!recepcionOriginal && !opts['noprint']) {
+                await (await import(`./lib/print.js`)).default(m, this)
+            }
+        } catch (e) {
+            console.error('[PRINT] Error al mostrar mensaje:', e?.message || String(e))
         }
         let settingsREAD = global.db.data.settings[this.user.jid] || {}  
         if (opts['autoread']) await this.readMessages([m.key])

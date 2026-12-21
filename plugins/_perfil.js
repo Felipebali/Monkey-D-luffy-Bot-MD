@@ -1,6 +1,6 @@
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V3.1 — AUTO ROLE EDITION
+// 👑 PERFIL ULTRA V3.3 — AUTO ROLE · SMART SYNC
 
 import fs from 'fs'
 import path from 'path'
@@ -87,13 +87,12 @@ const own = (obj, key) =>
 
 fs.mkdirSync(DIR, { recursive: true })
 
-for (const file of [
-    PERFIL_FILE,
-    PAREJAS_FILE,
-    HERMANOS_FILE
-]) {
-    if (!fs.existsSync(file)) {
-        fs.writeFileSync(file, '{}', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+// Solo crear nuestra propia base. Parejas y hermanos pertenecen a otros plugins.
+if (!fs.existsSync(PERFIL_FILE)) {
+    try {
+        fs.writeFileSync(PERFIL_FILE, '{}', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    } catch (error) {
+        if (error.code !== 'EEXIST') throw error
     }
 }
 
@@ -117,6 +116,16 @@ function loadJSON(file) {
         if (!valid) throw new Error('Registros de perfil inválidos: ' + file)
     }
     return data
+}
+
+function readRelationship(file, read, fallback) {
+    try {
+        return read(loadJSON(file))
+    } catch (error) {
+        if (error.code === 'ENOENT') return read({})
+        console.error('[PERFIL] Base externa:', file, error?.message || error)
+        return fallback
+    }
 }
 
 function saveJSON(file, data) {
@@ -199,6 +208,7 @@ function normalizeJid(value, conn) {
     if (result.includes('@')) {
 
         const parts = result.split('@')
+        if (parts.length !== 2 || !/^\d+(?::\d+)?$/.test(parts[0])) return null
         const user = parts[0].split(':')[0]
 
         const domain = parts[1] === 'c.us'
@@ -246,25 +256,7 @@ function sameUser(a, b, conn) {
     )
 }
 
-function findJid(data, user, conn) {
 
-    const normalized = normalizeJid(user, conn)
-
-    if (!normalized) return null
-
-    const linked = Object.keys(data).filter(key =>
-        sameUser(key, normalized, conn)
-    )
-
-    const pn = linked.find(key =>
-        normalizeJid(key, conn).endsWith('@s.whatsapp.net')
-    )
-
-    if (pn) return pn
-    if (linked.length) return linked[0]
-
-    return normalized
-}
 
 function tag(user) {
 
@@ -280,7 +272,7 @@ function senderId(m, conn) {
         normalizeJid(m.sender, conn)
 }
 
-function getTarget(m, conn) {
+function targetContexts(m) {
     let contenido = m.message || {}
     for (let i = 0; i < 5; i++) {
         const interno =
@@ -301,6 +293,11 @@ function getTarget(m, conn) {
         m.contextInfo
     ].filter(Boolean)
 
+    return contexts
+}
+
+function mentionedUsers(m, conn) {
+    const contexts = targetContexts(m)
     const mentions = [
         ...(Array.isArray(m.mentionedJid) ? m.mentionedJid : []),
         ...(Array.isArray(m.mentions) ? m.mentions : []),
@@ -308,12 +305,26 @@ function getTarget(m, conn) {
             Array.isArray(ctx.mentionedJid) ? ctx.mentionedJid : [])
     ].map(id => normalizeJid(id, conn)).filter(Boolean)
 
-    if (mentions.length) return mentions[0]
-    const quoted = contexts.find(ctx => ctx.quotedMessage || ctx.stanzaId)
+    return mentions
+}
 
-    return normalizeJid(quoted?.participant, conn) ||
-        normalizeJid(m.quoted?.key?.participant, conn) ||
-        normalizeJid(m.quoted?.sender, conn)
+// El serializer puede cambiar el dominio de un LID. Solo vincular
+// identificadores alternativos cuando la fuente declara esa relación.
+function quotedIds(m, conn) {
+    const quoted = targetContexts(m).find(ctx => ctx.quotedMessage || ctx.stanzaId)
+    const normalized = v => normalizeJid(v, conn)
+    const primary = normalized(quoted?.participant) ||
+        normalized(m.quoted?.key?.participant) || normalized(m.quoted?.sender)
+    if (!primary) return []
+    const refs = [primary]
+    if (normalized(quoted?.participant) === primary) refs.push(normalized(quoted?.participantAlt))
+    if (normalized(m.quoted?.key?.participant) === primary) refs.push(normalized(m.quoted?.key?.participantAlt))
+    if (normalized(m.quoted?.sender) === primary) refs.push(normalized(m.quoted?.senderAlt))
+    return [...new Set(refs.filter(Boolean))]
+}
+
+function getTarget(m, conn) {
+    return mentionedUsers(m, conn)[0] || quotedIds(m, conn)[0] || null
 }
 
 function participantIds(p, conn) {
@@ -322,7 +333,8 @@ function participantIds(p, conn) {
         ? String(p.lid) + '@lid'
         : p.lid
     return [...new Set([
-        p.id || p.jid,
+        p.id,
+        p.jid,
         lid,
         p.phoneNumber,
         p.pn
@@ -388,8 +400,10 @@ async function identityContext(raw, m, extra) {
     }
 
     const primary = senderId(m, conn)
-    const alternate = normalizeJid(m.key?.participantAlt, conn)
-    if (primary && alternate) link([primary, alternate])
+    const senderRefs = [primary, m.key?.participantAlt]
+    if (normalizeJid(m.sender, conn) === primary) senderRefs.push(m.senderAlt)
+    if (primary) link(senderRefs)
+    if (!mentionedUsers(m, conn).length) link(quotedIds(m, conn))
 
     const ids = [...new Set([
         primary,
@@ -435,7 +449,10 @@ async function identityContext(raw, m, extra) {
                     () => mapping[method](id),
                     1500
                 )
-                alt = normalizeJid(resolved, conn)
+                const domain = id.endsWith('@lid') ? 's.whatsapp.net' : 'lid'
+                const value = typeof resolved === 'string' && /^\d+$/.test(resolved)
+                    ? resolved + '@' + domain : resolved
+                alt = normalizeJid(value, conn)
 
                 // Solo almacenar correspondencias entre dominios distintos.
                 if (alt && alt.split('@')[1] !== id.split('@')[1]) {
@@ -455,7 +472,14 @@ async function identityContext(raw, m, extra) {
     ) {
 
         if (member) {
-            link(participantIds(member, conn))
+            const refs = participantIds(member, conn)
+            try {
+                link(refs)
+            } catch (error) {
+                // Una inconsistencia ajena no debe inutilizar todos los perfiles.
+                if (refs.some(v => ids.some(id => sameUser(id, v, conn)))) throw error
+                console.warn('[PERFIL] Participante con identidad contradictoria; se omitió.')
+            }
         }
     }
 
@@ -650,7 +674,7 @@ async function roleOf(m, conn, target, extra) {
             return '🛡️ Creador del grupo'
         }
 
-        if (participant && (participant.admin || participant.isAdmin || participant.isSuperAdmin)) {
+        if (participant && (participant.admin === 'admin' || participant.isAdmin === true || participant.isSuperAdmin === true)) {
 
             return '🛡️ Administrador'
         }
@@ -765,6 +789,8 @@ function formatDate(value) {
 
     if (!value) return 'No registrada'
 
+    if (typeof value === 'string' && /^\d{11,}$/.test(value)) value = Number(value)
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return 'No registrada'
     const date = new Date(value)
 
     if (isNaN(date.getTime())) {
@@ -969,6 +995,19 @@ function privacyKeys(data, id, conn) {
     }
 }
 
+// No fusionar ni borrar perfiles antiguos: elegir el existente, priorizando PN.
+function profileKey(data, id, conn) {
+    const linked = privacyKeys(data, id, conn)
+    return linked.keys.find(k => normalizeJid(k, conn)?.endsWith('@s.whatsapp.net')) ||
+        linked.keys[0] || linked.ids.find(k => k.endsWith('@s.whatsapp.net')) ||
+        normalizeJid(id, conn)
+}
+
+function rememberProfileAliases(data, key, id, conn) {
+    const linked = privacyKeys(data, id, conn)
+    data[key].privacyAliases = [...new Set([...linked.ids, normalizeJid(key, conn)].filter(Boolean))]
+}
+
 function effectivePrivacy(data, id, conn) {
 
     const result = {}
@@ -1067,58 +1106,35 @@ function partnerJid(value, conn) {
 }
 
 function getPartner(db, target, conn) {
-
-    const key = findJid(db, target, conn)
-    const direct = db[key]
-
-    if (direct && typeof direct === 'object') {
-
-        const partner = partnerJid(
-            direct.pareja ||
-            direct.partner ||
-            direct.partnerJid ||
-            direct.parejaJid,
-            conn
-        )
-
-        if (
-            partner &&
-            !sameUser(partner, target, conn)
-        ) {
-
-            return Object.assign({}, direct, {
-                parejaJid: partner
-            })
-        }
+    const targetIds = brotherRefs([target], conn)
+    const related = (ids, ref) => brotherRefs([ref], conn).some(id => ids.includes(id))
+    const getRef = row => row && partnerJid(
+        row.pareja || row.partner || row.partnerJid || row.parejaJid, conn
+    )
+    const records = Object.entries(db).filter(([k, row]) =>
+        normalizeJid(k, conn) && row && typeof row === 'object' && !Array.isArray(row))
+    const find = (ids) => records.filter(([k, row]) =>
+        brotherRefs([k, Array.isArray(row.aliases) ? row.aliases : []], conn)
+            .some(x => ids.includes(x)))
+    const rows = find(targetIds)
+    const active = rows.filter(([, row]) => getRef(row))
+    if (active.length > 1) return { conflict: true }
+    if (!active.length) {
+        // No presentar como activa una referencia unilateral que pueda estar vencida.
+        return records.some(([k, row]) => !related(targetIds, k) && related(targetIds, getRef(row)))
+            ? { conflict: true } : null
     }
-
-    for (const [user, data] of Object.entries(db)) {
-
-        if (!data || typeof data !== 'object') {
-            continue
-        }
-
-        const partner = partnerJid(
-            data.pareja ||
-            data.partner ||
-            data.partnerJid ||
-            data.parejaJid,
-            conn
-        )
-
-        if (
-            partner &&
-            sameUser(partner, target, conn) &&
-            !sameUser(user, target, conn)
-        ) {
-
-            return Object.assign({}, data, {
-                parejaJid: normalizeJid(user, conn)
-            })
-        }
-    }
-
-    return null
+    const [key, row] = active[0]
+    const selfIds = brotherRefs([targetIds, key, Array.isArray(row.aliases) ? row.aliases : []], conn)
+    const ref = getRef(row)
+    if (!compatibleIds(selfIds) || related(selfIds, ref) ||
+        String(row.estado || '').toLowerCase() === 'soltero') return { conflict: true }
+    const others = find(brotherRefs([ref], conn)).filter(([, r]) => getRef(r))
+    if (others.length !== 1 || !related(selfIds, getRef(others[0][1])) ||
+        String(others[0][1].estado || '').toLowerCase() === 'soltero') return { conflict: true }
+    const otherIds = brotherRefs([ref, others[0][0], Array.isArray(others[0][1].aliases) ? others[0][1].aliases : []], conn)
+    if (!compatibleIds(otherIds) || otherIds.some(id => selfIds.includes(id))) return { conflict: true }
+    return Object.assign({}, row, { parejaJid: mentionId(others[0][0], conn) || ref })
 }
 
 function relationshipStatus(value) {
@@ -1145,69 +1161,202 @@ function relationshipStatus(value) {
 // 🤝 HERMANDAD
 // ============================================================
 
-function getBrothers(db, target, conn) {
+// Los contadores de hermanos.js son personales, no por cada vínculo.
+// Las versiones antiguas también pueden guardar un único "hermano".
+// Esta lectura no migra, reinicia ni escribe hermanos.json.
 
-    const key = findJid(db, target, conn)
-    const record = db[key]
+function brotherCounter(value) {
+    if (value === null || value === undefined || (typeof value === 'string' && !value.trim()) ||
+        (typeof value !== 'number' && typeof value !== 'string')) return null
+    const n = Number(value)
+    return Number.isSafeInteger(n) && n >= 0 ? n : null
+}
 
-    if (
-        !record ||
-        !Array.isArray(record.hermanos)
-    ) {
-        return []
+function brotherDate(value) {
+    if (value === null || value === undefined || value === '') return null
+    // hermanos.js guarda Date.now() (milisegundos); admitir cadenas numéricas.
+    if (typeof value === 'string' && /^\d{11,}$/.test(value)) {
+        value = Number(value)
+    }
+    if (typeof value !== 'number' && typeof value !== 'string') return null
+    if (typeof value === 'number' && value <= 0) return null
+    const time = new Date(value).getTime()
+    return Number.isFinite(time) && time <= Date.now() && time > 0 ? value : null
+}
+
+function brotherRefs(values, conn) {
+    return [...new Set(values.flat().flatMap(value => {
+        const jid = normalizeJid(value, conn)
+        return jid ? aliases(jid, conn) : []
+    }))]
+}
+
+// Resolver solamente relaciones PN/LID respaldadas por metadata o aliases
+// guardados por el propio sistema de hermandad. Nunca unir por dígitos.
+function brotherRecord(db, target, conn) {
+    const ids = new Set(brotherRefs([target], conn))
+    if (!ids.size) return { record: null, ids: [], conflict: false }
+    const matches = new Set()
+    const rows = Object.entries(db).flatMap(([key, value]) => {
+        if (!normalizeJid(key, conn) || !value ||
+            typeof value !== 'object' || Array.isArray(value)) return []
+        return [{
+            key, value,
+            ids: brotherRefs([key, Array.isArray(value.aliases) ? value.aliases : []], conn)
+        }]
+    })
+
+    let changed = true
+    while (changed) {
+        changed = false
+        for (const row of rows) {
+            if (matches.has(row.key) || !row.ids.some(id => ids.has(id))) continue
+            const union = [...new Set([...ids, ...row.ids])]
+            if (!compatibleIds(union)) {
+                return { record: null, ids: [...ids], conflict: true }
+            }
+
+            matches.add(row.key)
+            if (matches.size > 1) {
+                // Igual que hermanos.js: no fusionar registros duplicados.
+                return { record: null, ids: [...ids], conflict: true }
+            }
+            for (const id of union) ids.add(id)
+            changed = true
+        }
     }
 
-    return record.hermanos.map(brother => {
+    const key = [...matches][0]
+    return {
+        record: key ? db[key] : null,
+        ids: [...ids],
+        conflict: false
+    }
+}
 
-        let user = null
+function getBrotherStats(db, target, conn) {
+    const found = brotherRecord(db, target, conn)
+    const result = {
+        brothers: [], nivel: null, interacciones: null, fecha: null,
+        conflict: found.conflict
+    }
+    const record = found.record
+    if (!record || found.conflict) return result
 
-        if (typeof brother === 'string') {
+    result.nivel = brotherCounter(record.nivel)
+    result.interacciones = brotherCounter(record.interacciones)
+    result.fecha = brotherDate(record.hermandadFecha)
 
-            user = brother
+    const entries = Array.isArray(record.hermanos)
+        ? record.hermanos
+        : record.hermano ? [record.hermano] : []
 
-        } else if (brother) {
+    const seen = new Set(found.ids)
+    for (const entry of entries) {
+        const jid = normalizeJid(entry, conn)
+        if (!jid) continue
 
-            user = brother.jid || brother.id
-        }
+        const link = brotherRecord(db, jid, conn)
+        // En conflictos, conservar la referencia original sin inferir aliases.
+        const ids = link.conflict ? [jid] : link.ids
+        if (ids.some(id => seen.has(id))) continue
+        for (const id of ids) seen.add(id)
 
-        return {
-            jid: normalizeJid(user, conn),
-
-            nivel: Number(
-                brother && brother.nivel || 0
-            ),
-
-            interacciones: Number(
-                brother && brother.interacciones || 0
-            ),
-
-            fecha:
-                brother && brother.fecha || null
-        }
-
-    })
-        .filter(brother => Boolean(brother.jid))
-        .slice(0, 3)
+        // Utilizar el JID real del grupo cuando la correspondencia es verificable.
+        const members = conn.profileMetadata?.participants || []
+        const member = members.find(p =>
+            participantIds(p, conn).some(id => ids.includes(id))
+        )
+        const visible = normalizeJid(member?.id || member?.jid, conn) ||
+            normalizeJid(jid, conn)
+        const details = entry && typeof entry === 'object' ? entry : {}
+        result.brothers.push({
+            jid: visible,
+            // Solo mostrar datos por vínculo si realmente existen en ese formato.
+            nivel: brotherCounter(details.nivel),
+            interacciones: brotherCounter(details.interacciones),
+            fecha: brotherDate(details.fecha || details.hermandadFecha)
+        })
+        if (result.brothers.length >= 3) break
+    }
+    return result
 }
 
 function brotherRank(level) {
-
-    level = Number(level || 0)
-
-    if (level >= 500) return '👑 Hermanos Supremos'
+    if (level === null) return 'Rango no disponible'
+    // Mismos rangos que hermanos.js V2 (Supremos a partir de 300).
+    if (level >= 300) return '👑 Hermanos Supremos'
     if (level >= 200) return '🔥 Hermanos Legendarios'
     if (level >= 120) return '💪 Hermanos Fuertes'
     if (level >= 60) return '🤝 Hermanos Reales'
     if (level >= 30) return '🙂 Hermanos Cercanos'
-
     return '👶 Hermanos Nuevos'
+}
+
+function brotherText(stats, conn) {
+    if (stats.unavailable) return '⚠️ No pude consultar la base de hermandad.'
+    if (stats.conflict) return '⚠️ Hay registros de hermandad duplicados o contradictorios.'
+    const lines = []
+    if (stats.nivel !== null) {
+        lines.push('💪 *Nivel personal:* ' + stats.nivel)
+        lines.push('🏅 *Rango:* ' + brotherRank(stats.nivel))
+    }
+    if (stats.interacciones !== null) {
+        lines.push('🎮 *Interacciones totales:* ' + stats.interacciones)
+    } else if (stats.nivel !== null) {
+        lines.push('🎮 *Interacciones totales:* No registradas')
+    }
+    if (stats.nivel === null && stats.interacciones !== null) {
+        lines.unshift('💪 *Nivel personal:* No registrado')
+    }
+    if (stats.fecha !== null) {
+        lines.push('📅 *Hermandad desde:* ' + formatDate(stats.fecha))
+        lines.push('🕒 *Tiempo:* ' + daysSince(stats.fecha) + ' días')
+    }
+    if (lines.length) lines.push('')
+    if (!stats.brothers.length) {
+        lines.push('No tiene hermanos registrados.')
+    } else {
+        lines.push('👥 *Hermanos registrados:*')
+        stats.brothers.forEach((b, i) => {
+            lines.push(`${i + 1}. 🤝 ${tag(mentionId(b.jid, conn))}`)
+            // Compatibilidad con registros antiguos con información por vínculo.
+            if (b.nivel !== null) lines.push('   💪 Nivel del vínculo: ' + b.nivel)
+            if (b.interacciones !== null) lines.push('   🎮 Interacciones del vínculo: ' + b.interacciones)
+            if (b.fecha !== null) lines.push('   📅 Desde: ' + formatDate(b.fecha))
+        })
+        if (stats.nivel === null && stats.interacciones === null &&
+            stats.brothers.every(b => b.nivel === null && b.interacciones === null)) {
+            lines.push('', '📊 Nivel e interacciones no disponibles.')
+        }
+    }
+    return lines.join('\n')
+}
+
+function brotherCardDetail(stats) {
+    if (stats.unavailable) return 'Datos no disponibles'
+    if (stats.conflict) return 'Identidad pendiente de revisión'
+    const parts = []
+    if (stats.nivel !== null) parts.push('Nivel: ' + stats.nivel)
+    if (stats.interacciones !== null) parts.push(stats.interacciones + ' interacciones')
+    if (parts.length) return parts.join(' · ')
+    return stats.brothers.length ? 'Nivel no disponible' : 'Sin hermanos registrados'
+}
+
+function brotherSummaryLabel(stats) {
+    return stats.unavailable ? 'No disponible' : stats.conflict ? 'Sin verificar' : stats.brothers.length + '/3'
+}
+
+function brotherCardRank(stats) {
+    if (stats.unavailable || stats.conflict || stats.nivel === null) return ''
+    return brotherRank(stats.nivel).replace(/^\S+\s+/, '')
 }
 
 // ============================================================
 // 🎮 ESTADÍSTICAS DE MINIJUEGOS
 // ============================================================
 
-function gameStats(chat, id, conn) {
+function gameStats(chat, id, conn, knownIds = aliases(id, conn)) {
 
     const data =
         global.db &&
@@ -1249,7 +1398,7 @@ function gameStats(chat, id, conn) {
 
         const matches = Object.entries(users)
             .filter(([jid]) =>
-                sameUser(jid, id, conn)
+                knownIds.some(alias => sameUser(jid, alias, conn))
             )
             .map(([, value]) => value)
             .filter(value =>
@@ -1954,7 +2103,7 @@ async function renderCard(lib, v, photo) {
 
     txt(
         ctx,
-        'PERFIL ULTRA / V3.1',
+        'PERFIL ULTRA / V3.3',
         500, 99, 19,
         '#D4DCE8', false, 880, 'center'
     )
@@ -2105,6 +2254,9 @@ async function renderCard(lib, v, photo) {
         531, 1020, 24,
         '#E0DDE6', false, 390
     )
+
+    if (v.brotherRank) txt(ctx, v.brotherRank, 531, 1054, 22,
+        '#9DC9FF', true, 390)
 
     // Insignias.
 
@@ -2288,13 +2440,13 @@ const runHandler = async (m, extra = {}) => {
 
         const target = selected || sender
 
-        const senderKey = findJid(
+        const senderKey = profileKey(
             perfiles,
             sender,
             conn
         )
 
-        const targetKey = findJid(
+        const targetKey = profileKey(
             perfiles,
             target,
             conn
@@ -2464,7 +2616,8 @@ Consultá tu perfil con *${p}perfil*.
             const stats = gameStats(
                 m.chat,
                 target,
-                conn
+                conn,
+                privacyKeys(perfiles, target, conn).ids
             )
 
             const rows = stats.rows.length
@@ -2521,6 +2674,7 @@ Uso: *${p}setbr 31/12/1998*`
             )
 
             perfiles[senderKey].birth = birth
+            rememberProfileAliases(perfiles, senderKey, sender, conn)
 
             saveJSON(PERFIL_FILE, perfiles)
 
@@ -2586,6 +2740,7 @@ Máximo 300 caracteres.`
             )
 
             perfiles[senderKey].bio = text
+            rememberProfileAliases(perfiles, senderKey, sender, conn)
 
             saveJSON(PERFIL_FILE, perfiles)
 
@@ -2629,6 +2784,7 @@ Máximo 40 caracteres.`
             )
 
             perfiles[senderKey].genero = text
+            rememberProfileAliases(perfiles, senderKey, sender, conn)
 
             saveJSON(PERFIL_FILE, perfiles)
 
@@ -2741,7 +2897,7 @@ Confirmá con:
                 )
             }
 
-            const id = findJid(
+            const id = profileKey(
                 perfiles,
                 selected,
                 conn
@@ -2808,6 +2964,7 @@ Confirmá con:
                 list.push(content)
 
                 perfiles[id].insignias = list
+                rememberProfileAliases(perfiles, id, selected, conn)
 
                 saveJSON(PERFIL_FILE, perfiles)
 
@@ -2860,6 +3017,7 @@ ${hidden ? '🔒 Lista privada' : formatBadges(list)}
             )[0]
 
             perfiles[id].insignias = list
+            rememberProfileAliases(perfiles, id, selected, conn)
 
             saveJSON(PERFIL_FILE, perfiles)
 
@@ -3005,11 +3163,9 @@ Volvé a usar *${p}perfil*.`
 
                 ? null
 
-                : getPartner(
-                    loadJSON(PAREJAS_FILE),
-                    target,
-                    conn
-                )
+                : readRelationship(PAREJAS_FILE,
+                    data => getPartner(data, privacyKeys(perfiles, target, conn).ids, conn),
+                    { unavailable: true })
 
             const pareja =
                 parejaInfo &&
@@ -3019,15 +3175,13 @@ Volvé a usar *${p}perfil*.`
             // 🤝 HERMANOS
             // ================================================
 
-            const brothers = hidden('relaciones')
+            const brotherStats = hidden('relaciones')
+                ? null
+                : readRelationship(HERMANOS_FILE,
+                    data => getBrotherStats(data, privacyKeys(perfiles, target, conn).ids, conn),
+                    { brothers: [], nivel: null, interacciones: null, fecha: null, unavailable: true })
 
-                ? []
-
-                : getBrothers(
-                    loadJSON(HERMANOS_FILE),
-                    target,
-                    conn
-                )
+            const brothers = brotherStats?.brothers || []
 
             const mentions = [
                 targetMention,
@@ -3091,6 +3245,8 @@ Volvé a usar *${p}perfil*.`
 
                 ? '🔒 Privada'
 
+                : parejaInfo?.unavailable ? 'No disponible'
+                : parejaInfo?.conflict ? 'Relación sin verificar'
                 : pareja
 
                     ? relationshipStatus(parejaInfo.estado)
@@ -3109,19 +3265,19 @@ Volvé a usar *${p}perfil*.`
 
                     '\n📅 Desde: ' +
 
-                    formatDate(parejaInfo.relacionFecha) +
+                    formatDate(brotherDate(parejaInfo.relacionFecha)) +
 
                     '\n🕒 Tiempo: ' +
 
-                    daysSince(parejaInfo.relacionFecha) +
-
-                    ' días' +
+                    (brotherDate(parejaInfo.relacionFecha) !== null
+                        ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días'
+                        : 'No registrado') +
 
                     '\n💖 Amor: ' +
 
-                    (Number(parejaInfo.amor) || 0) +
-
-                    ' puntos'
+                    (brotherCounter(parejaInfo.amor) === null
+                        ? 'No registrado'
+                        : brotherCounter(parejaInfo.amor) + ' puntos')
 
                 if (parejaInfo.matrimonioFecha) {
 
@@ -3140,23 +3296,8 @@ Volvé a usar *${p}perfil*.`
             // ================================================
 
             const brothersText = hidden('relaciones')
-
                 ? '🔒 Privados'
-
-                : brothers.length
-
-                    ? brothers.map((b, i) =>
-
-                        `${i + 1}. 🤝 ${tag(mentionId(b.jid, conn))}
-   💪 Nivel: ${b.nivel}
-   🏅 ${brotherRank(b.nivel)}
-   🎮 Interacciones: ${b.interacciones}
-   📅 Desde: ${formatDate(b.fecha)}
-   🕒 ${daysSince(b.fecha)} días`
-
-                    ).join('\n\n')
-
-                    : 'No tiene hermanos registrados.'
+                : brotherText(brotherStats, conn)
 
             // ================================================
             // 🏅 INFORMACIÓN DE INSIGNIAS
@@ -3178,7 +3319,7 @@ Volvé a usar *${p}perfil*.`
 
                 ? 'Privados'
 
-                : brothers.length + '/3'
+                : brotherSummaryLabel(brotherStats)
 
             // ================================================
             // 🎮 ESTADÍSTICAS
@@ -3192,7 +3333,8 @@ Volvé a usar *${p}perfil*.`
                     : gameStats(
                         m.chat,
                         target,
-                        conn
+                        conn,
+                        privacyKeys(perfiles, target, conn).ids
                     )
 
             const gameText = hidden('juegos')
@@ -3201,7 +3343,7 @@ Volvé a usar *${p}perfil*.`
 
                 : stats
 
-                    ? `${stats.points} pts | ${stats.wins} aciertos | Racha ${stats.streak}`
+                    ? stats.rows.length ? `${stats.points} pts | ${stats.wins} aciertos | Racha ${stats.streak}` : 'Sin actividad registrada'
 
                     : 'Consultá desde un grupo'
 
@@ -3283,12 +3425,15 @@ ${gameText}
                             relationTitle,
                             relationDetail: hidden('relaciones')
                                 ? 'Información oculta'
-                                : pareja ? daysSince(parejaInfo.relacionFecha) + ' días juntos'
+                                : pareja ? brotherDate(parejaInfo.relacionFecha) !== null
+                                    ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días juntos'
+                                    : 'Fecha no registrada'
+                                : parejaInfo?.conflict || parejaInfo?.unavailable ? 'Datos no confirmados'
                                     : 'Sin pareja registrada',
-                            brotherTitle: hidden('relaciones') ? 'Privados' : brothers.length + '/3 hermanos',
+                            brotherTitle: hidden('relaciones') ? 'Privados' : brotherSummaryLabel(brotherStats) + (brotherStats.conflict || brotherStats.unavailable ? '' : ' hermanos'),
                             brotherDetail: hidden('relaciones') ? 'Información oculta'
-                                : brothers.length ? 'Nivel máximo: ' + Math.max(...brothers.map(b => b.nivel))
-                                    : 'Sin hermanos registrados',
+                                : brotherCardDetail(brotherStats),
+                            brotherRank: hidden('relaciones') ? '' : brotherCardRank(brotherStats),
                             badgeText: hidden('insignias') ? 'Privadas'
                                 : list.length ? list.length + ' • ' + list.slice(0, 2).join(' / ') : 'Sin insignias',
                             gameText,
@@ -3389,8 +3534,7 @@ handler.tags = [
 handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros|insignias|otorgar|quitar|clearinsignias)$/i
 
 console.log(
-    '✅ [PERFIL] PERFIL ULTRA V3.1 — AUTO ROLE EDITION cargado correctamente'
+    '✅ [PERFIL] PERFIL ULTRA V3.3 — AUTO ROLE · SMART SYNC cargado correctamente'
 )
 
 export default handler
-

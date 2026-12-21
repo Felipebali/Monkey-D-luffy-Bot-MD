@@ -1,7 +1,7 @@
 /**
  * 📂 plugins/welcome.js
  *
- * WELCOME & LEAVE V3.0 — MINIMAL EDITION
+ * WELCOME & LEAVE V3.1 — BUENA ONDA
  * Diseño limpio · Sin APIs externas
  *
  * ✓ Imágenes generadas automáticamente
@@ -65,26 +65,26 @@ const LEAVE_THEMES = [
 
 // Frases cortas, naturales y aptas tanto para una persona como para varias.
 const FRASES_WELCOME = [
-    'Qué lindo tener gente nueva por acá.',
-    'Acá hay lugar para todos.',
-    'Que sea el comienzo de buenos momentos.',
-    'Llegaron justo a tiempo para el próximo chisme.',
-    'Este grupo siempre tiene espacio para alguien más.',
-    'Que nunca falten las risas.',
-    'Sientan la libertad de participar cuando quieran.',
-    'Ojalá se sientan como en casa.',
-    'Una buena charla puede empezar hoy.',
-    'Acá nadie se queda afuera.',
-    'Que disfruten de las charlas y los memes.',
-    'Lo mejor del grupo es su gente.',
-    'Siempre es lindo sumar nuevas caras.',
-    'Las buenas historias empiezan con un hola.',
-    'Que la pasen lindo por acá.',
-    'El grupo acaba de sumar buena compañía.',
-    'Sin apuros, a su propio ritmo.',
-    'Un lugar para compartir y pasarla bien.',
-    'Los memes y las charlas ya están esperando.',
-    'Un saludo y a disfrutar del grupo.'
+    'Acá nunca faltan las risas, los memes y esas charlas que empiezan con un hola y terminan en cualquier cosa. 😄',
+    'Una persona nueva, una historia nueva. Lo lindo del grupo es que cada quien le pone su propia onda. ✨',
+    'Ya hay un lugarcito reservado entre las charlas, los memes y alguno que otro chisme. 👀',
+    'No hace falta conocerse de antes para pasarla bien. Todo empieza con una buena charla. 🤝',
+    'Este grupo tiene un poco de todo: humor, historias, opiniones y gente con ganas de pasarla bien. 🤍',
+    'Que la primera charla sea el comienzo de muchas risas y buenos momentos. ¡Qué lindo sumar gente nueva! 🌿',
+    'Por acá una conversación tranquila puede convertirse en una tormenta de memes en cuestión de minutos. 😂',
+    'Lo mejor del grupo no es la cantidad de mensajes, sino la gente que hace que valga la pena leerlos. ✨',
+    'Entre el chisme del día y las conversaciones espontáneas, seguro aparece alguna historia para recordar. 👀',
+    'Cada integrante suma algo distinto, y eso es justamente lo que hace divertido compartir este espacio. 🫶',
+    'Hay días tranquilos, días de locura y charlas que nadie vio venir. Así es la vida en el grupo. 😄',
+    'Una nueva cara siempre trae nuevas historias, nuevas perspectivas y, con suerte, buenos memes. ✨',
+    'Acá hay lugar para la gente charlatana, la gente tranquila y quienes aparecen justo cuando empieza el chisme. 😏',
+    'El buen humor y las conversaciones inesperadas suelen ser los protagonistas por acá. ¡A disfrutar! 🎉',
+    'Que este espacio sea uno de esos rincones donde se pueda charlar, reír y desconectar un rato. 🌙',
+    'El grupo acaba de sumar una nueva oportunidad de conocer gente, compartir momentos y crear buenas historias. 🤍',
+    'Por acá no hace falta aparentar nada: lo importante es poder ser uno mismo y compartir con respeto. 🌿',
+    'Las mejores conversaciones suelen aparecer sin planearlas. Quién sabe qué historia empieza hoy. ✨',
+    'Los memes están listos, las charlas no faltan y siempre hay lugar para sumar buena compañía. 😄',
+    'Un grupo se vuelve especial cuando su gente puede compartir, reír y sentirse cómoda siendo como es. 🫶'
 ]
 const FRASES_LEAVE = [
     'Gracias por haber formado parte.',
@@ -380,8 +380,27 @@ function crearMensaje(chat, grupo, usuarios, tipo) {
     const menciones = usuarios.map(user => `@${user.split('@')[0]}`).join(', ')
     const frase = obtenerFrase(chat, tipo)
     if (welcome) {
-        const saludo = multiple ? '*¡Bienvenidos!* 🤍' : '*¡Bienvenido/a!* 🤍'
-        return `${saludo} ${menciones}\n\n${frase}\n\n*No es obligatorio presentarse.*`
+        const saludo = multiple
+            ? '✨ *¡Bienvenidos/as al grupo!*'
+            : '✨ *¡Bienvenido/a al grupo!*'
+
+        const invitacion = multiple
+            ? 'Si les pinta, cuenten algo de ustedes o manden un hola.'
+            : 'Si te pinta, contanos algo de vos o mandá un hola.'
+
+        return [
+            saludo,
+            '',
+            `👋 ${menciones}`,
+            '',
+            frase,
+            '',
+            '💬 *¿Nos conocemos?*',
+            invitacion,
+            '_Presentarse es opcional._',
+            '',
+            '🤍 _Buena onda, respeto y muchas risas._'
+        ].join('\n')
     }
     return `${menciones} ${multiple ? 'ya no están' : 'ya no está'} en el grupo.\n\n${frase} 👋`
 }

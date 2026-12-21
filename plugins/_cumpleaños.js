@@ -1,4 +1,4 @@
-// 🎂 WHATSAPP-BOT — CUMPLEAÑOS V3.0 — Global Premium
+// 🎂 WHATSAPP-BOT — CUMPLEAÑOS V3.1 — Smart Mentions
 // Node.js 24 · Baileys ESM · Sin dependencias adicionales
 // .cumple 31/12 | .cumpleaños 31/12 | .cumple | .cumples | .cumple borrar
 
@@ -117,6 +117,37 @@ async function identidad(m, conn) {
     return refs
 }
 
+async function resolverRefs(conn, refs) {
+    if (refs.length !== 1) return refs
+    const principal = refs[0]
+    const lid = principal.endsWith('@lid')
+    const mapping = conn.signalRepository?.lidMapping
+    const metodo = lid ? mapping?.getPNForLID : mapping?.getLIDForPN
+    if (typeof metodo !== 'function') return refs
+    let timer
+    try {
+        const valor = await Promise.race([
+            Promise.resolve().then(() => metodo.call(mapping, principal)),
+            new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500) })
+        ])
+        const nuevos = ids(refs, normalizar(valor, lid ? 's.whatsapp.net' : 'lid'))
+        return compatibles(nuevos) ? nuevos : refs
+    } catch { return refs } finally { clearTimeout(timer) }
+}
+
+function participante(meta, refs) {
+    const encontrados = (meta?.participants || []).filter(p => coinciden(pids(p), refs))
+    if (encontrados.length !== 1) return null
+    const p = encontrados[0]
+    const combinados = ids(pids(p), refs)
+    if (!compatibles(combinados)) return null
+    const modo = String(meta.addressingMode || '').toLowerCase()
+    const preferido = modo === 'lid' ? pids(p).find(x => x.endsWith('@lid')) :
+        modo === 'pn' ? pids(p).find(x => x.endsWith('@s.whatsapp.net')) : null
+    const jid = preferido || normalizar(typeof p === 'string' ? p : p.id || p.jid) || pids(p)[0]
+    return jid ? { jid, refs: combinados } : null
+}
+
 function cargar() {
     if (estado.db) return estado.db
     try {
@@ -200,7 +231,7 @@ async function felicitar() {
             try {
                 const meta = metadata.get(chat) || await conn.groupMetadata(chat)
                 if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
-                const metas = meta.participants.map(p => ({ p, refs: pids(p) }))
+                
                 const elegidos = []
                 const menciones = []
                 const dbActual = cargar()
@@ -213,13 +244,9 @@ async function felicitar() {
                 const nuevasRefs = []
                 for (const r of candidatos(cargar(), chat)) {
                     if (!registroValido(r) || faltan(r, h) !== 0 || (!globales(cargar()).includes(r) && r.saludado === h.clave)) continue
-                    const encontrados = metas.filter(p => coinciden(p.refs, r.refs))
-                    if (encontrados.length !== 1) continue
-                    const { p, refs } = encontrados[0]
-                    if (!compatibles(ids(refs, r.refs))) continue
-                    const jid = normalizar(typeof p === 'string' ? p : p.id || p.jid) || refs[0]
-                    if (!jid) continue
-                    const combinados = ids(refs, r.refs)
+                    const encontrado = participante(meta, await resolverRefs(conn, r.refs))
+                    if (!encontrado) continue
+                    const { jid, refs: combinados } = encontrado
                     elegidos.push(r.id)
                     if (entregados.some(a => Array.isArray(a) && coinciden(a, combinados))) continue
                     nuevasRefs.push(combinados)
@@ -276,30 +303,41 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
     const prefijo = usedPrefix || '.'
     const cmd = String(command).toLowerCase()
     const input = String(text).trim()
-    const enviar = texto => conn.sendMessage(m.chat, { text: texto })
+    let autor = normalizar(m.key?.participant || m.sender)
+    const enviar = (texto, menciones = autor ? [autor] : []) => conn.sendMessage(m.chat, {
+        text: (autor && menciones.includes(autor) && !texto.includes(tag(autor)) ? tag(autor) + '\n\n' : '') + texto,
+        mentions: ids(menciones)
+    })
 
     try {
         if (['cumples', 'cumplelista', 'listacumple'].includes(cmd)) {
             const h = hoy()
             const meta = await conn.groupMetadata(m.chat)
-            const miembros = (meta.participants || []).map(pids)
-            const lista = candidatos(cargar(), m.chat).filter(r => registroValido(r) && miembros.some(refs => coinciden(refs, r.refs) && compatibles(ids(refs, r.refs))))
-                .map(r => ({ ...r, dias: faltan(r, h) }))
-                .sort((a, b) => a.dias - b.dias || a.nombre.localeCompare(b.nombre, 'es'))
+            const lista = []
+            const vistos = new Set()
+            for (const r of candidatos(cargar(), m.chat).filter(registroValido)) {
+                const p = participante(meta, await resolverRefs(conn, r.refs))
+                if (!p || vistos.has(p.jid)) continue
+                vistos.add(p.jid)
+                lista.push({ ...r, jid: p.jid, dias: faltan(r, h) })
+            }
+            lista.sort((a, b) => a.dias - b.dias || a.nombre.localeCompare(b.nombre, 'es'))
             if (!lista.length) return enviar('🎂 Todavía no hay cumpleaños registrados.\n\nUsá *' + prefijo + 'cumple 31/12* para agregar el tuyo.')
             const porPagina = 20
             const paginas = Math.ceil(lista.length / porPagina)
             const pagina = input ? Number(input) : 1
             if (!Number.isInteger(pagina) || pagina < 1 || pagina > paginas) return enviar('📅 Elegí una página del 1 al ' + paginas + '.')
-            const lineas = lista.slice((pagina - 1) * porPagina, pagina * porPagina).map((r, i) =>
-                (r.dias === 0 ? '🎉 ' : '🎂 ') + '*' + r.nombre + '* · ' + fechaTexto(r) + '\n_' + (r.dias === 0 ? '¡Hoy es su cumpleaños!' : cuenta(r.dias)) + '_')
+            const visibles = lista.slice((pagina - 1) * porPagina, pagina * porPagina)
+            const lineas = visibles.map(r =>
+                (r.dias === 0 ? '🎉 ' : '🎂 ') + tag(r.jid) + '\n📅 ' + fechaTexto(r) + '\n_' + (r.dias === 0 ? '¡Hoy es su cumpleaños!' : cuenta(r.dias)) + '_')
             return enviar('🗓️ *Próximos cumpleaños*\n\n' + linea + '\n\n' + lineas.join('\n\n') +
                 '\n\n' + linea + '\n👥 Registrados: ' + lista.length +
                 (paginas > 1 ? '\n📄 Página ' + pagina + '/' + paginas + '\n' + prefijo + 'cumples ' + (pagina < paginas ? pagina + 1 : 1) : '') +
-                '\n_Ordenados desde el próximo cumpleaños._')
+                '\n_WhatsApp-Bot • Birthday_', visibles.map(r => r.jid))
         }
 
         const refs = await identidad(m, conn)
+        try { autor = participante(await conn.groupMetadata(m.chat), refs)?.jid || autor } catch {}
         if (!compatibles(refs)) return enviar('⚠️ No pude confirmar tu identidad. Probá nuevamente.')
         const db = structuredClone(cargar())
         const todos = globales(db)
@@ -318,7 +356,7 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
         if (!input) {
             const r = propios[0]
             return enviar(r
-                ? '🎂 *Tu día especial*\n\n📅 ' + fechaTexto(r) + '\n⏳ ' + cuenta(faltan(r, hoy())) + '\n\n_Cada día queda un poquito menos. ✨_' +
+                ? '🎂 *Tu día especial*\n\n' + (autor ? tag(autor) + '\n\n' : '') + '📅 ' + fechaTexto(r) + '\n⏳ ' + cuenta(faltan(r, hoy())) + '\n\n_Cada día queda un poquito menos. ✨_' +
                   '\n\n_Para cambiarlo: ' + prefijo + 'cumple DD/MM_\n_Para eliminarlo: ' + prefijo + 'cumple borrar_'
                 : '🎂 *REGISTRÁ TU CUMPLEAÑOS*\n\nUsá *' + prefijo + 'cumple 31/12*\nSolo día y mes. Al registrar tu fecha aceptás que el bot te felicite en todos los grupos que compartan. Para quitarla: .cumple borrar.')
         }
@@ -335,7 +373,7 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
         guardar(db)
         estado.reintentar.clear()
         await enviar('🎂 *Cumpleaños ' + (propios.length ? 'actualizado' : 'registrado') + '*\n\n' + linea + '\n\n' +
-            '👤 ' + r.nombre + '\n📅 ' + fechaTexto(r) + '\n⏳ ' + cuenta(faltan(r, hoy())) + '\n\n' + linea + '\n\n_Hay días que merecen ser recordados. El tuyo ya está guardado. 🤍_\n\n💖 _¡Te felicitaré en todos los grupos que compartamos! Para quitar tu registro: .cumple borrar._')
+            '👤 ' + (autor ? tag(autor) : r.nombre) + '\n📅 ' + fechaTexto(r) + '\n⏳ ' + cuenta(faltan(r, hoy())) + '\n\n' + linea + '\n\n_Hay días que merecen ser recordados. El tuyo ya está guardado. 🤍_\n\n💖 _¡Te felicitaré en todos los grupos que compartamos! Para quitar tu registro: .cumple borrar._')
         void felicitar()
     } catch (e) {
         console.error('[CUMPLEAÑOS COMANDO]', e?.message || e)

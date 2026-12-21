@@ -1,8 +1,8 @@
 /**
- * BANUSER ULTRA V1.0 | WhatsApp-Bot | Node 24 | ESM
+ * BANUSER ULTRA V2.0 — NATIVE EDITION | WhatsApp-Bot | Node 24 | ESM
  * .banuser @usuario [motivo] | .unbanuser #ID | .banlist
  * Bloquea comandos reconocidos. No expulsa ni borra mensajes.
- * Requiere instalar el guard global con instalar-banuser.cjs.
+ * Usa user.banned del handler existente. No requiere modificar handler.js.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -11,6 +11,11 @@ import writeFileAtomic from 'write-file-atomic'
 
 const FILE = path.resolve('database', 'banusers.json')
 const GUARD = Symbol.for('whatsapp-bot.banuser.guard.v1')
+const NATIVE_MARK = 'banuserUltraNative'
+let lastUsers = null
+let lastSync = 0
+const SYNC_MS = 30_000
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
 const cache = new LRUCache({ max: 5000, ttl: 120_000 })
 const seen = new LRUCache({ max: 20000, ttl: 600_000 })
 // 0 = un aviso por cada comando distinto. Subí a 2500 si querés limitar avisos rápidos.
@@ -134,7 +139,7 @@ async function mapId(conn, primary) {
   return alt
 }
 function rowsOf(ctx) {
-  const lists = [ctx?.groupMetadata?.participants, ctx?.participants]
+  const lists = [ctx?.rawMetadata?.participants, ctx?.groupMetadata?.participants, ctx?.participants]
   return lists.filter(Array.isArray).flat()
 }
 async function resolve(primary, alternates, ctx, useMapping = true) {
@@ -161,12 +166,12 @@ async function targetContext(ctx, chat) {
     return { ...ctx, groupMetadata: metadata }
   } catch { return ctx }
 }
-function senderAlternates(m, primary) {
+function senderAlternates(m, primary, ctx) {
   // No se toma m.sender como número alternativo: algunos serializadores
   // convierten un LID en un falso PN cambiando solamente el dominio.
   const key = m.key || {}
   const raw = group(chatOf(m)) ? key.participantAlt : key.remoteJidAlt
-  return [trustedAlt(primary, raw)]
+  return [trustedAlt(primary, raw), trustedAlt(primary, ctx?.resolvedSender)]
 }
 function mentionsOf(m) {
   const ctx = m.msg?.contextInfo || m.message?.extendedTextMessage?.contextInfo
@@ -221,6 +226,161 @@ async function protect(ids, ctx) {
   }
   return 'ok'
 }
+// ============================================================
+// BLOQUEO NATIVO — mismas comprobaciones que ya tiene handler.js
+// ============================================================
+
+function nativeUsers() {
+  const data = global.db?.data
+  if (!data || typeof data !== 'object') return null
+  if (!data.users || typeof data.users !== 'object') data.users = {}
+  return data.users
+}
+function snapshot(u, key) {
+  return hasOwn(u, key) ? { exists: true, value: u[key] } : { exists: false }
+}
+function restore(u, key, old) {
+  if (old?.exists) u[key] = old.value
+  else delete u[key]
+}
+function nativeKeys(users, ids, includeExisting = false, m = null) {
+  const raw = [m?.key?.participant, m?.key?.remoteJid, m?.sender].filter(x =>
+    typeof x === 'string' && ids.includes(jid(x))
+  )
+  const existing = includeExisting
+    ? Object.keys(users).filter(key => ids.includes(jid(key)))
+    : []
+  return uniq([...ids, ...raw, ...existing])
+}
+function applyNative(entry, key, users) {
+  if (!jid(key)) return
+  let u = users[key]
+  if (!u || typeof u !== 'object') {
+    // El dispatcher completará las demás propiedades en el primer mensaje.
+    u = users[key] = {}
+  }
+  let mark = u[NATIVE_MARK]
+  if (mark && mark.id !== entry.id) {
+    releaseNativeUser(u, mark)
+    mark = u[NATIVE_MARK]
+  }
+  if (!mark) {
+    mark = {
+      id: entry.id,
+      banned: snapshot(u, 'banned'),
+      reason: snapshot(u, 'bannedReason'),
+      antispam: snapshot(u, 'antispam'),
+      ownsReason: u.banned !== true,
+      appliedReason: null,
+      appliedAntispam: null
+    }
+    u[NATIVE_MARK] = mark
+  }
+  // Si otro sistema cambió el motivo mientras estaba bloqueado, no lo
+  // sobrescribimos. Al liberar, conservamos ese bloqueo independiente.
+  if (mark.ownsReason && mark.appliedReason !== null &&
+      u.bannedReason !== mark.appliedReason) {
+    mark.ownsReason = false
+  }
+  u.banned = true
+  if (mark.ownsReason) {
+    mark.appliedReason = 'BANUSER ' + idLabel(entry.id) + ' · ' + entry.reason
+    u.bannedReason = mark.appliedReason
+  }
+  // En el handler del usuario, antispam > 2 detiene el comando antes
+  // del viejo mensaje de ban. El aviso propio se envía desde before.
+  // Guardamos el valor anterior y solo restauramos el que escribimos.
+  if (!(typeof u.antispam === 'number' && u.antispam > 2)) {
+    if (mark.appliedAntispam !== null && u.antispam !== mark.appliedAntispam) {
+      mark.antispam = snapshot(u, 'antispam')
+    }
+    u.antispam = 3
+    mark.appliedAntispam = 3
+  }
+}
+function releaseNativeUser(u, mark) {
+  if (!mark || typeof mark !== 'object') return
+  // No liberar un ban que otro plugin haya establecido posteriormente.
+  if (mark.ownsReason && u.bannedReason === mark.appliedReason) {
+    if (u.banned === true) restore(u, 'banned', mark.banned)
+    restore(u, 'bannedReason', mark.reason)
+  }
+  if (mark.appliedAntispam !== null && u.antispam === mark.appliedAntispam) {
+    restore(u, 'antispam', mark.antispam)
+  }
+  delete u[NATIVE_MARK]
+}
+function syncEntry(entry, ids = entry.ids, m = null, includeExisting = false) {
+  const users = nativeUsers()
+  if (!users) return false
+  for (const key of nativeKeys(users, ids, includeExisting, m)) applyNative(entry, key, users)
+  return true
+}
+function releaseEntry(entry) {
+  const users = nativeUsers()
+  if (!users) return
+  for (const u of Object.values(users)) {
+    if (u && typeof u === 'object' && u[NATIVE_MARK]?.id === entry.id) {
+      releaseNativeUser(u, u[NATIVE_MARK])
+    }
+  }
+}
+function reconcileNative(d, force = false, conn = null) {
+  const users = nativeUsers()
+  if (!users) return
+  const now = Date.now()
+  if (!force && lastUsers === users && now - lastSync < SYNC_MS) return
+  lastUsers = users
+  lastSync = now
+  const active = new Set(d.entries.map(e => e.id))
+  // Recuperación al reiniciar, importar la base anterior o sufrir una
+  // interrupción entre el cambio de JSON y el guardado de global.db.
+  for (const u of Object.values(users)) {
+    if (u && typeof u === 'object' && u[NATIVE_MARK] &&
+        !active.has(u[NATIVE_MARK].id)) releaseNativeUser(u, u[NATIVE_MARK])
+  }
+  const owners = conn ? ownerIds(conn) : []
+  for (const entry of d.entries) {
+    if (entry.ids.some(id => owners.includes(id))) releaseEntry(entry)
+    else syncEntry(entry, entry.ids, null, true)
+  }
+}
+
+// Reconoce los comandos igual que el dispatcher habitual, incluyendo
+// customPrefix (comandos sin punto) y los prefijos configurados.
+function regexExec(re, value) {
+  try {
+    // La copia evita modificar lastIndex de los RegExp de otros plugins.
+    return new RegExp(re.source, re.flags).exec(value)
+  } catch { return null }
+}
+function prefixMatch(prefix, text) {
+  const ps = Array.isArray(prefix) ? prefix : [prefix]
+  for (const p of ps) {
+    const match = p instanceof RegExp
+      ? regexExec(p, text)
+      : typeof p === 'string' && p && text.includes(p) ? [p] : null
+    if (match?.[0]) return match[0]
+  }
+  return ''
+}
+function supportedCommand(m, conn) {
+  const text = typeof m.text === 'string' ? m.text : ''
+  if (!text) return null
+  for (const plugin of Object.values(global.plugins || {})) {
+    if (typeof plugin !== 'function' || plugin.disabled ||
+        (!global.opts?.restrict && plugin.tags?.includes('admin'))) continue
+    const usedPrefix = prefixMatch(plugin.customPrefix || conn.prefix || global.prefix, text)
+    if (!usedPrefix) continue
+    const command = (text.replace(usedPrefix, '').trim().split(/\s+/)[0] || '').toLowerCase()
+    const commands = Array.isArray(plugin.command) ? plugin.command : [plugin.command]
+    if (commands.some(c => c instanceof RegExp ? Boolean(regexExec(c, command)) : c === command)) {
+      return { command: command || usedPrefix.trim(), usedPrefix }
+    }
+  }
+  return null
+}
+
 function label(ids, ctx) {
   // Mención real únicamente cuando existe una identidad en el grupo actual.
   const p = rowsOf(ctx).find(row => memberIds(row).some(id => ids.includes(id)))
@@ -236,29 +396,55 @@ function header(title) { return '╭──〔 ' + title + ' 〕──╮\n╰━
 export async function banUserGuard(m, ctx) {
   if (!m) return false
   const chat = chatOf(m)
-  if (!chat || !ctx?.conn || m.key?.fromMe || m.fromMe ||
-      ctx.isROwner || ctx.isOwner) return false
+  if (!chat || !ctx?.conn) return false
   const primary = rawSender(m)
   if (!primary) return false
+  // Si una cuenta pasó a ser owner mientras tenía una sanción, liberar
+  // exclusivamente las marcas de BANUSER. No tocar otras sanciones.
+  if (m.key?.fromMe || m.fromMe || ctx.isROwner || ctx.isOwner || ownerIds(ctx.conn).includes(primary)) {
+    const users = nativeUsers()
+    if (users) {
+      const ids = await resolve(primary, senderAlternates(m, primary, ctx), ctx, false)
+      const marks = new Set(nativeKeys(users, ids, true, m)
+        .map(key => users[key]?.[NATIVE_MARK]?.id).filter(Number.isSafeInteger))
+      for (const id of marks) releaseEntry({ id })
+    }
+    return false
+  }
   try {
     let d = read()
+    reconcileNative(d, false, ctx.conn)
     if (!d.entries.length) return false
     const owners = ownerIds(ctx.conn)
     if (owners.includes(primary)) return false
     const needMapping = d.entries.some(e => e.ids.some(id => domain(id) !== domain(primary))) ||
       owners.some(id => domain(id) !== domain(primary))
-    const ids = await resolve(primary, senderAlternates(m, primary), ctx, needMapping)
-    if (ids.some(id => owners.includes(id))) return false
+    const ids = await resolve(primary, senderAlternates(m, primary, ctx), ctx, needMapping)
+    if (ids.some(id => owners.includes(id))) {
+      const managed = nativeUsers()
+      if (managed) {
+        const marks = new Set(nativeKeys(managed, ids, true, m)
+          .map(key => managed[key]?.[NATIVE_MARK]?.id).filter(Number.isSafeInteger))
+        for (const id of marks) releaseEntry({ id })
+      }
+      return false
+    }
     // No await entre la última lectura, la modificación y escritura atómica.
     d = read()
     let entry
     try { entry = find(d, ids) } catch { entry = find(d, [primary]) }
     if (!entry) return false
+    // El bloqueo nativo es el que realmente corta el dispatcher sin
+    // modificar handler.js. Aprender y aplicar todos los alias seguros.
+    const safeIds = uniq([...entry.ids, ...ids.filter(id => !d.entries.some(e => e.id !== entry.id && e.ids.includes(id)))])
+    if (new Set(safeIds.map(domain)).size === safeIds.length) syncEntry(entry, safeIds, m)
+    else syncEntry(entry, entry.ids, m)
     const msgId = m.key?.id || m.id
     const key = msgId ? chat + ':' + entry.id + ':' + msgId : ''
     if (key && seen.has(key)) return true
     // El ban ya está confirmado. Una falla al contar o avisar jamás ejecuta el comando.
     if (key) seen.set(key, true)
+    console.log('[BANUSER] Comando bloqueado:', idLabel(entry.id), ctx.command || '(comando)')
     try {
       const otherIds = ids.filter(id => !d.entries.some(e => e.id !== entry.id && e.ids.includes(id)))
       if (otherIds.includes(primary)) mergeIds(entry, otherIds)
@@ -293,6 +479,7 @@ const handler = async (m, extra) => {
   const chat = chatOf(m)
   if (!group(chat)) return
   try {
+    if (!nativeUsers()) return say(conn, chat, '⚠️ La base del bot no está disponible. Probá nuevamente.')
     const actor = rawSender(m)
     const actorIds = await resolve(actor, senderAlternates(m, actor), extra,
       isROwner !== true && !m.key?.fromMe)
@@ -337,6 +524,7 @@ const handler = async (m, extra) => {
       if (!existing) return say(conn, chat, '⚠️ No hay un bloqueo activo con esa referencia. Consultá ' + usedPrefix + 'banlist.')
       d.entries = d.entries.filter(e => e.id !== existing.id)
       save(d)
+      releaseEntry(existing)
       const t = label(existing.ids, ctx)
       return say(conn, chat,
         header('🔓 *BANUSER · LIBERADO*') + '\n\n' +
@@ -344,7 +532,10 @@ const handler = async (m, extra) => {
         '*\n📊 Intentos rechazados: *' + existing.attempts +
         '*\n\n✅ Acceso restablecido. Ya puede usar los comandos del bot.', t.mentions)
     }
-    if (existing) return say(conn, chat, '⚠️ Ese usuario ya está bloqueado. Registro: *' + idLabel(existing.id) + '*.')
+    if (existing) {
+      syncEntry(existing, existing.ids, null, true)
+      return say(conn, chat, '⚠️ Ese usuario ya está bloqueado. Registro: *' + idLabel(existing.id) + '*.')
+    }
     if (d.nextId >= Number.MAX_SAFE_INTEGER) throw new Error('Límite de registros alcanzado')
     const entry = {
       id: d.nextId++, ids, reason: clean(parsed.reason) || NO_REASON,
@@ -353,6 +544,7 @@ const handler = async (m, extra) => {
     }
     d.entries.push(entry)
     save(d)
+    syncEntry(entry, ids, null, true)
     const t = label(ids, ctx)
     return say(conn, chat,
       header('⛔ *BANUSER · BLOQUEADO*') + '\n\n' +
@@ -366,8 +558,29 @@ const handler = async (m, extra) => {
   }
 }
 
+// Este hook debe cargarse temprano. Retornar true en before solo salta
+// ESTE plugin; la propiedad nativa user.banned es la que impide que
+// los demás ejecuten sus comandos.
+handler.before = async function (m, ctx = {}) {
+  const conn = ctx.conn || this
+  if (!m || !conn || m.isBaileys) return false
+  try {
+    const users = nativeUsers()
+    if (!users) return false
+    if (lastUsers !== users || Date.now() - lastSync >= SYNC_MS) reconcileNative(read(), false, conn)
+    const matched = supportedCommand(m, conn)
+    if (!matched) return false
+    return await banUserGuard(m, { ...ctx, ...matched, conn, rawMetadata: conn.chats?.[chatOf(m)]?.metadata })
+  } catch (e) {
+    console.error('[BANUSER] Filtro nativo:', e.message)
+    return false
+  }
+}
+
+// Conserva compatibilidad si se instaló anteriormente un handler con guard.
+// La deduplicación evita un segundo aviso por el mismo mensaje.
 globalThis[GUARD] = banUserGuard
-console.log('[BANUSER] Guard global preparado.')
+console.log('[BANUSER V2.0] Bloqueo nativo preparado. Sin modificar handler.js.')
 handler.help = ['banuser', 'unbanuser', 'banlist']
 handler.tags = ['owner']
 handler.command = /^(banuser|unbanuser|banlist)$/i

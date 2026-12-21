@@ -1,336 +1,465 @@
 // 📂 plugins/_pareja.js
-// 💞 PAREJAS ULTRA V2.7 — HISTORIAS DE CUPIDO
-// 🤖 WHATSAPP-BOT
-// Node.js 24 · PN/LID · Menciones y citas
-// Recordatorios diarios: 12:00 y 20:00 Uruguay
+// 💞 PAREJAS ULTRA V3.1 — SOCIAL SYNC
+// Node.js 24 · ESM · Baileys · Compatible con parejas.json y PERFIL ULTRA
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomInt } from 'node:crypto'
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
+import { createRequire } from 'node:module'
+import writeFileAtomic from 'write-file-atomic'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import { z } from 'zod'
+import dayjs from 'dayjs'
 
 const CONFIG = {
   diasMatrimonio: 3,
-  intervaloAviso: 15000,
+  duracionPropuesta: 24 * 60 * 60 * 1000,
+  cooldownRomantico: 30000,
+  cooldownAlerta: 60000,
   zonaHoraria: 'America/Montevideo',
   horaMediodia: 12,
   horaNoche: 20,
-  reintentoAviso: 300000,
   alertasRomanticas: true,
   frasesAleatorias: true,
-  debug: false
+  recordatorios: true,
+  aniversarios: true,
+  tarjetas: true,
+  maxCola: 40,
+  maxHistorial: 40,
+  maxFotosBytes: 3 * 1024 * 1024,
+  timeout: 3500
 }
 
-const TRES_DIAS = CONFIG.diasMatrimonio * 86400000
-const file = path.join('./database', 'parejas.json')
+const DIA = 86400000
+const TRES_DIAS = CONFIG.diasMatrimonio * DIA
+const FILE = path.join('./database', 'parejas.json')
+const PERFIL_FILE = path.join('./database', 'perfiles.json')
+const schema = z.record(z.string(), z.unknown())
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const integer = v => {
+  if ((typeof v !== 'number' && typeof v !== 'string') || String(v).trim() === '') return 0
+  const n = Number(v)
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0
+}
+const timestamp = v => {
+  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v
+  const ms = n ? new Date(n).getTime() : NaN
+  return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
+}
+const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
+const log = (ctx, e) => console.warn('[PAREJAS V3]', ctx, e?.message || e)
 
-fs.mkdirSync(path.dirname(file), { recursive: true })
-
-if (!fs.existsSync(file)) {
-  fs.writeFileSync(file, '{}')
+fs.mkdirSync(path.dirname(FILE), { recursive: true })
+if (!fs.existsSync(FILE)) {
+  try { fs.writeFileSync(FILE, '{}', { flag: 'wx', mode: 0o600 }) }
+  catch (e) { if (e.code !== 'EEXIST') throw e }
 }
 
-// ============================================================
-// 💾 BASE DE DATOS
-// ============================================================
-
-function loadDB() {
-  const db = JSON.parse(fs.readFileSync(file, 'utf8'))
-
-  if (!db || typeof db !== 'object' || Array.isArray(db)) {
-    throw Error('Base de datos inválida')
+function leerDB(file = FILE) {
+  const v = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (!schema.safeParse(v).success || !Object.entries(v).every(([k, u]) =>
+    !['__proto__', 'constructor', 'prototype'].includes(k) && object(u))) {
+    throw new Error('Base de datos inválida: ' + path.basename(file))
   }
-
-  return db
+  return v
+}
+function guardarDB(db) {
+  // Nunca pisar una base dañada. Conservar una copia del estado anterior.
+  leerDB()
+  writeFileAtomic.sync(FILE + '.bak', fs.readFileSync(FILE), { mode: 0o600 })
+  writeFileAtomic.sync(FILE, JSON.stringify(db, null, 2), { mode: 0o600 })
 }
 
-function saveDB(db) {
-  fs.writeFileSync(file + '.tmp', JSON.stringify(db, null, 2))
-  fs.renameSync(file + '.tmp', file)
+const KEY = Symbol.for('whatsapp-bot.parejas.v3.runtime')
+const runtime = globalThis[KEY] || (globalThis[KEY] = {
+  queue: new PQueue({ concurrency: 1 }),
+  mapping: new WeakMap(),
+  phrases: new LRUCache({ max: 3000, ttl: 24 * 60 * 60 * 1000 }),
+  alerts: new LRUCache({ max: 3000, ttl: CONFIG.cooldownAlerta }),
+  messages: new LRUCache({ max: 10000, ttl: 10 * 60 * 1000 }),
+  conn: null, scheduler: null, busy: false, schedulerLoading: false, tick: null
+})
+// Desactivar el temporizador de la V2 al recargar el plugin.
+const anterior = globalThis[Symbol.for('whatsapp-bot.parejas.notifier.v2')]
+if (anterior?.timer) {
+  clearInterval(anterior.timer)
+  anterior.timer = null
+}
+
+function normalizarId(v, dominio = 's.whatsapp.net') {
+  const s = String(v || '').trim().toLowerCase().replace(/@c\.us$/, '@s.whatsapp.net')
+  if (/^\+?\d+$/.test(s)) return s.replace(/^\+/, '') + '@' + dominio
+  if (!/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(s)) return ''
+  return s.replace(/:\d+@/, '@')
+}
+const idsUnicos = (...list) => [...new Set(list.flat(Infinity).map(v => normalizarId(v)).filter(Boolean))]
+const igual = (a, b) => Boolean(normalizarId(a) && normalizarId(a) === normalizarId(b))
+const intersecta = (a, b) => a.some(j => b.includes(j))
+function comprobar(ids) {
+  ids = idsUnicos(ids)
+  if (ids.filter(j => j.endsWith('@lid')).length > 1 ||
+      ids.filter(j => j.endsWith('@s.whatsapp.net')).length > 1) {
+    throw new Error('Identidades PN/LID contradictorias')
+  }
+  return ids
+}
+const idsParticipante = p => idsUnicos(
+  typeof p === 'string' ? p : null, p?.id, p?.jid,
+  normalizarId(p?.lid, 'lid'), p?.phoneNumber, p?.pn
+)
+const jidParticipante = p => normalizarId(typeof p === 'string' ? p : p?.id || p?.jid)
+function participante(miembros, ids) {
+  const found = miembros.filter(p => intersecta(idsParticipante(p), ids))
+  if (found.length > 1) throw new Error('Identidad ambigua en el grupo')
+  return found[0] || null
+}
+function ctxs(m) {
+  let node = m.message || {}
+  for (let i = 0; i < 6; i++) {
+    const next = node.ephemeralMessage?.message ||
+      node.viewOnceMessage?.message || node.viewOnceMessageV2?.message ||
+      node.viewOnceMessageV2Extension?.message || node.documentWithCaptionMessage?.message
+    if (!next) break
+    node = next
+  }
+  return [m.msg?.contextInfo, node.extendedTextMessage?.contextInfo,
+    node.imageMessage?.contextInfo, node.videoMessage?.contextInfo,
+    node.documentMessage?.contextInfo, node.stickerMessage?.contextInfo, m.contextInfo].filter(Boolean)
+}
+function menciones(m) {
+  const raw = idsUnicos(ctxs(m).flatMap(c => c.mentionedJid || []))
+  return raw.length ? raw : idsUnicos(m.mentionedJid || [], m.mentions || [])
+}
+function citar(m) {
+  const q = m.quoted
+  const c = ctxs(m).find(x => x.quotedMessage || x.stanzaId)
+  if (!q && !c) return []
+  if ([q?.chat, q?.key?.remoteJid, c?.remoteJid].filter(x => String(x || '').endsWith('@g.us')).some(x => x !== m.chat)) {
+    throw new Error('Cita de otro grupo')
+  }
+  if (c?.stanzaId && (q?.key?.id || q?.id) && c.stanzaId !== (q.key?.id || q.id)) {
+    throw new Error('Cita contradictoria')
+  }
+  const p = normalizarId(c?.participant) || normalizarId(q?.key?.participant) || normalizarId(q?.sender)
+  if (!p) return []
+  // Los campos alternativos se admiten únicamente cuando pertenecen al JID principal.
+  return comprobar(idsUnicos(p,
+    igual(c?.participant, p) ? c?.participantAlt : null,
+    igual(q?.key?.participant, p) ? q?.key?.participantAlt : null,
+    igual(q?.sender, p) ? q?.senderAlt : null))
+}
+function refsAutor(m) {
+  const p = normalizarId(m.key?.participant) || normalizarId(m.sender)
+  if (!p) return []
+  return comprobar(idsUnicos(p, m.key?.participantAlt, igual(m.sender, p) ? m.senderAlt : null))
+}
+function refsObjetivo(m) {
+  const ms = menciones(m)
+  return ms.length ? [ms[0]] : citar(m)
+}
+
+const modulos = new Map()
+function modulo(name) {
+  if (!modulos.has(name)) modulos.set(name, import(name).catch(e => { log(name, e); return null }))
+  return modulos.get(name)
+}
+async function limitado(fn, ms = CONFIG.timeout) {
+  const lib = await modulo('p-timeout')
+  const p = Promise.resolve().then(fn)
+  const timeout = lib?.default || lib?.pTimeout
+  if (typeof timeout === 'function') {
+    try { return await timeout(p, { milliseconds: ms, fallback: () => null }) }
+    catch { return null }
+  }
+  let timer
+  try { return await Promise.race([p, new Promise(r => { timer = setTimeout(() => r(null), ms) })]) }
+  catch { return null }
+  finally { clearTimeout(timer) }
+}
+async function miembrosDe(conn, chat, extra = {}, fresco = false) {
+  const known = Array.isArray(extra.participants) && extra.participants.length
+    ? extra.participants : extra.groupMetadata?.participants
+  if (!fresco && Array.isArray(known) && known.length) return known
+  if (typeof conn.groupMetadata !== 'function') return fresco ? [] : (known || [])
+  const meta = await limitado(async () => {
+    const lib = await modulo('p-retry')
+    const retry = lib?.default
+    if (typeof retry === 'function') {
+      return retry(() => conn.groupMetadata(chat), {
+        retries: 1, minTimeout: 300, maxTimeout: 500,
+        shouldRetry: ({ error }) => /timeout|timed out|closed|temporar|503/i.test(String(error?.message || ''))
+      })
+    }
+    return conn.groupMetadata(chat)
+  }, 5000)
+  return Array.isArray(meta?.participants) ? meta.participants : (fresco ? [] : (known || []))
+}
+function mappingCache(conn) {
+  if (!runtime.mapping.has(conn)) runtime.mapping.set(conn, new LRUCache({ max: 5000, ttl: 60000 }))
+  return runtime.mapping.get(conn)
+}
+async function identidad(conn, miembros, refs) {
+  let ids = comprobar(refs)
+  if (!ids.length) return { ids: [], jid: null, miembro: null }
+  let p = participante(miembros, ids)
+  ids = comprobar(idsUnicos(ids, idsParticipante(p)))
+  if (ids.length === 1) {
+    const id = ids[0], lid = id.endsWith('@lid')
+    const dominio = lid ? 's.whatsapp.net' : 'lid'
+    const map = conn.signalRepository?.lidMapping
+    const method = lid ? 'getPNForLID' : 'getLIDForPN'
+    const cache = mappingCache(conn)
+    let alt = cache.get(id)
+    if (!alt && typeof map?.[method] === 'function') {
+      alt = normalizarId(await limitado(() => map[method](id), 1500), dominio)
+    }
+    if (alt?.endsWith('@' + dominio)) {
+      ids = comprobar(idsUnicos(ids, alt))
+      p = participante(miembros, ids) || p
+      ids = comprobar(idsUnicos(ids, idsParticipante(p)))
+      cache.set(id, alt)
+    }
+  }
+  p = participante(miembros, ids) || p
+  ids = comprobar(idsUnicos(ids, idsParticipante(p)))
+  return { ids, jid: jidParticipante(p) || ids[0], miembro: p }
+}
+// ============================================================
+// 🔗 SOCIAL SYNC — ALIASES COMPARTIDOS DE SOLO LECTURA
+// Cada plugin conserva su JSON y sólo escribe sus propios datos.
+// Jamás se vinculan dos dominios por coincidencia de dígitos.
+// ============================================================
+function socialIndex() {
+  const graph = new Map()
+  const normalize = value => {
+    const s = String(value || '').trim().toLowerCase()
+      .replace(/@c\.us$/, '@s.whatsapp.net')
+    if (/^\+?\d+$/.test(s)) return s.replace(/^\+/, '') + '@s.whatsapp.net'
+    if (!/^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(s)) return ''
+    return s.replace(/:\d+@/, '@')
+  }
+  const unique = values => [...new Set(values.flat(Infinity).map(normalize).filter(Boolean))]
+  for (const [file, field] of [['parejas.json','aliases'],['hermanos.json','aliases'],['perfiles.json','privacyAliases']]) {
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join('./database',file),'utf8'))
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue
+      for (const [key,row] of Object.entries(data)) {
+        if (!row || !Array.isArray(row[field])) continue
+        const ids = unique([key,row[field]])
+        if (!normalize(key) || ids.length<2) continue
+        for (const id of ids) {
+          if(!graph.has(id))graph.set(id,new Set())
+          for(const alias of ids)graph.get(id).add(alias)
+        }
+      }
+    } catch(e) {
+      if(e.code !== 'ENOENT') console.warn('[SOCIAL SYNC] No pude leer aliases de '+file+': '+(e?.message||e))
+    }
+  }
+  return refs => {
+    const all = new Set(unique([refs]))
+    for (const id of all) {
+      for (const alias of graph.get(id)||[]) all.add(alias)
+      if ([...all].filter(x=>x.endsWith('@lid')).length>1 ||
+          [...all].filter(x=>x.endsWith('@s.whatsapp.net')).length>1) {
+        throw new Error('Identidades PN/LID contradictorias entre sistemas sociales')
+      }
+    }
+    return [...all]
+  }
+}
+
+const socialIndexes = new WeakMap()
+function socialRefs(db, refs) {
+  if (!socialIndexes.has(db)) socialIndexes.set(db, socialIndex())
+  return socialIndexes.get(db)(refs)
+}
+async function identidadSocial(conn, miembros, db, refs) {
+  const initial = await identidad(conn, miembros, refs)
+  const expanded = socialRefs(db, initial.ids)
+  if (expanded.length !== initial.ids.length) return identidad(conn,miembros,expanded)
+  return initial
+}
+
+function clavesRegistro(db, refs) {
+  let ids = comprobar(socialRefs(db,refs))
+  if (!ids.length) return { key: null, ids: [] }
+  const found = []
+  for (const [key, row] of Object.entries(db)) {
+    const all = idsUnicos(key, Array.isArray(row.aliases) ? row.aliases : [])
+    if (!intersecta(ids, all)) continue
+    ids = comprobar(idsUnicos(ids, all))
+    found.push(key)
+  }
+  // Segunda pasada para encontrar una clave que sólo apareció por un alias guardado.
+  for (const [key, row] of Object.entries(db)) {
+    if (found.includes(key)) continue
+    const all = idsUnicos(key, Array.isArray(row.aliases) ? row.aliases : [])
+    if (intersecta(ids, all)) {
+      ids = comprobar(idsUnicos(ids, all))
+      found.push(key)
+    }
+  }
+  if (found.length > 1) throw new Error('Registros PN/LID duplicados; no se modificaron')
+  return { key: found[0] || null, ids }
+}
+function registro(db, who, crear = false) {
+  const result = clavesRegistro(db, who.ids)
+  const key = result.key || (crear ? (result.ids.find(j => j.endsWith('@s.whatsapp.net')) || who.jid) : null)
+  if (key && crear && !own(db, key)) db[key] = nuevoUsuario()
+  return { key, ids: result.ids, row: key ? db[key] : null }
+}
+function recordar(row, refs) {
+  if (!row) return
+  row.aliases = comprobar(idsUnicos(row.aliases || [], refs))
+}
+function propietarios() {
+  return idsUnicos((Array.isArray(global.owner) ? global.owner : [global.owner]).map(o => {
+    const v = String(Array.isArray(o) ? o[0] : o || '').trim()
+    return /^\+?[\d\s()-]+$/.test(v) ? v.replace(/\D/g, '') : v
+  }))
 }
 
 const nuevoUsuario = () => ({
-  pareja: null,
-  estado: 'soltero',
-  propuesta: null,
-  propuestaFecha: null,
-  propuestaMatrimonio: null,
-  propuestaMatrimonioFecha: null,
-  relacionFecha: null,
-  matrimonioFecha: null,
-  grupoRelacion: null,
-  avisoCasarseEnviado: false,
-  avisosCasarseDia: null,
-  avisosCasarseTurnos: [],
-  amor: 0
+  pareja: null, estado: 'soltero', propuesta: null, propuestaFecha: null,
+  propuestaGrupo: null, propuestaMatrimonio: null, propuestaMatrimonioFecha: null,
+  propuestaMatrimonioGrupo: null, relacionFecha: null, matrimonioFecha: null,
+  grupoRelacion: null, avisoCasarseEnviado: false, avisoCasarseEnviadoEn: null,
+  avisosCasarseDia: null, avisosCasarseTurnos: [], amor: 0,
+  interaccionesPersonales: 0, interaccionesPareja: 0, accionesRomanticas: {},
+  rachaPareja: 0, mejorRachaPareja: 0, ultimaActividadDia: null,
+  ultimoRomantico: 0, logrosPareja: [], historialPareja: [],
+  aniversarioAvisado: null
 })
-
-// ============================================================
-// 🆔 IDENTIFICACIÓN PN/LID
-// ============================================================
-
-function normalizarId(valor, dominio = 's.whatsapp.net') {
-  let j = String(valor || '')
-    .trim()
-    .toLowerCase()
-    .replace(/:\d+@/g, '@')
-    .replace(/@c\.us$/, '@s.whatsapp.net')
-
-  if (/^\+?\d+$/.test(j)) {
-    j = j.replace(/^\+/, '') + '@' + dominio
-  }
-
-  return /^\d+@(s\.whatsapp\.net|lid)$/.test(j) ? j : ''
+function limpiarPropuestas(row) {
+  Object.assign(row, { propuesta: null, propuestaFecha: null, propuestaGrupo: null,
+    propuestaMatrimonio: null, propuestaMatrimonioFecha: null, propuestaMatrimonioGrupo: null })
 }
-
-const idsUnicos = (...v) => [...new Set(
-  v.flat(Infinity)
-    .map(x => normalizarId(x))
-    .filter(Boolean)
-)]
-
-const mismoJid = (a, b) => Boolean(
-  normalizarId(a) &&
-  normalizarId(a) === normalizarId(b)
-)
-
-const idsParticipante = p => idsUnicos(
-  typeof p === 'string' ? p : null,
-  p?.id,
-  p?.jid,
-  normalizarId(p?.lid, 'lid'),
-  p?.phoneNumber,
-  p?.pn
-)
-
-function comprobar(ids) {
-  if (
-    ids.filter(j => j.endsWith('@lid')).length > 1 ||
-    ids.filter(j => j.endsWith('@s.whatsapp.net')).length > 1
-  ) {
-    throw Error('Identidades contradictorias')
-  }
-
-  return ids
+function limpiarNoviazgo(row) {
+  Object.assign(row, { propuesta: null, propuestaFecha: null, propuestaGrupo: null })
 }
-
-function buscarParticipante(miembros, ids) {
-  const encontrados = miembros.filter(p =>
-    idsParticipante(p).some(j => ids.includes(j))
-  )
-
-  if (encontrados.length > 1) {
-    throw Error('Identidad ambigua')
-  }
-
-  return encontrados[0]
+function limpiarMatrimonio(row) {
+  Object.assign(row, { propuestaMatrimonio: null, propuestaMatrimonioFecha: null, propuestaMatrimonioGrupo: null })
 }
-
-async function conTimeout(fn, ms = 1500) {
-  let timer
-
-  try {
-    return await Promise.race([
-      Promise.resolve().then(fn),
-      new Promise(resolve => {
-        timer = setTimeout(() => resolve(null), ms)
-      })
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
+function reset(row) {
+  // No perder aliases ni campos ajenos a este plugin.
+  Object.assign(row, nuevoUsuario())
 }
-
-// ============================================================
-// 👤 MENCIONES Y CITAS — COMO MUTE
-// ============================================================
-
-function obtenerObjetivo(m) {
-  const ctxs = [
-    m.msg?.contextInfo,
-    m.message?.extendedTextMessage?.contextInfo,
-    m.contextInfo
-  ].filter(Boolean)
-
-  const mencion = idsUnicos(
-    m.mentionedJid || [],
-    ctxs.flatMap(c => c.mentionedJid || [])
-  )[0]
-
-  // La mención tiene prioridad.
-
-  if (mencion) return [mencion]
-
-  const q = m.quoted
-
-  const ctx = ctxs.find(
-    c => c.stanzaId || c.quotedMessage
-  )
-
-  if (!q && !ctx) return []
-
-  if (
-    [
-      q?.chat,
-      q?.key?.remoteJid,
-      ctx?.remoteJid
-    ].filter(Boolean).some(j => j !== m.chat)
-  ) {
-    throw Error('Cita de otro grupo')
+function casado(row) { return row?.estado === 'casados' || timestamp(row?.matrimonioFecha) !== null }
+function relacion(db, key) {
+  const a = db[key]
+  if (!a?.pareja) return null
+  const b = clavesRegistro(db, [a.pareja])
+  if (!b.key || b.key === key) throw new Error('Relación no recíproca o incompleta')
+  const back = clavesRegistro(db, [db[b.key]?.pareja])
+  if (back.key !== key || a.estado === 'soltero' || db[b.key].estado === 'soltero') {
+    throw new Error('Relación no recíproca o incompleta')
   }
-
-  const qid = q?.key?.id || q?.id
-
-  if (
-    ctx?.stanzaId &&
-    qid &&
-    ctx.stanzaId !== qid
-  ) {
-    throw Error('Cita contradictoria')
-  }
-
-  return comprobar(idsUnicos(
-    q?.sender,
-    q?.senderAlt,
-    q?.key?.participant,
-    q?.key?.participantAlt,
-    ctx?.participant,
-    ctx?.participantAlt
-  ))
+  return { a: key, b: b.key, u: a, v: db[b.key], casados: casado(a) || casado(db[b.key]) }
 }
-
-// ============================================================
-// 🔄 VINCULAR NÚMERO Y LID
-// ============================================================
-
-async function resolverParticipante(conn, miembros, refs) {
-  let ids = comprobar(idsUnicos(refs))
-
-  if (!ids.length) {
-    return { ids, jid: null }
-  }
-
-  let p = buscarParticipante(miembros, ids)
-
-  ids = comprobar(idsUnicos(ids, idsParticipante(p)))
-
-  if (ids.length === 1) {
-    const mapping = conn.signalRepository?.lidMapping
-    const lid = ids[0].endsWith('@lid')
-
-    const metodo = lid
-      ? 'getPNForLID'
-      : 'getLIDForPN'
-
-    const dominio = lid
-      ? 's.whatsapp.net'
-      : 'lid'
-
-    let alt = ''
-
-    try {
-      if (typeof mapping?.[metodo] === 'function') {
-        alt = normalizarId(
-          await conTimeout(() => mapping[metodo](ids[0])),
-          dominio
-        )
-      }
-    } catch {}
-
-    if (alt.endsWith('@' + dominio)) {
-      ids = comprobar(idsUnicos(ids, alt))
-    }
-  }
-
-  p = buscarParticipante(miembros, ids) || p
-
-  ids = comprobar(idsUnicos(ids, idsParticipante(p)))
-
-  return {
-    ids,
-    jid: normalizarId(typeof p === 'string' ? p : p?.id || p?.jid) || ids[0]
-  }
+function recordatoriosReset(row) {
+  row.avisoCasarseEnviado = false
+  row.avisoCasarseEnviadoEn = null
+  row.avisosCasarseDia = null
+  row.avisosCasarseTurnos = []
+  row.aniversarioAvisado = null
 }
-
-function buscarUsuario(db, jid) {
-  if (!normalizarId(jid)) return null
-
-  return Object.hasOwn(db, jid)
-    ? jid
-    : Object.keys(db).find(k => mismoJid(k, jid)) || null
+function evento(r, tipo, now = Date.now()) {
+  const prev = Array.isArray(r.u.historialPareja) ? r.u.historialPareja : []
+  const otro = Array.isArray(r.v.historialPareja) ? r.v.historialPareja : []
+  const rows = [...prev, ...otro].filter(e => object(e) && typeof e.tipo === 'string' && timestamp(e.fecha))
+  const unique = new Map(rows.map(e => [e.tipo + '|' + e.fecha, { tipo: e.tipo, fecha: e.fecha }]))
+  unique.set(tipo + '|' + now, { tipo, fecha: now })
+  const history = [...unique.values()].sort((a,b) => a.fecha-b.fecha).slice(-CONFIG.maxHistorial)
+  r.u.historialPareja = history
+  r.v.historialPareja = history.map(e => ({ ...e }))
 }
-
-function resolverClave(db, identidad) {
-  const encontrados = Object.keys(db).filter(
-    k => identidad.ids.some(j => mismoJid(j, k))
-  )
-
-  if (encontrados.length > 1) {
-    throw Error('Identidades duplicadas')
-  }
-
-  return encontrados[0] || identidad.jid
+const RANGOS = [
+  [0, '💌 Recién enamorados'], [100, '💕 Corazones unidos'],
+  [250, '❤️ Amor verdadero'], [500, '💎 Amor inquebrantable'],
+  [1000, '🔥 Almas gemelas'], [2500, '👑 Pareja legendaria'],
+  [5000, '♾️ Amor eterno'], [10000, '🌌 Unión trascendental']
+]
+function rango(puntos) {
+  const i = RANGOS.findLastIndex(([n]) => puntos >= n)
+  const actual = RANGOS[Math.max(0,i)], siguiente = RANGOS[i+1] || null
+  return { titulo: actual[1], siguiente, progreso: siguiente ? Math.min(1, puntos/siguiente[0]) : 1 }
 }
-
-// ============================================================
-// 👑 OWNERS
-// ============================================================
-
-const ownersJid = () => idsUnicos(
-  (
-    Array.isArray(global.owner)
-      ? global.owner
-      : [global.owner]
-  ).map(o => {
-    const valor = Array.isArray(o) ? o[0] : o
-    const texto = String(valor || '').trim()
-    return /^\+?[\d\s()-]+$/.test(texto)
-      ? texto.replace(/\D/g, '')
-      : valor
-  })
-)
-
-// ============================================================
-// 💗 UTILIDADES
-// ============================================================
-
-const box = (titulo, texto) =>
-  `*${titulo}*\n\n${texto}`
-
-const tagGlobal = j =>
-  '@' + normalizarId(j).split('@')[0]
-
+const reloj = new Intl.DateTimeFormat('en-CA', {
+  timeZone: CONFIG.zonaHoraria, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+})
+function calendario(ms = Date.now()) {
+  const f = Object.fromEntries(reloj.formatToParts(new Date(ms)).map(x => [x.type,x.value]))
+  return { dia: f.year+'-'+f.month+'-'+f.day, hora: Number(f.hour), minuto: Number(f.minute), y:Number(f.year), m:Number(f.month), d:Number(f.day) }
+}
+function fechaTexto(value) {
+  const t = timestamp(value)
+  return t ? calendario(t).dia.split('-').reverse().join('/') : 'No registrada'
+}
 function tiempo(ms) {
-  ms = Math.max(0, Number(ms) || 0)
-
-  const d = Math.floor(ms / 86400000)
-  const h = Math.floor(ms / 3600000) % 24
-  const m = Math.floor(ms / 60000) % 60
-
-  return `${d}d, ${h}h y ${m}min`
+  if (!Number.isFinite(ms)) return 'No registrado'
+  ms = Math.max(0, ms)
+  return Math.floor(ms/DIA) + 'd, ' + Math.floor(ms/3600000)%24 + 'h y ' + Math.floor(ms/60000)%60 + 'min'
 }
-
-const estaCasado = u => Boolean(
-  u && (
-    u.matrimonioFecha ||
-    u.estado === 'casados'
-  )
-)
-
-function limpiarPropuestas(u) {
-  u.propuesta = null
-  u.propuestaFecha = null
-  u.propuestaMatrimonio = null
-  u.propuestaMatrimonioFecha = null
+function diasDesde(v) {
+  const t = timestamp(v)
+  return t ? Math.max(0, Math.floor(dayjs().diff(dayjs(t), 'millisecond')/DIA)) : null
 }
-
-// ============================================================
-// ❤️ PUNTOS DE AMOR
-// ============================================================
-
+function diferenciaDias(a,b) {
+  const x = Date.parse(a+'T00:00:00Z'), y = Date.parse(b+'T00:00:00Z')
+  return Number.isFinite(x) && Number.isFinite(y) ? Math.round((y-x)/DIA) : null
+}
+function puntos(r) { return Math.max(integer(r.u.amor), integer(r.v.amor)) }
+function datosRelacion(r) {
+  const amor = puntos(r), nivel = rango(amor)
+  const fecha = timestamp(r.u.relacionFecha) || timestamp(r.v.relacionFecha)
+  const act = Math.max(integer(r.u.interaccionesPareja), integer(r.v.interaccionesPareja))
+  const last = [r.u.ultimaActividadDia,r.v.ultimaActividadDia].filter(v => typeof v === 'string').sort().at(-1)
+  const hoy = calendario().dia
+  const dias = last ? diferenciaDias(last, hoy) : null
+  const racha = dias !== null && dias >= 0 && dias <= 1 ? Math.max(integer(r.u.rachaPareja), integer(r.v.rachaPareja)) : 0
+  return { amor, nivel, fecha, act, racha, mejor: Math.max(integer(r.u.mejorRachaPareja),integer(r.v.mejorRachaPareja)),
+    personalA: integer(r.u.interaccionesPersonales), personalB: integer(r.v.interaccionesPersonales),
+    logros: [...new Set([...(Array.isArray(r.u.logrosPareja) ? r.u.logrosPareja : []),...(Array.isArray(r.v.logrosPareja) ? r.v.logrosPareja : [])])].filter(x=>typeof x==='string'),
+    dias: diasDesde(fecha), historial: Array.isArray(r.u.historialPareja) ? r.u.historialPareja : [] }
+}
+function sumarAccion(r, command, delta, now) {
+  const old = datosRelacion(r)
+  const amor = add(old.amor, delta)
+  const dia = calendario(now).dia
+  const ultima = [r.u.ultimaActividadDia, r.v.ultimaActividadDia].filter(x => typeof x === 'string').sort().at(-1)
+  const diff = ultima ? diferenciaDias(ultima, dia) : null
+  const prev = Math.max(integer(r.u.rachaPareja), integer(r.v.rachaPareja))
+  const racha = diff === 0 ? Math.max(1, prev) : diff === 1 ? add(prev,1) : 1
+  r.u.interaccionesPersonales = add(r.u.interaccionesPersonales,1)
+  const counters = object(r.u.accionesRomanticas) ? r.u.accionesRomanticas : {}
+  r.u.accionesRomanticas = { ...counters, [command]: add(counters[command],1) }
+  r.u.ultimoRomantico = now
+  const total = add(old.act,1)
+  const logros = new Set(old.logros)
+  const nuevos = []
+  const desbloquear = (cond, nombre) => {
+    if (cond && !logros.has(nombre)) { logros.add(nombre); nuevos.push(nombre) }
+  }
+  desbloquear(total >= 1, '💌 Primer detalle')
+  desbloquear(total >= 25, '🎁 25 detalles compartidos')
+  desbloquear(total >= 100, '💗 100 interacciones')
+  desbloquear(racha >= 7, '🔥 Una semana activa')
+  desbloquear(racha >= 30, '🌹 Un mes de constancia')
+  desbloquear(amor >= 1000, '💎 Mil puntos de amor')
+  desbloquear(amor >= 5000, '♾️ Amor eterno')
+  for (const row of [r.u,r.v]) Object.assign(row, {
+    amor, interaccionesPareja: total, rachaPareja: racha,
+    mejorRachaPareja: Math.max(old.mejor,racha), ultimaActividadDia: dia, logrosPareja: [...logros]
+  })
+  const nuevo = rango(amor)
+  if (nuevo.titulo !== old.nivel.titulo) evento(r,'Rango: '+nuevo.titulo,now)
+  if (nuevos.length) for (const v of nuevos) evento(r, 'Logro: '+v, now)
+  return { ...datosRelacion(r), nuevos, ascenso: nuevo.titulo !== old.nivel.titulo }
+}
 const ACCIONES = {
   pareja: { emoji: '💌' },
   amor: { emoji: '❤️', puntos: 10 },
@@ -734,1764 +863,673 @@ const FRASES_CASADOS = [
 // 🎲 MENSAJES ALEATORIOS SIN REPETICIÓN INMEDIATA
 // ============================================================
 
-const ultimas = new Map()
 
-function variar(lista, clave) {
-  if (!CONFIG.frasesAleatorias || lista.length < 2) {
-    return lista[0]
+// ============================================================
+// 💌 RESPUESTAS, IDENTIDADES VISIBLES Y PRIVACIDAD
+// ============================================================
+function variar(lista, key) {
+  if (!Array.isArray(lista) || !lista.length) return ''
+  if (!CONFIG.frasesAleatorias || lista.length < 2) return lista[0]
+  const old = runtime.phrases.get(key)
+  let i = randomInt(lista.length)
+  if (Number.isInteger(old) && old >= 0 && old < lista.length) {
+    i = randomInt(lista.length-1)
+    if (i >= old) i++
   }
-
-  const anterior = ultimas.get(clave)
-
-  let indice = randomInt(lista.length)
-
-  if (
-    Number.isInteger(anterior) &&
-    anterior >= 0 &&
-    anterior < lista.length
-  ) {
-    indice = randomInt(lista.length - 1)
-
-    if (indice >= anterior) {
-      indice++
+  runtime.phrases.set(key,i)
+  return lista[i]
+}
+function escena(lista, key, a, b) {
+  const [titulo, cuerpo] = variar(lista,key)
+  return { titulo, cuerpo: cuerpo.replace(/\{(a|b|dias)\}/g,(_,k)=>({a,b,dias:CONFIG.diasMatrimonio})[k]) }
+}
+const grupoValido = id => typeof id === 'string' && id.endsWith('@g.us')
+const tagGlobal = jid => '@'+String(jid || '').split('@')[0].split(':')[0]
+function jidVisible(db, key, miembros) {
+  const r = clavesRegistro(db,[key])
+  const p = participante(miembros,r.ids)
+  return jidParticipante(p) || normalizarId(key)
+}
+function visibleMentions(text, ids) {
+  return idsUnicos(ids).filter(j => new RegExp('@'+j.split('@')[0]+'(?!\\d)').test(text))
+}
+async function sendSafe(conn, chat, data) {
+  // No reintentar automáticamente un envío ambiguo: podría duplicar el mensaje.
+  const ok=await limitado(async()=>{await conn.sendMessage(chat,data);return true},12000)
+  if(!ok)log('envío', 'sin confirmación; no se reintentó')
+  return ok===true
+}
+async function enviar(conn, chat, title, body, ids = []) {
+  const text = '*' + title + '*\n\n' + body
+  return sendSafe(conn,chat,{text,mentions:visibleMentions(text,ids)})
+}
+function privacidad(ids, field) {
+  try {
+    const db = leerDB(PERFIL_FILE)
+    const known = new Set(idsUnicos(ids))
+    let changed = true
+    const rows = []
+    while (changed) {
+      changed = false
+      for (const [k,row] of Object.entries(db)) {
+        const refs = idsUnicos(k,Array.isArray(row.privacyAliases)?row.privacyAliases:[])
+        if (!refs.some(x=>known.has(x))) continue
+        comprobar(idsUnicos([...known],refs))
+        if (!rows.includes(row)) rows.push(row)
+        for(const x of refs) if(!known.has(x)){known.add(x);changed=true}
+      }
     }
+    return rows.some(row => row.privacidad?.[field] === true)
+  } catch (e) {
+    if(e.code === 'ENOENT') return false
+    log('privacidad',e)
+    return true // Ante una base dañada, no exponer datos protegidos.
   }
-
-  ultimas.delete(clave)
-  ultimas.set(clave, indice)
-
-  if (ultimas.size > 2000) {
-    ultimas.delete(ultimas.keys().next().value)
-  }
-
-  return lista[indice]
 }
-
-function escena(lista, clave, a, b) {
-  const [titulo, cuerpo] = variar(lista, clave)
-
-  const valores = {
-    a,
-    b,
-    dias: String(CONFIG.diasMatrimonio)
+function privado(db,key,field) {
+  return privacidad(clavesRegistro(db,[key]).ids,field)
+}
+function parejaPrivada(db,r) {
+  return privado(db,r.a,'relaciones') || privado(db,r.b,'relaciones')
+}
+function vinculados(db, key, miembros) {
+  const r = clavesRegistro(db,[key])
+  if (!r.key) return r
+  const p = participante(miembros,r.ids)
+  if (p) {
+    const ids = comprobar(idsUnicos(r.ids,idsParticipante(p)))
+    const full = clavesRegistro(db,ids)
+    if (full.key !== r.key) throw new Error('Identidad ambigua')
+    recordar(db[r.key],ids)
+    return full
   }
-
-  return {
-    titulo,
-    cuerpo: cuerpo.replace(
-      /\{(a|b|dias)\}/g,
-      (_, k) => valores[k]
-    )
+  return r
+}
+function relacionGrupo(db,key,miembros) {
+  if (!db[key]?.pareja) return null
+  vinculados(db,key,miembros)
+  // Resolver referencias guardadas con el JID actual del grupo, sin adivinar por dígitos.
+  const ref = db[key].pareja
+  const p = participante(miembros,idsUnicos(ref))
+  if (p) {
+    const found = clavesRegistro(db,idsParticipante(p))
+    if (found.key) recordar(db[found.key],found.ids)
+  } else {
+    vinculados(db,ref,miembros)
   }
+  return relacion(db,key)
+}
+function expirada(row, campo, now) {
+  const t = timestamp(row[campo])
+  return t === null || now-t > CONFIG.duracionPropuesta
+}
+function destinatarioCoincide(r, ref) {
+  return intersecta(r.ids,idsUnicos(ref))
+}
+function retirarPropuestasSalientes(db,keys) {
+  const ids=idsUnicos(keys.flatMap(k=>clavesRegistro(db,[k]).ids))
+  for(const row of Object.values(db)){
+    if(row.propuesta && intersecta(idsUnicos(row.propuesta),ids))limpiarNoviazgo(row)
+    if(row.propuestaMatrimonio && intersecta(idsUnicos(row.propuestaMatrimonio),ids))limpiarMatrimonio(row)
+  }
+}
+function limpiarCaducadas(db,now) {
+  let change = false
+  for(const row of Object.values(db)) {
+    if(row.propuesta && expirada(row,'propuestaFecha',now)){limpiarNoviazgo(row);change=true}
+    if(row.propuestaMatrimonio && expirada(row,'propuestaMatrimonioFecha',now)){limpiarMatrimonio(row);change=true}
+  }
+  return change
 }
 
 // ============================================================
-// 🔔 AVISOS AUTOMÁTICOS — DOS POR DÍA
+// 🎨 TARJETA GRÁFICA PREMIUM
 // ============================================================
-
-const KEY = Symbol.for(
-  'whatsapp-bot.parejas.notifier.v2'
-)
-
-const notifier = globalThis[KEY] ||
-  (globalThis[KEY] = {
-    conn: null,
-    timer: null,
-    revisando: false
+const require = createRequire(import.meta.url)
+let fuentes = false
+function textfit(ctx,value,x,y,max,size,color,weight='400',align='left') {
+  const str = String(value ?? '').replace(/[\u0000-\u001F\u007F]/g,' ').trim()
+  ctx.textAlign=align
+  ctx.textBaseline='middle'
+  ctx.fillStyle=color
+  let n=size
+  ctx.font=weight+' '+n+'px "Love Roboto", sans-serif'
+  while(n>15 && ctx.measureText(str).width>max){n--;ctx.font=weight+' '+n+'px "Love Roboto", sans-serif'}
+  let text=str
+  if(ctx.measureText(text).width>max){
+    const chars=[...new Intl.Segmenter('es',{granularity:'grapheme'}).segment(text)].map(s=>s.segment)
+    while(chars.length && ctx.measureText(chars.join('')+'…').width>max) chars.pop()
+    text=chars.join('')+'…'
+  }
+  ctx.fillText(text,x,y)
+}
+function rounded(ctx,x,y,w,h,r,color) {
+  ctx.beginPath()
+  ctx.roundRect(x,y,w,h,r)
+  ctx.fillStyle=color
+  ctx.fill()
+}
+async function nombre(conn,jid) {
+  const name=typeof conn.getName==='function'?await limitado(()=>conn.getName(jid),1500):null
+  return typeof name==='string' && name.trim() && !/^\+?[\d\s-]+$/.test(name.trim()) && !name.includes('@')
+    ? name.trim().slice(0,80) : 'Usuario'
+}
+async function foto(conn,id,ids,canvas) {
+  if(privacidad(ids,'foto')||typeof conn.profilePictureUrl!=='function')return null
+  try {
+    const raw=await limitado(()=>conn.profilePictureUrl(id,'image'),2000)
+    if(!raw)return null
+    const url=new URL(raw)
+    if(url.protocol!=='https:' || !/(^|\.)(whatsapp\.net|whatsapp\.com|fbcdn\.net)$/i.test(url.hostname))return null
+    const signal=AbortSignal.timeout(3500)
+    const res=await fetch(url,{signal,redirect:'error'})
+    if(!res.ok || !/^image\//i.test(res.headers.get('content-type')||''))return null
+    if(Number(res.headers.get('content-length'))>CONFIG.maxFotosBytes){await res.body?.cancel();return null}
+    const reader=res.body.getReader(), chunks=[]
+    let size=0
+    try {
+      while(true){
+        const {done,value}=await reader.read()
+        if(done)break
+        size+=value.byteLength
+        if(size>CONFIG.maxFotosBytes){await reader.cancel();return null}
+        chunks.push(Buffer.from(value))
+      }
+    } finally {reader.releaseLock()}
+    const sharpMod=await modulo('sharp')
+    const sharp=sharpMod?.default
+    if(typeof sharp!=='function')return null
+    const buffer=await sharp(Buffer.concat(chunks),{limitInputPixels:16000000})
+      .rotate().resize(360,360,{fit:'cover'}).png().toBuffer()
+    return await canvas.loadImage(buffer)
+  }catch{return null}
+}
+function avatar(ctx,img,x,y,name,accent) {
+  const radius=91
+  ctx.save()
+  ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.clip()
+  ctx.fillStyle='#472B43';ctx.fillRect(x-radius,y-radius,radius*2,radius*2)
+  if(img)ctx.drawImage(img,x-radius,y-radius,radius*2,radius*2)
+  else {
+    const initials=[...name.trim().split(/\s+/).slice(0,2)].map(v=>[...v][0]||'').join('').toUpperCase()||'U'
+    textfit(ctx,initials,x,y,155,62,'#FFE2EC','700','center')
+  }
+  ctx.restore()
+  ctx.strokeStyle=accent;ctx.lineWidth=5;ctx.beginPath();ctx.arc(x,y,radius+4,0,Math.PI*2);ctx.stroke()
+}
+async function tarjeta(conn,db,r,a,b,stats,photoA=false,photoB=false) {
+  const canvas=await modulo('@napi-rs/canvas')
+  if(!canvas?.createCanvas)return null
+  if(!fuentes){
+    fuentes=true
+    try {
+      for(const [weight,file] of [['400','roboto-latin-400-normal.woff2'],['700','roboto-latin-700-normal.woff2']]){
+        const font=require.resolve('@fontsource/roboto/files/'+file)
+        canvas.GlobalFonts?.registerFromPath(font,'Love Roboto')
+      }
+    }catch{}
+  }
+  const [na,nb,fa,fb]=await Promise.all([
+    nombre(conn,a),nombre(conn,b),
+    photoA?null:foto(conn,a,clavesRegistro(db,[r.a]).ids,canvas),
+    photoB?null:foto(conn,b,clavesRegistro(db,[r.b]).ids,canvas)
+  ])
+  const surface=canvas.createCanvas(1000,1080),ctx=surface.getContext('2d')
+  const accent=r.casados?'#F5CA80':'#F2A6CA'
+  const bg=ctx.createLinearGradient(0,0,1000,1080)
+  bg.addColorStop(0,'#1B142B');bg.addColorStop(.55,'#322033');bg.addColorStop(1,'#1D1527')
+  ctx.fillStyle=bg;ctx.fillRect(0,0,1000,1080)
+  ctx.strokeStyle='#6B415F';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(24,24,952,1032,28);ctx.stroke()
+  textfit(ctx,'WHATSAPP-BOT',500,61,850,24,accent,'700','center')
+  textfit(ctx,'NUESTRA HISTORIA',500,112,870,47,'#FFF2F8','700','center')
+  avatar(ctx,fa,300,247,na,accent);avatar(ctx,fb,700,247,nb,accent)
+  // Corazón vectorial dibujado directamente, no depende de fuentes emoji.
+  ctx.save();ctx.translate(500,248);ctx.fillStyle=accent;ctx.beginPath()
+  ctx.moveTo(0,24);ctx.bezierCurveTo(-80,-23,-32,-60,0,-27);ctx.bezierCurveTo(32,-60,80,-23,0,24);ctx.fill();ctx.restore()
+  textfit(ctx,na,300,365,380,32,'#FFFFFF','700','center')
+  textfit(ctx,nb,700,365,380,32,'#FFFFFF','700','center')
+  rounded(ctx,240,408,520,54,27,'#58364F')
+  textfit(ctx,(r.casados?'CASADOS':'NOVIOS')+'  ·  '+stats.nivel.titulo.replace(/^\S+\s+/,''),500,435,485,25,accent,'700','center')
+  const values=[
+    ['DÍAS JUNTOS',stats.dias===null?'Sin fecha':stats.dias],
+    ['PUNTOS DE AMOR',stats.amor.toLocaleString('es-UY')],
+    ['INTERACCIONES',stats.act.toLocaleString('es-UY')],
+    ['RACHA ACTIVA',stats.racha+(stats.racha===1?' día':' días')]
+  ]
+  values.forEach(([label,val],i)=>{
+    const x=65+(i%2)*450,y=492+Math.floor(i/2)*132
+    rounded(ctx,x,y,420,112,19,'#402B46')
+    textfit(ctx,label,x+23,y+27,374,20,accent,'700')
+    textfit(ctx,val,x+23,y+73,374,38,'#FFF5FA','700')
   })
-
-const intentos = new Map()
-const ultimoGrupo = new Map()
-
-// ============================================================
-// 🇺🇾 HORARIO DE URUGUAY
-// ============================================================
-
-const relojUY = new Intl.DateTimeFormat('en-GB', {
-  timeZone: CONFIG.zonaHoraria,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  hourCycle: 'h23'
-})
-
-function calendario(ms) {
-  const v = Object.fromEntries(
-    relojUY.formatToParts(new Date(ms))
-      .map(x => [x.type, x.value])
-  )
-
-  return {
-    dia: `${v.year}-${v.month}-${v.day}`,
-    hora: Number(v.hour)
-  }
+  rounded(ctx,65,765,870,142,20,'#402B46')
+  const next=stats.nivel.siguiente
+  textfit(ctx,next?'PRÓXIMO RANGO: '+next[1].replace(/^\S+\s+/,''):'RANGO MÁXIMO ALCANZADO',90,798,820,23,accent,'700')
+  rounded(ctx,90,830,820,19,9,'#2A2030')
+  const w=820*stats.nivel.progreso
+  if(w>0)rounded(ctx,90,830,w,19,Math.min(9,w/2),accent)
+  textfit(ctx,next?'Faltan '+Math.max(0,next[0]-stats.amor).toLocaleString('es-UY')+' puntos':'¡Una historia inolvidable!',90,879,820,22,'#F9E4EE')
+  textfit(ctx,'Desde '+fechaTexto(stats.fecha)+'  ·  '+stats.logros.length+(stats.logros.length===1?' logro':' logros'),500,955,850,24,'#EAC7D9','700','center')
+  textfit(ctx,'Cada detalle escribe una página de su historia.',500,1014,850,24,'#D1ACBF','400','center')
+  return surface.toBuffer('image/png')
 }
 
-const turnoDe = hora =>
-  hora >= CONFIG.horaNoche
-    ? 'noche'
-    : 'mediodia'
-
 // ============================================================
-// 🛡️ CONTROL DE AVISOS DUPLICADOS
+// 🔔 AVISOS DE MATRIMONIO Y ANIVERSARIOS
 // ============================================================
-
-function turnoPendiente(a, b, ahora, fecha) {
-  const { dia, hora } = calendario(ahora)
-
-  const hechos = new Set()
-
-  let inicialEnviado = false
-
-  for (const u of [a, b]) {
-
-    const ts = Number(
-      u.avisoCasarseEnviadoEn || 0
-    )
-
-    if (
-      u.avisoCasarseEnviado === true ||
-      (Number.isFinite(ts) && ts >= fecha)
-    ) {
-      inicialEnviado = true
-    }
-
-    if (
-      u.avisosCasarseDia === dia &&
-      Array.isArray(u.avisosCasarseTurnos)
-    ) {
-      for (const t of u.avisosCasarseTurnos) {
-        if (t === 'mediodia' || t === 'noche') {
-          hechos.add(t)
+function aniversario(fecha,now) {
+  const t=timestamp(fecha)
+  if(!t)return null
+  const start=calendario(t),today=calendario(now)
+  const days=diferenciaDias(start.dia,today.dia)
+  if(days===null||days<7)return null
+  // Aniversarios mensuales y anuales por calendario, con ajuste de fin de mes.
+  const months=(today.y-start.y)*12+today.m-start.m
+  const last=new Date(Date.UTC(today.y,today.m,0)).getUTCDate()
+  if(months>0&&today.d===Math.min(start.d,last)){
+    if(months%12===0)return months/12+' año'+(months===12?'':'s')
+    return months+' mes'+(months===1?'':'es')
+  }
+  if(days%7===0 && days<=28)return days/7+' semana'+(days===7?'':'s')
+  return null
+}
+function turnoDisponible(r,now) {
+  if(r.casados || !CONFIG.recordatorios)return null
+  const fecha=timestamp(r.u.relacionFecha)||timestamp(r.v.relacionFecha)
+  if(!fecha||now-fecha<TRES_DIAS)return null
+  const {dia,hora}=calendario(now)
+  const turno=hora>=CONFIG.horaNoche?'noche':'mediodia'
+  let inicial=true
+  const hechos=new Set()
+  for(const u of [r.u,r.v]){
+    if(u.avisoCasarseEnviado===true || (timestamp(u.avisoCasarseEnviadoEn)||0)>=fecha)inicial=false
+    if(u.avisosCasarseDia===dia&&Array.isArray(u.avisosCasarseTurnos))for(const k of u.avisosCasarseTurnos)hechos.add(k)
+    const ts=timestamp(u.avisoCasarseEnviadoEn)
+    if(ts&&ts>=fecha&&calendario(ts).dia===dia)hechos.add(calendario(ts).hora>=CONFIG.horaNoche?'noche':'mediodia')
+  }
+  if(hechos.has(turno)||hechos.size>=2||(!inicial&&hora<CONFIG.horaMediodia))return null
+  return {dia,turno,hechos,inicial}
+}
+async function revisarAvisos() {
+  const conn=runtime.conn
+  if(!conn||typeof conn.sendMessage!=='function'||conn.ws?.isOpen===false||runtime.busy)return
+  if(runtime.queue.size>=CONFIG.maxCola)return
+  runtime.busy=true
+  try{
+    await runtime.queue.add(async()=>{
+      const db=leerDB(),now=Date.now(), hoy=calendario(now), seen=new Set(), groups=new Set()
+      if(limpiarCaducadas(db,now))guardarDB(db)
+      let enviados=0
+      for(const key of Object.keys(db)){
+        if(enviados>=3)break
+        let r
+        try {r=relacion(db,key)}catch(e){log('recordatorio identidad',e);continue}
+        if(!r)continue
+        const pair=[r.a,r.b].sort().join('|')
+        if(seen.has(pair))continue
+        seen.add(pair)
+        const group=r.u.grupoRelacion||r.v.grupoRelacion
+        if(!grupoValido(group)||groups.has(group)||parejaPrivada(db,r))continue
+        const turno=turnoDisponible(r,now)
+        const fecha=timestamp(r.u.relacionFecha)||timestamp(r.v.relacionFecha)
+        const aniv=CONFIG.aniversarios&&hoy.hora>=CONFIG.horaMediodia&&
+          r.u.aniversarioAvisado!==hoy.dia&&r.v.aniversarioAvisado!==hoy.dia?aniversario(fecha,now):null
+        if(!turno&&!aniv)continue
+        // Verificar que ambos sigan en el grupo antes de enviar menciones automáticas.
+        const members=await miembrosDe(conn,group,{},true)
+        if(!members.length)continue
+        let a,b
+        try{
+          const aa=clavesRegistro(db,[r.a]),bb=clavesRegistro(db,[r.b])
+          const pa=participante(members,aa.ids),pb=participante(members,bb.ids)
+          if(!pa||!pb||pa===pb)continue
+          a=jidParticipante(pa); b=jidParticipante(pb)
+          if(!a||!b)continue
+          recordar(r.u,idsUnicos(aa.ids,idsParticipante(pa)))
+          recordar(r.v,idsUnicos(bb.ids,idsParticipante(pb)))
+        }catch(e){log('recordatorio participantes',e);continue}
+        if(parejaPrivada(db,r))continue
+        let title,body
+        if(turno){
+          const h=escena(turno.inicial?HISTORIAS.aviso:RECORDATORIOS[turno.turno],group+':aviso:'+turno.turno,tagGlobal(a),tagGlobal(b))
+          title=h.titulo;body=h.cuerpo+'\n\n💐 *.casarse* — Proponer matrimonio'
+          turno.hechos.add(turno.turno)
+          for(const u of [r.u,r.v])Object.assign(u,{avisoCasarseEnviado:true,avisoCasarseEnviadoEn:now,avisosCasarseDia:turno.dia,avisosCasarseTurnos:[...turno.hechos]})
+        }else{
+          title='💞 ¡Feliz aniversario!'
+          body=tagGlobal(a)+' ❤️ '+tagGlobal(b)
         }
+        const aniversarioYa=aniv? '\n\n🎉 Hoy cumplen '+aniv+' juntos. ¡Que sigan sumando buenos recuerdos!':''
+        if(aniv)for(const u of [r.u,r.v])u.aniversarioAvisado=hoy.dia
+        // Registrar el intento antes del envío: si WhatsApp confirma tarde o
+        // el bot se reinicia, no se repite el mismo aviso masivamente.
+        guardarDB(db);groups.add(group);enviados++
+        try {await enviar(conn,group,title,body+aniversarioYa,[a,b])}
+        catch(e){log('envío de recordatorio',e)}
       }
-    }
-
-    // Compatibilidad con versiones anteriores.
-
-    if (
-      Number.isFinite(ts) &&
-      ts >= fecha &&
-      ts <= ahora
-    ) {
-      const anterior = calendario(ts)
-
-      if (anterior.dia === dia) {
-        hechos.add(turnoDe(anterior.hora))
-      }
-    }
-  }
-
-  const turno = turnoDe(hora)
-
-  // Máximo dos avisos diarios.
-
-  if (
-    hechos.has(turno) ||
-    hechos.size >= 2
-  ) {
-    return null
-  }
-
-  // El primer aviso puede salir al cumplir 72 horas.
-  // Los siguientes comienzan a las 12:00.
-
-  if (
-    inicialEnviado &&
-    hora < CONFIG.horaMediodia
-  ) {
-    return null
-  }
-
-  return {
-    dia,
-    turno,
-    hechos,
-    inicial: !inicialEnviado
-  }
+    })
+  }catch(e){log('recordatorios',e)}finally{runtime.busy=false}
 }
-
-// ============================================================
-// 🔔 TEMPORIZADOR DE MATRIMONIOS
-// ============================================================
-
-function registerMarriageNotifier(conn) {
-  if (!conn) return
-
-  notifier.conn = conn
-
-  if (notifier.timer) return
-
-  const revisar = async () => {
-
-    const c = notifier.conn
-
-    if (
-      notifier.revisando ||
-      c?.ws?.isOpen !== true
-    ) return
-
-    notifier.revisando = true
-
+runtime.tick=revisarAvisos
+function activarReloj(conn) {
+  if(!conn)return
+  runtime.conn=conn
+  if(runtime.scheduler||runtime.schedulerLoading)return
+  runtime.schedulerLoading=true
+  void (async()=>{
     try {
+      const cron=await modulo('node-cron')
+      const schedule=cron?.schedule||cron?.default?.schedule
+      if(typeof schedule==='function'){
+        runtime.scheduler=schedule('* * * * *',()=>{void runtime.tick?.()},{timezone:CONFIG.zonaHoraria})
+      }else{
+        const timer=setInterval(()=>{void runtime.tick?.()},60000);timer.unref?.()
+        runtime.scheduler={stop:()=>clearInterval(timer)}
+      }
+    }catch(e){
+      log('reloj',e)
+      const timer=setInterval(()=>{void runtime.tick?.()},60000);timer.unref?.()
+      runtime.scheduler={stop:()=>clearInterval(timer)}
+    }finally{runtime.schedulerLoading=false}
+    void runtime.tick?.()
+  })()
+}
 
-      const db = loadDB()
+// ============================================================
+// 🚀 COMANDOS — TODOS LOS ORIGINALES
+// ============================================================
+const COMMANDS=['pareja','aceptar','rechazar','terminar','casarse','casarlos','si','no','divorciar',
+  'relacion','amor','besar','abrazar','flores','regalo','cita','listapareja','clearship','menuparejas']
+const ACTIONS=Object.keys(ACCIONES).filter(x=>x!=='pareja')
+const NO_CHANGE='No se modificó ninguna relación.'
+async function ejecutar(m,extra) {
+  const conn=extra.conn
+  const command=String(extra.command||'').toLowerCase()
+  const prefix=extra.usedPrefix||'.'
+  const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
+  const reply=(txt)=>enviar(conn,m.chat,'💞 Cupido',txt)
+  const members=await miembrosDe(conn,m.chat,extra,command==='casarlos')
+  const s=await identidad(conn,members,refsAutor(m))
+  if(!s.jid)return reply('No pude identificarte.')
+  const dueños=propietarios()
+  const ownerDirecto=s.ids.some(id=>dueños.includes(id))
+  const owner=ownerDirecto||extra.isOwner===true||extra.isROwner===true
+  if(['casarlos','listapareja','clearship'].includes(command)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
+  if(command==='casarlos'&&!ownerDirecto)return reply('🔒 No pude verificar tu identidad con la configuración de dueños.')
 
-      const vistas = new Set()
+  const db=leerDB(), original=JSON.stringify(db), now=Date.now()
+  const result=registro(db,s,false)
+  let sender=result.key
+  // Para alias persistentes, sólo guardar correspondencias verificadas.
+  if(sender)recordar(db[sender],idsUnicos(sender,result.ids,s.ids))
+  const idOf=(key)=>jidVisible(db,key,members)
+  const tag=(key)=>tagGlobal(idOf(key))
+  const responder=(title,body,keys=[])=>enviar(conn,m.chat,title,body,keys.map(idOf))
+  const historia=(type,a,b,detail='')=>{
+    const h=escena(HISTORIAS[type],m.chat+':'+type,tag(a),tag(b))
+    return responder(h.titulo,h.cuerpo+(detail?'\n\n'+detail:''),[a,b])
+  }
+  if(command==='menuparejas')return reply(
+    '💌 *NOVIAZGO*\n'+prefix+'pareja @usuario\n'+prefix+'aceptar · '+prefix+'rechazar\n'+prefix+'relacion · '+prefix+'terminar\n\n'+
+    '💍 *MATRIMONIO*\n'+prefix+'casarse · '+prefix+'si · '+prefix+'no\n'+prefix+'divorciar\n\n'+
+    '💕 *DETALLES DE AMOR*\n'+ACTIONS.map(x=>prefix+x+' @usuario').join('\n')+
+    '\n\n📌 También podés citar un mensaje.\n📄 '+prefix+'relacion texto — sin imagen.'+
+    (owner?'\n\n👑 *ADMINISTRACIÓN*\n'+prefix+'casarlos @usuario1 @usuario2\n'+prefix+'listapareja\n'+prefix+'clearship confirmar':''))
+  if(command==='clearship'){
+    if(text.toLowerCase()!=='confirmar')return reply('⚠️ Reinicia todas las parejas. Para confirmar, usá *'+prefix+'clearship confirmar*.')
+    const n=Object.values(db).filter(u=>u.pareja).length
+    for(const u of Object.values(db))reset(u)
+    guardarDB(db)
+    return reply('🧹 Relaciones reiniciadas.\nRegistros activos antes del reinicio: '+n+'\n💾 Copia anterior guardada.')
+  }
+  if(command==='listapareja'){
+    const pairs=new Set(),rows=[],outIds=[]
+    let novios=0,casados=0,privadas=0,dudosas=0
+    for(const key of Object.keys(db)){
+      let r
+      try{r=relacionGrupo(db,key,members)}catch{dudosas++;continue}
+      if(!r)continue
+      const k=[r.a,r.b].sort().join('|');if(pairs.has(k))continue;pairs.add(k)
+      if(r.casados)casados++;else novios++
+      if(parejaPrivada(db,r)){privadas++;continue}
+      const st=datosRelacion(r)
+      rows.push('*'+(rows.length+1)+'.* '+tag(r.a)+' ❤️ '+tag(r.b)+'\n'+(r.casados?'💍 Casados':'💑 Novios')+' · '+st.amor+' puntos · '+(st.dias===null?'Fecha no registrada':st.dias+' días')+'\n'+st.nivel.titulo)
+      for(const id of [r.a,r.b])if(participante(members,clavesRegistro(db,[id]).ids))outIds.push(idOf(id))
+    }
+    const summary='💑 Novios: '+novios+'\n💍 Casados: '+casados+'\n🔒 Relaciones privadas: '+privadas+'\n⚠️ Registros por verificar: '+dudosas
+    const body=summary+'\n\n'+(rows.join('\n\n')||'Sin parejas visibles.')
+    if(body.length>3800)return sendSafe(conn,m.chat,{document:Buffer.from('PAREJAS ULTRA\n\n'+body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'parejas.txt',caption:'💞 *PAREJAS REGISTRADAS*\n\n'+summary})
+    return enviar(conn,m.chat,'💞 PAREJAS REGISTRADAS',body,outIds)
+  }
 
-      const inicio = Date.now()
+  if(command==='casarlos'){
+    if(!members.length)return reply('No pude verificar la lista de participantes.')
+    const ms=menciones(m)
+    if(ms.length>2)return reply('Usá '+prefix+'casarlos @usuario1 @usuario2.')
+    const a=await identidadSocial(conn,members,db,ms.length?[ms[0]]:citar(m))
+    if(!a.miembro)return reply('Mencioná o citá a uno de los novios del grupo.')
+    const ra=registro(db,a,false)
+    if(!ra.key)return reply('Esa persona no tiene pareja registrada.')
+    recordar(ra.row,idsUnicos(ra.key,ra.ids,a.ids))
+    const b=await identidadSocial(conn,members,db,ms.length===2?[ms[1]]:[ra.row.pareja])
+    if(!b.miembro)return reply('No pude verificar a los dos novios en el grupo.')
+    const rb=registro(db,b,false)
+    if(!rb.key||ra.key===rb.key)return reply('Solo se puede casar a dos novios registrados.')
+    recordar(rb.row,idsUnicos(rb.key,rb.ids,b.ids))
+    const r=relacion(db,ra.key)
+    if(!r||r.b!==rb.key)return reply('Solo se puede casar a una pareja recíproca.')
+    if(r.casados)return reply('💍 Ya están casados.')
+    for(const u of [r.u,r.v]){u.estado='casados';u.matrimonioFecha=now;limpiarPropuestas(u)}
+    evento(r,'Matrimonio',now);guardarDB(db)
+    return historia('si',r.a,r.b)
+  }
 
-      // Limpiar controles temporales vencidos.
-
-      for (const mapa of [intentos, ultimoGrupo]) {
-
-        for (const [k, v] of mapa) {
-
-          if (v <= inicio) {
-            mapa.delete(k)
-          }
+  // Los comandos personales se sirven del vínculo persistido, incluso al citar.
+  let actual=null
+  if(sender&&db[sender]?.pareja){
+    const ref=db[sender].pareja
+    const alt=await identidadSocial(conn,members,db,[ref])
+    const partner=registro(db,alt,false)
+    if(partner.row)recordar(partner.row,idsUnicos(partner.key,partner.ids,alt.ids))
+    actual=relacionGrupo(db,sender,members)
+  }
+  if(command==='terminar'||command==='divorciar'){
+    if(!actual)return reply('💔 No tenés pareja registrada.')
+    const refs=refsObjetivo(m)
+    if(refs.length){
+      const chosen=await identidadSocial(conn,members,db,refs)
+      const bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
+      if(!intersecta(clavesRegistro(db,[actual.b]).ids,chosen.ids)&&
+        !(menciones(m).length===0&&intersecta(chosen.ids,bot.ids)))return reply('La mención o cita no corresponde a tu pareja.')
+    }
+    if(command==='terminar'&&actual.casados)return reply('💍 Primero usá *'+prefix+'divorciar*.')
+    if(command==='divorciar'&&!actual.casados)return reply('No estás casado/a.')
+    if(command==='terminar'){
+      // Preparar respuesta antes de limpiar el vínculo. Conservar aliases.
+      const a=actual.a,b=actual.b
+      retirarPropuestasSalientes(db,[a,b]);reset(actual.u);reset(actual.v);guardarDB(db)
+      return historia('terminar',a,b)
+    }
+    for(const u of [actual.u,actual.v]){u.estado='novios';u.matrimonioFecha=null;limpiarPropuestas(u)}
+    evento(actual,'Divorcio',now);guardarDB(db)
+    return historia('divorciar',actual.a,actual.b,'Para terminar el noviazgo, usá *'+prefix+'terminar*.')
+  }
+  if(command==='relacion'){
+    if(!actual)return reply('💔 Todavía no tenés pareja.')
+    // Guardar sólo las equivalencias comprobadas; los campos originales siguen intactos.
+    if(JSON.stringify(db)!==original)guardarDB(db)
+    if(parejaPrivada(db,actual))return reply('🔒 Los datos de esta relación son privados.')
+    const st=datosRelacion(actual),n=st.nivel.siguiente
+    const a=idOf(actual.a),b=idOf(actual.b)
+    const body=[
+      tagGlobal(a)+' ❤️ '+tagGlobal(b),
+      actual.casados?'💍 *Casados*':'💑 *Novios*',
+      '🏅 '+st.nivel.titulo,
+      '━━━━━━━━━━━━━━━━━━',
+      '📅 Desde: '+fechaTexto(st.fecha),
+      '⏳ Juntos: '+(st.fecha?tiempo(now-st.fecha):'No registrado'),
+      ...(actual.casados?['💍 Matrimonio: '+fechaTexto(actual.u.matrimonioFecha||actual.v.matrimonioFecha)]:[]),
+      '❤️ Amor: *'+st.amor.toLocaleString('es-UY')+' puntos*',
+      '💬 Interacciones compartidas: '+st.act,
+      '• '+tagGlobal(a)+': '+st.personalA+' iniciadas\n• '+tagGlobal(b)+': '+st.personalB+' iniciadas',
+      '🔥 Racha: '+st.racha+' días · Récord: '+st.mejor,
+      '🏆 Logros: '+(st.logros.length?st.logros.slice(-4).join(' · '):'Por desbloquear'),
+      ...(n?['📈 '+n[1]+' — faltan '+Math.max(0,n[0]-st.amor)+' pts']:['👑 Rango máximo alcanzado']),
+      ...(!actual.casados&&st.fecha?[(owner||now-st.fecha>=TRES_DIAS)?'💒 Ya pueden casarse.':'💍 Para casarse faltan: '+tiempo(TRES_DIAS-(now-st.fecha))]:[]),
+      ...(st.historial.length?['\n📖 *Últimos momentos*',...st.historial.slice(-3).reverse().filter(e=>object(e)&&typeof e.tipo==='string').map(e=>'• '+fechaTexto(e.fecha)+' — '+e.tipo)]:[]),
+      '\n_Interacciones y rachas registradas desde la V3.0._'
+    ].join('\n')
+    if(CONFIG.tarjetas&&!/^texto(?:\s|$)/i.test(text)){
+      try{
+        const photoA=privado(db,actual.a,'foto'),photoB=privado(db,actual.b,'foto')
+        const image=await tarjeta(conn,db,actual,a,b,st,photoA,photoB)
+        if(image&&!parejaPrivada(db,actual)&&
+          // Una foto puede ocultarse durante el renderizado: en ese caso, sólo texto.
+          privado(db,actual.a,'foto')===photoA&&privado(db,actual.b,'foto')===photoB){
+          return sendSafe(conn,m.chat,{image,caption:'💞 *NUESTRA HISTORIA*\n\n'+body,mentions:visibleMentions(body,[a,b])})
         }
-      }
-
-      for (const [id, u] of Object.entries(db)) {
-
-        // Ignorar solteros y casados.
-
-        if (
-          !u?.pareja ||
-          !u.relacionFecha ||
-          estaCasado(u)
-        ) continue
-
-        const otro = buscarUsuario(db, u.pareja)
-
-        const b = db[otro]
-
-        if (
-          !otro ||
-          mismoJid(id, otro) ||
-          !b ||
-          estaCasado(b) ||
-          !mismoJid(b.pareja, id)
-        ) continue
-
-        const fecha = Number(u.relacionFecha)
-
-        // Deben haber transcurrido 72 horas.
-
-        if (
-          !Number.isFinite(fecha) ||
-          fecha <= 0 ||
-          Date.now() - fecha < TRES_DIAS
-        ) continue
-
-        const llave =
-          [id, otro].sort().join('|') +
-          ':' + fecha
-
-        // Evitar revisar dos veces la misma pareja.
-
-        if (vistas.has(llave)) continue
-
-        vistas.add(llave)
-
-        const grupo =
-          u.grupoRelacion ||
-          b.grupoRelacion
-
-        // Exclusivamente grupos.
-
-        if (
-          !String(grupo || '').endsWith('@g.us')
-        ) continue
-
-        // Evitar reintentos rápidos y spam.
-
-        if (
-          Date.now() < (intentos.get(llave) || 0) ||
-          Date.now() < (ultimoGrupo.get(grupo) || 0)
-        ) continue
-
-        // Comprobar que la relación sigue vigente.
-
-        const vigente = (a, b) =>
-          a &&
-          b &&
-          mismoJid(a.pareja, otro) &&
-          mismoJid(b.pareja, id) &&
-          Number(a.relacionFecha) === fecha &&
-          !estaCasado(a) &&
-          !estaCasado(b) &&
-          (a.grupoRelacion || b.grupoRelacion) === grupo
-
-        try {
-
-          const actual = loadDB()
-
-          if (
-            !vigente(
-              actual[id],
-              actual[otro]
-            )
-          ) continue
-
-          const pendiente = turnoPendiente(
-            actual[id],
-            actual[otro],
-            Date.now(),
-            fecha
-          )
-
-          if (!pendiente) continue
-
-          const {
-            dia,
-            turno,
-            hechos,
-            inicial
-          } = pendiente
-
-          const historia = escena(
-            inicial
-              ? HISTORIAS.aviso
-              : RECORDATORIOS[turno],
-
-            `${grupo}:aviso:${inicial ? 'inicial' : turno}`,
-
-            tagGlobal(id),
-            tagGlobal(otro)
-          )
-
-          const enviadoEn = Date.now()
-
-          // Cinco minutos antes de reintentar.
-          // Quince segundos entre avisos del grupo.
-
-          intentos.set(
-            llave,
-            enviadoEn + CONFIG.reintentoAviso
-          )
-
-          ultimoGrupo.set(
-            grupo,
-            enviadoEn + CONFIG.intervaloAviso
-          )
-
-          // ==================================================
-          // 💌 ENVIAR RECORDATORIO
-          // ==================================================
-
-          await c.sendMessage(grupo, {
-
-            text: box(
-              historia.titulo,
-
-`${historia.cuerpo}
-
-💐 *.casarse* — Proponer matrimonio
-❤️ *.si* — Aceptar
-🤍 *.no* — Rechazar`
-
-            ),
-
-            mentions: idsUnicos(id, otro)
-          })
-
-          // Guardar el aviso sin sobrescribir
-          // cambios realizados durante el envío.
-
-          const nuevo = loadDB()
-
-          if (
-            vigente(
-              nuevo[id],
-              nuevo[otro]
-            )
-          ) {
-
-            hechos.add(turno)
-
-            for (const k of [id, otro]) {
-
-              nuevo[k].avisoCasarseEnviado = true
-
-              nuevo[k].avisoCasarseEnviadoEn =
-                enviadoEn
-
-              nuevo[k].avisosCasarseDia =
-                dia
-
-              nuevo[k].avisosCasarseTurnos =
-                [...hechos]
-            }
-
-            saveDB(nuevo)
-          }
-
-        } catch (e) {
-
-          if (CONFIG.debug) {
-            console.warn('[PAREJAS]', e.message)
-          }
-        }
-      }
-
-    } catch (e) {
-
-      if (CONFIG.debug) {
-        console.warn('[PAREJAS]', e.message)
-      }
-
-    } finally {
-
-      notifier.revisando = false
+      }catch(e){log('tarjeta',e)}
     }
+    if(parejaPrivada(db,actual))return reply('🔒 Los datos de esta relación son privados.')
+    return enviar(conn,m.chat,'💞 NUESTRA HISTORIA',body,[a,b])
   }
-
-  notifier.timer = setInterval(
-    revisar,
-    CONFIG.intervaloAviso
-  )
-
-  notifier.timer.unref?.()
-
-  void revisar()
-}
-
-// ============================================================
-// 👑 CASAR PAREJAS — EXCLUSIVO DE OWNERS
-// ============================================================
-
-async function casarParejaOwner(m, conn, miembros, s, p) {
-  // Solo los propietarios configurados en global.owner.
-  if (!s.ids.some(j => ownersJid().includes(j))) return
-
-  const responder = (titulo, texto, mentions = []) =>
-    conn.sendMessage(m.chat, { text: box(titulo, texto), mentions })
-
-  try {
-    const ctxs = [
-      m.msg?.contextInfo,
-      m.message?.extendedTextMessage?.contextInfo,
-      m.contextInfo
-    ].filter(Boolean)
-
-    // Preferir las menciones originales del mensaje: el serializador
-    // puede devolver el mismo usuario en formato PN y LID.
-    const originales = idsUnicos(ctxs.flatMap(c => c.mentionedJid || []))
-    const menciones = originales.length
-      ? originales
-      : idsUnicos(m.mentionedJid || [])
-
-    let refs
-
-    if (menciones.length) {
-      if (menciones.length > 2) {
-        return responder('💍 Elegí una pareja', `Usá *${p}casarlos @usuario1 @usuario2*.`)
+  if(command==='pareja'||ACTIONS.includes(command)){
+    const refs=refsObjetivo(m)
+    const who=refs.length?await identidadSocial(conn,members,db,refs):null
+    if(!who?.miembro)return reply('Mencioná o citá a una persona que esté en este grupo.')
+    if(intersecta(s.ids,who.ids))return reply('😂 Para esto necesitás otra persona.')
+    if(intersecta(who.ids,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid'))))return reply('🤖 Cupido no participa como pareja.')
+    const tr=registro(db,who,false)
+    if(tr.row)recordar(tr.row,idsUnicos(tr.key,tr.ids,who.ids))
+    const targetKey=tr.key
+    const other=targetKey&&db[targetKey]?.pareja?relacionGrupo(db,targetKey,members):null
+    const occupied=(actual&&actual.b!==targetKey)||(other&&other.b!==sender)
+    if(occupied){
+      if(!CONFIG.alertasRomanticas)return reply('Ese corazón ya tiene pareja.')
+      const lock=m.chat+':'+(sender||s.jid)
+      if(runtime.alerts.has(lock))return
+      runtime.alerts.set(lock,true)
+      // Un aviso breve, sin etiquetar innecesariamente a terceros.
+      return enviar(conn,m.chat,variar((actual?.casados||other?.casados)?TITULOS_CASADOS:TITULOS_NOVIOS,lock),
+        '💌 '+tagGlobal(s.jid)+' y '+tagGlobal(who.jid)+': esa acción no está disponible porque alguno ya tiene pareja.\n\n_'+variar(FRASES_ALERTA,lock+':frase')+'_',[s.jid,who.jid])
+    }
+    if(command==='pareja'){
+      if(actual||other)return reply('💞 Ya están en una relación.')
+      const a=registro(db,s,true),b=registro(db,who,true)
+      if(a.key===b.key)return reply('No podés enviarte una propuesta.')
+      recordar(a.row,idsUnicos(a.key,a.ids,s.ids));recordar(b.row,idsUnicos(b.key,b.ids,who.ids))
+      if(b.row.propuesta&&!expirada(b.row,'propuestaFecha',now)){
+        return reply('💌 Esa persona ya tiene una propuesta pendiente. Esperá su respuesta.')
       }
-      refs = menciones.map(j => [j])
-    } else {
-      const q = m.quoted
-      const ctx = ctxs.find(c => c.stanzaId || c.quotedMessage)
-      const qid = q?.key?.id || q?.id
-
-      if (!q && !ctx) {
-        return responder('💍 Elegí una pareja',
-          `Usá *${p}casarlos @usuario1 @usuario2*, mencioná a uno de los novios o citá su mensaje.`)
+      // Una sola propuesta saliente activa por persona.
+      for(const row of Object.values(db))if(row.propuesta&&intersecta(clavesRegistro(db,[row.propuesta]).ids,a.ids)&&!expirada(row,'propuestaFecha',now)){
+        return reply('Ya enviaste una propuesta. Esperá que la acepten, rechacen o venza.')
       }
-
-      if ([q?.chat, q?.key?.remoteJid, ctx?.remoteJid]
-        .filter(j => typeof j === 'string' && j.endsWith('@g.us'))
-        .some(j => j !== m.chat) ||
-        (qid && ctx?.stanzaId && qid !== ctx.stanzaId)) {
-        return responder('⚠️ Cita inválida', 'Citá un mensaje de este grupo.')
-      }
-
-      refs = [comprobar(idsUnicos(
-        q?.sender, q?.senderAlt, q?.key?.participant,
-        q?.key?.participantAlt, ctx?.participant, ctx?.participantAlt
-      ))]
+      Object.assign(b.row,{propuesta:a.key,propuestaFecha:now,propuestaGrupo:m.chat})
+      guardarDB(db)
+      return historia('propuesta',a.key,b.key,'💗 *'+prefix+'aceptar* — Sí, quiero\n🤍 *'+prefix+'rechazar* — No, gracias\n⏳ Válida durante 24 horas.')
     }
-
-    if (!Array.isArray(miembros) || !miembros.length) {
-      return responder('⚠️ No pude verificar el grupo', 'Intentá nuevamente.')
+    if(!actual||actual.b!==targetKey)return reply('💞 Para usar '+prefix+command+' primero tienen que ser pareja.')
+    const remaining=CONFIG.cooldownRomantico-(now-integer(actual.u.ultimoRomantico))
+    if(!owner&&remaining>0)return reply('⏳ Esperá '+Math.ceil(remaining/1000)+' segundos antes de otro detalle.')
+    const stats=sumarAccion(actual,command,ACCIONES[command].puntos,now)
+    guardarDB(db)
+    const h=escena(ESCENAS[command],m.chat+':'+command,tag(actual.a),tag(actual.b))
+    return responder(h.titulo,h.cuerpo+'\n\n❤️ Amor: +'+ACCIONES[command].puntos+
+      ' · Total: '+stats.amor+'\n💬 Interacciones: '+stats.act+
+      (stats.ascenso?'\n🏅 Nuevo rango: '+stats.nivel.titulo:'')+
+      (stats.nuevos.length?'\n🏆 '+stats.nuevos.join(' · '):''),[actual.a,actual.b])
+  }
+  if(command==='aceptar'||command==='rechazar'){
+    if(!sender||!db[sender].propuesta)return reply('💌 No tenés propuestas pendientes.')
+    const u=db[sender]
+    if(expirada(u,'propuestaFecha',now)){limpiarNoviazgo(u);guardarDB(db);return reply('⏳ Esa propuesta venció.')}
+    if(u.propuestaGrupo&&u.propuestaGrupo!==m.chat)return reply('Respondé en el grupo donde recibiste la propuesta.')
+    const proposer=await identidadSocial(conn,members,db,[u.propuesta])
+    const pr=registro(db,proposer,false)
+    if(!proposer.miembro||!pr.key||pr.key===sender)return reply('No pude verificar al autor de la propuesta en este grupo.')
+    recordar(pr.row,idsUnicos(pr.key,pr.ids,proposer.ids))
+    const references=refsObjetivo(m)
+    if(references.length){
+      // Citar el anuncio del propio bot se admite; para menciones de usuarios,
+      // la identidad debe corresponder al autor de la propuesta.
+      const chosen=await identidadSocial(conn,members,db,references)
+      const bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
+      if(!intersecta(chosen.ids,pr.ids)&&!(menciones(m).length===0&&intersecta(chosen.ids,bot.ids)))return reply('Esa respuesta no corresponde a quien te propuso.')
     }
-
-    const a = await resolverParticipante(conn, miembros, refs[0])
-    if (!a.jid) return responder('⚠️ Usuario no identificado', 'Mencioná a uno de los novios.')
-
-    let b
-    if (refs.length === 2) {
-      b = await resolverParticipante(conn, miembros, refs[1])
-    } else {
-      const previo = loadDB()
-      const clave = resolverClave(previo, a)
-      const pareja = previo[clave]?.pareja
-      if (!pareja) return responder('💔 Sin pareja', 'Esa persona no tiene pareja registrada.')
-      b = await resolverParticipante(conn, miembros, [pareja])
+    if(command==='rechazar'){limpiarNoviazgo(u);guardarDB(db);return historia('rechazar',sender,pr.key)}
+    if(u.pareja||pr.row.pareja){limpiarNoviazgo(u);guardarDB(db);return reply('Uno de los dos ya tiene pareja.')}
+    // Crear relación nueva sin borrar aliases ni campos ajenos.
+    retirarPropuestasSalientes(db,[sender,pr.key])
+    for(const [row,ref] of [[u,pr.key],[pr.row,sender]]){
+      reset(row);row.pareja=ref;row.estado='novios';row.relacionFecha=now;row.grupoRelacion=m.chat
     }
-
-    if (!b.jid || a.ids.some(j => b.ids.includes(j))) {
-      return responder('⚠️ Pareja inválida', 'Elegí dos personas distintas.')
+    const r=relacion(db,sender);evento(r,'Inicio del noviazgo',now);guardarDB(db)
+    return historia('aceptar',sender,pr.key,'💍 En '+CONFIG.diasMatrimonio+' días podrán casarse.')
+  }
+  if(command==='casarse'){
+    if(!actual)return reply('Primero necesitás tener pareja.')
+    if(actual.casados)return reply('💍 Ya están casados.')
+    const date=timestamp(actual.u.relacionFecha)||timestamp(actual.v.relacionFecha)
+    if(!date)return reply('No pude encontrar la fecha del noviazgo.')
+    if(!owner&&now-date<TRES_DIAS)return reply('💍 Para casarse faltan: '+tiempo(TRES_DIAS-(now-date)))
+    const member=participante(members,clavesRegistro(db,[actual.b]).ids)
+    if(!member)return reply('Tu pareja debe estar en este grupo para recibir la propuesta.')
+    const refs=refsObjetivo(m)
+    if(refs.length){
+      const chosen=await identidadSocial(conn,members,db,refs)
+      const bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
+      if(!intersecta(chosen.ids,clavesRegistro(db,[actual.b]).ids)&&
+        !(menciones(m).length===0&&intersecta(chosen.ids,bot.ids)))return reply('La cita o mención no corresponde a tu pareja.')
     }
-
-    const pa = buscarParticipante(miembros, a.ids)
-    const pb = buscarParticipante(miembros, b.ids)
-    if (!pa || !pb || pa === pb) {
-      return responder('⚠️ No pude verificar a ambos novios', 'WhatsApp no confirmó sus identificadores en la lista del grupo. Probá mencionar a ambos directamente. No se modificó la pareja.')
+    const b=actual.v
+    if(b.propuestaMatrimonio&&!expirada(b,'propuestaMatrimonioFecha',now))return reply('Ya existe una propuesta de matrimonio pendiente.')
+    Object.assign(b,{propuestaMatrimonio:sender,propuestaMatrimonioFecha:now,propuestaMatrimonioGrupo:m.chat})
+    guardarDB(db)
+    return historia('casarse',sender,actual.b,'❤️ *'+prefix+'si* — Sí, acepto\n🤍 *'+prefix+'no* — No, gracias\n⏳ Válida durante 24 horas.')
+  }
+  if(command==='si'||command==='no'){
+    if(!sender||!db[sender].propuestaMatrimonio)return reply('💍 No tenés propuestas de matrimonio pendientes.')
+    const u=db[sender]
+    if(expirada(u,'propuestaMatrimonioFecha',now)){limpiarMatrimonio(u);guardarDB(db);return reply('⏳ La propuesta venció.')}
+    if(u.propuestaMatrimonioGrupo&&u.propuestaMatrimonioGrupo!==m.chat)return reply('Respondé donde recibiste la propuesta.')
+    if(!actual||actual.casados||!destinatarioCoincide(clavesRegistro(db,[actual.b]),u.propuestaMatrimonio)){
+      limpiarMatrimonio(u);guardarDB(db);return reply('Esa propuesta ya no es válida.')
     }
-
-    // Leer de nuevo tras las consultas asíncronas para no perder cambios.
-    if (!s.ids.some(j => ownersJid().includes(j))) return
-    const db = loadDB()
-    const ka = resolverClave(db, a)
-    const kb = resolverClave(db, b)
-    const ua = db[ka]
-    const ub = db[kb]
-
-    if (!ua || !ub || ka === kb ||
-      !b.ids.some(j => mismoJid(j, ua.pareja)) ||
-      !a.ids.some(j => mismoJid(j, ub.pareja))) {
-      return responder('💔 No son pareja', 'Solo se puede casar a dos personas que ya son novios entre sí.')
+    const refs=refsObjetivo(m)
+    if(refs.length){
+      const chosen=await identidadSocial(conn,members,db,refs),bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
+      if(!intersecta(chosen.ids,clavesRegistro(db,[actual.b]).ids)&&!(menciones(m).length===0&&intersecta(chosen.ids,bot.ids)))return reply('Esa respuesta no corresponde a tu pareja.')
     }
-
-    if (estaCasado(ua) || estaCasado(ub)) {
-      return responder('💍 Ya están casados', 'Esta pareja ya tiene un matrimonio registrado.')
-    }
-
-    // Preservar fechas de noviazgo, puntos y datos de avisos.
-    const fecha = Date.now()
-    for (const u of [ua, ub]) {
-      u.estado = 'casados'
-      u.matrimonioFecha = fecha
-      limpiarPropuestas(u)
-    }
-    saveDB(db)
-
-    return responder('💒 ¡TENEMOS BODA!',
-      `${tagGlobal(a.jid)} 💍 ${tagGlobal(b.jid)}\n\n¡Cupido acaba de celebrar una boda!\n\n👑 Ceremonia realizada por: ${tagGlobal(s.jid)}\n\n❤️ Estado: *Casados*\n\n💐 ¡Que vivan los recién casados!`,
-      idsUnicos(a.jid, b.jid, s.jid))
-  } catch (e) {
-    if (CONFIG.debug) console.warn('[CASARLOS]', e.message)
-    const motivo = e?.message === 'Identidades duplicadas'
-      ? 'Hay registros PN/LID duplicados en la base de parejas. No se modificó ningún registro.'
-      : e?.message === 'Identidad ambigua' || e?.message === 'Identidades contradictorias'
-        ? 'WhatsApp devolvió identificadores contradictorios. Probá citar a uno de los novios o mencionarlos directamente.'
-        : 'Revisá las menciones o los registros de la pareja.'
-    return responder('⚠️ No pude celebrar la boda', motivo)
+    if(command==='no'){limpiarMatrimonio(u);guardarDB(db);return historia('no',sender,actual.b)}
+    for(const row of [actual.u,actual.v]){row.estado='casados';row.matrimonioFecha=now;limpiarPropuestas(row)}
+    evento(actual,'Matrimonio',now);guardarDB(db)
+    return historia('si',sender,actual.b)
   }
 }
 
-// ============================================================
-// ⚙️ HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (m, {
-
-  conn,
-  command,
-  isOwner,
-  isROwner,
-  participants,
-  groupMetadata,
-  usedPrefix = '.'
-
-} = {}) => {
-
-  if (
-    !conn ||
-    !String(m.chat || '').endsWith('@g.us')
-  ) return
-
-  registerMarriageNotifier(conn)
-
-  command = String(command || '').toLowerCase()
-
-  const p = usedPrefix || '.'
-
-  let miembros =
-    Array.isArray(participants) &&
-    participants.length
-      ? participants
-      : groupMetadata?.participants || []
-
-  // Rupturas: usar la relación persistida, sin depender del objetivo del mensaje.
-  if (command === 'terminar' || command === 'divorciar') {
-    try {
-      const refs = idsUnicos(m.sender, m.senderAlt, m.key?.participant, m.key?.participantAlt)
-      const ids = new Set(refs)
-      for (const ref of refs) {
-        try {
-          const identidad = await resolverParticipante(conn, Array.isArray(miembros) ? miembros : [], [ref])
-          for (const id of identidad.ids) ids.add(id)
-        } catch {}
-      }
-      const datos = loadDB()
-      const claves = Object.keys(datos).filter(k => [...ids].some(j => mismoJid(j, k)))
-      const activas = claves.filter(k => datos[k]?.pareja)
-      if (activas.length !== 1) return m.reply(activas.length ? '⚠️ Hay relaciones duplicadas. No se modificó ningún registro.' : '💔 No tenés pareja.')
-      const a = activas[0]
-      const referencia = datos[a].pareja
-      const aliases = new Set(idsUnicos(referencia))
-      try {
-        const identidad = await resolverParticipante(conn, Array.isArray(miembros) ? miembros : [], [referencia])
-        for (const id of identidad.ids) aliases.add(id)
-      } catch {}
-      const actual = loadDB()
-      if (actual[a]?.pareja !== referencia) return m.reply('⚠️ La relación cambió. Volvé a ejecutar el comando.')
-      const candidatos = Object.keys(actual).filter(k => k !== a && [...aliases].some(j => mismoJid(j, k)) && [...ids].some(j => mismoJid(j, actual[k]?.pareja)))
-      if (candidatos.length !== 1) return m.reply('⚠️ La relación guardada no es recíproca o está duplicada. No se modificó ningún registro.')
-      const b = candidatos[0]
-      const casados = estaCasado(actual[a]) || estaCasado(actual[b])
-      if (command === 'terminar' && casados) return m.reply(`💍 Primero usá *${p}divorciar*.`)
-      if (command === 'divorciar' && !casados) return m.reply('💍 No estás casado/a.')
-      if (command === 'terminar') {
-        actual[a] = nuevoUsuario()
-        actual[b] = nuevoUsuario()
-      } else {
-        for (const u of [actual[a], actual[b]]) {
-          u.matrimonioFecha = null
-          u.estado = 'novios'
-          limpiarPropuestas(u)
-        }
-      }
-      saveDB(actual)
-      const h = escena(HISTORIAS[command], `${m.chat}:${command}`, tagGlobal(a), tagGlobal(b))
-      return conn.sendMessage(m.chat, {
-        text: box(h.titulo, h.cuerpo + (command === 'divorciar' ? `\n\nPara terminar el noviazgo, usá *${p}terminar*.` : '')),
-        mentions: idsUnicos(a, b)
-      })
-    } catch (e) {
-      console.warn('[PAREJAS]', command, e.message)
-      return m.reply('⚠️ No pude procesar la relación. Revisá la consola del bot.')
-    }
-  }
-
-  let s, t, db, sender, target
-
-  // ==========================================================
-  // 👤 IDENTIFICAR USUARIOS
-  // ==========================================================
-
-  try {
-
-    // .casarlos necesita verificar miembros actuales, no solo la caché.
-    if (
-      command === 'casarlos' ||
-      !Array.isArray(miembros) ||
-      !miembros.length
-    ) {
-
-      const meta = await conTimeout(
-        () => conn.groupMetadata(m.chat),
-        5000
-      ).catch(() => null)
-
-      if (Array.isArray(meta?.participants) && meta.participants.length) {
-        const cache = Array.isArray(miembros) ? miembros : []
-        miembros = command === 'casarlos'
-          ? meta.participants.map(persona => {
-              // La lista nueva confirma quién pertenece al grupo.
-              // La caché solo ayuda a recuperar aliases PN/LID.
-              const actuales = idsParticipante(persona)
-              const coincidencias = cache.filter(c =>
-                idsParticipante(c).some(j => actuales.includes(j))
-              )
-              if (coincidencias.length !== 1) return persona
-              const aliases = idsUnicos(actuales, idsParticipante(coincidencias[0]))
-              try {
-                comprobar(aliases)
-              } catch {
-                return persona
-              }
-              return {
-                ...(typeof persona === 'object' && persona ? persona : {}),
-                id: normalizarId(typeof persona === 'string' ? persona : persona?.id || persona?.jid) || actuales[0],
-                lid: aliases.find(j => j.endsWith('@lid')),
-                phoneNumber: aliases.find(j => j.endsWith('@s.whatsapp.net'))
-              }
-            })
-          : meta.participants
-      } else if (!Array.isArray(miembros)) {
-        miembros = []
-      }
-    }
-
-    ;[s, t] = await Promise.all([
-
-      resolverParticipante(
-        conn,
-        miembros,
-        idsUnicos(
-          m.sender,
-          m.senderAlt,
-          m.key?.participant,
-          m.key?.participantAlt
-        )
-      ),
-
-      resolverParticipante(
-        conn,
-        miembros,
-        ACCIONES[command]
-          ? obtenerObjetivo(m)
-          : []
-      )
-    ])
-
-    if (!s.jid) return
-
-    // El owner no necesita un registro propio de pareja para casar a otros.
-    if (command === 'casarlos') {
-      if (!s.ids.some(j => ownersJid().includes(j))) {
-        if (isROwner === true || isOwner === true) {
-          return m.reply('🔐 No pude vincular tu identidad PN/LID con global.owner. Revisá la configuración de owners.')
-        }
-        return
-      }
-      return await casarParejaOwner(m, conn, miembros, s, p)
-    }
-
-    db = loadDB()
-
-    sender = resolverClave(db, s)
-    target = resolverClave(db, t)
-
-    // Resolver automáticamente la pareja guardada, sin menciones ni citas.
-    if (command === 'terminar' || command === 'divorciar') {
-      const parejaGuardada = db[sender]?.pareja
-      if (parejaGuardada) {
-        t = await resolverParticipante(conn, miembros, [parejaGuardada])
-        db = loadDB()
-        sender = resolverClave(db, s)
-        target = resolverClave(db, t)
-        if (db[sender]?.pareja !== parejaGuardada) {
-          return m.reply('⚠️ La relación cambió. Volvé a ejecutar el comando.')
-        }
-      }
-    }
-
-  } catch (e) {
-
-    if (CONFIG.debug) {
-      console.warn('[PAREJAS]', e.message)
-    }
-
-    return m.reply(
-      ['terminar', 'divorciar'].includes(command)
-        ? '⚠️ No pude verificar los identificadores de tu relación registrada.'
-        : '⚠️ No pude identificar correctamente a la persona. Probá mencionándola o citando su mensaje.'
-    )
-  }
-
-
-  const ahora = Date.now()
-
-  const esOwner = Boolean(
-    isOwner ||
-    isROwner ||
-    s.ids.some(j => ownersJid().includes(j))
-  )
-
-  const sameUser = (a, b) => Boolean(
-    a &&
-    b &&
-    (
-      mismoJid(a, b) ||
-      [s.ids, t.ids].some(ids =>
-        ids.some(j => mismoJid(j, a)) &&
-        ids.some(j => mismoJid(j, b))
-      )
-    )
-  )
-
-  const findUserId = j => {
-
-    if (!j) return null
-
-    if (sameUser(j, sender)) {
-      return sender
-    }
-
-    if (target && sameUser(j, target)) {
-      return target
-    }
-
-    return buscarUsuario(db, j) ||
-      normalizarId(j)
-  }
-
-  // ==========================================================
-  // 💾 OBTENER USUARIO
-  // ==========================================================
-
-  const getUser = id => {
-
-    if (!db[id]) {
-      db[id] = nuevoUsuario()
-    }
-
-    const u = db[id]
-
-    if (u.grupoRelacion == null) {
-      u.grupoRelacion = null
-    }
-
-    if (u.avisoCasarseEnviado == null) {
-      u.avisoCasarseEnviado = false
-    }
-
-    if (u.amor == null) {
-      u.amor = 0
-    }
-
-    return u
-  }
-
-  // ==========================================================
-  // 📢 MENCIONES REALES
-  // ==========================================================
-
-  const jidMencion = id => {
-
-    if (s.ids.some(j => mismoJid(j, id))) {
-      return s.jid
-    }
-
-    if (t.ids.some(j => mismoJid(j, id))) {
-      return t.jid
-    }
-
-    const persona = buscarParticipante(
-      miembros,
-      idsUnicos(id)
-    )
-
-    return normalizarId(
-      persona?.id || persona?.jid
-    ) || normalizarId(id)
-  }
-
-  const tag = j =>
-    '@' + jidMencion(j).split('@')[0]
-
-  const responder = (
-    titulo,
-    texto,
-    menciones = []
-  ) => conn.reply(
-
-    m.chat,
-
-    box(titulo, texto),
-
-    m,
-
-    {
-      mentions: idsUnicos(
-        menciones.map(jidMencion)
-      )
-    }
-  )
-
-  const historia = (tipo, a, b, extra = '') => {
-
-    const h = escena(
-      HISTORIAS[tipo],
-      `${m.chat}:${tipo}`,
-      tag(a),
-      tag(b)
-    )
-
-    return responder(
-      h.titulo,
-      h.cuerpo + (extra ? '\n\n' + extra : ''),
-      [a, b]
-    )
-  }
-
-  // ==========================================================
-  // 💑 OBTENER RELACIÓN ACTIVA
-  // ==========================================================
-
-  function obtenerRelacion(id) {
-
-    const usuarioId = findUserId(id)
-
-    const usuario = db[usuarioId]
-
-    if (!usuario?.pareja) return null
-
-    const parejaId = findUserId(
-      usuario.pareja
-    )
-
-    const pareja = db[parejaId]
-
-    if (
-      !parejaId ||
-      sameUser(usuarioId, parejaId) ||
-      !pareja?.pareja ||
-      !sameUser(pareja.pareja, usuarioId)
-    ) return null
-
-    const casados =
-      estaCasado(usuario) ||
-      estaCasado(pareja)
-
-    return {
-      usuarioId,
-      parejaId,
-      usuario,
-      pareja,
-      casados,
-      estado: casados
-        ? '💍 Casados'
-        : '💑 Novios'
-    }
-  }
-
-  const actual = obtenerRelacion(sender)
-
-  // Conservar relaciones antiguas.
-
-  if (
-    actual &&
-    !actual.usuario.grupoRelacion
-  ) {
-
-    actual.usuario.grupoRelacion = m.chat
-
-    actual.pareja.grupoRelacion = m.chat
-
-    saveDB(db)
-  }
-
-  // ==========================================================
-  // 🛡️ PROTECCIÓN ROMÁNTICA
-  // ==========================================================
-
-  if (ACCIONES[command]) {
-
-    if (!target) {
-
-      return m.reply(
-        `💌 Mencioná a una persona o respondé a su mensaje con *${p}${command}*.`
-      )
-    }
-
-    if (sameUser(sender, target)) {
-
-      return m.reply(
-        '😂 Para esta acción necesitás otra persona.'
-      )
-    }
-
-    const a = obtenerRelacion(sender)
-
-    const b = obtenerRelacion(target)
-
-    const ocupadoA =
-      a &&
-      !sameUser(a.parejaId, target)
-
-    const ocupadoB =
-      b &&
-      !sameUser(b.parejaId, sender)
-
-    if (
-      CONFIG.alertasRomanticas &&
-      (ocupadoA || ocupadoB)
-    ) {
-
-      const casados = Boolean(
-        (ocupadoA && a.casados) ||
-        (ocupadoB && b.casados)
-      )
-
-      const avisos = []
-
-      const menciones = [sender, target]
-
-      if (ocupadoB) {
-
-        avisos.push(
-
-`${tag(b.parejaId)}, ${tag(sender)} quiso usar *${p}${command}* con ${tag(target)}, ${
-  b.casados
-    ? 'la persona con la que te casaste'
-    : 'tu pareja en el juego'
-}.`
-
-        )
-
-        menciones.push(b.parejaId)
-      }
-
-      if (ocupadoA) {
-
-        avisos.push(
-
-`${tag(a.parejaId)}, ${tag(sender)} quiso usar *${p}${command}* con ${tag(target)}.`
-
-        )
-
-        menciones.push(a.parejaId)
-      }
-
-      avisos.push(
-        '🎭 Escena del juego cancelada. Este aviso solo se refiere al comando.'
-      )
-
-      if (CONFIG.frasesAleatorias) {
-
-        avisos.push(
-
-          `_${variar(
-            casados
-              ? FRASES_CASADOS
-              : FRASES_ALERTA,
-            `${m.chat}:alerta:frase:${casados}`
-          )}_`
-
-        )
-      }
-
-      return responder(
-
-        variar(
-          casados
-            ? TITULOS_CASADOS
-            : TITULOS_NOVIOS,
-          `${m.chat}:alerta:titulo:${casados}`
-        ),
-
-        avisos.join('\n\n'),
-
-        menciones
-      )
-    }
-  }
-
-  // ==========================================================
-  // 💌 PROPONER NOVIAZGO
-  // ==========================================================
-
-  if (command === 'pareja') {
-
-    const u = getUser(sender)
-
-    const v = getUser(target)
-
-    if (u.pareja) {
-
-      return responder(
-        '💞 Ya tenés pareja',
-        `${tag(sender)} ❤️ ${tag(u.pareja)}`,
-        [sender, u.pareja]
-      )
-    }
-
-    if (v.pareja) {
-
-      return responder(
-        '💞 Ese corazón ya está ocupado',
-        `${tag(target)} ❤️ ${tag(v.pareja)}`,
-        [target, v.pareja]
-      )
-    }
-
-    v.propuesta = sender
-
-    v.propuestaFecha = ahora
-
-    saveDB(db)
-
-    return historia(
-
-      'propuesta',
-
-      sender,
-
-      target,
-
-`💗 *${p}aceptar* — Sí, quiero
-🤍 *${p}rechazar* — No, gracias`
-
-    )
-  }
-
-  // ==========================================================
-  // 💖 ACEPTAR O RECHAZAR NOVIAZGO
-  // ==========================================================
-
-  if (
-    command === 'aceptar' ||
-    command === 'rechazar'
-  ) {
-
-    const u = getUser(sender)
-
-    if (!u.propuesta) {
-
-      return m.reply(
-        '💌 No tenés propuestas pendientes.'
-      )
-    }
-
-    const otro = findUserId(u.propuesta)
-
-    if (
-      !otro ||
-      sameUser(sender, otro)
-    ) {
-
-      return m.reply(
-        '⚠️ Esa propuesta ya no es válida.'
-      )
-    }
-
-    if (command === 'rechazar') {
-
-      u.propuesta = null
-
-      u.propuestaFecha = null
-
-      saveDB(db)
-
-      return historia(
-        'rechazar',
-        sender,
-        otro
-      )
-    }
-
-    const v = getUser(otro)
-
-    if (u.pareja || v.pareja) {
-
-      u.propuesta = null
-
-      u.propuestaFecha = null
-
-      saveDB(db)
-
-      return m.reply(
-        '💔 Uno de los dos ya tiene pareja.'
-      )
-    }
-
-    // Crear noviazgo recíproco.
-    // Reiniciar los avisos para esta nueva relación.
-
-    for (const [a, b] of [
-      [u, otro],
-      [v, sender]
-    ]) {
-
-      Object.assign(a, {
-
-        pareja: b,
-
-        estado: 'novios',
-
-        relacionFecha: ahora,
-
-        matrimonioFecha: null,
-
-        grupoRelacion: m.chat,
-
-        avisoCasarseEnviado: false,
-
-        avisosCasarseDia: null,
-
-        avisosCasarseTurnos: [],
-
-        amor: 0
-      })
-
-      delete a.avisoCasarseEnviadoEn
-
-      limpiarPropuestas(a)
-    }
-
-    saveDB(db)
-
-    return historia(
-
-      'aceptar',
-
-      sender,
-
-      otro,
-
-      `💍 En ${CONFIG.diasMatrimonio} días podrán casarse.`
-    )
-  }
-
-  // ==========================================================
-  // 💗 CONSULTAR RELACIÓN
-  // ==========================================================
-
-  if (command === 'relacion') {
-
-    if (!actual) {
-
-      return m.reply(
-        '💔 Todavía no tenés pareja.'
-      )
-    }
-
-    const u = actual.usuario
-
-    let texto = `${tag(sender)} ❤️ ${tag(actual.parejaId)}
-
-${actual.estado}
-
-⏳ Juntos: ${
-  u.relacionFecha
-    ? tiempo(ahora - Number(u.relacionFecha))
-    : 'Desconocido'
-}
-
-❤️ Puntos de amor: ${Number(u.amor || 0)}
-
-🛡️ Protección de pareja: ${
-  CONFIG.alertasRomanticas
-    ? 'Activa'
-    : 'Inactiva'
-}`
-
-    if (actual.casados) {
-
-      texto += `\n\n💍 Casados desde hace: ${
-        u.matrimonioFecha
-          ? tiempo(ahora - Number(u.matrimonioFecha))
-          : 'Desconocido'
-      }`
-
-    } else if (u.relacionFecha) {
-
-      const resta =
-        TRES_DIAS -
-        (ahora - Number(u.relacionFecha))
-
-      texto += resta <= 0 || esOwner
-
-        ? '\n\n💒 ¡Ya pueden casarse!'
-
-        : `\n\n💍 Para casarse faltan: ${tiempo(resta)}`
-    }
-
-    return responder(
-
-      '💗 Su historia de amor',
-
-      texto,
-
-      [sender, actual.parejaId]
-    )
-  }
-
-  // ==========================================================
-  // 💍 PROPONER MATRIMONIO
-  // ==========================================================
-
-  if (command === 'casarse') {
-
-    if (!actual) {
-
-      return m.reply(
-        '💔 Primero necesitás tener pareja.'
-      )
-    }
-
-    if (actual.casados) {
-
-      return m.reply(
-        '💍 ¡Ya están casados!'
-      )
-    }
-
-    const fecha = Number(
-      actual.usuario.relacionFecha
-    )
-
-    if (
-      !Number.isFinite(fecha) ||
-      fecha <= 0
-    ) {
-
-      return m.reply(
-        '⚠️ No pude encontrar la fecha del noviazgo.'
-      )
-    }
-
-    const resta =
-      TRES_DIAS - (ahora - fecha)
-
-    // Owners sin tiempo de espera.
-
-    if (!esOwner && resta > 0) {
-
-      return responder(
-
-        '⏳ Todavía falta un poquito',
-
-`Disfruten del noviazgo. 💞
-
-💍 Para casarse faltan: ${tiempo(resta)}`,
-
-        [sender, actual.parejaId]
-      )
-    }
-
-    actual.pareja.propuestaMatrimonio =
-      sender
-
-    actual.pareja.propuestaMatrimonioFecha =
-      ahora
-
-    saveDB(db)
-
-    return historia(
-
-      'casarse',
-
-      sender,
-
-      actual.parejaId,
-
-`❤️ *${p}si* — Sí, acepto
-🤍 *${p}no* — No, gracias`
-
-    )
-  }
-
-  // ==========================================================
-  // 💒 ACEPTAR O RECHAZAR MATRIMONIO
-  // ==========================================================
-
-  if (
-    command === 'si' ||
-    command === 'no'
-  ) {
-
-    const u = getUser(sender)
-
-    if (!u.propuestaMatrimonio) {
-
-      return m.reply(
-        '💍 No tenés propuestas de matrimonio pendientes.'
-      )
-    }
-
-    const otro = findUserId(
-      u.propuestaMatrimonio
-    )
-
-    if (command === 'no') {
-
-      u.propuestaMatrimonio = null
-
-      u.propuestaMatrimonioFecha = null
-
-      saveDB(db)
-
-      return historia(
-        'no',
-        sender,
-        otro
-      )
-    }
-
-    if (
-      !actual ||
-      actual.casados ||
-      !sameUser(actual.parejaId, otro)
-    ) {
-
-      u.propuestaMatrimonio = null
-
-      u.propuestaMatrimonioFecha = null
-
-      saveDB(db)
-
-      return m.reply(
-        '⚠️ Esa propuesta ya no es válida.'
-      )
-    }
-
-    // Al casarse dejan de recibir recordatorios.
-
-    for (const a of [
-      u,
-      actual.pareja
-    ]) {
-
-      a.estado = 'casados'
-
-      a.matrimonioFecha = ahora
-
-      limpiarPropuestas(a)
-    }
-
-    saveDB(db)
-
-    return historia(
-      'si',
-      sender,
-      otro
-    )
-  }
-
-  // ==========================================================
-  // 💔 TERMINAR NOVIAZGO
-  // ==========================================================
-
-  if (command === 'terminar') {
-
-    if (!actual) {
-
-      return m.reply(
-        '💔 No tenés pareja.'
-      )
-    }
-
-    if (actual.casados) {
-
-      return m.reply(
-        `💍 Primero usá *${p}divorciar*.`
-      )
-    }
-
-    db[sender] = nuevoUsuario()
-
-    db[actual.parejaId] = nuevoUsuario()
-
-    saveDB(db)
-
-    return historia(
-
-      'terminar',
-
-      sender,
-
-      actual.parejaId
-    )
-  }
-
-  // ==========================================================
-  // 🥀 DIVORCIAR
-  // ==========================================================
-
-  if (command === 'divorciar') {
-
-    if (!actual?.casados) {
-
-      return m.reply(
-        '💍 No estás casado/a.'
-      )
-    }
-
-    for (const a of [
-      actual.usuario,
-      actual.pareja
-    ]) {
-
-      a.matrimonioFecha = null
-
-      a.estado = 'novios'
-
-      limpiarPropuestas(a)
-    }
-
-    saveDB(db)
-
-    return historia(
-
-      'divorciar',
-
-      sender,
-
-      actual.parejaId,
-
-      `Para terminar el noviazgo, usá *${p}terminar*.`
-    )
-  }
-
-  // ==========================================================
-  // 💕 ACCIONES ROMÁNTICAS
-  // ==========================================================
-
-  if (ACCIONES[command]) {
-
-    if (
-      !actual ||
-      !sameUser(actual.parejaId, target)
-    ) {
-
-      return m.reply(
-        `💞 Para usar *${p}${command}*, primero tienen que ser pareja.`
-      )
-    }
-
-    const accion = ACCIONES[command]
-
-    for (const a of [
-      actual.usuario,
-      actual.pareja
-    ]) {
-
-      a.amor =
-        Number(a.amor || 0) +
-        accion.puntos
-    }
-
-    saveDB(db)
-
-    const h = escena(
-
-      ESCENAS[command],
-
-      `${m.chat}:${command}`,
-
-      tag(sender),
-
-      tag(target)
-    )
-
-    const detalle = CONFIG.frasesAleatorias
-
-      ? `\n\n_${variar(
-          FRASES_AMOR,
-          `${m.chat}:cierre:${command}`
-        )}_`
-
-      : ''
-
-    return responder(
-
-      h.titulo,
-
-`${h.cuerpo}
-
-❤️ Amor: +${accion.puntos}
-💗 Total: ${actual.usuario.amor}${detalle}`,
-
-      [sender, target]
-    )
-  }
-
-  // ==========================================================
-  // 👑 COMANDOS EXCLUSIVOS DE OWNERS
-  // ==========================================================
-
-  if (
-    command === 'listapareja' ||
-    command === 'clearship'
-  ) {
-
-    if (!esOwner) {
-
-      return m.reply(
-        '🔒 Este comando es exclusivo de los owners.'
-      )
-    }
-
-    // 🧹 Reiniciar todas las relaciones.
-
-    if (command === 'clearship') {
-
-      for (const id of Object.keys(db)) {
-
-        db[id] = nuevoUsuario()
-      }
-
-      saveDB(db)
-
-      return responder(
-
-        '🧹 Un nuevo comienzo',
-
-        'Todas las parejas y matrimonios fueron reiniciados.'
-      )
-    }
-
-    // 📋 Lista de parejas.
-
-    const vistas = new Set()
-
-    const menciones = []
-
-    const filas = []
-
-    let novios = 0
-
-    let casados = 0
-
-    for (const id of Object.keys(db)) {
-
-      const r = obtenerRelacion(id)
-
-      if (!r) continue
-
-      const llave = [
-        r.usuarioId,
-        r.parejaId
-      ].sort().join('|')
-
-      if (vistas.has(llave)) continue
-
-      vistas.add(llave)
-
-      if (r.casados) {
-
-        casados++
-
-      } else {
-
-        novios++
-      }
-
-      menciones.push(
-        r.usuarioId,
-        r.parejaId
-      )
-
-      filas.push(
-
-`*${filas.length + 1}.* ${tag(r.usuarioId)} ❤️ ${tag(r.parejaId)}
-${r.estado}
-❤️ Amor: ${Number(r.usuario.amor || 0)} puntos
-⏳ Juntos: ${
-  r.usuario.relacionFecha
-    ? tiempo(ahora - Number(r.usuario.relacionFecha))
-    : 'Desconocido'
-}
-🛡️ Protección: ${
-  CONFIG.alertasRomanticas
-    ? 'Activa'
-    : 'Inactiva'
-}`
-
-      )
-    }
-
-    return responder(
-
-      '💞 Parejitas',
-
-`💑 Novios: ${novios}
-💍 Casados: ${casados}
-💗 Total: ${novios + casados}
-
-${filas.join('\n\n') || 'Todavía no hay parejas.'}`,
-
-      menciones
-    )
-  }
-
-  // ==========================================================
-  // 📋 MENÚ DE PAREJAS
-  // ==========================================================
-
-  if (command === 'menuparejas') {
-
-    let texto = `💌 *NOVIAZGO*
-
-${p}pareja @usuario
-${p}aceptar
-${p}rechazar
-${p}relacion
-${p}terminar
-
-💍 *MATRIMONIO*
-
-${p}casarse
-${p}si
-${p}no
-${p}divorciar
-
-💕 *DETALLES DE AMOR*
-
-${p}amor @usuario
-${p}besar @usuario
-${p}abrazar @usuario
-${p}flores @usuario
-${p}regalo @usuario
-${p}cita @usuario
-
-🎭 Historias de Cupido: juego de parejas.
-💡 Podés mencionar a alguien o responder a su mensaje.`
-
-    if (esOwner) {
-
-      texto += `
-
-👑 *OWNERS*
-
-${s.ids.some(j => ownersJid().includes(j)) ? `${p}casarlos @usuario1 @usuario2\n` : ''}${p}listapareja
-${p}clearship`
-    }
-
-    return responder(
-
-      '💞 El rincón del amor',
-
-      texto
-    )
+const handler=async(m,extra={})=>{
+  const conn=extra.conn,command=String(extra.command||'').toLowerCase()
+  if(!conn?.sendMessage||!grupoValido(m.chat)||!COMMANDS.includes(command))return
+  activarReloj(conn)
+  const lock=m.key?.id?m.chat+'|'+m.key.id+'|'+command:null
+  if(lock&&runtime.messages.has(lock))return
+  if(runtime.queue.size>=CONFIG.maxCola)return
+  if(lock)runtime.messages.set(lock,true)
+  try{
+    await runtime.queue.add(()=>ejecutar(m,extra))
+  }catch(e){
+    log(command,e)
+    const identity=/identidad|duplicados|recíproca|contradictoria/i.test(e?.message||'')
+    await enviar(conn,m.chat,'⚠️ Cupido',identity?'No pude verificar los registros PN/LID o la relación. '+NO_CHANGE:'No pude completar la operación. Revisá la consola.').catch(err=>log('respuesta',err))
   }
 }
-
-// ============================================================
-// 🔔 INICIAR AVISOS AUTOMÁTICOS
-// ============================================================
-
-handler.before = async function (m, extra = {}) {
-
-  if (
-    String(m.chat || '').endsWith('@g.us')
-  ) {
-
-    registerMarriageNotifier(
-      extra.conn || this
-    )
-  }
+handler.before=async function(m,extra={}){
+  if(grupoValido(m.chat))activarReloj(extra.conn||this)
 }
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN FINAL
-// ============================================================
-
-handler.help = [
-  'pareja',
-  'aceptar',
-  'rechazar',
-  'terminar',
-  'casarse',
-  'casarlos',
-  'si',
-  'no',
-  'divorciar',
-  'relacion',
-  'amor',
-  'besar',
-  'abrazar',
-  'flores',
-  'regalo',
-  'cita',
-  'listapareja',
-  'clearship',
-  'menuparejas'
-]
-
-handler.tags = ['fun']
-
-handler.command =
-  /^(pareja|aceptar|rechazar|terminar|casarse|casarlos|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
-
-handler.group = true
-
+handler.help=COMMANDS
+handler.tags=['fun']
+handler.command=/^(pareja|aceptar|rechazar|terminar|casarse|casarlos|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
+handler.group=true
+console.log('✅ [PAREJAS] V3.1 SOCIAL SYNC cargado.')
 export default handler

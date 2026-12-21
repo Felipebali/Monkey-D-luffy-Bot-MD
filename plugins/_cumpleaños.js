@@ -1,4 +1,4 @@
-// 🎂 WHATSAPP-BOT — CUMPLEAÑOS V1.0
+// 🎂 WHATSAPP-BOT — CUMPLEAÑOS V2.0 — Global Edition
 // Node.js 24 · Baileys ESM · Sin dependencias adicionales
 // .cumple 31/12 | .cumpleaños 31/12 | .cumple | .cumples | .cumple borrar
 
@@ -145,6 +145,9 @@ function nombre(m, refs) {
         .replace(/[\r\n\u0000-\u001f*_~`]/g, ' ').trim().slice(0, 45) || 'Integrante'
 }
 const registros = (db, chat) => Array.isArray(db.grupos[chat]) ? db.grupos[chat] : []
+const globales = db => Array.isArray(db.globales) ? db.globales : []
+const candidatos = (db, chat) => [...globales(db), ...registros(db, chat).filter(r =>
+    !globales(db).some(g => registroValido(g) && coinciden(g.refs, r.refs)))]
 const registroValido = r => r && typeof r.id === 'string' && Array.isArray(r.refs) &&
     compatibles(r.refs) && fechaValida(r.dia, r.mes)
 
@@ -166,11 +169,22 @@ async function felicitar() {
         for (const [chat, recibo] of estado.recibos) {
             if (recibo.fecha !== h.clave) estado.recibos.delete(chat)
         }
-        for (const chat of Object.keys(cargar().grupos)) {
+        const chats = new Set(Object.keys(cargar().grupos))
+        if (globales(cargar()).some(r => registroValido(r) && faltan(r, h) === 0)) {
+            try {
+                const grupos = await conn.groupFetchAllParticipating()
+                for (const chat of Object.keys(grupos || {})) if (grupo(chat)) chats.add(chat)
+            } catch (e) {
+                console.warn('[CUMPLEAÑOS] No pude consultar todos los grupos:', e?.message || e)
+            }
+        }
+        for (const chat of chats) {
             if (estado.instancia !== instancia) break
             if (!grupo(chat)) continue
-            const hay = registros(cargar(), chat).some(r =>
-                registroValido(r) && faltan(r, h) === 0 && r.saludado !== h.clave)
+            const previo = cargar().enviados?.[chat]
+            const hay = candidatos(cargar(), chat).some(r =>
+                !(previo?.fecha === h.clave && previo.refs?.some(a => Array.isArray(a) && coinciden(a, r.refs))) &&
+                registroValido(r) && faltan(r, h) === 0 && (globales(cargar()).includes(r) || r.saludado !== h.clave))
             if (!hay || (estado.reintentar.get(chat) || 0) > Date.now()) continue
             try {
                 const meta = await conn.groupMetadata(chat)
@@ -186,8 +200,8 @@ async function felicitar() {
                     ...(recibo?.fecha === h.clave ? recibo.refs : [])
                 ]
                 const nuevasRefs = []
-                for (const r of registros(cargar(), chat)) {
-                    if (!registroValido(r) || faltan(r, h) !== 0 || r.saludado === h.clave) continue
+                for (const r of candidatos(cargar(), chat)) {
+                    if (!registroValido(r) || faltan(r, h) !== 0 || (!globales(cargar()).includes(r) && r.saludado === h.clave)) continue
                     const encontrados = metas.filter(p => coinciden(p.refs, r.refs))
                     if (encontrados.length !== 1) continue
                     const { p, refs } = encontrados[0]
@@ -201,7 +215,7 @@ async function felicitar() {
                     if (!menciones.includes(jid)) menciones.push(jid)
                 }
                 if (!menciones.length) {
-                    if (elegidos.length) {
+                    if (elegidos.some(id => registros(cargar(), chat).some(r => r.id === id && r.saludado !== h.clave))) {
                         const nuevo = structuredClone(cargar())
                         for (const r of registros(nuevo, chat)) {
                             if (elegidos.includes(r.id)) r.saludado = h.clave
@@ -255,7 +269,9 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
     try {
         if (['cumples', 'cumplelista', 'listacumple'].includes(cmd)) {
             const h = hoy()
-            const lista = registros(cargar(), m.chat).filter(registroValido)
+            const meta = await conn.groupMetadata(m.chat)
+            const miembros = (meta.participants || []).map(pids)
+            const lista = candidatos(cargar(), m.chat).filter(r => registroValido(r) && miembros.some(refs => coinciden(refs, r.refs) && compatibles(ids(refs, r.refs))))
                 .map(r => ({ ...r, dias: faltan(r, h) }))
                 .sort((a, b) => a.dias - b.dias || a.nombre.localeCompare(b.nombre, 'es'))
             if (!lista.length) return enviar('🎂 Todavía no hay cumpleaños registrados.\n\nUsá *' + prefijo + 'cumple 31/12* para agregar el tuyo.')
@@ -275,16 +291,17 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
         const refs = await identidad(m, conn)
         if (!compatibles(refs)) return enviar('⚠️ No pude confirmar tu identidad. Probá nuevamente.')
         const db = structuredClone(cargar())
-        const todos = registros(db, m.chat)
-        const propios = todos.filter(r => registroValido(r) && coinciden(r.refs, refs))
+        const todos = globales(db)
+        const propios = [...todos, ...Object.values(db.grupos).flat()].filter(r => registroValido(r) && coinciden(r.refs, refs))
         const combinados = ids(refs, propios.flatMap(r => r.refs))
         if (!compatibles(combinados)) return enviar('⚠️ Hay identificadores contradictorios. No se modificó tu registro.')
 
         if (/^borrar$/i.test(input)) {
             if (!propios.length) return enviar('🎂 Todavía no tenés un cumpleaños registrado.')
-            db.grupos[m.chat] = todos.filter(r => !propios.includes(r))
+            db.globales = todos.filter(r => !propios.includes(r))
+            for (const chat of Object.keys(db.grupos)) db.grupos[chat] = registros(db, chat).filter(r => !propios.includes(r))
             guardar(db)
-            return enviar('🗑️ Tu cumpleaños fue eliminado del registro de este grupo.')
+            return enviar('🗑️ Tu cumpleaños fue eliminado de todos los registros.')
         }
 
         if (!input) {
@@ -292,7 +309,7 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
             return enviar(r
                 ? '🎂 *TU CUMPLEAÑOS*\n\n📅 ' + fechaTexto(r) + '\n⏳ ' + (faltan(r, hoy()) === 0 ? '¡Es hoy!' : 'Faltan ' + faltan(r, hoy()) + ' días.') +
                   '\n\n_Para cambiarlo: ' + prefijo + 'cumple DD/MM_\n_Para eliminarlo: ' + prefijo + 'cumple borrar_'
-                : '🎂 *REGISTRÁ TU CUMPLEAÑOS*\n\nUsá *' + prefijo + 'cumple 31/12*\nSolo día y mes; se compartirá en este grupo.')
+                : '🎂 *REGISTRÁ TU CUMPLEAÑOS*\n\nUsá *' + prefijo + 'cumple 31/12*\nSolo día y mes. Al registrar tu fecha aceptás que el bot te felicite en todos los grupos que compartan. Para quitarla: .cumple borrar.')
         }
 
         const fecha = leerFecha(input)
@@ -302,11 +319,12 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
             nombre: nombre(m, refs), ...fecha,
             saludado: propios.map(x => x.saludado).filter(Boolean).sort().at(-1) || ''
         }
-        db.grupos[m.chat] = [...todos.filter(x => !propios.includes(x)), r]
+        db.globales = [...todos.filter(x => !propios.includes(x)), r]
+        for (const chat of Object.keys(db.grupos)) db.grupos[chat] = registros(db, chat).filter(x => !propios.includes(x))
         guardar(db)
-        estado.reintentar.delete(m.chat)
+        estado.reintentar.clear()
         await enviar('🎂 *CUMPLEAÑOS ' + (propios.length ? 'ACTUALIZADO' : 'REGISTRADO') + '*\n\n' +
-            '👤 ' + r.nombre + '\n📅 ' + fechaTexto(r) + '\n\n💖 _¡No me voy a olvidar de tu día especial!_')
+            '👤 ' + r.nombre + '\n📅 ' + fechaTexto(r) + '\n\n💖 _¡Te felicitaré en todos los grupos que compartamos! Para quitar tu registro: .cumple borrar._')
         void felicitar()
     } catch (e) {
         console.error('[CUMPLEAÑOS COMANDO]', e?.message || e)

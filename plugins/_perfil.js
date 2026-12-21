@@ -1,6 +1,6 @@
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V3.3 — AUTO ROLE · SMART SYNC
+// 👑 PERFIL ULTRA V3.5 — SOCIAL SYNC
 
 import fs from 'fs'
 import path from 'path'
@@ -191,6 +191,8 @@ function normalizeJid(value, conn) {
             value.jid ||
             value.id ||
             value.user ||
+            value.hermano ||
+            value.usuario ||
             value.numero ||
             value.number ||
             value.phone ||
@@ -351,6 +353,51 @@ function compatibleIds(ids) {
 // 🔗 RESOLUCIÓN DE IDENTIDADES
 // ============================================================
 
+// ============================================================
+// 🔗 SOCIAL SYNC — ALIASES COMPARTIDOS DE SOLO LECTURA
+// Cada plugin conserva su JSON y sólo escribe sus propios datos.
+// Jamás se vinculan dos dominios por coincidencia de dígitos.
+// ============================================================
+function socialIndex() {
+  const graph = new Map()
+  const normalize = value => {
+    const s = String(value || '').trim().toLowerCase()
+      .replace(/@c\.us$/, '@s.whatsapp.net')
+    if (/^\+?\d+$/.test(s)) return s.replace(/^\+/, '') + '@s.whatsapp.net'
+    if (!/^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(s)) return ''
+    return s.replace(/:\d+@/, '@')
+  }
+  const unique = values => [...new Set(values.flat(Infinity).map(normalize).filter(Boolean))]
+  for (const [file, field] of [['parejas.json','aliases'],['hermanos.json','aliases'],['perfiles.json','privacyAliases']]) {
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join('./database',file),'utf8'))
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue
+      for (const [key,row] of Object.entries(data)) {
+        if (!row || !Array.isArray(row[field])) continue
+        const ids = unique([key,row[field]])
+        if (!normalize(key) || ids.length<2) continue
+        for (const id of ids) {
+          if(!graph.has(id))graph.set(id,new Set())
+          for(const alias of ids)graph.get(id).add(alias)
+        }
+      }
+    } catch(e) {
+      if(e.code !== 'ENOENT') console.warn('[SOCIAL SYNC] No pude leer aliases de '+file+': '+(e?.message||e))
+    }
+  }
+  return refs => {
+    const all = new Set(unique([refs]))
+    for (const id of all) {
+      for (const alias of graph.get(id)||[]) all.add(alias)
+      if ([...all].filter(x=>x.endsWith('@lid')).length>1 ||
+          [...all].filter(x=>x.endsWith('@s.whatsapp.net')).length>1) {
+        throw new Error('Identidades PN/LID contradictorias entre sistemas sociales')
+      }
+    }
+    return [...all]
+  }
+}
+
 async function identityContext(raw, m, extra) {
 
     const conn = Object.create(raw)
@@ -373,6 +420,7 @@ async function identityContext(raw, m, extra) {
     const groups = new Map()
 
     conn.profileAliases = groups
+    conn.socialExpand = socialIndex()
 
     function link(values) {
 
@@ -938,7 +986,7 @@ function privateField(profile, field) {
 
 function privacyKeys(data, id, conn) {
 
-    const known = new Set(aliases(id, conn))
+    const known = new Set(conn.socialExpand ? conn.socialExpand(aliases(id, conn)) : aliases(id,conn))
     const keys = new Set()
 
     let changed = true
@@ -1113,28 +1161,69 @@ function getPartner(db, target, conn) {
     )
     const records = Object.entries(db).filter(([k, row]) =>
         normalizeJid(k, conn) && row && typeof row === 'object' && !Array.isArray(row))
-    const find = (ids) => records.filter(([k, row]) =>
-        brotherRefs([k, Array.isArray(row.aliases) ? row.aliases : []], conn)
-            .some(x => ids.includes(x)))
+    const find = (ids) => records.filter(([k,row]) => {
+        const refs = [k,...(Array.isArray(row.aliases)?row.aliases:[])]
+        try { return brotherRefs(refs,conn).some(x=>ids.includes(x)) }
+        catch(e) {
+            if(refs.map(x=>normalizeJid(x,conn)).some(x=>ids.includes(x)))throw e
+            return false
+        }
+    })
     const rows = find(targetIds)
     const active = rows.filter(([, row]) => getRef(row))
-    if (active.length > 1) return { conflict: true }
+    if (rows.length > 1 || active.length > 1) return { conflict: true }
     if (!active.length) {
         // No presentar como activa una referencia unilateral que pueda estar vencida.
-        return records.some(([k, row]) => !related(targetIds, k) && related(targetIds, getRef(row)))
-            ? { conflict: true } : null
+        return records.some(([k,row])=>{
+            try{return !related(targetIds,k)&&related(targetIds,getRef(row))}
+            catch{return false}
+        }) ? {conflict:true}:null
     }
     const [key, row] = active[0]
     const selfIds = brotherRefs([targetIds, key, Array.isArray(row.aliases) ? row.aliases : []], conn)
     const ref = getRef(row)
     if (!compatibleIds(selfIds) || related(selfIds, ref) ||
         String(row.estado || '').toLowerCase() === 'soltero') return { conflict: true }
-    const others = find(brotherRefs([ref], conn)).filter(([, r]) => getRef(r))
-    if (others.length !== 1 || !related(selfIds, getRef(others[0][1])) ||
+    const others = find(brotherRefs([ref], conn))
+    if (others.length !== 1 || !getRef(others[0][1]) || !related(selfIds, getRef(others[0][1])) ||
         String(others[0][1].estado || '').toLowerCase() === 'soltero') return { conflict: true }
     const otherIds = brotherRefs([ref, others[0][0], Array.isArray(others[0][1].aliases) ? others[0][1].aliases : []], conn)
     if (!compatibleIds(otherIds) || otherIds.some(id => selfIds.includes(id))) return { conflict: true }
-    return Object.assign({}, row, { parejaJid: mentionId(others[0][0], conn) || ref })
+    const other = others[0][1]
+    const shared = field => {
+        const values = [brotherCounter(row[field]), brotherCounter(other[field])].filter(n => n !== null)
+        return values.length ? Math.max(...values) : null
+    }
+    const dates = [row.ultimaActividadDia, other.ultimaActividadDia]
+        .filter(v => typeof v === 'string' && getDateParts(v)).sort()
+    const last = dates.at(-1)
+    const today = todayUY()
+    const lastParts = getDateParts(last)
+    const diff = lastParts ? (Date.UTC(today.y,today.m-1,today.d)-Date.UTC(lastParts.y,lastParts.m-1,lastParts.d))/86400000 : null
+    const member=(conn.profileMetadata?.participants||[]).find(p=>participantIds(p,conn).some(x=>otherIds.includes(x)))
+    return Object.assign({}, row, {
+        parejaJid: normalizeJid(member?.id||member?.jid,conn) || mentionId(others[0][0],conn) || ref,
+        estado: String(row.estado||'').toLowerCase()==='casados'||String(other.estado||'').toLowerCase()==='casados'||
+            brotherDate(row.matrimonioFecha)!==null||brotherDate(other.matrimonioFecha)!==null?'casados':row.estado,
+        relacionFecha: brotherDate(row.relacionFecha)||brotherDate(other.relacionFecha),
+        matrimonioFecha: brotherDate(row.matrimonioFecha)||brotherDate(other.matrimonioFecha),
+        amor: shared('amor'),
+        interaccionesPareja: shared('interaccionesPareja'),
+        rachaPareja: diff !== null && diff >= 0 && diff <= 1 ? shared('rachaPareja') : shared('rachaPareja') === null ? null : 0
+    })
+}
+
+function loveRank(value) {
+    const n=brotherCounter(value)
+    if(n===null)return ''
+    if(n>=10000)return '🌌 Unión trascendental'
+    if(n>=5000)return '♾️ Amor eterno'
+    if(n>=2500)return '👑 Pareja legendaria'
+    if(n>=1000)return '🔥 Almas gemelas'
+    if(n>=500)return '💎 Amor inquebrantable'
+    if(n>=250)return '❤️ Amor verdadero'
+    if(n>=100)return '💕 Corazones unidos'
+    return '💌 Recién enamorados'
 }
 
 function relationshipStatus(value) {
@@ -1187,7 +1276,7 @@ function brotherDate(value) {
 function brotherRefs(values, conn) {
     return [...new Set(values.flat().flatMap(value => {
         const jid = normalizeJid(value, conn)
-        return jid ? aliases(jid, conn) : []
+        return jid ? (conn.socialExpand ? conn.socialExpand(aliases(jid,conn)) : aliases(jid,conn)) : []
     }))]
 }
 
@@ -1200,10 +1289,13 @@ function brotherRecord(db, target, conn) {
     const rows = Object.entries(db).flatMap(([key, value]) => {
         if (!normalizeJid(key, conn) || !value ||
             typeof value !== 'object' || Array.isArray(value)) return []
-        return [{
-            key, value,
-            ids: brotherRefs([key, Array.isArray(value.aliases) ? value.aliases : []], conn)
-        }]
+        const refs = [key, ...(Array.isArray(value.aliases) ? value.aliases : [])]
+        const raw = refs.map(x=>normalizeJid(x,conn)).filter(Boolean)
+        try { return [{key,value,ids:brotherRefs(refs,conn)}] }
+        catch(e) {
+            if (raw.some(x=>ids.has(x))) throw e
+            return [] // conflicto ajeno: no invalida el perfil consultado.
+        }
     })
 
     let changed = true
@@ -1234,10 +1326,10 @@ function brotherRecord(db, target, conn) {
     }
 }
 
-function getBrotherStats(db, target, conn) {
+function getBrotherStats(db, target, conn, isPrivate = () => false) {
     const found = brotherRecord(db, target, conn)
     const result = {
-        brothers: [], nivel: null, interacciones: null, fecha: null,
+        brothers: [], total: 0, privados: 0, nivel: null, interacciones: null, fecha: null,
         conflict: found.conflict
     }
     const record = found.record
@@ -1269,15 +1361,40 @@ function getBrotherStats(db, target, conn) {
         )
         const visible = normalizeJid(member?.id || member?.jid, conn) ||
             normalizeJid(jid, conn)
+        result.total++
+        if(isPrivate(ids,visible)) {
+            result.privados++
+            continue
+        }
         const details = entry && typeof entry === 'object' ? entry : {}
+        const reverse=link.record ? (Array.isArray(link.record.hermanos) ? link.record.hermanos :
+            link.record.hermano ? [link.record.hermano] : []) : []
+        const reciprocal=!link.conflict && reverse.some(ref=>brotherRefs([ref],conn).some(x=>found.ids.includes(x)))
+        const localRows = (owner, otherIds) => {
+            const entries=owner?.vinculos && typeof owner.vinculos==='object' && !Array.isArray(owner.vinculos)
+                ? Object.entries(owner.vinculos).filter(([id,v])=>v&&typeof v==='object'&&!Array.isArray(v)&&brotherRefs([id],conn).some(x=>otherIds.includes(x)))
+                : []
+            if(entries.length>1)throw new Error('Estadísticas de vínculo duplicadas')
+            return entries.map(([,v])=>v)
+        }
+        const records=reciprocal?[...localRows(record,ids),...localRows(link.record,found.ids)]:[]
+        const maximum=field=>{
+            const values=records.map(v=>brotherCounter(v[field])).filter(n=>n!==null)
+            return values.length?Math.max(...values):null
+        }
+        const dates=records.map(v=>brotherDate(v.desde)).filter(v=>v!==null).sort((a,b)=>new Date(a)-new Date(b))
+        const last=records.map(v=>v.ultimaActividadDia).filter(v=>typeof v==='string'&&getDateParts(v)).sort().at(-1)
+        const dd=getDateParts(last), today=todayUY()
+        const diff=dd?(Date.UTC(today.y,today.m-1,today.d)-Date.UTC(dd.y,dd.m-1,dd.d))/86400000:null
+        const streak=maximum('racha')
         result.brothers.push({
-            jid: visible,
-            // Solo mostrar datos por vínculo si realmente existen en ese formato.
-            nivel: brotherCounter(details.nivel),
-            interacciones: brotherCounter(details.interacciones),
-            fecha: brotherDate(details.fecha || details.hermandadFecha)
+            jid:visible, ids, reciprocal,
+            nivel:brotherCounter(details.nivel),
+            interacciones:records.length?maximum('interacciones'):brotherCounter(details.interacciones),
+            fecha:dates[0]||brotherDate(details.fecha||details.hermandadFecha),
+            puntos:maximum('puntos'),
+            racha:streak===null?null:diff!==null&&diff>=0&&diff<=1?streak:0
         })
-        if (result.brothers.length >= 3) break
     }
     return result
 }
@@ -1315,21 +1432,25 @@ function brotherText(stats, conn) {
     }
     if (lines.length) lines.push('')
     if (!stats.brothers.length) {
-        lines.push('No tiene hermanos registrados.')
+        lines.push(stats.privados ? '🔒 Vínculos privados.' : 'No tiene hermanos registrados.')
     } else {
         lines.push('👥 *Hermanos registrados:*')
         stats.brothers.forEach((b, i) => {
             lines.push(`${i + 1}. 🤝 ${tag(mentionId(b.jid, conn))}`)
+            if (!b.reciprocal) { lines.push('   ⚠️ Vínculo sin verificar'); return }
             // Compatibilidad con registros antiguos con información por vínculo.
             if (b.nivel !== null) lines.push('   💪 Nivel del vínculo: ' + b.nivel)
             if (b.interacciones !== null) lines.push('   🎮 Interacciones del vínculo: ' + b.interacciones)
             if (b.fecha !== null) lines.push('   📅 Desde: ' + formatDate(b.fecha))
+            if (b.racha !== null) lines.push('   🔥 Racha del vínculo: ' + b.racha + ' días')
+            if (b.interacciones === null && b.nivel === null) lines.push('   Sin historial por vínculo')
         })
         if (stats.nivel === null && stats.interacciones === null &&
             stats.brothers.every(b => b.nivel === null && b.interacciones === null)) {
             lines.push('', '📊 Nivel e interacciones no disponibles.')
         }
     }
+    if (stats.privados) lines.push('🔒 ' + stats.privados + ' vínculo(s) privado(s)')
     return lines.join('\n')
 }
 
@@ -1340,11 +1461,11 @@ function brotherCardDetail(stats) {
     if (stats.nivel !== null) parts.push('Nivel: ' + stats.nivel)
     if (stats.interacciones !== null) parts.push(stats.interacciones + ' interacciones')
     if (parts.length) return parts.join(' · ')
-    return stats.brothers.length ? 'Nivel no disponible' : 'Sin hermanos registrados'
+    return (stats.total ?? stats.brothers.length) ? 'Nivel no disponible' : 'Sin hermanos registrados'
 }
 
 function brotherSummaryLabel(stats) {
-    return stats.unavailable ? 'No disponible' : stats.conflict ? 'Sin verificar' : stats.brothers.length + '/3'
+    return stats.unavailable ? 'No disponible' : stats.conflict ? 'Sin verificar' : (stats.total ?? stats.brothers.length) + '/3'
 }
 
 function brotherCardRank(stats) {
@@ -2103,7 +2224,7 @@ async function renderCard(lib, v, photo) {
 
     txt(
         ctx,
-        'PERFIL ULTRA / V3.3',
+        'PERFIL ULTRA / V3.5',
         500, 99, 19,
         '#D4DCE8', false, 880, 'center'
     )
@@ -2229,6 +2350,9 @@ async function renderCard(lib, v, photo) {
         76, 1020, 24,
         '#E0DDE6', false, 390
     )
+
+    if (v.relationRank) txt(ctx, v.relationRank, 76, 1054, 22,
+        '#FFA5C9', true, 390)
 
     // Hermandad.
 
@@ -3107,12 +3231,21 @@ ${formatBadges(list)}
             const hidden = field =>
                 privacySnapshot[field] === true
 
-            const privacyChanged = () =>
-                !privacyStillCurrent(
-                    target,
-                    conn,
-                    privacySnapshot
+            let verifiedPartner = null
+            let partnerHidden = false
+            let checkedBrothers = []
+            const hidePair = () => hidden('relaciones') || partnerHidden
+            const privacyChanged = () => {
+                // Releer equivalencias y privacidad antes del envío: otro plugin
+                // puede haber aprendido un PN/LID mientras se generaba la tarjeta.
+                conn.socialExpand = socialIndex()
+                const current = loadJSON(PERFIL_FILE)
+                return Boolean(
+                    (verifiedPartner && effectivePrivacy(current,verifiedPartner,conn).relaciones !== partnerHidden) ||
+                    checkedBrothers.some(b=>effectivePrivacy(current,b.jid,conn).relaciones) ||
+                    !privacyStillCurrent(target,conn,privacySnapshot)
                 )
+            }
 
             const retryPrivacy = () =>
                 replyMention(
@@ -3167,9 +3300,9 @@ Volvé a usar *${p}perfil*.`
                     data => getPartner(data, privacyKeys(perfiles, target, conn).ids, conn),
                     { unavailable: true })
 
-            const pareja =
-                parejaInfo &&
-                parejaInfo.parejaJid
+            verifiedPartner = parejaInfo?.parejaJid || null
+            if (verifiedPartner) partnerHidden = effectivePrivacy(perfiles, verifiedPartner, conn).relaciones
+            const pareja = hidePair() ? null : verifiedPartner
 
             // ================================================
             // 🤝 HERMANOS
@@ -3178,10 +3311,13 @@ Volvé a usar *${p}perfil*.`
             const brotherStats = hidden('relaciones')
                 ? null
                 : readRelationship(HERMANOS_FILE,
-                    data => getBrotherStats(data, privacyKeys(perfiles, target, conn).ids, conn),
+                    data => getBrotherStats(data, privacyKeys(perfiles, target, conn).ids, conn,
+                        (ids, visible) => ids.some(id => effectivePrivacy(perfiles, id, conn).relaciones) ||
+                            effectivePrivacy(perfiles, visible, conn).relaciones),
                     { brothers: [], nivel: null, interacciones: null, fecha: null, unavailable: true })
 
             const brothers = brotherStats?.brothers || []
+            checkedBrothers = brothers
 
             const mentions = [
                 targetMention,
@@ -3241,7 +3377,7 @@ Volvé a usar *${p}perfil*.`
             // ❤️ INFORMACIÓN DE RELACIÓN
             // ================================================
 
-            const relationTitle = hidden('relaciones')
+            const relationTitle = hidePair()
 
                 ? '🔒 Privada'
 
@@ -3278,6 +3414,16 @@ Volvé a usar *${p}perfil*.`
                     (brotherCounter(parejaInfo.amor) === null
                         ? 'No registrado'
                         : brotherCounter(parejaInfo.amor) + ' puntos')
+
+                const nivelAmor = loveRank(parejaInfo.amor)
+                if (nivelAmor) relation += '\n🏅 Rango: ' + nivelAmor
+                if (parejaInfo.interaccionesPareja !== null) {
+                    relation += '\n💬 Interacciones compartidas: ' + parejaInfo.interaccionesPareja
+                }
+                if (brotherCounter(parejaInfo.interaccionesPersonales) !== null) {
+                    relation += '\n• Detalles iniciados: ' + brotherCounter(parejaInfo.interaccionesPersonales)
+                }
+                if (parejaInfo.rachaPareja !== null) relation += '\n🔥 Racha: ' + parejaInfo.rachaPareja + ' días'
 
                 if (parejaInfo.matrimonioFecha) {
 
@@ -3423,13 +3569,16 @@ ${gameText}
                             birthday: birthdayText,
                             gender,
                             relationTitle,
-                            relationDetail: hidden('relaciones')
+                            relationDetail: hidePair()
                                 ? 'Información oculta'
                                 : pareja ? brotherDate(parejaInfo.relacionFecha) !== null
                                     ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días juntos'
                                     : 'Fecha no registrada'
                                 : parejaInfo?.conflict || parejaInfo?.unavailable ? 'Datos no confirmados'
                                     : 'Sin pareja registrada',
+                            relationRank: hidePair() || !pareja ? '' :
+                                loveRank(parejaInfo.amor).replace(/^\S+\s+/, '') +
+                                (parejaInfo.interaccionesPareja !== null ? ' · ' + parejaInfo.interaccionesPareja + ' inter.' : ''),
                             brotherTitle: hidden('relaciones') ? 'Privados' : brotherSummaryLabel(brotherStats) + (brotherStats.conflict || brotherStats.unavailable ? '' : ' hermanos'),
                             brotherDetail: hidden('relaciones') ? 'Información oculta'
                                 : brotherCardDetail(brotherStats),
@@ -3534,7 +3683,7 @@ handler.tags = [
 handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros|insignias|otorgar|quitar|clearinsignias)$/i
 
 console.log(
-    '✅ [PERFIL] PERFIL ULTRA V3.3 — AUTO ROLE · SMART SYNC cargado correctamente'
+    '✅ [PERFIL] PERFIL ULTRA V3.5 — SOCIAL SYNC cargado correctamente'
 )
 
 export default handler

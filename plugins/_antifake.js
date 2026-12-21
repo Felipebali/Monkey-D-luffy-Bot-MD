@@ -2,10 +2,15 @@
  * 📂 plugins/antifake-offline.js
  * 🤖 WHATSAPP-BOT
  *
- * 🛡️ ANTIFAKE V2.0
+ * 🛡️ ANTIFAKE V3.1 — SMART SCAN
  * SMART PHONE PROTECTION
  *
- * • Prefijo internacional +505.
+ * • Solo permite teléfonos con +598 (Uruguay) o +54 (Argentina).
+ * • Bloquea los demás prefijos internacionales comprobados.
+ * • Barrido de integrantes existentes al activar en grupos autorizados.
+ * • Escaneo silencioso con resumen y cancelación al desactivar.
+ * • Protege siempre +598 (Uruguay) y +54 (Argentina).
+ * • No expulsa si la identidad PN/LID es ambigua.
  * • Identificación PN / LID.
  * • Protección de owners y administradores.
  * • Cola inteligente.
@@ -25,8 +30,19 @@ import PQueue from 'p-queue'
 // ============================================================
 
 const CONFIG = {
-    prefijo: '505',
-    pais: 'NI',
+    prefijosProtegidos: ['598', '54'],
+
+    // Solo estos grupos permiten el barrido de integrantes existentes.
+    // En los demás se conserva la protección de nuevos ingresos.
+    gruposBarrido: new Set([
+        '120363416936369807@g.us',
+        '120363407332966093@g.us',
+        '120363411879032168@g.us',
+        '120363431552029002@g.us',
+        '120363414746978056@g.us',
+        '120363433317962849@g.us',
+        '120363415358827674@g.us'
+    ]),
 
     esperaExpulsion: 2000,
     pausa429: 15 * 60 * 1000,
@@ -74,6 +90,11 @@ if (!globalThis[KEY]) {
 }
 
 const memoria = globalThis[KEY]
+
+// Conservar la cola y la pausa también durante una recarga del plugin.
+if (!(memoria.barridos instanceof Map)) {
+    memoria.barridos = new Map()
+}
 
 // ============================================================
 // ⏳ UTILIDADES
@@ -222,18 +243,42 @@ function coincide(a, b) {
     return a.some(id => b.includes(id))
 }
 
+// Los identificadores sin dominio pueden ser LID, no números.
+// Solo interpretamos como teléfono un PN explícito o un número con +.
+function identidadExplicita(valor) {
+    const texto = String(valor || '').trim()
+
+    if (!texto.includes('@') && !/^\+\d+$/.test(texto)) {
+        return ''
+    }
+
+    return normalizar(texto)
+}
+
 function idsParticipante(p) {
     if (typeof p === 'string') {
-        return unicos([p])
+        return unicos([identidadExplicita(p)])
     }
 
     return unicos([
-        p?.id,
-        p?.jid,
-        p?.pn,
-        p?.phoneNumber,
+        identidadExplicita(p?.id),
+        identidadExplicita(p?.jid),
+        normalizar(p?.pn, 's.whatsapp.net'),
+        normalizar(p?.phoneNumber, 's.whatsapp.net'),
         normalizar(p?.lid, 'lid')
     ])
+}
+
+function paisProtegido(ids) {
+    return ids.some(valor => {
+        const jid = identidadExplicita(valor)
+        if (!jid.endsWith('@s.whatsapp.net')) return false
+
+        const numero = jid.split('@')[0]
+        return CONFIG.prefijosProtegidos.some(prefijo =>
+            numero.startsWith(prefijo)
+        )
+    })
 }
 
 function identidadValida(ids) {
@@ -355,57 +400,60 @@ async function resolver(
 // 🌎 VERIFICAR NÚMERO TELEFÓNICO REAL
 // ============================================================
 
+const nombresRegiones = new Intl.DisplayNames(['es-UY'], {
+    type: 'region',
+    fallback: 'none'
+})
+
 function verificarPrefijo(ids) {
-    const pn = ids.find(id =>
-        id.endsWith('@s.whatsapp.net')
-    )
+    // Ante identidades contradictorias o protegidas, no actuar.
+    if (!identidadValida(ids) || paisProtegido(ids)) return null
 
-    // Nunca interpretar un LID como teléfono.
+    const pn = ids.find(id => id.endsWith('@s.whatsapp.net'))
 
+    // Nunca interpretar los dígitos de un LID como teléfono.
     if (!pn) return null
 
     const numero = pn.split('@')[0]
 
     try {
-        const telefono =
-            parsePhoneNumberFromString(
-                '+' + numero
-            )
+        const telefono = parsePhoneNumberFromString('+' + numero)
 
-        if (!telefono) return null
+        if (!telefono || !telefono.isPossible()) return null
 
-        if (!telefono.isPossible()) {
-            return null
-        }
+        const prefijo = String(telefono.countryCallingCode || '')
 
-        if (
-            telefono.countryCallingCode !==
-            CONFIG.prefijo
-        ) {
-            return null
-        }
+        if (!/^\d{1,3}$/.test(prefijo)) return null
 
-        if (
-            telefono.country !== CONFIG.pais
-        ) {
-            return null
-        }
+        // Lista blanca: todos los demás prefijos comprobados se bloquean.
+        if (CONFIG.prefijosProtegidos.includes(prefijo)) return null
 
         return {
             jid: pn,
             numero,
-            prefijo:
-                '+' + telefono.countryCallingCode,
-
-            internacional:
-                telefono.formatInternational(),
-
-            pais: 'Nicaragua'
+            prefijo: '+' + prefijo,
+            internacional: telefono.formatInternational(),
+            pais: telefono.country
+                ? nombresRegiones.of(telefono.country) || 'No determinada'
+                : 'No determinada (prefijo compartido o internacional)'
         }
-
     } catch {
         return null
     }
+}
+
+// Seleccionar un JID que realmente pertenezca al participante verificado,
+// sin convertir un ID numérico sin dominio en un número de teléfono.
+function jidParticipante(participante, ids) {
+    if (!participante) return ''
+
+    const candidatos = [
+        identidadExplicita(typeof participante === 'string' ? participante : participante.id),
+        identidadExplicita(participante.jid),
+        ...idsParticipante(participante)
+    ]
+
+    return candidatos.find(jid => jid && ids.includes(jid)) || ''
 }
 
 // ============================================================
@@ -575,13 +623,174 @@ async function verificar(
         usuarioIds,
         bot,
         owner,
+        ownerIncierto,
 
         protegido:
+            paisProtegido(identidades) ||
+            paisProtegido(usuarioIds) ||
+            paisProtegido(idsParticipante(usuario)) ||
             owner ||
             ownerIncierto ||
             creador ||
             esAdmin(usuario) ||
             coincide(usuarioIds, botIds)
+    }
+}
+
+// ============================================================
+// 🧹 BARRIDO DE INTEGRANTES EXISTENTES
+// ============================================================
+
+function barridoVigente(chat, token) {
+    return (
+        CONFIG.gruposBarrido.has(chat) &&
+        memoria.barridos.get(chat) === token &&
+        estaActivo(chat)
+    )
+}
+
+async function barrerGrupo(conn, chat, token) {
+    const vigente = () => barridoVigente(chat, token)
+    if (!vigente()) return
+
+    const datos = {
+        total: 0,
+        revisados: 0,
+        expulsado: 0,
+        protegido: 0,
+        sin_verificar: 0,
+        omitido: 0,
+        fallo: 0
+    }
+
+    let motivo = ''
+
+    try {
+        if (Date.now() < memoria.pausa) {
+            motivo = 'Pausa por límite de WhatsApp.'
+            return
+        }
+
+        const metadata = await metadataGrupo(conn, chat)
+        const miembros = metadata.participants.slice()
+        datos.total = miembros.length
+
+        for (const miembro of miembros) {
+            if (!vigente()) {
+                motivo = 'Limpieza cancelada.'
+                break
+            }
+
+            if (Date.now() < memoria.pausa) {
+                motivo = 'Pausa por límite de WhatsApp.'
+                break
+            }
+
+            const identidades = idsParticipante(miembro)
+
+            // Los admins y los prefijos permitidos no necesitan entrar a la cola.
+            if (esAdmin(miembro) || paisProtegido(identidades)) {
+                datos.protegido++
+                datos.revisados++
+                continue
+            }
+
+            if (!identidadValida(identidades)) {
+                datos.sin_verificar++
+                datos.revisados++
+                continue
+            }
+
+            // No llenar la cola global con cientos de usuarios.
+            while (
+                vigente() &&
+                Date.now() >= memoria.pausa &&
+                memoria.cola.size + memoria.cola.pending >= CONFIG.maxCola
+            ) {
+                await esperar(500)
+            }
+
+            if (!vigente() || Date.now() < memoria.pausa) {
+                motivo = vigente()
+                    ? 'Pausa por límite de WhatsApp.'
+                    : 'Limpieza cancelada.'
+                break
+            }
+
+            // Un integrante por tarea: respeta el intervalo de la cola.
+            // No se bloquea el dispatcher y se revalida el grupo en cada tarea.
+            let resultado
+
+            try {
+                resultado = await memoria.cola.add(async () => {
+                    if (!vigente()) return 'interrumpido'
+                    if (Date.now() < memoria.pausa) return 'pausa'
+
+                    return procesarIngreso(conn, chat, identidades, {
+                        silencioso: true,
+                        vigente
+                    })
+                })
+            } catch (error) {
+                registrarError('Barrido', error)
+                resultado = detectar429(error) ? 'pausa' : 'fallo'
+            }
+
+            if (resultado === 'interrumpido' || resultado === 'pausa') {
+                motivo = resultado === 'pausa'
+                    ? 'Pausa por límite de WhatsApp.'
+                    : 'Limpieza cancelada.'
+                break
+            }
+
+            if (resultado === 'sin_admin') {
+                motivo = 'Ya no tengo permisos de administrador.'
+                break
+            }
+
+            if (Object.hasOwn(datos, resultado)) {
+                datos[resultado]++
+            } else {
+                datos.fallo++
+            }
+
+            datos.revisados++
+        }
+    } catch (error) {
+        registrarError('Barrido inicial', error)
+        motivo = detectar429(error)
+            ? 'Pausa por límite de WhatsApp.'
+            : 'No pude completar la consulta del grupo.'
+    } finally {
+        // Un barrido antiguo nunca cancela otro iniciado posteriormente.
+        if (memoria.barridos.get(chat) === token) {
+            memoria.barridos.delete(chat)
+
+            const pendientes = Math.max(0, datos.total - datos.revisados)
+
+            const resumen =
+                '🛡️ *ANTIFAKE · LIMPIEZA*\n\n' +
+                '👥 Integrantes: ' + datos.total + '\n' +
+                '🔎 Revisados: ' + datos.revisados + '\n' +
+                '✅ Protegidos: ' + datos.protegido + '\n' +
+                '⛔ Expulsados: ' + datos.expulsado + '\n' +
+                '🔐 Sin verificar: ' + datos.sin_verificar + '\n' +
+                '↪️ Omitidos: ' + datos.omitido + '\n' +
+                '⚠️ Fallos: ' + datos.fallo + '\n' +
+                '⏳ Pendientes: ' + pendientes + '\n\n' +
+                (motivo ? '_' + motivo + '_' : '_Revisión finalizada._')
+
+            console.log('[ANTIFAKE] Resumen de limpieza:', chat, datos, motivo)
+
+            // Si WhatsApp aplicó una pausa, no forzar otro envío durante el límite.
+            if (estaActivo(chat) && Date.now() >= memoria.pausa) {
+                try {
+                    await conn.sendMessage(chat, { text: resumen })
+                } catch (error) {
+                    registrarError('Resumen de limpieza', error)
+                }
+            }
+        }
     }
 }
 
@@ -611,10 +820,10 @@ const handler = async (
             conn,
             chat,
             unicos([
-                m.sender,
-                m.key?.participant,
-                m.key?.participantAlt,
-                m.participant
+                identidadExplicita(m.sender),
+                identidadExplicita(m.key?.participant),
+                identidadExplicita(m.key?.participantAlt),
+                identidadExplicita(m.participant)
             ])
         )
 
@@ -656,15 +865,40 @@ const handler = async (
         configuracion.antifake =
             nuevoEstado
 
+        const escanear =
+            nuevoEstado && CONFIG.gruposBarrido.has(chat)
+
+        const token = escanear ? Symbol('barrido') : null
+
+        if (token) {
+            memoria.barridos.set(chat, token)
+        } else {
+            memoria.barridos.delete(chat)
+        }
+
         await conn.sendMessage(chat, {
             text: nuevoEstado
 
                 ? '🛡️ *ANTIFAKE ACTIVADO*\n\n' +
-                  '🇳🇮 Prefijo bloqueado: +505\n\n' +
-                  'Admins y owners protegidos.'
+                  '🇺🇾 Uruguay (+598)\n' +
+                  '🇦🇷 Argentina (+54)\n\n' +
+                  '⛔ Los demás prefijos serán bloqueados.\n' +
+                  '_Admins y owners protegidos._' +
+                  (escanear
+                      ? (Date.now() < memoria.pausa
+                          ? '\n\n⏳ Limpieza en pausa por límite de WhatsApp. Volvé a activar cuando termine la pausa.'
+                          : '\n\n🔎 Iniciando revisión de los integrantes actuales.')
+                      : '\n\n_Solo se revisarán los nuevos ingresos._')
 
-                : '🔕 *ANTIFAKE DESACTIVADO*'
+                : '🔕 *ANTIFAKE DESACTIVADO*\n_Limpieza cancelada, si estaba en curso._'
         })
+
+        if (token && barridoVigente(chat, token)) {
+            // La revisión continúa en segundo plano.
+            void barrerGrupo(conn, chat, token).catch(error => {
+                registrarError('Barrido', error)
+            })
+        }
 
     } catch (error) {
         registrarError(
@@ -688,172 +922,130 @@ const handler = async (
 async function procesarIngreso(
     conn,
     chat,
-    identidades
+    identidades,
+    opciones = {}
 ) {
-    if (Date.now() < memoria.pausa) return
-    if (!estaActivo(chat)) return
+    const silencioso = opciones.silencioso === true
+    const vigente = typeof opciones.vigente === 'function'
+        ? opciones.vigente
+        : () => true
 
-    // ========================================================
-    // 🛡️ VERIFICACIÓN INICIAL
-    // ========================================================
-
-    const permisos = await verificar(
-        conn,
-        chat,
-        identidades
-    )
-
-    if (!permisos.usuario) return
-    if (permisos.protegido) return
-    if (!esAdmin(permisos.bot)) return
-
-    const telefono = verificarPrefijo(
-        permisos.usuarioIds
-    )
-
-    if (!telefono) return
-
-    const objetivo = normalizar(
-        permisos.usuario.id ||
-        permisos.usuario.jid
-    )
-
-    if (!objetivo) return
-
-    if (Date.now() < memoria.pausa) return
-    if (!estaActivo(chat)) return
-
-    // ========================================================
-    // ⚠️ AVISO VISIBLE
-    // ========================================================
-
-    await conn.sendMessage(chat, {
-        text:
-            '🚨 *ANTIFAKE*\n\n' +
-
-            `👤 @${objetivo.split('@')[0]}\n` +
-
-            '🌎 País: Nicaragua\n' +
-
-            '📞 Prefijo: +505\n\n' +
-
-            '⛔ Expulsión en 2 segundos.',
-
-        mentions: [objetivo]
-    })
-
-    await esperar(
-        CONFIG.esperaExpulsion
-    )
-
-    // ========================================================
-    // 🔐 VERIFICACIÓN FINAL
-    // ========================================================
-
-    if (Date.now() < memoria.pausa) return
-    if (!estaActivo(chat)) return
-
-    const final = await verificar(
-        conn,
-        chat,
-        permisos.usuarioIds
-    )
-
-    if (!final.usuario) return
-    if (final.protegido) return
-    if (!esAdmin(final.bot)) return
-
-    const telefonoFinal = verificarPrefijo(
-        final.usuarioIds
-    )
-
-    if (!telefonoFinal) return
-
-    if (
-        telefonoFinal.jid !== telefono.jid
-    ) {
-        return
+    const estadoActual = () => {
+        if (Date.now() < memoria.pausa) return 'pausa'
+        if (!estaActivo(chat) || !vigente()) return 'interrumpido'
+        return ''
     }
 
-    const jidFinal = normalizar(
-        final.usuario.id ||
-        final.usuario.jid
-    )
+    let estado = estadoActual()
+    if (estado) return estado
+    if (paisProtegido(identidades)) return 'protegido'
 
-    if (!jidFinal) return
-
-    if (Date.now() < memoria.pausa) return
-    if (!estaActivo(chat)) return
-
-    // ========================================================
-    // ⛔ EXPULSAR PARTICIPANTE
-    // ========================================================
-
-    const respuesta =
-        await conn.groupParticipantsUpdate(
-            chat,
-            [jidFinal],
-            'remove'
-        )
-
-    const resultados = Array.isArray(respuesta)
-        ? respuesta
-        : []
-
+    // Verificación inicial: grupo, membresía, propietarios y teléfono.
+    const permisos = await verificar(conn, chat, identidades)
+    estado = estadoActual()
+    if (estado) return estado
+    if (!esAdmin(permisos.bot)) return 'sin_admin'
+    if (!permisos.usuario) return 'sin_verificar'
     if (
-        resultados.some(item =>
-            Number(item?.status) === 429
-        )
-    ) {
-        registrarError(
-            'Expulsión',
-            {
-                status: 429,
-                message: 'Rate limit'
-            }
-        )
-
-        return
+        permisos.ownerIncierto && !permisos.owner &&
+        !esAdmin(permisos.usuario) && !paisProtegido(permisos.usuarioIds)
+    ) return 'sin_verificar'
+    if (permisos.protegido || paisProtegido(permisos.usuarioIds)) {
+        return 'protegido'
     }
 
-    // ========================================================
-    // 🔎 CONFIRMAR EXPULSIÓN
-    // ========================================================
+    const telefono = verificarPrefijo(permisos.usuarioIds)
+    if (!telefono) return 'sin_verificar'
 
-    const confirmado = resultados.some(item =>
-        Number(item?.status) === 200
+    const objetivo = jidParticipante(
+        permisos.usuario, permisos.usuarioIds
+    )
+    if (!objetivo) return 'sin_verificar'
+
+    // Los nuevos ingresos mantienen el aviso visible y la mención.
+    // Durante el barrido se evita saturar el grupo.
+    if (!silencioso) {
+        await conn.sendMessage(chat, {
+            text:
+                '🚨 *ANTIFAKE*\n\n' +
+                `👤 @${objetivo.split('@')[0]}\n` +
+                `🌎 Región: ${telefono.pais}\n` +
+                `📞 Prefijo: ${telefono.prefijo}\n\n` +
+                '⛔ Expulsión en 2 segundos.',
+            mentions: [objetivo]
+        })
+
+        await esperar(CONFIG.esperaExpulsion)
+    }
+
+    estado = estadoActual()
+    if (estado) return estado
+
+    // Segunda comprobación inmediatamente antes de la expulsión.
+    // Si se promocionó a admin, cambió la identidad o se desactivó
+    // el antifake, no ejecutar la eliminación.
+    const final = await verificar(conn, chat, permisos.usuarioIds)
+
+    estado = estadoActual()
+    if (estado) return estado
+    if (!esAdmin(final.bot)) return 'sin_admin'
+    if (!final.usuario) return 'omitido'
+    if (
+        final.ownerIncierto && !final.owner &&
+        !esAdmin(final.usuario) && !paisProtegido(final.usuarioIds)
+    ) return 'sin_verificar'
+    if (final.protegido || paisProtegido(final.usuarioIds)) {
+        return 'protegido'
+    }
+
+    const telefonoFinal = verificarPrefijo(final.usuarioIds)
+    if (!telefonoFinal || telefonoFinal.jid !== telefono.jid) {
+        return 'sin_verificar'
+    }
+
+    const jidFinal = jidParticipante(final.usuario, final.usuarioIds)
+    if (!jidFinal) return 'sin_verificar'
+    if (paisProtegido([jidFinal, ...final.usuarioIds])) return 'protegido'
+
+    estado = estadoActual()
+    if (estado) return estado
+
+    const respuesta = await conn.groupParticipantsUpdate(
+        chat,
+        [jidFinal],
+        'remove'
     )
 
-    if (confirmado) {
+    const resultados = Array.isArray(respuesta) ? respuesta : []
+
+    if (resultados.some(item => Number(item?.status) === 429)) {
+        registrarError('Expulsión', {
+            status: 429,
+            message: 'Rate limit'
+        })
+        return 'pausa'
+    }
+
+    if (resultados.some(item => Number(item?.status) === 200)) {
         console.log(
-            '[ANTIFAKE] ✅ Expulsión confirmada | Prefijo +505'
+            `[ANTIFAKE] ✅ Expulsión confirmada | Prefijo ${telefonoFinal.prefijo}`
         )
-
-        return
+        return 'expulsado'
     }
 
-    const metadata = await metadataGrupo(
-        conn,
-        chat
+    // No contar una expulsión no confirmada como exitosa.
+    const metadata = await metadataGrupo(conn, chat)
+    const presente = metadata.participants.some(p =>
+        coincide(idsParticipante(p), final.usuarioIds)
     )
-
-    const presente =
-        metadata.participants.some(p =>
-            coincide(
-                idsParticipante(p),
-                final.usuarioIds
-            )
-        )
 
     if (!presente) {
-        console.log(
-            '[ANTIFAKE] Participante ya no presente.'
-        )
-    } else {
-        console.warn(
-            '[ANTIFAKE] No se confirmó la expulsión.'
-        )
+        console.log('[ANTIFAKE] Participante ya no presente.')
+        return 'omitido'
     }
+
+    console.warn('[ANTIFAKE] No se confirmó la expulsión.')
+    return 'fallo'
 }
 
 // ============================================================
@@ -916,12 +1108,11 @@ handler.all = async function (m) {
             const identidades =
                 idsParticipante(participante)
 
-            if (!identidades.length) {
+            if (!identidades.length || paisProtegido(identidades)) {
                 continue
             }
 
-            // Si existe un PN conocido de otro
-            // prefijo, evitar consultas innecesarias.
+            // Si hay un PN permitido o no verificable, no encolar expulsiones.
 
             const pn = identidades.find(id =>
                 id.endsWith('@s.whatsapp.net')

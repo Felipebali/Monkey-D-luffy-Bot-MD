@@ -1,9 +1,8 @@
-
 /**
  * 📂 plugins/welcome.js
  *
- * WELCOME & LEAVE ULTRA V2.3
- * Independent Edition
+ * WELCOME & LEAVE V3.0 — MINIMAL EDITION
+ * Diseño limpio · Sin APIs externas
  *
  * ✓ Imágenes generadas automáticamente
  * ✓ Diseños aleatorios de bienvenida
@@ -25,9 +24,9 @@ import { randomInt } from 'node:crypto'
 // ============================================================
 
 const CONFIG = {
-    width: 1000,
-    height: 750,
-    calidad: 90,
+    width: 960,
+    height: 540,
+    calidad: 88,
     maxGrupos: 1000,
     debug: false
 }
@@ -42,180 +41,72 @@ const ultimasFrases = new Map()
 // DISEÑOS DE BIENVENIDA
 // ============================================================
 
+// Ocho paletas por evento. El título siempre usa un color de alto contraste.
 const WELCOME_THEMES = [
-    {
-        nombre: 'Golden Welcome',
-        fondo: '#071b13',
-        secundario: '#14532d',
-        principal: '#4ade80',
-        brillo: '#facc15'
-    },
-    {
-        nombre: 'Royal Welcome',
-        fondo: '#100b29',
-        secundario: '#581c87',
-        principal: '#c084fc',
-        brillo: '#f5d76e'
-    },
-    {
-        nombre: 'Ocean Welcome',
-        fondo: '#031526',
-        secundario: '#075985',
-        principal: '#38bdf8',
-        brillo: '#67e8f9'
-    },
-    {
-        nombre: 'Pink Welcome',
-        fondo: '#28091d',
-        secundario: '#831843',
-        principal: '#f472b6',
-        brillo: '#fbcfe8'
-    },
-    {
-        nombre: 'Fire Welcome',
-        fondo: '#250c05',
-        secundario: '#9a3412',
-        principal: '#fb923c',
-        brillo: '#fde047'
-    },
-    {
-        nombre: 'Neon Welcome',
-        fondo: '#071c20',
-        secundario: '#115e59',
-        principal: '#2dd4bf',
-        brillo: '#a3e635'
-    },
-    {
-        nombre: 'Luxury Welcome',
-        fondo: '#080808',
-        secundario: '#302510',
-        principal: '#d4af37',
-        brillo: '#fff0ad'
-    },
-    {
-        nombre: 'Galaxy Welcome',
-        fondo: '#080b24',
-        secundario: '#3730a3',
-        principal: '#818cf8',
-        brillo: '#e879f9'
-    }
+    { fondo: '#101B17', secundario: '#1B2D24', principal: '#A7E4BD', brillo: '#E3F8E7' },
+    { fondo: '#171525', secundario: '#29233C', principal: '#C9B7F5', brillo: '#EEE6FF' },
+    { fondo: '#0E1B29', secundario: '#1B3043', principal: '#A1D6EF', brillo: '#E4F4FC' },
+    { fondo: '#21171D', secundario: '#352631', principal: '#E9B7CD', brillo: '#FFE6EF' },
+    { fondo: '#231A13', secundario: '#3B2A20', principal: '#EFC59D', brillo: '#FFF0D8' },
+    { fondo: '#10201E', secundario: '#203830', principal: '#9EE0D0', brillo: '#E1FFF5' },
+    { fondo: '#1B1A15', secundario: '#322B1B', principal: '#E4D09C', brillo: '#FCF2D8' },
+    { fondo: '#171B2A', secundario: '#292E43', principal: '#AAB9F5', brillo: '#E8EDFF' }
 ]
-
-// ============================================================
-// DISEÑOS DE DESPEDIDA
-// ============================================================
-
 const LEAVE_THEMES = [
-    {
-        nombre: 'Midnight Goodbye',
-        fondo: '#030712',
-        secundario: '#1e293b',
-        principal: '#94a3b8',
-        brillo: '#e2e8f0'
-    },
-    {
-        nombre: 'Red Goodbye',
-        fondo: '#180509',
-        secundario: '#450a0a',
-        principal: '#f87171',
-        brillo: '#fecaca'
-    },
-    {
-        nombre: 'Purple Goodbye',
-        fondo: '#10091d',
-        secundario: '#3b0764',
-        principal: '#a78bfa',
-        brillo: '#ddd6fe'
-    },
-    {
-        nombre: 'Blue Goodbye',
-        fondo: '#030c1d',
-        secundario: '#172554',
-        principal: '#60a5fa',
-        brillo: '#bfdbfe'
-    },
-    {
-        nombre: 'Golden Goodbye',
-        fondo: '#111008',
-        secundario: '#332710',
-        principal: '#ca8a04',
-        brillo: '#fde68a'
-    },
-    {
-        nombre: 'Shadow Goodbye',
-        fondo: '#050505',
-        secundario: '#27272a',
-        principal: '#a1a1aa',
-        brillo: '#fafafa'
-    },
-    {
-        nombre: 'Rose Goodbye',
-        fondo: '#190b13',
-        secundario: '#500724',
-        principal: '#fb7185',
-        brillo: '#fecdd3'
-    },
-    {
-        nombre: 'Mystic Goodbye',
-        fondo: '#071619',
-        secundario: '#164e63',
-        principal: '#22d3ee',
-        brillo: '#cffafe'
-    }
+    { fondo: '#151721', secundario: '#252A38', principal: '#BBC3D7', brillo: '#EDF0F8' },
+    { fondo: '#24191C', secundario: '#37262B', principal: '#E7B2B2', brillo: '#FCE8E8' },
+    { fondo: '#1A1727', secundario: '#2C2540', principal: '#C5B4E9', brillo: '#F0E9FF' },
+    { fondo: '#132030', secundario: '#233248', principal: '#ACC8ED', brillo: '#EDF5FF' },
+    { fondo: '#222016', secundario: '#342E22', principal: '#D9C89F', brillo: '#F9F0DC' },
+    { fondo: '#17191A', secundario: '#292C2D', principal: '#C4CBC8', brillo: '#EEF2EF' },
+    { fondo: '#261D27', secundario: '#372A39', principal: '#E0B8CF', brillo: '#FCEBF5' },
+    { fondo: '#122322', secundario: '#233633', principal: '#9DD5D3', brillo: '#E6F9F8' }
 ]
 
-// ============================================================
-// FRASES DE BIENVENIDA
-// ============================================================
-
+// Frases cortas, naturales y aptas tanto para una persona como para varias.
 const FRASES_WELCOME = [
-    '¡Bienvenido/a! Esperamos que disfrutes tu estadía.',
-    'Una nueva historia comienza en este grupo.',
-    'Llegaste al lugar indicado, disfrutá el viaje.',
-    '¡Un nuevo integrante se suma a la familia!',
-    'Que nunca falten las risas y los buenos momentos.',
-    'Prepará los memes, comienza una nueva aventura.',
-    'Bienvenido/a al maravilloso mundo del caos.',
-    'Llegaste sin saber en lo que te metías.',
-    'El grupo acaba de desbloquear un nuevo personaje.',
-    'Otro integrante para nuestras aventuras.',
-    'Esperamos que tengas una excelente experiencia.',
-    'Las puertas están abiertas para vos.',
-    'Una nueva amistad puede comenzar hoy.',
-    'Bienvenido/a, acá nadie es completamente normal.',
-    'Entrar fue fácil, sobrevivir a los memes es otra cosa.',
-    'El servidor celebra tu llegada.',
-    'Nuevo integrante detectado correctamente.',
-    'Que tu estadía esté llena de buenos recuerdos.',
-    '¡La comunidad sigue creciendo!',
-    'Llegaste justo a tiempo para el próximo chisme.'
+    'Qué lindo tener gente nueva por acá.',
+    'Acá hay lugar para todos.',
+    'Que sea el comienzo de buenos momentos.',
+    'Llegaron justo a tiempo para el próximo chisme.',
+    'Este grupo siempre tiene espacio para alguien más.',
+    'Que nunca falten las risas.',
+    'Sientan la libertad de participar cuando quieran.',
+    'Ojalá se sientan como en casa.',
+    'Una buena charla puede empezar hoy.',
+    'Acá nadie se queda afuera.',
+    'Que disfruten de las charlas y los memes.',
+    'Lo mejor del grupo es su gente.',
+    'Siempre es lindo sumar nuevas caras.',
+    'Las buenas historias empiezan con un hola.',
+    'Que la pasen lindo por acá.',
+    'El grupo acaba de sumar buena compañía.',
+    'Sin apuros, a su propio ritmo.',
+    'Un lugar para compartir y pasarla bien.',
+    'Los memes y las charlas ya están esperando.',
+    'Un saludo y a disfrutar del grupo.'
 ]
-
-// ============================================================
-// FRASES DE DESPEDIDA
-// ============================================================
-
 const FRASES_LEAVE = [
-    'Gracias por haber formado parte del grupo.',
-    'Hasta pronto, que tengas un excelente camino.',
-    'Toda historia tiene un nuevo comienzo.',
-    'Que la suerte te acompañe donde vayas.',
-    'Un integrante menos, muchos recuerdos más.',
-    'El grupo perdió un personaje de su historia.',
-    'Nos vemos en otra aventura.',
-    'Hasta la próxima, cuidate mucho.',
-    'El integrante abandonó la partida.',
-    'Un capítulo termina y otro comienza.',
+    'Gracias por haber formado parte.',
+    'Hasta otra oportunidad.',
+    'Que todo vaya bien.',
     'Gracias por los momentos compartidos.',
-    'El servidor registra una despedida.',
-    'Que encuentres grandes cosas en tu camino.',
-    'Una silla vacía en nuestra comunidad.',
-    'La aventura continúa por otros caminos.',
-    'Hasta siempre, viajero digital.',
-    'El grupo continúa su historia.',
-    'Que nunca te falten motivos para sonreír.',
-    'Desconexión completada. Buena suerte.',
-    'Las despedidas también forman parte del viaje.'
+    'Nos cruzaremos en otra ocasión.',
+    'Que sigan los buenos momentos.',
+    'Cada etapa tiene su final.',
+    'Un saludo y mucha suerte.',
+    'Gracias por el tiempo compartido.',
+    'Que vengan cosas buenas.',
+    'Hasta la próxima.',
+    'Se cierra una pequeña etapa.',
+    'Que todo salga bien de ahora en más.',
+    'Gracias por las charlas.',
+    'Que la vida traiga buenas sorpresas.',
+    'Muchos éxitos en lo que venga.',
+    'Nos quedamos con los buenos recuerdos.',
+    'Que sigan las risas, donde sea.',
+    'Un abrazo y buen camino.',
+    'Siempre habrá nuevas oportunidades.'
 ]
 
 // ============================================================
@@ -300,20 +191,6 @@ function normalizarJid(value) {
         : ''
 }
 
-function obtenerParticipantes(meta) {
-    if (!Array.isArray(meta.participants)) {
-        throw new Error('Participantes no disponibles')
-    }
-
-    return [...new Set(
-        meta.participants
-            .map(p => normalizarJid(
-                p.id || p.jid || p.lid
-            ))
-            .filter(Boolean)
-    )]
-}
-
 function obtenerBotIds(conn) {
     const user = conn.user || {}
 
@@ -346,610 +223,167 @@ function obtenerChat(id) {
 }
 
 // ============================================================
-// DIBUJAR RECTÁNGULO REDONDEADO
+// IMÁGENES MINIMALISTAS (960 x 540)
 // ============================================================
 
-function rectangulo(ctx, x, y, w, h, r) {
-    ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-    ctx.lineTo(x + w - r, y)
-
-    ctx.quadraticCurveTo(
-        x + w, y,
-        x + w, y + r
-    )
-
-    ctx.lineTo(x + w, y + h - r)
-
-    ctx.quadraticCurveTo(
-        x + w, y + h,
-        x + w - r, y + h
-    )
-
-    ctx.lineTo(x + r, y + h)
-
-    ctx.quadraticCurveTo(
-        x, y + h,
-        x, y + h - r
-    )
-
-    ctx.lineTo(x, y + r)
-
-    ctx.quadraticCurveTo(
-        x, y,
-        x + r, y
-    )
-
-    ctx.closePath()
-}
-
-// ============================================================
-// TEXTO AJUSTABLE
-// ============================================================
-
-function ajustarTexto(
-    ctx,
-    texto,
-    x,
-    y,
-    ancho,
-    tamano,
-    minimo = 20
-) {
+function ajustarTexto(ctx, texto, x, y, ancho, tamano, minimo = 20, peso = 600) {
     let size = tamano
-
     let contenido = String(texto || '')
-
-    ctx.font = `bold ${size}px sans-serif`
-
-    while (
-        ctx.measureText(contenido).width > ancho &&
-        size > minimo
-    ) {
+    const fuente = () => ctx.font = `${peso} ${size}px "DejaVu Sans", Arial, sans-serif`
+    fuente()
+    while (ctx.measureText(contenido).width > ancho && size > minimo) {
         size--
-        ctx.font = `bold ${size}px sans-serif`
+        fuente()
     }
-
     if (ctx.measureText(contenido).width > ancho) {
-        while (
-            contenido.length &&
-            ctx.measureText(contenido + '…').width > ancho
-        ) {
-            contenido = contenido.slice(0, -1)
+        const grafemas = Array.from(new Intl.Segmenter('es', {
+            granularity: 'grapheme'
+        }).segment(contenido), x => x.segment)
+        while (grafemas.length &&
+            ctx.measureText(grafemas.join('') + '…').width > ancho) {
+            grafemas.pop()
         }
-
-        contenido += '…'
+        contenido = grafemas.join('') + '…'
     }
-
     ctx.fillText(contenido, x, y)
 }
 
-// ============================================================
-// DIBUJAR ESTRELLA
-// ============================================================
-
-function dibujarEstrella(
-    ctx,
-    x,
-    y,
-    radio,
-    color
-) {
-    ctx.beginPath()
-
-    for (let i = 0; i < 10; i++) {
-        const angulo =
-            i * Math.PI / 5 - Math.PI / 2
-
-        const distancia = i % 2 === 0
-            ? radio
-            : radio * 0.42
-
-        const px =
-            x + Math.cos(angulo) * distancia
-
-        const py =
-            y + Math.sin(angulo) * distancia
-
-        if (i === 0) {
-            ctx.moveTo(px, py)
-        } else {
-            ctx.lineTo(px, py)
-        }
-    }
-
-    ctx.closePath()
-    ctx.fillStyle = color
-    ctx.fill()
+function nombreVisual(grupo) {
+    // Las letras ornamentales se vuelven legibles en Canvas.
+    // No altera el nombre real del grupo en WhatsApp.
+    return String(grupo || 'Grupo')
+        .normalize('NFKC')
+        .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, ' ')
+        // Quita marcos Unicode y emojis del nombre dibujado: en servidores
+        // sin fuentes de color pueden aparecer como cuadrados. Conserva letras,
+        // acentos, números y puntuación habitual.
+        .replace(/[\uFE0E\uFE0F\u200D\u20E3]/g, '')
+        .replace(/[^\p{L}\p{M}\p{N} .,_&+!?¡¿'’()–—-]/gu, ' ')
+        .replace(/\s+/g, ' ').trim() || 'Nuestro grupo'
 }
 
-// ============================================================
-// PARTÍCULAS ALEATORIAS
-// ============================================================
-
-function dibujarParticulas(ctx, tema, tipo) {
-    const cantidad = tipo === 'welcome'
-        ? 150
-        : 100
-
-    for (let i = 0; i < cantidad; i++) {
-        const x = randomInt(CONFIG.width)
-        const y = randomInt(CONFIG.height)
-
-        const radio = randomInt(2, 7)
-
-        ctx.globalAlpha =
-            randomInt(15, 85) / 100
-
-        ctx.fillStyle = i % 2
-            ? tema.principal
-            : tema.brillo
-
-        if (tipo === 'welcome' && i % 3 === 0) {
-            ctx.save()
-
-            ctx.translate(x, y)
-
-            ctx.rotate(
-                randomInt(360) * Math.PI / 180
-            )
-
-            ctx.fillRect(
-                -radio,
-                -radio,
-                radio * 2,
-                radio * 4
-            )
-
-            ctx.restore()
-
-        } else {
-            ctx.beginPath()
-
-            ctx.arc(
-                x,
-                y,
-                radio,
-                0,
-                Math.PI * 2
-            )
-
-            ctx.fill()
-        }
-    }
-
-    ctx.globalAlpha = 1
-}
-
-// ============================================================
-// ICONO DE BIENVENIDA
-// ============================================================
-
-function dibujarBienvenida(ctx, tema) {
+function dibujarIcono(ctx, x, y, tema, welcome) {
     ctx.save()
-    ctx.translate(500, 245)
-
-    ctx.shadowColor = tema.principal
-    ctx.shadowBlur = 35
-
+    ctx.translate(x, y)
+    ctx.fillStyle = tema.principal + '13'
+    ctx.strokeStyle = tema.principal + '44'
+    ctx.lineWidth = 1.5
     ctx.beginPath()
-    ctx.arc(0, 0, 108, 0, Math.PI * 2)
-
-    ctx.fillStyle = tema.fondo
+    ctx.arc(0, 0, 64, 0, Math.PI * 2)
     ctx.fill()
-
-    ctx.strokeStyle = tema.principal
-    ctx.lineWidth = 5
     ctx.stroke()
-
-    ctx.shadowBlur = 0
-
-    // Cabeza.
-
-    ctx.beginPath()
-    ctx.arc(-18, -35, 28, 0, Math.PI * 2)
-
+    ctx.strokeStyle = tema.principal
     ctx.fillStyle = tema.principal
-    ctx.fill()
-
-    // Silueta.
-
-    ctx.beginPath()
-    ctx.ellipse(
-        -18,
-        35,
-        53,
-        37,
-        0,
-        Math.PI,
-        Math.PI * 2
-    )
-
-    ctx.lineTo(35, 54)
-    ctx.lineTo(-71, 54)
-    ctx.closePath()
-    ctx.fill()
-
-    // Símbolo de nuevo miembro.
-
-    ctx.strokeStyle = tema.brillo
-    ctx.lineWidth = 12
+    ctx.lineWidth = 4.8
     ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
 
-    ctx.beginPath()
-    ctx.moveTo(65, -24)
-    ctx.lineTo(65, 24)
-
-    ctx.moveTo(41, 0)
-    ctx.lineTo(89, 0)
-
-    ctx.stroke()
-
+    if (welcome) {
+        // Contorno de persona y signo +; no depende de fuentes emoji.
+        ctx.beginPath()
+        ctx.arc(-11, -15, 14, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(-34, 30)
+        ctx.bezierCurveTo(-34, 3, 12, 3, 12, 30)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(30, -10)
+        ctx.lineTo(30, 14)
+        ctx.moveTo(18, 2)
+        ctx.lineTo(42, 2)
+        ctx.stroke()
+    } else {
+        // Luna creciente trazada directamente, sin efectos llamativos.
+        ctx.beginPath()
+        ctx.moveTo(10, -30)
+        ctx.bezierCurveTo(-40, -27, -40, 33, 10, 30)
+        ctx.bezierCurveTo(-10, 16, -10, -16, 10, -30)
+        ctx.closePath()
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(27, -27)
+        ctx.quadraticCurveTo(28, -19, 36, -18)
+        ctx.quadraticCurveTo(28, -17, 27, -9)
+        ctx.quadraticCurveTo(26, -17, 18, -18)
+        ctx.quadraticCurveTo(26, -19, 27, -27)
+        ctx.fill()
+    }
     ctx.restore()
-
-    dibujarEstrella(
-        ctx, 340, 175, 20, tema.brillo
-    )
-
-    dibujarEstrella(
-        ctx, 660, 175, 20, tema.brillo
-    )
-
-    dibujarEstrella(
-        ctx, 320, 290, 13, tema.principal
-    )
-
-    dibujarEstrella(
-        ctx, 680, 290, 13, tema.principal
-    )
 }
 
-// ============================================================
-// ICONO DE DESPEDIDA
-// ============================================================
-
-function dibujarDespedida(ctx, tema) {
-    ctx.save()
-    ctx.translate(500, 245)
-
-    ctx.shadowColor = tema.principal
-    ctx.shadowBlur = 35
-
-    ctx.beginPath()
-    ctx.arc(0, 0, 108, 0, Math.PI * 2)
-
-    ctx.fillStyle = tema.fondo
-    ctx.fill()
-
-    ctx.strokeStyle = tema.principal
-    ctx.lineWidth = 4
-    ctx.stroke()
-
-    ctx.shadowBlur = 0
-
-    // Luna.
-
-    ctx.beginPath()
-    ctx.arc(-12, -8, 65, 0, Math.PI * 2)
-
-    ctx.fillStyle = tema.brillo
-    ctx.fill()
-
-    ctx.beginPath()
-    ctx.arc(19, -32, 59, 0, Math.PI * 2)
-
-    ctx.fillStyle = tema.fondo
-    ctx.fill()
-
-    dibujarEstrella(
-        ctx, 49, -24, 14, tema.principal
-    )
-
-    dibujarEstrella(
-        ctx, 35, 26, 8, tema.brillo
-    )
-
-    ctx.restore()
-
-    dibujarEstrella(
-        ctx, 330, 185, 13, tema.brillo
-    )
-
-    dibujarEstrella(
-        ctx, 670, 220, 15, tema.brillo
-    )
-}
-
-// ============================================================
-// GENERAR IMAGEN ALEATORIA
-// ============================================================
-
-async function crearImagen(
-    chat,
-    grupo,
-    tipo,
-    cantidad
-) {
+async function crearImagen(chat, grupo, tipo, cantidad) {
     const tema = obtenerTema(chat, tipo)
-
     const welcome = tipo === 'welcome'
-
-    const canvas = createCanvas(
-        CONFIG.width,
-        CONFIG.height
-    )
-
+    const { width: w, height: h } = CONFIG
+    const canvas = createCanvas(w, h)
     const ctx = canvas.getContext('2d')
 
-    const w = CONFIG.width
-    const h = CONFIG.height
-
-    // ========================================================
-    // FONDO DEGRADADO
-    // ========================================================
-
-    const fondo = ctx.createLinearGradient(
-        0, 0, w, h
-    )
-
+    // Degradado sutil, sin partículas, brillo intenso ni marcos gruesos.
+    const fondo = ctx.createLinearGradient(0, 0, w, h)
     fondo.addColorStop(0, tema.fondo)
-    fondo.addColorStop(0.5, tema.secundario)
-    fondo.addColorStop(1, tema.fondo)
-
+    fondo.addColorStop(1, tema.secundario)
     ctx.fillStyle = fondo
     ctx.fillRect(0, 0, w, h)
 
-    // Iluminación central.
-
-    const luz = ctx.createRadialGradient(
-        500, 260, 10,
-        500, 260, 420
-    )
-
-    luz.addColorStop(
-        0,
-        tema.principal + '55'
-    )
-
-    luz.addColorStop(
-        1,
-        tema.principal + '00'
-    )
-
-    ctx.fillStyle = luz
-    ctx.fillRect(0, 0, w, h)
-
-    dibujarParticulas(
-        ctx,
-        tema,
-        tipo
-    )
-
-    // ========================================================
-    // MARCO EXTERIOR
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        25, 25,
-        w - 50,
-        h - 50,
-        35
-    )
-
-    ctx.strokeStyle = tema.principal
-    ctx.lineWidth = 3
+    // Dos líneas decorativas discretas y una pequeña marca central.
+    ctx.strokeStyle = tema.principal + '23'
+    ctx.lineWidth = 1.5
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(40, 90)
+    ctx.lineTo(40, 40)
+    ctx.lineTo(90, 40)
+    ctx.moveTo(w - 90, h - 40)
+    ctx.lineTo(w - 40, h - 40)
+    ctx.lineTo(w - 40, h - 90)
     ctx.stroke()
-
-    rectangulo(
-        ctx,
-        39, 39,
-        w - 78,
-        h - 78,
-        27
-    )
-
-    ctx.strokeStyle = tema.brillo + '55'
-    ctx.lineWidth = 1
-    ctx.stroke()
-
-    // ========================================================
-    // ENCABEZADO
-    // ========================================================
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-
-    ctx.fillStyle = tema.brillo
-    ctx.font = 'bold 26px sans-serif'
-
-    ctx.fillText(
-        'W H A T S A P P - B O T',
-        500,
-        85
-    )
-
-    // ========================================================
-    // ICONO PRINCIPAL
-    // ========================================================
-
-    if (welcome) {
-        dibujarBienvenida(ctx, tema)
-    } else {
-        dibujarDespedida(ctx, tema)
-    }
-
-    // ========================================================
-    // TÍTULO PRINCIPAL
-    // ========================================================
+    dibujarIcono(ctx, w / 2, 146, tema, welcome)
 
     const titulo = welcome
-        ? cantidad > 1
-            ? '¡BIENVENIDOS!'
-            : '¡BIENVENIDO/A!'
-        : '¡HASTA PRONTO!'
-
-    ctx.shadowColor = tema.principal
-    ctx.shadowBlur = 20
-
-    ctx.fillStyle = '#ffffff'
-
-    ajustarTexto(
-        ctx,
-        titulo,
-        500,
-        420,
-        850,
-        65
-    )
-
-    ctx.shadowBlur = 0
-
+        ? cantidad > 1 ? '¡Bienvenidos!' : '¡Bienvenido/a!'
+        : 'Hasta pronto.'
     ctx.fillStyle = tema.brillo
+    ajustarTexto(ctx, titulo, w / 2, 270, w - 120, 64, 42, 700)
 
-    ajustarTexto(
-        ctx,
-        welcome
-            ? 'UNA NUEVA AVENTURA COMIENZA'
-            : 'GRACIAS POR FORMAR PARTE',
-        500,
-        478,
-        850,
-        24
-    )
+    // El grupo aparece una sola vez; no se incluyen marcas de versión.
+    ctx.fillStyle = tema.principal
+    ajustarTexto(ctx, nombreVisual(grupo), w / 2, 343, w - 144, 30, 22, 500)
 
-    // ========================================================
-    // TARJETA DEL GRUPO
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        100, 525,
-        800, 110,
-        22
-    )
-
-    ctx.fillStyle = '#00000066'
-    ctx.fill()
-
-    ctx.strokeStyle = tema.principal + '88'
+    ctx.strokeStyle = tema.principal + '55'
     ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(w / 2 - 34, 406)
+    ctx.lineTo(w / 2 + 34, 406)
     ctx.stroke()
 
-    ctx.fillStyle = tema.principal
-    ctx.font = 'bold 20px sans-serif'
-
-    ctx.fillText(
-        'COMUNIDAD',
-        500,
-        552
-    )
-
-    ctx.fillStyle = '#ffffff'
-
-    ajustarTexto(
-        ctx,
-        grupo,
-        500,
-        598,
-        730,
-        36
-    )
-
-    // ========================================================
-    // PIE DE IMAGEN
-    // ========================================================
-
-    ctx.fillStyle = tema.brillo
-
-    ajustarTexto(
-        ctx,
-        welcome
-            ? cantidad === 1
-                ? 'NUEVO INTEGRANTE'
-                : `${cantidad} NUEVOS INTEGRANTES`
-            : cantidad === 1
-                ? 'UN INTEGRANTE SE DESPIDE'
-                : `${cantidad} INTEGRANTES SE DESPIDEN`,
-        500,
-        672,
-        850,
-        21
-    )
-
-    ctx.fillStyle = '#ffffff88'
-    ctx.font = '16px sans-serif'
-
-    ctx.fillText(
-        'WELCOME & LEAVE ULTRA • V2.3',
-        500,
-        704
-    )
-
-    return canvas.toBuffer(
-        'image/jpeg',
-        CONFIG.calidad
-    )
+    if (cantidad > 1) {
+        ctx.fillStyle = tema.brillo + 'BB'
+        const detalle = welcome
+            ? `${cantidad} nuevos integrantes`
+            : `${cantidad} integrantes menos`
+        ajustarTexto(ctx, detalle, w / 2, 452, w - 144, 23, 18, 500)
+    }
+    return canvas.toBuffer('image/jpeg', CONFIG.calidad)
 }
 
 // ============================================================
-// CREAR MENSAJE
+// MENSAJES LIMPIOS — menciones visibles, sin marcos ni firma.
 // ============================================================
 
-function crearMensaje(
-    chat,
-    grupo,
-    usuarios,
-    tipo
-) {
+function crearMensaje(chat, grupo, usuarios, tipo) {
     const welcome = tipo === 'welcome'
-
     const multiple = usuarios.length > 1
-
-    const titulo = welcome
-        ? multiple
-            ? '🎉 NUEVOS MIEMBROS'
-            : '🎉 NUEVO MIEMBRO'
-        : multiple
-            ? '👋 MIEMBROS SALIERON'
-            : '👋 MIEMBRO SALIÓ'
-
-    const menciones = usuarios
-        .map(user =>
-            `👤 @${user.split('@')[0]}`
-        )
-        .join('\n')
-
-    const frase = obtenerFrase(
-        chat,
-        tipo
-    )
-
-    return `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 🤖 *WHATSAPP-BOT*
-┃ *${titulo}*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-🏠 *Grupo:* ${grupo}
-
-${welcome
-    ? '🎊 *¡Bienvenidos a nuestra comunidad!*'
-    : '👋 *Gracias por compartir con nosotros.*'}
-
-${menciones}
-
-💬 _${frase}_
-
-━━━━━━━━━━━━━━━━━━━━━━
-${welcome
-    ? '📌 *No es obligatorio presentarse.*'
-    : '🌙 Que tengas un buen camino.'}
-━━━━━━━━━━━━━━━━━━━━━━
-
-> Welcome & Leave Ultra V2.3
-`.trim()
+    const menciones = usuarios.map(user => `@${user.split('@')[0]}`).join(', ')
+    const frase = obtenerFrase(chat, tipo)
+    if (welcome) {
+        const saludo = multiple ? '*¡Bienvenidos!* 🤍' : '*¡Bienvenido/a!* 🤍'
+        return `${saludo} ${menciones}\n\n${frase}\n\n*No es obligatorio presentarse.*`
+    }
+    return `${menciones} ${multiple ? 'ya no están' : 'ya no está'} en el grupo.\n\n${frase} 👋`
 }
 
 // ============================================================
@@ -1026,30 +460,10 @@ async function procesarUsuarios(
 ) {
     if (!usuarios.length) return
 
-    // Tres o más usuarios:
-    // una sola imagen para evitar spam.
-
-    if (usuarios.length >= 3) {
-        return enviarEvento(
-            conn,
-            chat,
-            grupo,
-            usuarios,
-            tipo
-        )
-    }
-
-    // Uno o dos usuarios:
-    // imágenes individuales.
-
-    for (const usuario of usuarios) {
-        await enviarEvento(
-            conn,
-            chat,
-            grupo,
-            [usuario],
-            tipo
-        )
+    // Una notificación por evento, con lotes de hasta 25 menciones
+    // para no exceder el límite de los captions de imagen.
+    for (let i = 0; i < usuarios.length; i += 25) {
+        await enviarEvento(conn, chat, grupo, usuarios.slice(i, i + 25), tipo)
     }
 }
 
@@ -1078,7 +492,7 @@ const handler = async (
             m.chat,
             {
                 text:
-                    '⚠️ Solo los administradores y propietarios pueden usar este comando.'
+                    '⚠️ Solo los administradores o propietarios pueden cambiar esta configuración.'
             },
             {
                 quoted: m
@@ -1103,29 +517,10 @@ const handler = async (
 
         chat[clave] = activar
 
-        const mensaje = `
-╭━━━━━━━━━━━━━━━━━━━━━━╮
-┃ 🤖 *WHATSAPP-BOT*
-┃ 👋 *WELCOME & LEAVE*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
-
-${clave === 'welcome' ? '🎉 *Bienvenida*' : '👋 *Despedida*'}
-${activar ? '🟢 *ACTIVADA*' : '🔴 *DESACTIVADA*'}
-
-🎉 *Bienvenida:* ${chat.welcome === true ? '🟢 Activada' : '🔴 Desactivada'}
-👋 *Despedida:* ${chat.leave === true ? '🟢 Activada' : '🔴 Desactivada'}
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-🖼️ *Imágenes:* Aleatorias
-🎨 *Diseños:* 16 temáticas
-💬 *Frases:* 40 disponibles
-📸 *Foto del grupo:* No utilizada
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-> Independent Edition V2.3
-`.trim()
+        const nombre = clave === 'welcome' ? 'Bienvenida' : 'Despedida'
+        const mensaje = activar
+            ? `🟢 *${nombre} activada.*`
+            : `🔴 *${nombre} desactivada.*`
 
         await conn.sendMessage(
             m.chat,

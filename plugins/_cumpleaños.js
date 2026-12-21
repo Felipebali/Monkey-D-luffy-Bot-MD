@@ -1,4 +1,4 @@
-// 🎂 WHATSAPP-BOT — CUMPLEAÑOS V2.0 — Global Edition
+// 🎂 WHATSAPP-BOT — CUMPLEAÑOS V3.0 — Global Premium
 // Node.js 24 · Baileys ESM · Sin dependencias adicionales
 // .cumple 31/12 | .cumpleaños 31/12 | .cumple | .cumples | .cumple borrar
 
@@ -157,6 +157,13 @@ const saludos = [
     'Que nunca te falten motivos para sonreír, personas que te hagan bien y aventuras que te llenen el alma. ¡Que tengas un día inolvidable! 💫',
     'Hoy celebramos tu vida y todo lo lindo que aportás a quienes te rodean. Que lleguen nuevos sueños, mucha felicidad y miles de buenos momentos. 🫶'
 ]
+saludos.push(
+    'Que la vida te sorprenda con momentos hermosos, personas sinceras y miles de razones para sonreír. Que nunca te falten sueños por cumplir ni abrazos que se sientan como hogar. 🤍',
+    'Que este nuevo capítulo esté lleno de paz, aventuras y pequeñas alegrías que se conviertan en grandes recuerdos. ✨'
+)
+const espera = ms => new Promise(resolve => setTimeout(resolve, ms))
+const cuenta = n => n === 0 ? '¡Hoy es tu cumpleaños!' : n === 1 ? 'Falta 1 día' : 'Faltan ' + n + ' días'
+const linea = '──────────────'
 const elegirSaludo = () => saludos[Math.floor(Math.random() * saludos.length)]
 
 async function felicitar() {
@@ -170,10 +177,14 @@ async function felicitar() {
             if (recibo.fecha !== h.clave) estado.recibos.delete(chat)
         }
         const chats = new Set(Object.keys(cargar().grupos))
+        const metadata = new Map()
         if (globales(cargar()).some(r => registroValido(r) && faltan(r, h) === 0)) {
             try {
                 const grupos = await conn.groupFetchAllParticipating()
-                for (const chat of Object.keys(grupos || {})) if (grupo(chat)) chats.add(chat)
+                for (const [chat, meta] of Object.entries(grupos || {})) if (grupo(chat)) {
+                    chats.add(chat)
+                    if (Array.isArray(meta?.participants)) metadata.set(chat, meta)
+                }
             } catch (e) {
                 console.warn('[CUMPLEAÑOS] No pude consultar todos los grupos:', e?.message || e)
             }
@@ -187,7 +198,7 @@ async function felicitar() {
                 registroValido(r) && faltan(r, h) === 0 && (globales(cargar()).includes(r) || r.saludado !== h.clave))
             if (!hay || (estado.reintentar.get(chat) || 0) > Date.now()) continue
             try {
-                const meta = await conn.groupMetadata(chat)
+                const meta = metadata.get(chat) || await conn.groupMetadata(chat)
                 if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
                 const metas = meta.participants.map(p => ({ p, refs: pids(p) }))
                 const elegidos = []
@@ -226,10 +237,10 @@ async function felicitar() {
                     continue
                 }
                 if (estado.instancia !== instancia || hoy().clave !== h.clave) continue
-                const encabezado = menciones.length === 1 ? '¡FELIZ CUMPLEAÑOS!' : '¡FELICES CUMPLEAÑOS!'
-                const mensaje = '🎂 *' + encabezado + '* 🎉\n\n' +
-                    menciones.map(tag).join(' · ') + '\n\n' + elegirSaludo() +
-                    '\n\n🥳 _¡Que ' + (menciones.length === 1 ? 'disfrutes' : 'disfruten') + ' muchísimo este día especial!_'
+                const mensaje = '✨ *Hoy es un día especial*\n\n' +
+                    (menciones.length === 1 ? '¡Feliz cumpleaños, ' : '¡Felices cumpleaños, ') +
+                    menciones.map(tag).join(' · ') + '! 🎂\n\n' + elegirSaludo() +
+                    '\n\n_Disfruten de cada instante de este día. 🤍_\n\n' + linea + '\n_WhatsApp-Bot • Birthday_'
                 await conn.sendMessage(chat, { text: mensaje, mentions: menciones })
                 const reciboNuevo = { fecha: h.clave, refs: [...entregados, ...nuevasRefs] }
                 estado.recibos.set(chat, reciboNuevo)
@@ -246,6 +257,7 @@ async function felicitar() {
                 guardar(nuevo)
                 estado.reintentar.delete(chat)
                 console.log('[CUMPLEAÑOS] Saludo enviado:', chat, menciones.length)
+                await espera(1200)
             } catch (e) {
                 estado.reintentar.set(chat, Date.now() + 300000)
                 console.warn('[CUMPLEAÑOS] Reintento en 5 min:', e?.message || e)
@@ -275,15 +287,14 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
                 .map(r => ({ ...r, dias: faltan(r, h) }))
                 .sort((a, b) => a.dias - b.dias || a.nombre.localeCompare(b.nombre, 'es'))
             if (!lista.length) return enviar('🎂 Todavía no hay cumpleaños registrados.\n\nUsá *' + prefijo + 'cumple 31/12* para agregar el tuyo.')
-            const porPagina = 70
+            const porPagina = 20
             const paginas = Math.ceil(lista.length / porPagina)
             const pagina = input ? Number(input) : 1
             if (!Number.isInteger(pagina) || pagina < 1 || pagina > paginas) return enviar('📅 Elegí una página del 1 al ' + paginas + '.')
             const lineas = lista.slice((pagina - 1) * porPagina, pagina * porPagina).map((r, i) =>
-                (i + 1 + (pagina - 1) * porPagina) + '. *' + r.nombre + '*\n    🗓️ ' + fechaTexto(r) +
-                (r.dias === 0 ? ' · 🎉 ¡Hoy!' : ' · ' + r.dias + ' d.'))
-            return enviar('🎂 *CUMPLEAÑOS DEL GRUPO*\n\n' + lineas.join('\n\n') +
-                '\n\n👥 Registrados: ' + lista.length +
+                (r.dias === 0 ? '🎉 ' : '🎂 ') + '*' + r.nombre + '* · ' + fechaTexto(r) + '\n_' + (r.dias === 0 ? '¡Hoy es su cumpleaños!' : cuenta(r.dias)) + '_')
+            return enviar('🗓️ *Próximos cumpleaños*\n\n' + linea + '\n\n' + lineas.join('\n\n') +
+                '\n\n' + linea + '\n👥 Registrados: ' + lista.length +
                 (paginas > 1 ? '\n📄 Página ' + pagina + '/' + paginas + '\n' + prefijo + 'cumples ' + (pagina < paginas ? pagina + 1 : 1) : '') +
                 '\n_Ordenados desde el próximo cumpleaños._')
         }
@@ -307,7 +318,7 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
         if (!input) {
             const r = propios[0]
             return enviar(r
-                ? '🎂 *TU CUMPLEAÑOS*\n\n📅 ' + fechaTexto(r) + '\n⏳ ' + (faltan(r, hoy()) === 0 ? '¡Es hoy!' : 'Faltan ' + faltan(r, hoy()) + ' días.') +
+                ? '🎂 *Tu día especial*\n\n📅 ' + fechaTexto(r) + '\n⏳ ' + cuenta(faltan(r, hoy())) + '\n\n_Cada día queda un poquito menos. ✨_' +
                   '\n\n_Para cambiarlo: ' + prefijo + 'cumple DD/MM_\n_Para eliminarlo: ' + prefijo + 'cumple borrar_'
                 : '🎂 *REGISTRÁ TU CUMPLEAÑOS*\n\nUsá *' + prefijo + 'cumple 31/12*\nSolo día y mes. Al registrar tu fecha aceptás que el bot te felicite en todos los grupos que compartan. Para quitarla: .cumple borrar.')
         }
@@ -323,8 +334,8 @@ const handler = async (m, { conn, command, text = '', usedPrefix = '.' }) => {
         for (const chat of Object.keys(db.grupos)) db.grupos[chat] = registros(db, chat).filter(x => !propios.includes(x))
         guardar(db)
         estado.reintentar.clear()
-        await enviar('🎂 *CUMPLEAÑOS ' + (propios.length ? 'ACTUALIZADO' : 'REGISTRADO') + '*\n\n' +
-            '👤 ' + r.nombre + '\n📅 ' + fechaTexto(r) + '\n\n💖 _¡Te felicitaré en todos los grupos que compartamos! Para quitar tu registro: .cumple borrar._')
+        await enviar('🎂 *Cumpleaños ' + (propios.length ? 'actualizado' : 'registrado') + '*\n\n' + linea + '\n\n' +
+            '👤 ' + r.nombre + '\n📅 ' + fechaTexto(r) + '\n⏳ ' + cuenta(faltan(r, hoy())) + '\n\n' + linea + '\n\n_Hay días que merecen ser recordados. El tuyo ya está guardado. 🤍_\n\n💖 _¡Te felicitaré en todos los grupos que compartamos! Para quitar tu registro: .cumple borrar._')
         void felicitar()
     } catch (e) {
         console.error('[CUMPLEAÑOS COMANDO]', e?.message || e)

@@ -1,8 +1,8 @@
 
 // 📂 plugins/juegos-match.js
 // ============================================================
-// WHATSAPP-BOT — MATCH ULTRA V2.4
-// Cupid Avatar Edition
+// WHATSAPP-BOT — MATCH ULTRA V3.0
+// Cupid Galaxy Edition
 // ============================================================
 // Fotos reales o avatares aleatorios.
 // Match individual y grupal.
@@ -22,6 +22,9 @@ import {
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 import axios from 'axios'
+import sharp from 'sharp'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
 
 const require = createRequire(import.meta.url)
 
@@ -31,7 +34,7 @@ const require = createRequire(import.meta.url)
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.4 ULTRA',
+    version: '3.0 ULTRA',
     maxConcurrent: 2,
     parejasPorImagen: 8,
     cooldownAviso: 15000,
@@ -39,8 +42,20 @@ const CONFIG = {
     maxFoto: 3 * 1024 * 1024
 }
 
-const procesando = new Set()
-const avisos = new Map()
+const estado = globalThis[Symbol.for('whatsapp.match.v3')] ?? (globalThis[Symbol.for('whatsapp.match.v3')] = {
+    procesando: new Set(), avisos: new Map(),
+    mensajes: new LRUCache({ max: 5000, ttl: 120000 })
+})
+const { procesando, avisos, mensajes } = estado
+const cola = new PQueue({ concurrency: 4 })
+async function conTiempo(fn, ms = 5000) {
+    let timer
+    try {
+        return await Promise.race([Promise.resolve().then(fn), new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Timeout')), ms)
+        })])
+    } finally { clearTimeout(timer) }
+}
 
 let FUENTE = 'sans-serif'
 
@@ -289,7 +304,7 @@ async function obtenerIdentidades(conn, valores) {
             if (typeof conn.decodeJid === 'function') {
 
                 const decoded =
-                    await conn.decodeJid(id)
+                    await conTiempo(() => conn.decodeJid(id))
 
                 if (jidValido(decoded)) {
                     ids.add(normalizarJid(decoded))
@@ -307,7 +322,7 @@ async function obtenerIdentidades(conn, valores) {
                 typeof mapping.getPNForLID === 'function'
             ) {
 
-                const pn = await mapping.getPNForLID(id)
+                const pn = await conTiempo(() => mapping.getPNForLID(id))
 
                 if (jidValido(pn)) {
                     ids.add(normalizarJid(pn))
@@ -319,7 +334,7 @@ async function obtenerIdentidades(conn, valores) {
                 typeof mapping.getLIDForPN === 'function'
             ) {
 
-                const lid = await mapping.getLIDForPN(id)
+                const lid = await conTiempo(() => mapping.getLIDForPN(id))
 
                 if (jidValido(lid)) {
                     ids.add(normalizarJid(lid))
@@ -394,9 +409,9 @@ async function obtenerParticipantes(conn, metadata) {
         ? metadata.participants
         : []
 
-    for (const p of miembros) {
+    const resueltos = await Promise.all(miembros.map(p => cola.add(async () => {
 
-        if (!p) continue
+        if (!p) return null
 
         const jid = [
             p.id,
@@ -407,7 +422,7 @@ async function obtenerParticipantes(conn, metadata) {
             .map(normalizarJid)
             .find(jidValido)
 
-        if (!jid) continue
+        if (!jid) return null
 
         const ids = await obtenerIdentidades(conn, [
             jid,
@@ -419,7 +434,7 @@ async function obtenerParticipantes(conn, metadata) {
 
         // Excluir únicamente al bot.
 
-        if (coinciden(ids, botIds)) continue
+        if (coinciden(ids, botIds)) return null
 
         const persona = {
             jid,
@@ -427,6 +442,10 @@ async function obtenerParticipantes(conn, metadata) {
             nombre: p.notify || p.name || ''
         }
 
+        return persona
+    })))
+    for (const persona of resueltos) {
+        if (!persona) continue
         // Unificar participantes duplicados por PN/LID.
 
         for (
@@ -496,7 +515,7 @@ async function obtenerNombre(conn, participante) {
             if (typeof conn.getName === 'function') {
 
                 const resultado =
-                    await conn.getName(participante.jid)
+                    await conTiempo(() => conn.getName(participante.jid))
 
                 if (resultado) {
                     nombre = String(resultado)
@@ -600,7 +619,8 @@ async function obtenerFoto(conn, participante) {
             buffer.length > CONFIG.maxFoto
         ) return null
 
-        const foto = await loadImage(buffer)
+        const optimizada = await sharp(buffer, { limitInputPixels: 16000000 }).rotate().resize(320, 320, { fit: 'cover' }).jpeg({ quality: 85 }).toBuffer()
+        const foto = await loadImage(optimizada)
 
         return foto && foto.width > 0 && foto.height > 0
             ? foto
@@ -759,7 +779,7 @@ function dibujarFondo(ctx, W, H) {
 
     // Partículas decorativas.
 
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 75; i++) {
 
         ctx.globalAlpha =
             randomInt(10, 45) / 100
@@ -784,7 +804,7 @@ function dibujarFondo(ctx, W, H) {
 
     // Corazones decorativos.
 
-    for (let i = 0; i < 35; i++) {
+    for (let i = 0; i < 18; i++) {
 
         corazon(
             ctx,
@@ -1234,7 +1254,7 @@ function crearImagenMatch(
 
     texto(
         ctx,
-        'CUPID EDITION',
+        'CUPID GALAXY',
         500, 245, 28,
         '#F9A8D4'
     )
@@ -1364,7 +1384,7 @@ function crearImagenMatch(
 
     texto(
         ctx,
-        'WHATSAPP-BOT • CUPID EDITION',
+        'WHATSAPP-BOT • CUPID GALAXY',
         500, 1080, 22,
         '#F9A8D4'
     )
@@ -1376,7 +1396,7 @@ function crearImagenMatch(
         '#CBD5E1'
     )
 
-    return canvas.toBuffer('image/png')
+    return canvas.toBuffer('image/jpeg', 85)
 }
 
 // ============================================================
@@ -1544,19 +1564,19 @@ function crearImagenGeneral(
 
     texto(
         ctx,
-        'WHATSAPP-BOT • CUPID EDITION',
-        500, H - 48, 20,
+        'WHATSAPP-BOT • CUPID GALAXY',
+        500, H - 38, 20,
         '#F9A8D4'
     )
 
     texto(
         ctx,
         'Resultados aleatorios',
-        500, H - 30, 15,
+        500, H - 20, 15,
         '#CBD5E1'
     )
 
-    return canvas.toBuffer('image/png')
+    return canvas.toBuffer('image/jpeg', 85)
 }
 
 // ============================================================
@@ -1666,7 +1686,7 @@ async function enviarMatch(
         {
             image: imagen,
 
-            caption: `💘 ${mention1} ❤️ ${mention2}`,
+            caption: `💘 ${mention1} ❤️ ${mention2}\n✨ Compatibilidad: *${porcentaje}%*\n🎲 Resultado aleatorio • Solo diversión`,
 
             mentions: [
                 jid1,
@@ -1953,6 +1973,10 @@ const handler = async (
         procesando.size >= CONFIG.maxConcurrent
     ) return
 
+    const idMensaje = m.key?.id || m.id
+    const clave = idMensaje ? `${m.chat}:${idMensaje}` : null
+    if (clave && mensajes.has(clave)) return
+    if (clave) mensajes.set(clave, true)
     procesando.add(m.chat)
 
     try {
@@ -1980,7 +2004,7 @@ const handler = async (
             } else {
 
                 metadata =
-                    await conn.groupMetadata(m.chat)
+                    await conTiempo(() => conn.groupMetadata(m.chat), 10000)
             }
         }
 
@@ -2196,9 +2220,5 @@ handler.tags = [
 ]
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

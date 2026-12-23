@@ -1,77 +1,28 @@
-/**
- * WHATSAPP-BOT — ASTRO ULTRA V2
- * 🔮 Sistema zodiacal
- * 🎨 Tarjetas Canvas
- * 💾 Memoria permanente
- * 🌐 Online + Offline
- * 👑 Owners y admins sin cooldown
+/** plugins/astro.js | WHATSAPP-BOT — ASTRO V3.0 CELESTIAL
+ * Node.js 24 · Baileys ESM · contenido recreativo
+ * Conserva database/astro-usuarios.json V2 y guarda solamente el signo.
  */
-
 import axios from 'axios'
-import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import sharp from 'sharp'
+import {createCanvas, GlobalFonts, Path2D} from '@napi-rs/canvas'
+import {LRUCache} from 'lru-cache'
+import writeFileAtomic from 'write-file-atomic'
 import fs from 'node:fs'
+import {promises as fsp} from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
-import { createRequire } from 'node:module'
-
-const require = createRequire(import.meta.url)
-
-// ============================================================
-// CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    nombre: 'WhatsApp-Bot',
-    creador: 'Anónimo🐼',
-    version: 'ASTRO ULTRA V2',
-    zona: 'America/Montevideo',
-    archivo: './database/astro-usuarios.json',
-    cooldown: 30000,
-    timeout: 10000,
-    maxConcurrent: 3,
-    imagenes: true
+import {createHash} from 'node:crypto'
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url)
+const CONFIG={archivo:path.resolve('./database/astro-usuarios.json'),zona:'America/Montevideo',
+  cooldown:30000,timeout:7500,maxConcurrent:3,maxCola:30,online:true,imagenes:true}
+const KEY=Symbol.for('whatsapp-bot.astro.v3')
+if(!globalThis[KEY])globalThis[KEY]={
+  web:new LRUCache({max:48,ttl:3600000}),fallos:new LRUCache({max:48,ttl:300000}),
+  imagenes:new LRUCache({max:50,maxSize:16*1024*1024,sizeCalculation:b=>b.length,ttl:3600000}),
+  cooldown:new LRUCache({max:20000,ttl:CONFIG.cooldown}),avisos:new LRUCache({max:20000,ttl:15000}),
+  consultas:new Map(),enCurso:new Set(),queue:[],workers:0,bloqueoWeb:0,
+  db:null,escritura:Promise.resolve(),fuentes:null
 }
-
-const cooldowns = new Map()
-const avisos = new Map()
-const procesando = new Set()
-const cache = new Map()
-const consultas = new Map()
-
-// ============================================================
-// FUENTES CANVAS
-// ============================================================
-
-let FUENTE = 'sans-serif'
-
-try {
-    const regular = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-400-normal.woff'
-    )
-
-    const bold = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
-    )
-
-    const registrada = GlobalFonts.registerFromPath(
-        regular,
-        'AstroRoboto'
-    )
-
-    GlobalFonts.registerFromPath(
-        bold,
-        'AstroRoboto'
-    )
-
-    if (registrada) FUENTE = 'AstroRoboto'
-
-} catch {}
-
-// ============================================================
-// LOS 12 SIGNOS
-// ============================================================
-
+const mem=globalThis[KEY]
 const SIGNOS = {
 
     aries: {
@@ -353,766 +304,171 @@ const COLORES = [
     'Turquesa'
 ]
 
-// ============================================================
-// BASE DE DATOS
-// ============================================================
 
-fs.mkdirSync(
-    path.dirname(CONFIG.archivo),
-    { recursive: true }
-)
-
-function cargarBase() {
-
-    if (!fs.existsSync(CONFIG.archivo)) {
-        return {
-            version: 2,
-            usuarios: {}
-        }
-    }
-
-    const datos = JSON.parse(
-        fs.readFileSync(CONFIG.archivo, 'utf8')
-    )
-
-    if (
-        !datos ||
-        !datos.usuarios ||
-        typeof datos.usuarios !== 'object' ||
-        Array.isArray(datos.usuarios)
-    ) {
-        throw new Error(
-            'Base de datos ASTRO inválida.'
-        )
-    }
-
-    return datos
+function jid(id) {
+  const raw=String(id||'').replace(/:\d+@/,'@')
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw) ? raw : ''
 }
-
-const database = cargarBase()
-
-function guardarBase() {
-
-    const temporal = CONFIG.archivo + '.tmp'
-
-    fs.writeFileSync(
-        temporal,
-        JSON.stringify(database, null, 2),
-        {
-            encoding: 'utf8',
-            mode: 0o600
-        }
-    )
-
-    fs.renameSync(
-        temporal,
-        CONFIG.archivo
-    )
-}
-
-// ============================================================
-// UTILIDADES
-// ============================================================
-
-function normalizar(texto = '') {
-
-    return String(texto)
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim()
-}
-
-function obtenerSigno(texto) {
-
-    let clave = normalizar(texto)
-
-    if (clave === 'escorpion') {
-        clave = 'escorpio'
-    }
-
-    for (const id of CLAVES) {
-
-        if (SIGNOS[id].emoji === clave) {
-            clave = id
-            break
-        }
-    }
-
-    if (!CLAVES.includes(clave)) {
-        return null
-    }
-
-    return {
-        clave,
-        ...SIGNOS[clave]
-    }
-}
-
-function fechaUY(dias = 0) {
-
-    const fecha = new Date(
-        Date.now() + dias * 86400000
-    )
-
-    const partes = new Intl.DateTimeFormat(
-        'en-GB',
-        {
-            timeZone: CONFIG.zona,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-        }
-    ).formatToParts(fecha)
-
-    const valores = {}
-
-    for (const parte of partes) {
-        valores[parte.type] = parte.value
-    }
-
-    return (
-        valores.year + '-' +
-        valores.month + '-' +
-        valores.day
-    )
-}
-
-function fechaBonita(dias = 0) {
-
-    return new Intl.DateTimeFormat(
-        'es-UY',
-        {
-            timeZone: CONFIG.zona,
-            weekday: 'long',
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric'
-        }
-    ).format(
-        new Date(Date.now() + dias * 86400000)
-    )
-}
-
-function numeroSemilla(texto) {
-
-    return createHash('sha256')
-        .update(String(texto))
-        .digest()
-        .readUInt32BE(0)
-}
-
-function aleatorioEstable(semilla, min, max) {
-
-    return min + (
-        numeroSemilla(semilla) %
-        (max - min + 1)
-    )
-}
-
-function elegir(lista, semilla) {
-
-    return lista[
-        aleatorioEstable(
-            semilla,
-            0,
-            lista.length - 1
-        )
-    ]
-}
-
-// ============================================================
-// IDENTIDAD PN / LID
-// ============================================================
-
-async function obtenerUsuario(conn, m) {
-
-    let id = String(m.sender || '')
-        .replace(/:\d+@/, '@')
-
-    const key = m.key || {}
-
-    const alternativo = String(
-        key.participantAlt || ''
-    ).replace(/:\d+@/, '@')
-
-    if (
-        alternativo.endsWith('@s.whatsapp.net')
-    ) {
-        return alternativo
-    }
-
-    if (id.endsWith('@lid')) {
-
-        try {
-
-            const repository =
-                conn.signalRepository || {}
-
-            const mapping =
-                repository.lidMapping
-
-            if (
-                mapping &&
-                typeof mapping.getPNForLID === 'function'
-            ) {
-
-                const pn =
-                    await mapping.getPNForLID(id)
-
-                if (pn) {
-
-                    id = String(pn)
-                        .replace(/:\d+@/, '@')
-                }
-            }
-
-        } catch {}
-    }
-
-    return id
-}
-
-// ============================================================
-// CALCULAR SIGNO POR NACIMIENTO
-// ============================================================
-
-function signoPorFecha(texto) {
-
-    const match = String(texto || '')
-        .trim()
-        .match(
-            /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/
-        )
-
-    if (!match) return null
-
-    const dia = Number(match[1])
-    const mes = Number(match[2])
-    const anio = Number(match[3])
-
-    if (
-        anio < 1900 ||
-        mes < 1 ||
-        mes > 12 ||
-        dia < 1 ||
-        dia > 31
-    ) {
-        return null
-    }
-
-    const fecha = new Date(
-        Date.UTC(anio, mes - 1, dia)
-    )
-
-    if (
-        fecha.getUTCFullYear() !== anio ||
-        fecha.getUTCMonth() !== mes - 1 ||
-        fecha.getUTCDate() !== dia
-    ) {
-        return null
-    }
-
-    const fechaISO = fecha
-        .toISOString()
-        .slice(0, 10)
-
-    if (fechaISO > fechaUY()) {
-        return null
-    }
-
-    const limites = [
-        20, 19, 21, 20, 21, 21,
-        23, 23, 23, 23, 22, 22
-    ]
-
-    const anteriores = [
-        'capricornio', 'acuario',
-        'piscis', 'aries', 'tauro',
-        'geminis', 'cancer', 'leo',
-        'virgo', 'libra', 'escorpio',
-        'sagitario'
-    ]
-
-    const siguientes = [
-        'acuario', 'piscis',
-        'aries', 'tauro', 'geminis',
-        'cancer', 'leo', 'virgo',
-        'libra', 'escorpio',
-        'sagitario', 'capricornio'
-    ]
-
-    const clave = dia < limites[mes - 1]
-        ? anteriores[mes - 1]
-        : siguientes[mes - 1]
-
-    return obtenerSigno(clave)
-}
-
-// ============================================================
-// PERÍODOS Y SEMILLAS
-// ============================================================
-
-function obtenerPeriodo(texto) {
-
-    const valor = normalizar(texto)
-
-    const alias = {
-        hoy: 'hoy',
-        diario: 'hoy',
-        manana: 'manana',
-        semanal: 'semanal',
-        semana: 'semanal',
-        mensual: 'mensual',
-        mes: 'mensual'
-    }
-
-    return alias[valor] || null
-}
-
-function datosPeriodo(periodo) {
-
-    if (periodo === 'manana') {
-        return {
-            clave: fechaUY(1),
-            titulo: 'Mañana',
-            fecha: fechaBonita(1)
-        }
-    }
-
-    if (periodo === 'mensual') {
-        return {
-            clave: fechaUY().slice(0, 7),
-            titulo: 'Mensual',
-            fecha: new Intl.DateTimeFormat(
-                'es-UY',
-                {
-                    timeZone: CONFIG.zona,
-                    month: 'long',
-                    year: 'numeric'
-                }
-            ).format(new Date())
-        }
-    }
-
-    if (periodo === 'semanal') {
-
-        const hoy = new Date(
-            fechaUY() + 'T12:00:00Z'
-        )
-
-        const dia = hoy.getUTCDay()
-
-        const diferencia = (dia + 6) % 7
-
-        hoy.setUTCDate(
-            hoy.getUTCDate() - diferencia
-        )
-
-        const lunes = hoy
-            .toISOString()
-            .slice(0, 10)
-
-        const domingo = new Date(hoy)
-
-        domingo.setUTCDate(
-            domingo.getUTCDate() + 6
-        )
-
-        return {
-            clave: lunes,
-            titulo: 'Semanal',
-            fecha:
-                lunes.split('-').reverse().join('/') +
-                ' al ' +
-                domingo.toISOString()
-                    .slice(0, 10)
-                    .split('-')
-                    .reverse()
-                    .join('/')
-        }
-    }
-
-    return {
-        clave: fechaUY(),
-        titulo: 'Diario',
-        fecha: fechaBonita()
-    }
-}
-
-// ============================================================
-// GENERADOR RECREATIVO OFFLINE
-// ============================================================
-
-function generarPrediccion(signo, periodo) {
-
-    const datos = datosPeriodo(periodo)
-
-    const semilla =
-        signo.clave + '|' +
-        periodo + '|' +
-        datos.clave
-
-    return {
-
-        titulo: datos.titulo,
-        fecha: datos.fecha,
-
-        general: elegir(
-            PREDICCIONES.general,
-            semilla + 'general'
-        ),
-
-        amor: elegir(
-            PREDICCIONES.amor,
-            semilla + 'amor'
-        ),
-
-        dinero: elegir(
-            PREDICCIONES.dinero,
-            semilla + 'dinero'
-        ),
-
-        trabajo: elegir(
-            PREDICCIONES.trabajo,
-            semilla + 'trabajo'
-        ),
-
-        bienestar: elegir(
-            PREDICCIONES.bienestar,
-            semilla + 'bienestar'
-        ),
-
-        consejo: elegir(
-            PREDICCIONES.consejo,
-            semilla + 'consejo'
-        ),
-
-        numero: aleatorioEstable(
-            semilla + 'numero',
-            1,
-            99
-        ),
-
-        color: elegir(
-            COLORES,
-            semilla + 'color'
-        ),
-
-        niveles: {
-
-            amor: aleatorioEstable(
-                semilla + 'nivel-amor',
-                45, 99
-            ),
-
-            dinero: aleatorioEstable(
-                semilla + 'nivel-dinero',
-                45, 99
-            ),
-
-            trabajo: aleatorioEstable(
-                semilla + 'nivel-trabajo',
-                45, 99
-            ),
-
-            suerte: aleatorioEstable(
-                semilla + 'nivel-suerte',
-                45, 99
-            )
-        },
-
-        fuente: 'Contenido recreativo local'
-    }
-}
-
-// ============================================================
-// LIMPIAR HTML
-// ============================================================
-
-function limpiarHTML(texto) {
-
-    return String(texto || '')
-        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-        .replace(/<br\s*\/?>/gi, ' ')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/gi, "'")
-        .replace(/&aacute;/gi, 'á')
-        .replace(/&eacute;/gi, 'é')
-        .replace(/&iacute;/gi, 'í')
-        .replace(/&oacute;/gi, 'ó')
-        .replace(/&uacute;/gi, 'ú')
-        .replace(/&ntilde;/gi, 'ñ')
-        .replace(/&#(\d+);/g, (original, valor) => {
-
-            const codigo = Number(valor)
-
-            return codigo >= 32 && codigo <= 0x10FFFF
-                ? String.fromCodePoint(codigo)
-                : original
-        })
-        .replace(/\s+/g, ' ')
-        .trim()
-}
-
-// ============================================================
-// EXTRAER CONTENIDO WEB
-// ============================================================
-
-function extraerHoroscopo(html) {
-
-    if (typeof html !== 'string') {
-        return null
-    }
-
-    const bloques = []
-
-    const main = html.match(
-        /<main\b[^>]*>([\s\S]*?)<\/main>/i
-    )
-
-    const article = html.match(
-        /<article\b[^>]*>([\s\S]*?)<\/article>/i
-    )
-
-    if (article) bloques.push(article[1])
-    if (main) bloques.push(main[1])
-
-    for (const bloque of bloques) {
-
-        const parrafos = [
-            ...bloque.matchAll(
-                /<p\b[^>]*>([\s\S]*?)<\/p>/gi
-            )
-        ]
-
-        for (const parrafo of parrafos) {
-
-            const contenido = limpiarHTML(
-                parrafo[1]
-            )
-
-            if (
-                contenido.length < 100 ||
-                contenido.length > 2000
-            ) {
-                continue
-            }
-
-            if (
-                /cookies|privacidad|suscrib|publicidad|derechos reservados|iniciar sesi[oó]n/i
-                    .test(contenido)
-            ) {
-                continue
-            }
-
-            // Exigir una fecha al comienzo.
-            // Evita aceptar cualquier párrafo genérico.
-
-            const fechado = contenido.match(
-                /^(.{4,80}?\d{4})\s*[-–—:]\s*(.+)$/s
-            )
-
-            if (
-                fechado &&
-                fechado[2].length >= 100
-            ) {
-
-                return {
-                    fecha: fechado[1],
-                    mensaje: fechado[2]
-                }
-            }
-        }
-    }
-
-    return null
-}
-
-// ============================================================
-// VALIDAR FECHA DE LA FUENTE
-// ============================================================
-
-function fechaFuenteValida(texto, periodo) {
-
-    const meses = [
-        'enero', 'febrero', 'marzo',
-        'abril', 'mayo', 'junio',
-        'julio', 'agosto', 'septiembre',
-        'octubre', 'noviembre', 'diciembre'
-    ]
-
-    const valor = normalizar(texto)
-
-    const match = valor.match(
-        /(\d{1,2})\s+de\s+([a-z]+)\s+(?:de\s+)?(\d{4})/
-    )
-
-    if (!match) return false
-
-    const mes = meses.indexOf(match[2]) + 1
-
-    if (!mes) return false
-
-    const fecha =
-        match[3] + '-' +
-        String(mes).padStart(2, '0') + '-' +
-        String(match[1]).padStart(2, '0')
-
-    return fecha === fechaUY(
-        periodo === 'manana' ? 1 : 0
-    )
-}
-
-// ============================================================
-// CONSULTA ONLINE CON CACHÉ
-// ============================================================
-
-async function consultarWeb(signo, periodo) {
-
-    // La fuente original solo está confirmada
-    // en el código para horóscopo diario.
-    // Otros períodos utilizan contenido local.
-
-    if (periodo !== 'hoy') {
-        return null
-    }
-
-    const clave =
-        signo.clave + '|' + fechaUY()
-
-    const guardado = cache.get(clave)
-
-    if (
-        guardado &&
-        guardado.expira > Date.now()
-    ) {
-        return guardado.resultado
-    }
-
-    if (consultas.has(clave)) {
-        return consultas.get(clave)
-    }
-
-    const consulta = (async () => {
-
-        let resultado = null
-
-        try {
-
-            const url =
-                'https://www.horoscopo.com/' +
-                'horoscopos/general-diaria-' +
-                signo.slug
-
-            const res = await axios.get(
-                url,
-                {
-                    timeout: CONFIG.timeout,
-                    maxRedirects: 3,
-                    maxContentLength: 2 * 1024 * 1024,
-                    responseType: 'text',
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0',
-                        'Accept-Language': 'es-UY,es;q=0.9'
-                    }
-                }
-            )
-
-            const datos = extraerHoroscopo(
-                res.data
-            )
-
-            if (
-                datos &&
-                fechaFuenteValida(
-                    datos.fecha,
-                    periodo
-                )
-            ) {
-
-                resultado = {
-                    mensaje: datos.mensaje,
-                    fuente: 'horoscopo.com'
-                }
-            }
-
-        } catch (error) {
-
-            console.log(
-                '[ASTRO] Fuente web no disponible:',
-                error.message
-            )
-        }
-
-        cache.set(clave, {
-            resultado,
-            expira: Date.now() + (
-                resultado
-                    ? 3600000
-                    : 300000
-            )
-        })
-
-        return resultado
-
-    })()
-
-    consultas.set(clave, consulta)
-
+async function identidad(conn,m) {
+  const ids=new Set()
+  for(const id of [m.sender,m.key?.participant,m.key?.participantAlt,m.senderAlt].map(jid).filter(Boolean)){
+    if(![...ids].some(x=>x.split('@')[1]===id.split('@')[1]))ids.add(id)
+  }
+  const mapping=conn.signalRepository?.lidMapping
+  // El par PN/LID se utiliza solo cuando es suministrado por el mensaje o por Baileys.
+  for (const id of [...ids]) {
     try {
-
-        return await consulta
-
-    } finally {
-
-        consultas.delete(clave)
-
-        for (const [id, valor] of cache) {
-
-            if (valor.expira < Date.now()) {
-                cache.delete(id)
-            }
+      if (id.endsWith('@lid') && typeof mapping?.getPNForLID==='function' && ![...ids].some(x=>x.endsWith('@s.whatsapp.net'))) {
+        const pn=jid(await mapping.getPNForLID(id)); if(pn.endsWith('@s.whatsapp.net')) ids.add(pn)
+      }
+      if (id.endsWith('@s.whatsapp.net') && typeof mapping?.getLIDForPN==='function' && ![...ids].some(x=>x.endsWith('@lid'))) {
+        const lid=jid(await mapping.getLIDForPN(id)); if(lid.endsWith('@lid')) ids.add(lid)
+      }
+    } catch {}
+  }
+  // Recuperar el par ya verificado en una guardada anterior si la sesión
+  // actual todavía no conoce la relación. Nunca asociar por semejanza numérica.
+  if(ids.size===1){
+    const solo=[...ids][0], estado=await leerBase()
+    const pares=estado.datos.identidades
+    const alterno=jid(pares?.[solo])
+    if(alterno&&pares?.[alterno]===solo&&solo.split('@')[1]!==alterno.split('@')[1])ids.add(alterno)
+  }
+  const lista=[...ids]
+  return { ids:lista, principal:lista.find(x=>x.endsWith('@s.whatsapp.net')) || lista[0] || '' }
+}
+function registroValido(x) {
+  return x && typeof x==='object' && Boolean(obtenerSigno(x.signo))
+}
+function parseBase(raw) {
+  const db=JSON.parse(raw)
+  if (!db || !db.usuarios || typeof db.usuarios!=='object' || Array.isArray(db.usuarios)) throw Error('INVALID_DB')
+  return {...db, usuarios:Object.assign(Object.create(null), db.usuarios),
+    identidades:Object.assign(Object.create(null),db.identidades&&typeof db.identidades==='object'&&!Array.isArray(db.identidades)?db.identidades:{})}
+}
+async function leerBase() {
+  if (!mem.db) mem.db=(async()=>{
+    try { return {datos:parseBase(await fsp.readFile(CONFIG.archivo,'utf8')),soloLectura:false} }
+    catch (e) {
+      if(e.code==='ENOENT'){
+        try {return {datos:parseBase(await fsp.readFile(CONFIG.archivo+'.bak','utf8')),soloLectura:true}}
+        catch(backupError){
+          if(backupError.code==='ENOENT')return {datos:{version:3,usuarios:Object.create(null)},soloLectura:false}
+          return {datos:{version:3,usuarios:Object.create(null)},soloLectura:true}
         }
+      }
+      // Nunca sobrescribir un archivo principal dañado. El respaldo permite consultar.
+      console.error('[ASTRO V3] Base principal no legible:',e.message)
+      try { return {datos:parseBase(await fsp.readFile(CONFIG.archivo+'.bak','utf8')),soloLectura:true} }
+      catch { return {datos:{version:3,usuarios:Object.create(null)},soloLectura:true} }
     }
+  })()
+  return mem.db
+}
+async function mutarBase(fn) {
+  const job=mem.escritura.then(async()=>{
+    const estado=await leerBase()
+    if(estado.soloLectura) throw Error('DB_READ_ONLY')
+    const next={...estado.datos,version:3,usuarios:Object.assign(Object.create(null),estado.datos.usuarios),
+      identidades:Object.assign(Object.create(null),estado.datos.identidades)}
+    fn(next.usuarios,next.identidades)
+    await fsp.mkdir(path.dirname(CONFIG.archivo),{recursive:true})
+    await writeFileAtomic(CONFIG.archivo+'.bak',JSON.stringify(estado.datos,null,2),{mode:0o600})
+    await writeFileAtomic(CONFIG.archivo,JSON.stringify(next,null,2),{mode:0o600})
+    estado.datos=next
+  })
+  mem.escritura=job.catch(()=>{})
+  return job
+}
+function obtenerGuardado(base,identidad) {
+  return identidad.ids.map(x=>base.usuarios[x]).filter(registroValido).sort((a,b)=>
+    String(b.actualizado||'').localeCompare(String(a.actualizado||'')))[0] || null
 }
 
-// ============================================================
-// OBTENER HORÓSCOPO
-// ============================================================
 
-async function obtenerHoroscopo(
-    signo,
-    periodo = 'hoy'
-) {
-
-    const datos = generarPrediccion(
-        signo,
-        periodo
-    )
-
-    const online = await consultarWeb(
-        signo,
-        periodo
-    )
-
-    if (online) {
-
-        datos.general = online.mensaje
-        datos.fuente = online.fuente
-    }
-
-    return datos
+function encolar(fn) {
+  if(mem.queue.length>=CONFIG.maxCola) return Promise.reject(Error('QUEUE_FULL'))
+  return new Promise((resolve,reject)=>{mem.queue.push({fn,resolve,reject});despachar()})
+}
+function despachar(){
+  while(mem.workers<CONFIG.maxConcurrent&&mem.queue.length){
+    const {fn,resolve,reject}=mem.queue.shift()
+    mem.workers++
+    Promise.resolve().then(fn).then(resolve,reject).finally(()=>{mem.workers--;despachar()})
+  }
 }
 
-// ============================================================
-// COMPATIBILIDAD ZODIACAL
-// ============================================================
 
+
+// Calendario en Uruguay: la clave diaria no depende de cuándo fue solicitada.
+function normalizar(s=''){
+  return String(s??'').normalize('NFD').replace(/[\u0300-\u036f\uFE0E\uFE0F]/g,'')
+    .toLowerCase().replace(/\s+/g,' ').trim()
+}
+function obtenerSigno(s){
+  let k=normalizar(s)
+  if(k==='escorpion')k='escorpio'
+  const icon=CLAVES.find(k2=>normalizar(SIGNOS[k2].emoji)===k)
+  if(icon)k=icon
+  return CLAVES.includes(k)?{clave:k,...SIGNOS[k]}:null
+}
+const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:CONFIG.zona,year:'numeric',month:'2-digit',day:'2-digit'})
+function fechaUY(instante=new Date()){
+  const d=Object.fromEntries(formatter.formatToParts(instante).map(x=>[x.type,x.value]))
+  return d.year+'-'+d.month+'-'+d.day
+}
+function desplazar(fecha,dias){
+  const d=new Date(fecha+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+dias);return d.toISOString().slice(0,10)
+}
+function fechaBonita(fecha){
+  return new Intl.DateTimeFormat('es-UY',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(fecha+'T12:00:00Z'))
+}
+function signoPorFecha(s,instante=new Date()){
+  const m=String(s||'').trim().match(/^(\d{1,2})([\/.-])(\d{1,2})(?:\2(\d{4}))?$/)
+  if(!m)return null
+  const dia=Number(m[1]),mes=Number(m[3]),anio=m[4]?Number(m[4]):2000
+  if(anio<1900||mes<1||mes>12||dia<1||dia>31)return null
+  const d=new Date(Date.UTC(anio,mes-1,dia))
+  if(d.getUTCFullYear()!==anio||d.getUTCMonth()!==mes-1||d.getUTCDate()!==dia)return null
+  if(m[4]&&d.toISOString().slice(0,10)>fechaUY(instante))return null
+  const limites=[20,19,21,20,21,21,23,23,23,23,22,22]
+  const antes=['capricornio','acuario','piscis','aries','tauro','geminis','cancer','leo','virgo','libra','escorpio','sagitario']
+  return obtenerSigno(dia<limites[mes-1]?antes[mes-1]:antes[mes%12])
+}
+function obtenerPeriodo(s){return ({hoy:'hoy',diario:'hoy',manana:'manana',semana:'semanal',semanal:'semanal',mes:'mensual',mensual:'mensual'})[normalizar(s)]||null}
+function datosPeriodo(periodo,instante=new Date()){
+  const hoy=fechaUY(instante)
+  if(periodo==='semanal'){
+    const d=new Date(hoy+'T12:00:00Z')
+    const lunes=desplazar(hoy,-((d.getUTCDay()+6)%7)),domingo=desplazar(lunes,6)
+    return {clave:lunes,tipo:'semanal',titulo:'Semanal',fecha:lunes.split('-').reverse().join('/')+' al '+domingo.split('-').reverse().join('/')}
+  }
+  if(periodo==='mensual')return {clave:hoy.slice(0,7),tipo:'mensual',titulo:'Mensual',
+    fecha:new Intl.DateTimeFormat('es-UY',{timeZone:'UTC',month:'long',year:'numeric'}).format(new Date(hoy+'T12:00:00Z'))}
+  const d=periodo==='manana'?desplazar(hoy,1):hoy
+  return {clave:d,tipo:'diario',titulo:periodo==='manana'?'Mañana':'Diario',fecha:fechaBonita(d)}
+}
+function numeroSemilla(texto){return createHash('sha256').update(String(texto)).digest().readUInt32BE(0)}
+function aleatorioEstable(semilla,min,max){return min+numeroSemilla(semilla)%(max-min+1)}
+function elegir(lista,semilla){return lista[aleatorioEstable(semilla,0,lista.length-1)]}
+// Enfoques tradicionales adicionales, sin afirmaciones ni promesas sobre personas.
+const ENFOQUES={
+  Fuego:['Iniciativa y paciencia','Creatividad y confianza','Entusiasmo con equilibrio'],
+  Tierra:['Constancia y flexibilidad','Organización y descanso','Pequeños pasos, grandes metas'],
+  Aire:['Curiosidad y escucha','Ideas y conversaciones','Claridad y apertura'],
+  Agua:['Sensibilidad y límites','Calma y empatía','Intuición y serenidad']
+}
+function generarPrediccion(signo,periodo,instante=new Date()){
+  const d=datosPeriodo(periodo,instante)
+  const semilla=signo.clave+'|'+d.tipo+'|'+d.clave
+  const datos={...d,fuente:'Contenido recreativo local'}
+  for(const k of Object.keys(PREDICCIONES))datos[k]=elegir(PREDICCIONES[k],semilla+'|'+k)
+  datos.numero=aleatorioEstable(semilla+'|numero',1,99);datos.color=elegir(COLORES,semilla+'|color')
+  datos.enfoque=elegir(ENFOQUES[signo.elemento],semilla+'|enfoque')
+  datos.niveles={}
+  for(const clave of ['amor','dinero','trabajo','suerte'])datos.niveles[clave]=aleatorioEstable(semilla+'|nivel-'+clave,45,99)
+  return datos
+}
 function compatibilidad(a, b) {
 
     const pareja = [
@@ -1229,1516 +585,370 @@ function barra(valor) {
     )
 }
 
-// ============================================================
-// CANVAS — UTILIDADES GRÁFICAS
-// ============================================================
 
-function fuente(ctx, size, bold = false) {
+// Fuente complementaria. Nunca sustituye la lectura diaria local ni atribuye
+// los porcentajes recreativos a un tercero. Solo extracto breve y enlace.
+function limpiarHTML(texto){
+  const ents={nbsp:' ',amp:'&',quot:'"',apos:"'",aacute:'á',eacute:'é',iacute:'í',oacute:'ó',uacute:'ú',ntilde:'ñ',uuml:'ü'}
+  return String(texto||'').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ')
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(all,k)=>{
+      if(k[0]==='#'){
+        const n=k[1].toLowerCase()==='x'?parseInt(k.slice(2),16):Number(k.slice(1))
+        return Number.isFinite(n)&&n>=32&&n<=0x10ffff?String.fromCodePoint(n):' '
+      }
+      return ents[k.toLowerCase()]||all
+    }).replace(/\s+/g,' ').trim()
+}
+function fechaFuente(texto){
+  const m=normalizar(texto).match(/\b(\d{1,2})\s+de\s+([a-z]+)\s+(?:de\s+)?(\d{4})\b/)
+  const meses=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
+  if(!m||!meses.includes(m[2]))return ''
+  return m[3]+'-'+String(meses.indexOf(m[2])+1).padStart(2,'0')+'-'+m[1].padStart(2,'0')
+}
+function extraerHoroscopo(html,fecha){
+  if(typeof html!=='string')return null
+  for(const area of html.matchAll(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/gi)){
+    for(const par of area[2].matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)){
+      const t=limpiarHTML(par[1]),m=t.match(/^(.{4,80}?\d{4})\s*[-–—:]\s*(.+)$/s)
+      if(!m||fechaFuente(m[1])!==fecha||m[2].length<100||
+        /cookies|privacidad|suscrib|publicidad|derechos reservados|iniciar sesi[oó]n/i.test(m[2]))continue
+      const palabras=m[2].split(/\s+/)
+      return palabras.slice(0,23).join(' ')+(palabras.length>23?'…':'')
+    }
+  }
+  return null
+}
+async function consultarWeb(signo,periodo,datos){
+  if(!CONFIG.online||periodo!=='hoy')return null
+  const clave=signo.clave+'|'+datos.clave
+  if(mem.web.has(clave))return mem.web.get(clave)
+  if(mem.fallos.has(clave)||Date.now()<mem.bloqueoWeb)return null
+  if(mem.consultas.has(clave))return mem.consultas.get(clave)
+  const prom=(async()=>{
+    const url='https://www.horoscopo.com/horoscopos/general-diaria-'+signo.slug
+    try{
+      const r=await axios.get(url,{timeout:CONFIG.timeout,responseType:'text',maxRedirects:3,
+        maxContentLength:2*1024*1024,headers:{'User-Agent':'Mozilla/5.0','Accept-Language':'es-UY,es;q=0.9'}})
+      const final=r.request?.res?.responseUrl
+      if(final){
+        const u=new URL(final)
+        if(!['www.horoscopo.com','horoscopo.com'].includes(u.hostname) ||
+           !u.pathname.replace(/\/$/,'').endsWith('/general-diaria-'+signo.slug))throw Error('SOURCE_MISMATCH')
+      }
+      const extracto=extraerHoroscopo(r.data,datos.clave)
+      if(extracto){const res={extracto,url};mem.web.set(clave,res);return res}
+    }catch(e){
+      if(e.response?.status===429)mem.bloqueoWeb=Date.now()+5*60000
+      console.warn('[ASTRO V3] Fuente complementaria:',e.response?.status||e.code||e.message)
+    }
+    mem.fallos.set(clave,true);return null
+  })()
+  mem.consultas.set(clave,prom)
+  try{return await prom}finally{mem.consultas.delete(clave)}
+}
+function fuentes(){
+  if(mem.fuentes)return mem.fuentes
+  let f='DejaVu Sans, sans-serif'
+  try{
+    const base=path.dirname(require.resolve('@fontsource/roboto/package.json'))
+    for(const peso of [400,700]){
+      for(const ext of ['woff2','woff']){
+        const p=path.join(base,'files','roboto-latin-'+peso+'-normal.'+ext)
+        if(fs.existsSync(p)&&GlobalFonts.registerFromPath(p,'Astro Roboto')){f='"Astro Roboto", DejaVu Sans, sans-serif';break}
+      }
+    }
+  }catch{}
+  mem.fuentes=f
+  return f
+}
+const W=1000, white='#FFFFFF', sub='#D7E5F5'
+function text(ctx,s,x,y,size=24,color=white,bold=false,align='left',width=0){
+  ctx.save();s=String(s??'').replace(/[\u0000-\u001f\u007f]/g,' ')
+  const font=()=>ctx.font=(bold?'700 ':'400 ')+size+'px '+fuentes()
+  font()
+  while(width&&ctx.measureText(s).width>width&&size>14){size--;font()}
+  if(width&&ctx.measureText(s).width>width){
+    const list=[...new Intl.Segmenter('es',{granularity:'grapheme'}).segment(s)].map(x=>x.segment)
+    while(list.length&&ctx.measureText(list.join('')+'…').width>width)list.pop()
+    s=list.join('')+'…'
+  }
+  ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(s,x,y);ctx.restore()
+}
+function panel(ctx,x,y,w,h,color='#FFFFFF12'){
+  ctx.beginPath();ctx.roundRect(x,y,w,h,26);ctx.fillStyle=color;ctx.fill()
+  ctx.strokeStyle='#FFFFFF20';ctx.lineWidth=1.5;ctx.stroke()
+}
+function fondo(h,momento){
+  const canvas=createCanvas(W,h),ctx=canvas.getContext('2d')
+  const g=ctx.createLinearGradient(0,0,W,h);g.addColorStop(0,momento.fondo);g.addColorStop(1,momento.secundario)
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,h)
+  return {canvas,ctx}
+}
+function line(ctx,x,y,x2,y2,c,w=2){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke()}
 
-    ctx.font =
-        `${bold ? 'bold ' : ''}${size}px ${FUENTE}`
+// Símbolos zodiacales trazados como vectores: no dependen de NotoColorEmoji.
+const SIMBOLOS={
+ aries:'M50 90 L50 38 C50 0 8 6 12 42 C14 56 23 58 29 51 M50 38 C50 0 92 6 88 42 C86 56 77 58 71 51',
+ tauro:'M20 12 Q20 42 50 42 Q80 42 80 12 M50 42 A25 25 0 1 0 50 92 A25 25 0 1 0 50 42',
+ geminis:'M17 16 Q50 34 83 16 M17 84 Q50 66 83 84 M36 24 L36 76 M64 24 L64 76',
+ cancer:'M14 43 Q46 5 82 25 M30 15 A13 13 0 1 0 30 41 A13 13 0 1 0 30 15 M86 57 Q54 95 18 75 M70 59 A13 13 0 1 0 70 85 A13 13 0 1 0 70 59',
+ leo:'M25 53 A15 15 0 1 0 25 83 A15 15 0 1 0 25 53 M33 53 C13 6 70 2 71 26 C72 42 48 56 48 73 C48 91 72 94 84 73',
+ virgo:'M12 18 Q22 15 22 35 L22 70 M22 32 C25 7 43 9 43 32 L43 69 M43 32 C48 7 64 10 64 32 L64 67 C62 89 83 92 90 72 M64 63 Q96 35 86 63 Q74 87 53 88',
+ libra:'M10 85 H90 M10 65 H36 A20 20 0 1 1 64 65 H90',
+ escorpio:'M10 20 Q22 14 22 36 L22 70 M22 32 C25 7 43 10 43 32 L43 70 M43 32 C46 8 65 10 65 32 L65 65 Q65 86 92 80 M78 70 L92 80 L80 93',
+ sagitario:'M13 88 L86 15 M54 15 H86 V47 M27 48 L54 75',
+ capricornio:'M10 25 C22 7 34 20 34 34 L34 64 M34 35 C45 6 63 12 65 37 L64 65 C64 91 93 84 94 63 C95 47 71 43 64 65 M64 65 Q55 90 35 89',
+ acuario:'M8 36 L22 20 L37 36 L52 20 L67 36 L82 20 L94 33 M8 69 L22 53 L37 69 L52 53 L67 69 L82 53 L94 66',
+ piscis:'M17 12 Q50 50 17 88 M83 12 Q50 50 83 88 M12 50 H88'
+}
+function dibujarSigno(ctx,s,x,y,size){
+  ctx.save()
+  ctx.beginPath();ctx.arc(x,y,size*.55,0,Math.PI*2);ctx.fillStyle=s.color+'18';ctx.fill()
+  ctx.strokeStyle=s.color+'70';ctx.lineWidth=2;ctx.stroke()
+  ctx.translate(x-size*.44,y-size*.44);ctx.scale(size*.88/100,size*.88/100)
+  ctx.strokeStyle=s.color;ctx.lineWidth=5;ctx.lineCap='round';ctx.lineJoin='round'
+  ctx.stroke(new Path2D(SIMBOLOS[s.clave]))
+  ctx.restore()
+}
+function fondoAstro(h,color,seed){
+  const {canvas,ctx}=fondo(h,{fondo:'#101329',secundario:'#251B3D'})
+  const g=ctx.createRadialGradient(850,130,0,850,130,620);g.addColorStop(0,color+'35');g.addColorStop(1,color+'00')
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,h)
+  for(let i=0;i<85;i++){
+    const x=aleatorioEstable(seed+'x'+i,8,992),y=aleatorioEstable(seed+'y'+i,5,h-5)
+    ctx.fillStyle=i%6===0?color+'75':'#FFFFFF33';ctx.beginPath()
+    ctx.arc(x,y,i%6===0?2:1,0,Math.PI*2);ctx.fill()
+  }
+  return {canvas,ctx}
+}
+function wrap(ctx,s,w,size){
+  ctx.save();ctx.font='400 '+size+'px '+fuentes()
+  const palabras=String(s||'').split(/\s+/),lineas=[];let linea=''
+  for(const p of palabras){
+    if(linea&&ctx.measureText(linea+' '+p).width>w){lineas.push(linea);linea=p}
+    else linea+=(linea?' ':'')+p
+  }
+  if(linea)lineas.push(linea)
+  ctx.restore();return lineas
+}
+function parrafo(ctx,s,x,y,w,size=26,max=4,color=white){
+  const lines=wrap(ctx,s,w,size),out=lines.slice(0,max)
+  if(lines.length>max)out[max-1]+='…'
+  out.forEach((v,i)=>text(ctx,v,x,y+i*size*1.32,size,color,false,'left',w))
+}
+function metrica(ctx,label,valor,x,y,w,c){
+  text(ctx,label,x,y,23,sub,true)
+  text(ctx,valor+'%',x+w,y,25,white,true,'right')
+  ctx.beginPath();ctx.roundRect(x,y+25,w,12,6);ctx.fillStyle='#FFFFFF1A';ctx.fill()
+  ctx.beginPath();ctx.roundRect(x,y+25,w*valor/100,12,6);ctx.fillStyle=c;ctx.fill()
+}
+function pie(ctx,h){text(ctx,'WHATSAPP-BOT',45,h-30,18,sub,true);text(ctx,'Contenido astrológico recreativo',955,h-30,18,sub,false,'right',570)}
+function tarjetaHoroscopo(s,d){
+  const H=1040,c=s.color,{canvas,ctx}=fondoAstro(H,c,s.clave+d.clave)
+  text(ctx,'HORÓSCOPO '+d.titulo.toUpperCase(),44,43,21,c,true)
+  dibujarSigno(ctx,s,856,132,130)
+  text(ctx,s.nombre,44,113,65,white,true,'left',715)
+  text(ctx,s.elemento+' · '+s.planeta,46,174,27,sub,false,'left',710)
+  text(ctx,d.fecha,46,213,22,sub,false,'left',710)
+  panel(ctx,44,256,912,180)
+  text(ctx,'TU ENFOQUE',66,287,20,c,true)
+  text(ctx,d.enfoque,66,330,33,white,true,'left',860)
+  parrafo(ctx,d.general,66,377,860,25,2)
+  panel(ctx,44,458,912,242)
+  text(ctx,'INDICADORES RECREATIVOS',66,487,20,c,true)
+  metrica(ctx,'Amor',d.niveles.amor,66,540,405,c)
+  metrica(ctx,'Dinero',d.niveles.dinero,528,540,405,c)
+  metrica(ctx,'Trabajo',d.niveles.trabajo,66,624,405,c)
+  metrica(ctx,'Suerte',d.niveles.suerte,528,624,405,c)
+  panel(ctx,44,722,447,107);panel(ctx,509,722,447,107)
+  text(ctx,'NÚMERO DE LA SUERTE',66,750,18,sub,true)
+  text(ctx,d.numero,66,791,38,c,true)
+  text(ctx,'COLOR DE LA SUERTE',531,750,18,sub,true)
+  text(ctx,d.color,531,791,37,c,true,'left',390)
+  panel(ctx,44,850,912,127)
+  text(ctx,'CONSEJO',66,877,19,c,true)
+  parrafo(ctx,d.consejo,66,921,860,26,2)
+  pie(ctx,H)
+  return canvas.toBuffer('image/jpeg',89)
+}
+function tarjetaCompatibilidad(a,b,d){
+  const H=990,{canvas,ctx}=fondoAstro(H,a.color,[a.clave,b.clave].sort().join('|'))
+  text(ctx,'COMPATIBILIDAD ZODIACAL',44,43,24,sub,true)
+  dibujarSigno(ctx,a,211,145,116);dibujarSigno(ctx,b,789,145,116)
+  text(ctx,a.nombre,211,230,32,white,true,'center',330)
+  text(ctx,b.nombre,789,230,32,white,true,'center',330)
+  text(ctx,a.elemento,211,266,22,sub,false,'center');text(ctx,b.elemento,789,266,22,sub,false,'center')
+  ctx.beginPath();ctx.arc(500,151,83,0,Math.PI*2);ctx.strokeStyle='#FFFFFF28';ctx.lineWidth=9;ctx.stroke()
+  ctx.beginPath();ctx.arc(500,151,83,-Math.PI/2,-Math.PI/2+Math.PI*2*d.total/100);ctx.strokeStyle='#F2B7D7';ctx.lineWidth=9;ctx.lineCap='round';ctx.stroke()
+  text(ctx,d.total+'%',500,148,49,white,true,'center')
+  text(ctx,'Afinidad',500,190,19,sub,false,'center')
+  panel(ctx,44,307,912,429)
+  const campos=[['Amor','amor'],['Amistad','amistad'],['Confianza','confianza'],['Comunicación','comunicacion'],['Química','quimica']]
+  campos.forEach(([label,k],i)=>metrica(ctx,label,d[k],70,350+i*77,860,'#F2B7D7'))
+  panel(ctx,44,757,912,160)
+  text(ctx,'INTERPRETACIÓN TRADICIONAL',66,788,20,'#F2B7D7',true)
+  parrafo(ctx,d.descripcion,66,836,860,25,3)
+  pie(ctx,H)
+  return canvas.toBuffer('image/jpeg',89)
+}
+function tarjetaTodos(resultados,fecha){
+  const H=1440,{canvas,ctx}=fondoAstro(H,'#D7B7F5',fecha)
+  text(ctx,'LOS 12 SIGNOS',44,58,48,white,true)
+  text(ctx,fechaBonita(fecha),44,116,25,sub,false,'left',912)
+  resultados.forEach(({s,d},i)=>{
+    const x=44+(i%2)*464,y=155+Math.floor(i/2)*201
+    panel(ctx,x,y,448,184)
+    dibujarSigno(ctx,s,x+61,y+53,55)
+    text(ctx,s.nombre,x+108,y+42,29,white,true,'left',322)
+    text(ctx,s.elemento,x+108,y+74,20,sub,false,'left',322)
+    text(ctx,d.enfoque,x+20,y+116,22,white,true,'left',407)
+    text(ctx,'N.º '+d.numero+' · '+d.color,x+20,y+151,21,s.color,true,'left',242)
+    text(ctx,'Suerte '+d.niveles.suerte+'%',x+428,y+151,20,sub,true,'right',167)
+  })
+  pie(ctx,H);return canvas.toBuffer('image/jpeg',87)
 }
 
-function rectangulo(
-    ctx, x, y, w, h, radio
-) {
-
-    const r = Math.min(
-        radio,
-        w / 2,
-        h / 2
-    )
-
-    ctx.beginPath()
-    ctx.moveTo(x + r, y)
-    ctx.lineTo(x + w - r, y)
-    ctx.quadraticCurveTo(
-        x + w, y,
-        x + w, y + r
-    )
-    ctx.lineTo(x + w, y + h - r)
-    ctx.quadraticCurveTo(
-        x + w, y + h,
-        x + w - r, y + h
-    )
-    ctx.lineTo(x + r, y + h)
-    ctx.quadraticCurveTo(
-        x, y + h,
-        x, y + h - r
-    )
-    ctx.lineTo(x, y + r)
-    ctx.quadraticCurveTo(
-        x, y,
-        x + r, y
-    )
-    ctx.closePath()
+function menu(p){
+  return ['🌌 *ASTRO CELESTIAL*','',p+'horoscopo capricornio',p+'horoscopo mañana leo',p+'horoscopo semanal libra',
+    p+'horoscopo mensual tauro',p+'horoscopo todos', '', '💞 *Afinidad y perfil*',
+    p+'compatibilidad aries leo',p+'signo 31/12/1998',p+'zodiaco capricornio',p+'suerte piscis',
+    '', '💾 *Mi signo*',p+'misigno capricornio',p+'misigno 31/12/1998',p+'mihoroscopo',p+'mihoroscopo mañana',p+'misigno borrar',
+    '',CLAVES.map(k=>SIGNOS[k].emoji+' '+SIGNOS[k].nombre).join(' · '),'','_Contenido recreativo._'].join('\n')
 }
-
-function textoAjustado(
-    ctx,
-    texto,
-    x,
-    y,
-    ancho,
-    interlineado,
-    maxLineas = 4
-) {
-
-    const palabras = String(texto)
-        .split(/\s+/)
-
-    const lineas = []
-
-    let linea = ''
-
-    for (const palabra of palabras) {
-
-        const prueba = linea
-            ? linea + ' ' + palabra
-            : palabra
-
-        if (
-            ctx.measureText(prueba).width > ancho &&
-            linea
-        ) {
-
-            lineas.push(linea)
-            linea = palabra
-
-        } else {
-
-            linea = prueba
-        }
-    }
-
-    if (linea) lineas.push(linea)
-
-    const visibles = lineas.slice(
-        0,
-        maxLineas
-    )
-
-    if (lineas.length > maxLineas) {
-
-        let ultima =
-            visibles[visibles.length - 1]
-
-        while (
-            ctx.measureText(ultima + '…').width >
-            ancho &&
-            ultima.length
-        ) {
-            ultima = ultima.slice(0, -1)
-        }
-
-        visibles[visibles.length - 1] =
-            ultima + '…'
-    }
-
-    for (let i = 0; i < visibles.length; i++) {
-
-        ctx.fillText(
-            visibles[i],
-            x,
-            y + i * interlineado
-        )
-    }
-
-    return y + visibles.length * interlineado
+function formatoHoroscopo(s,d,online){
+  return [s.emoji+' *'+s.nombre.toUpperCase()+'* · '+d.titulo,
+    '📅 '+d.fecha,'🌌 '+s.elemento+' · '+s.planeta,'',
+    '✨ *'+d.enfoque+'*',d.general,'',
+    '❤️ *Amor* · '+d.amor,'💰 *Dinero* · '+d.dinero,'💼 *Trabajo* · '+d.trabajo,'🌿 *Bienestar* · '+d.bienestar,'',
+    '📊 Amor '+d.niveles.amor+'% · Dinero '+d.niveles.dinero+'% · Trabajo '+d.niveles.trabajo+'% · Suerte '+d.niveles.suerte+'%',
+    '🍀 Número '+d.numero+' · '+d.color,'💌 '+d.consejo,
+    ...(online?['','🌐 *Extracto complementario*','“'+online.extracto+'”','Fuente: '+online.url]:[]),
+    '', '_Contenido recreativo; los porcentajes no son mediciones reales._'].join('\n')
 }
-
-// ============================================================
-// FONDO GALÁCTICO
-// ============================================================
-
-function fondoGalactico(
-    ctx,
-    ancho,
-    alto,
-    color,
-    semilla
-) {
-
-    const fondo = ctx.createLinearGradient(
-        0, 0, ancho, alto
-    )
-
-    fondo.addColorStop(0, '#070B20')
-    fondo.addColorStop(0.5, '#191333')
-    fondo.addColorStop(1, '#090D1D')
-
-    ctx.fillStyle = fondo
-    ctx.fillRect(0, 0, ancho, alto)
-
-    const brillo = ctx.createRadialGradient(
-        ancho / 2, 140, 10,
-        ancho / 2, 140, 480
-    )
-
-    brillo.addColorStop(0, color + '40')
-    brillo.addColorStop(1, color + '00')
-
-    ctx.fillStyle = brillo
-    ctx.fillRect(0, 0, ancho, alto)
-
-    for (let i = 0; i < 130; i++) {
-
-        const x = aleatorioEstable(
-            semilla + 'x' + i,
-            0, ancho
-        )
-
-        const y = aleatorioEstable(
-            semilla + 'y' + i,
-            0, alto
-        )
-
-        const radio = aleatorioEstable(
-            semilla + 'r' + i,
-            1, 3
-        )
-
-        ctx.globalAlpha = 0.35
-        ctx.fillStyle = '#FFFFFF'
-
-        ctx.beginPath()
-        ctx.arc(x, y, radio, 0, Math.PI * 2)
-        ctx.fill()
-    }
-
-    ctx.globalAlpha = 1
+function formatoPerfil(s){
+  return [s.emoji+' *'+s.nombre.toUpperCase()+'*', '📅 '+s.fechas,'🌍 '+s.elemento+' · '+s.modalidad,'🪐 '+s.planeta,
+    '', '✨ *Cualidades*',s.cualidades,'','🌙 *Desafíos*',s.debilidades,'',
+    '💞 Afinidades tradicionales: '+s.compatibles.map(k=>SIGNOS[k].emoji+' '+SIGNOS[k].nombre).join(', '),'',
+    '_Interpretación astrológica tradicional._'].join('\n')
 }
-
-// ============================================================
-// BARRA GRÁFICA
-// ============================================================
-
-function dibujarBarra(
-    ctx,
-    nombre,
-    valor,
-    x,
-    y,
-    ancho,
-    color
-) {
-
-    fuente(ctx, 25, true)
-
-    ctx.textAlign = 'left'
-    ctx.fillStyle = '#EDEAF7'
-
-    ctx.fillText(nombre, x, y)
-
-    ctx.textAlign = 'right'
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        valor + '%',
-        x + ancho,
-        y
-    )
-
-    ctx.textAlign = 'left'
-
-    rectangulo(
-        ctx,
-        x,
-        y + 13,
-        ancho,
-        13,
-        7
-    )
-
-    ctx.fillStyle = '#35334C'
-    ctx.fill()
-
-    rectangulo(
-        ctx,
-        x,
-        y + 13,
-        ancho * valor / 100,
-        13,
-        7
-    )
-
-    ctx.fillStyle = color
-    ctx.fill()
+function formatoCompat(a,b,d){
+  return ['💞 *'+a.emoji+' '+a.nombre+' × '+b.emoji+' '+b.nombre+'*','',
+    'Afinidad: *'+d.total+'%*','', '❤️ Amor: '+d.amor+'%','🤝 Amistad: '+d.amistad+'%','🔐 Confianza: '+d.confianza+'%',
+    '💬 Comunicación: '+d.comunicacion+'%','🔥 Química: '+d.quimica+'%','',d.descripcion,'','_Resultado recreativo, no una medición real._'].join('\n')
 }
-
-// ============================================================
-// TARJETA DE HORÓSCOPO
-// ============================================================
-
-async function tarjetaHoroscopo(
-    signo,
-    datos
-) {
-
-    const W = 1000
-    const H = 1420
-
-    const canvas = createCanvas(W, H)
-    const ctx = canvas.getContext('2d')
-
-    fondoGalactico(
-        ctx, W, H,
-        signo.color,
-        signo.clave + datos.fecha
-    )
-
-    ctx.strokeStyle = signo.color
-    ctx.lineWidth = 2
-
-    rectangulo(
-        ctx, 24, 24,
-        W - 48, H - 48, 36
-    )
-
-    ctx.stroke()
-
-    // Encabezado
-
-    ctx.textAlign = 'center'
-
-    fuente(ctx, 24, true)
-
-    ctx.fillStyle = signo.color
-
-    ctx.fillText(
-        'ASTRO ULTRA',
-        W / 2,
-        75
-    )
-
-    ctx.beginPath()
-    ctx.arc(
-        W / 2, 160,
-        65, 0, Math.PI * 2
-    )
-
-    ctx.fillStyle = signo.color + '25'
-    ctx.fill()
-
-    ctx.strokeStyle = signo.color
-    ctx.stroke()
-
-    // Nombre abreviado: no depende
-    // de una fuente de emojis.
-
-    fuente(ctx, 48, true)
-
-    ctx.fillStyle = signo.color
-
-    ctx.fillText(
-        signo.nombre.slice(0, 3).toUpperCase(),
-        W / 2,
-        177
-    )
-
-    fuente(ctx, 64, true)
-
-    ctx.fillStyle = '#FFFFFF'
-
-    ctx.fillText(
-        signo.nombre.toUpperCase(),
-        W / 2,
-        300
-    )
-
-    fuente(ctx, 25)
-
-    ctx.fillStyle = '#D0CDE0'
-
-    ctx.fillText(
-        signo.elemento +
-        '  |  ' +
-        signo.planeta,
-        W / 2,
-        345
-    )
-
-    fuente(ctx, 23)
-
-    ctx.fillText(
-        datos.fecha,
-        W / 2,
-        385
-    )
-
-    // Predicción general
-
-    rectangulo(
-        ctx,
-        55, 420,
-        890, 250, 25
-    )
-
-    ctx.fillStyle = '#FFFFFF0D'
-    ctx.fill()
-
-    ctx.textAlign = 'left'
-
-    fuente(ctx, 30, true)
-
-    ctx.fillStyle = signo.color
-
-    ctx.fillText(
-        'HORÓSCOPO ' +
-        datos.titulo.toUpperCase(),
-        85,
-        465
-    )
-
-    fuente(ctx, 27)
-
-    ctx.fillStyle = '#FFFFFF'
-
-    textoAjustado(
-        ctx,
-        datos.general,
-        85, 515,
-        830, 35, 4
-    )
-
-    // Niveles recreativos
-
-    const niveles = [
-        ['Amor', datos.niveles.amor],
-        ['Dinero', datos.niveles.dinero],
-        ['Trabajo', datos.niveles.trabajo],
-        ['Suerte', datos.niveles.suerte]
-    ]
-
-    let y = 725
-
-    for (const [nombre, valor] of niveles) {
-
-        dibujarBarra(
-            ctx,
-            nombre,
-            valor,
-            85, y,
-            830,
-            signo.color
-        )
-
-        y += 75
-    }
-
-    // Número y color
-
-    const tarjetas = [
-        {
-            x: 55,
-            titulo: 'NÚMERO DE LA SUERTE',
-            valor: String(datos.numero)
-        },
-        {
-            x: 510,
-            titulo: 'COLOR DE LA SUERTE',
-            valor: datos.color
-        }
-    ]
-
-    for (const item of tarjetas) {
-
-        rectangulo(
-            ctx,
-            item.x, 1030,
-            435, 145, 25
-        )
-
-        ctx.fillStyle = '#FFFFFF10'
-        ctx.fill()
-
-        ctx.textAlign = 'center'
-
-        fuente(ctx, 20, true)
-
-        ctx.fillStyle = '#D0CDE0'
-
-        ctx.fillText(
-            item.titulo,
-            item.x + 217,
-            1070
-        )
-
-        fuente(ctx, 48, true)
-
-        ctx.fillStyle = signo.color
-
-        ctx.fillText(
-            item.valor,
-            item.x + 217,
-            1135
-        )
-    }
-
-    // Consejo
-
-    ctx.textAlign = 'center'
-
-    fuente(ctx, 23, true)
-
-    ctx.fillStyle = signo.color
-
-    ctx.fillText(
-        'CONSEJO ASTRO',
-        W / 2,
-        1220
-    )
-
-    fuente(ctx, 24)
-
-    ctx.fillStyle = '#FFFFFF'
-
-    textoAjustado(
-        ctx,
-        datos.consejo,
-        W / 2,
-        1260,
-        850, 30, 2
-    )
-
-    fuente(ctx, 20)
-
-    ctx.fillStyle = '#A7A4BC'
-
-    ctx.fillText(
-        'Contenido recreativo',
-        W / 2,
-        1340
-    )
-
-    fuente(ctx, 24, true)
-
-    ctx.fillStyle = signo.color
-
-    ctx.fillText(
-        'WHATSAPP-BOT',
-        W / 2,
-        1380
-    )
-
-    return sharp(
-        canvas.toBuffer('image/png')
-    )
-        .jpeg({ quality: 88 })
-        .toBuffer()
+async function reaccionar(conn,m,emoji){try{await conn.sendMessage(m.chat,{react:{text:emoji,key:m.key}})}catch{}}
+async function enviar(conn,m,caption,key,crear){
+  let image
+  if(CONFIG.imagenes&&crear){
+    image=mem.imagenes.get(key)
+    if(!image){try{image=crear();if(image.length<16*1024*1024)mem.imagenes.set(key,image)}
+      catch(e){console.warn('[ASTRO V3] Canvas:',e.message);image=null}}
+  }
+  return conn.sendMessage(m.chat,image?{image,mimetype:'image/jpeg',caption}:{text:caption},{quoted:m})
 }
-
-// ============================================================
-// TARJETA DE COMPATIBILIDAD
-// ============================================================
-
-async function tarjetaCompatibilidad(
-    a, b, datos
-) {
-
-    const W = 1000
-    const H = 1150
-
-    const canvas = createCanvas(W, H)
-    const ctx = canvas.getContext('2d')
-
-    fondoGalactico(
-        ctx, W, H,
-        '#FF6B9D',
-        a.clave + b.clave
-    )
-
-    ctx.textAlign = 'center'
-
-    fuente(ctx, 32, true)
-
-    ctx.fillStyle = '#FF91B8'
-
-    ctx.fillText(
-        'COMPATIBILIDAD ZODIACAL',
-        W / 2,
-        90
-    )
-
-    fuente(ctx, 48, true)
-
-    ctx.fillStyle = a.color
-
-    ctx.fillText(
-        a.nombre.toUpperCase(),
-        W / 2,
-        175
-    )
-
-    ctx.fillStyle = '#FFFFFF'
-
-    fuente(ctx, 30, true)
-
-    ctx.fillText(
-        '+',
-        W / 2,
-        220
-    )
-
-    fuente(ctx, 48, true)
-
-    ctx.fillStyle = b.color
-
-    ctx.fillText(
-        b.nombre.toUpperCase(),
-        W / 2,
-        280
-    )
-
-    // Círculo de compatibilidad
-
-    ctx.lineWidth = 18
-
-    ctx.beginPath()
-
-    ctx.arc(
-        500, 435, 110,
-        0, Math.PI * 2
-    )
-
-    ctx.strokeStyle = '#35334C'
-    ctx.stroke()
-
-    ctx.beginPath()
-
-    ctx.arc(
-        500, 435, 110,
-        -Math.PI / 2,
-        -Math.PI / 2 +
-        Math.PI * 2 * datos.total / 100
-    )
-
-    ctx.strokeStyle = '#FF6B9D'
-    ctx.lineCap = 'round'
-    ctx.stroke()
-
-    fuente(ctx, 75, true)
-
-    ctx.fillStyle = '#FFFFFF'
-
-    ctx.fillText(
-        datos.total + '%',
-        500,
-        450
-    )
-
-    fuente(ctx, 21)
-
-    ctx.fillStyle = '#E0B8CC'
-
-    ctx.fillText(
-        'AFINIDAD RECREATIVA',
-        500,
-        490
-    )
-
-    const niveles = [
-        ['Amor', datos.amor],
-        ['Amistad', datos.amistad],
-        ['Confianza', datos.confianza],
-        ['Comunicación', datos.comunicacion],
-        ['Química', datos.quimica]
-    ]
-
-    let y = 615
-
-    for (const [nombre, valor] of niveles) {
-
-        dibujarBarra(
-            ctx,
-            nombre,
-            valor,
-            85, y,
-            830,
-            '#FF6B9D'
-        )
-
-        y += 75
+const handler=async(m,{conn,text='',args=[],command='astro',usedPrefix='.',isAdmin,isOwner,isROwner})=>{
+  if(!m.chat?.endsWith('@g.us'))return
+  const cmd=normalizar(command),entrada=String(text||args.join(' ')).trim(),p=usedPrefix||'.'
+  const responder=msg=>conn.sendMessage(m.chat,{text:msg},{quoted:m})
+  if(['astro','menuastro'].includes(cmd)||cmd==='horoscopo'&&!entrada)return responder(menu(p))
+  let ident
+  try{ident=await identidad(conn,m)}catch{return}
+  const {principal,ids}=ident
+  if(!principal)return
+  const exento=Boolean(isOwner||isROwner||isAdmin||m.fromMe||m.key?.fromMe)
+  if(entrada.length>150)return responder('⚠️ Ingresá un signo o una fecha válida.')
+  if(cmd!=='misigno'&&!exento){
+    const last=Math.max(0,...ids.map(x=>mem.cooldown.get(x)||0))
+    const resto=CONFIG.cooldown-(Date.now()-last)
+    if(resto>0){
+      if(ids.some(x=>mem.avisos.has(m.chat+'|'+x)))return reaccionar(conn,m,'⏳')
+      ids.forEach(x=>mem.avisos.set(m.chat+'|'+x,true))
+      return responder('⏳ Esperá *'+Math.ceil(resto/1000)+' segundos*.')
     }
-
-    ctx.textAlign = 'center'
-
-    fuente(ctx, 23)
-
-    ctx.fillStyle = '#D0CDE0'
-
-    ctx.fillText(
-        'La compatibilidad real depende de las personas.',
-        500,
-        1030
-    )
-
-    fuente(ctx, 26, true)
-
-    ctx.fillStyle = '#FF91B8'
-
-    ctx.fillText(
-        'WHATSAPP-BOT — ASTRO ULTRA',
-        500,
-        1100
-    )
-
-    return sharp(
-        canvas.toBuffer('image/png')
-    )
-        .jpeg({ quality: 88 })
-        .toBuffer()
+  }
+  if(ids.some(x=>mem.enCurso.has(x)))return reaccionar(conn,m,'⏳')
+  ids.forEach(x=>mem.enCurso.add(x))
+  const recibido=Date.now()
+  try{
+    if(mem.workers>=CONFIG.maxConcurrent)void reaccionar(conn,m,'⏳')
+    const ok=await encolar(async()=>{
+      if(Date.now()-recibido>120000)throw Error('QUEUE_EXPIRED')
+      const instante=new Date()
+      let s=null,b=null,periodo='hoy',todos=false
+      if(cmd==='misigno'){
+        const estado=await leerBase(), guardado=obtenerGuardado(estado.datos,ident)
+        if(!entrada){
+          const signo=obtenerSigno(guardado?.signo)
+          await responder(signo?signo.emoji+' Tu signo: *'+signo.nombre+'*.':'🔮 Guardá tu signo con '+p+'misigno capricornio.')
+          return false
+        }
+        if(['borrar','eliminar'].includes(normalizar(entrada))){
+          await mutarBase((u,pares)=>ids.forEach(x=>{delete u[x];if(pares[pares[x]]===x)delete pares[pares[x]];delete pares[x]}))
+          await responder('🗑️ Tu signo guardado fue eliminado.');return false
+        }
+        s=obtenerSigno(entrada)||signoPorFecha(entrada,instante)
+        if(!s){await responder('⚠️ Ingresá un signo o una fecha válida (día/mes/año).');return false}
+        await mutarBase((u,pares)=>{
+          const pn=ids.find(x=>x.endsWith('@s.whatsapp.net')),lid=ids.find(x=>x.endsWith('@lid'))
+          if(pn&&lid){for(const x of [pn,lid]){const prev=pares[x];if(prev&&pares[prev]===x)delete pares[prev];delete pares[x]}
+            pares[pn]=lid;pares[lid]=pn}
+          const registro={signo:s.clave,actualizado:new Date().toISOString()}
+          ids.forEach(x=>{u[x]=registro})
+        })
+        await responder(s.emoji+' *'+s.nombre+'*\n✅ Signo guardado. Consultalo con '+p+'mihoroscopo.');return false
+      }
+      if(cmd==='signo')s=signoPorFecha(entrada,instante)
+      else if(['compatibilidad','compatibles'].includes(cmd)){
+        const partes=normalizar(entrada).split(/[\s+|,]+/).filter(Boolean)
+        if(partes.length===2){s=obtenerSigno(partes[0]);b=obtenerSigno(partes[1])}
+        if(!s||!b){await responder('💘 Ejemplo: '+p+'compatibilidad aries capricornio');return false}
+      }else if(cmd==='mihoroscopo'){
+        const {datos}=await leerBase();s=obtenerSigno(obtenerGuardado(datos,ident)?.signo)
+        if(!s){await responder('🔮 Primero guardá tu signo con '+p+'misigno.');return false}
+        if(entrada){periodo=obtenerPeriodo(entrada);if(!periodo){await responder('⚠️ Usá hoy, mañana, semanal o mensual.');return false}}
+      }else if(cmd==='horoscopo'){
+        const partes=normalizar(entrada).split(/\s+/)
+        if(partes.length===1&&partes[0]==='todos')todos=true
+        else if(partes.length===1)s=obtenerSigno(partes[0])
+        else if(partes.length===2){
+          const a=obtenerPeriodo(partes[0]), b=obtenerPeriodo(partes[1])
+          if(a){periodo=a;s=obtenerSigno(partes[1])}else if(b){periodo=b;s=obtenerSigno(partes[0])}
+        }
+      }else s=obtenerSigno(entrada)
+      if(!s&&!todos){await responder(cmd==='signo'?'📅 Ejemplo: '+p+'signo 31/12/1998':'🔮 Signo no reconocido. Mirá '+p+'astro.');return false}
+      await reaccionar(conn,m,s?s.emoji:'🔮')
+      if(cmd==='signo'||cmd==='zodiaco')await responder(formatoPerfil(s))
+      else if(b){
+        const d=compatibilidad(s,b)
+        await enviar(conn,m,formatoCompat(s,b,d),'compat|'+s.clave+'|'+b.clave,()=>tarjetaCompatibilidad(s,b,d))
+      }else if(cmd==='suerte'){
+        const d=generarPrediccion(s,'hoy',instante)
+        await responder([s.emoji+' *'+s.nombre+' · SUERTE*','📅 '+d.fecha,'','🍀 *'+d.niveles.suerte+'%*',
+          '🔢 Número: '+d.numero+' · 🎨 '+d.color,'💌 '+d.consejo,'','_Resultado recreativo._'].join('\n'))
+      }else if(todos){
+        const fecha=fechaUY(instante),resultados=CLAVES.map(k=>{const s=obtenerSigno(k);return {s,d:generarPrediccion(s,'hoy',instante)}})
+        const caption='🌌 *LOS 12 SIGNOS*\n📅 '+fechaBonita(fecha)+'\n\n'+resultados.map(({s,d})=>
+          s.emoji+' *'+s.nombre+'* · '+d.niveles.suerte+'%\n'+d.general).join('\n\n')+'\n\n_Contenido recreativo local._'
+        await enviar(conn,m,caption,'todos|'+fecha,()=>tarjetaTodos(resultados,fecha))
+      }else{
+        const d=generarPrediccion(s,periodo,instante),online=await consultarWeb(s,periodo,d)
+        await enviar(conn,m,formatoHoroscopo(s,d,online),'horoscopo|'+s.clave+'|'+periodo+'|'+d.clave,()=>tarjetaHoroscopo(s,d))
+      }
+      await reaccionar(conn,m,'🌠');return true
+    })
+    if(ok&&!exento)ids.forEach(x=>mem.cooldown.set(x,Date.now()))
+  }catch(e){
+    console.error('[ASTRO V3]',e.response?.status||e.code||e.message)
+    await reaccionar(conn,m,'❌')
+    const errores={QUEUE_FULL:'⏳ Hay varias consultas en espera. Probá en unos segundos.',
+      QUEUE_EXPIRED:'⏳ La consulta demoró demasiado. Intentá otra vez.',
+      DB_READ_ONLY:'⚠️ La base de signos no está disponible para escribir. Los datos existentes no se modificaron.'}
+    await responder(errores[e.message]||'⚠️ No pude completar la consulta zodiacal. Intentá nuevamente.').catch(()=>{})
+  }finally{ids.forEach(x=>mem.enCurso.delete(x))}
 }
-
-// ============================================================
-// MENÚ PRINCIPAL
-// ============================================================
-
-function menu(prefix) {
-
-    return `
-╭━━━〔 🔮 *ASTRO ULTRA V2* 〕━━━⬣
-┃
-┃ 🤖 WhatsApp-Bot
-┃ 👑 Anónimo🐼
-┃ 🌌 Sistema zodiacal
-┃
-┣━━〔 🔮 HORÓSCOPOS 〕━━┫
-┃
-┃ ${prefix}horoscopo aries
-┃ ${prefix}horoscopo mañana leo
-┃ ${prefix}horoscopo semanal libra
-┃ ${prefix}horoscopo mensual tauro
-┃ ${prefix}horoscopo todos
-┃
-┣━━〔 💘 COMPATIBILIDAD 〕━━┫
-┃
-┃ ${prefix}compatibilidad aries leo
-┃ ${prefix}compatibilidad tauro virgo
-┃
-┣━━〔 🌠 INFORMACIÓN 〕━━┫
-┃
-┃ ${prefix}signo 31/12/1998
-┃ ${prefix}zodiaco capricornio
-┃ ${prefix}suerte piscis
-┃
-┣━━〔 💾 PERFIL PERSONAL 〕━━┫
-┃
-┃ ${prefix}misigno capricornio
-┃ ${prefix}misigno 31/12/1998
-┃ ${prefix}mihoroscopo
-┃ ${prefix}mihoroscopo mañana
-┃ ${prefix}misigno borrar
-┃
-┣━━〔 ♈ LOS 12 SIGNOS 〕━━┫
-┃
-${CLAVES.map(id =>
-    '┃ ' +
-    SIGNOS[id].emoji + ' ' +
-    SIGNOS[id].nombre
-).join('\n')}
-┃
-┣━━〔 ⚙️ SISTEMA 〕━━┫
-┃
-┃ 🎨 Tarjetas personalizadas
-┃ 🌐 Consulta online diaria
-┃ 🧠 Alternativa offline
-┃ 💾 Memoria permanente
-┃ 👑 Admins sin cooldown
-┃ 🔑 Sin API Key
-┃
-╰━━━〔 🐼 WHATSAPP-BOT 〕━━━⬣
-
-_Contenido astrológico recreativo._
-`.trim()
-}
-
-// ============================================================
-// FORMATO HORÓSCOPO
-// ============================================================
-
-function formatoHoroscopo(signo, datos) {
-
-    return `
-╭━━〔 ${signo.emoji} *${signo.nombre.toUpperCase()}* 〕━━╮
-┃
-┃ 📅 ${datos.fecha}
-┃ 🌌 ${datos.titulo}
-┃ 🌍 Elemento: ${signo.elemento}
-┃ 🪐 Planeta: ${signo.planeta}
-┃
-┣━━〔 🔮 GENERAL 〕━━┫
-
-${datos.general}
-
-┣━━〔 ❤️ AMOR 〕━━┫
-
-${datos.amor}
-
-┣━━〔 💰 DINERO 〕━━┫
-
-${datos.dinero}
-
-┣━━〔 💼 TRABAJO 〕━━┫
-
-${datos.trabajo}
-
-┣━━〔 🌿 BIENESTAR 〕━━┫
-
-${datos.bienestar}
-
-┣━━〔 📊 ENERGÍAS 〕━━┫
-┃
-┃ ❤️ Amor: ${datos.niveles.amor}%
-┃ ${barra(datos.niveles.amor)}
-┃
-┃ 💰 Dinero: ${datos.niveles.dinero}%
-┃ ${barra(datos.niveles.dinero)}
-┃
-┃ 💼 Trabajo: ${datos.niveles.trabajo}%
-┃ ${barra(datos.niveles.trabajo)}
-┃
-┃ 🍀 Suerte: ${datos.niveles.suerte}%
-┃ ${barra(datos.niveles.suerte)}
-┃
-┣━━〔 🍀 TU SUERTE 〕━━┫
-┃
-┃ 🔢 Número: ${datos.numero}
-┃ 🎨 Color: ${datos.color}
-┃
-┣━━〔 💌 CONSEJO 〕━━┫
-
-${datos.consejo}
-
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-
-🌐 General: ${datos.fuente}
-✨ Otras secciones y porcentajes recreativos.
-`.trim()
-}
-
-// ============================================================
-// ENVIAR HORÓSCOPO
-// ============================================================
-
-async function enviarHoroscopo(
-    conn, m, signo, periodo
-) {
-
-    const datos = await obtenerHoroscopo(
-        signo,
-        periodo
-    )
-
-    const caption = formatoHoroscopo(
-        signo,
-        datos
-    )
-
-    let imagen = null
-
-    if (CONFIG.imagenes) {
-
-        try {
-
-            imagen = await tarjetaHoroscopo(
-                signo,
-                datos
-            )
-
-        } catch (error) {
-
-            console.error(
-                '[ASTRO] Canvas:',
-                error.message
-            )
-        }
-    }
-
-    if (imagen) {
-
-        return conn.sendMessage(
-            m.chat,
-            {
-                image: imagen,
-                caption
-            },
-            {
-                quoted: m
-            }
-        )
-    }
-
-    return conn.sendMessage(
-        m.chat,
-        {
-            text: caption
-        },
-        {
-            quoted: m
-        }
-    )
-}
-
-// ============================================================
-// REACCIONES
-// ============================================================
-
-async function reaccionar(conn, m, emoji) {
-
-    try {
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                react: {
-                    text: emoji,
-                    key: m.key
-                }
-            }
-        )
-
-    } catch {}
-}
-
-// ============================================================
-// HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (
-    m,
-    {
-        conn,
-        text = '',
-        command = '',
-        usedPrefix = '.',
-        isAdmin,
-        isOwner,
-        isROwner
-    }
-) => {
-
-    if (!m.isGroup) return
-
-    if (
-        !String(m.chat || '')
-            .endsWith('@g.us')
-    ) {
-        return
-    }
-
-    const comando = normalizar(command)
-    const entrada = String(text || '').trim()
-
-    const responder = contenido =>
-        conn.sendMessage(
-            m.chat,
-            { text: contenido },
-            { quoted: m }
-        )
-
-    const usuario = await obtenerUsuario(
-        conn,
-        m
-    )
-
-    if (!usuario) return
-
-    const exento =
-        isAdmin === true ||
-        isOwner === true ||
-        isROwner === true ||
-        m.fromMe === true
-
-    // ========================================================
-    // MENÚ
-    // ========================================================
-
-    if (
-        comando === 'astro' ||
-        comando === 'menuastro' ||
-        (
-            comando === 'horoscopo' &&
-            !entrada
-        )
-    ) {
-
-        return responder(
-            menu(usedPrefix)
-        )
-    }
-
-    // ========================================================
-    // GUARDAR SIGNO PERSONAL
-    // ========================================================
-
-    if (comando === 'misigno') {
-
-        if (!entrada) {
-
-            const guardado =
-                database.usuarios[usuario]
-
-            const signo = guardado
-                ? obtenerSigno(guardado.signo)
-                : null
-
-            if (signo) {
-
-                return responder(
-                    `${signo.emoji} Tu signo guardado es *${signo.nombre}*.`
-                )
-            }
-
-            return responder(
-                '🔮 Guardá tu signo con:\n\n' +
-                `${usedPrefix}misigno capricornio\n` +
-                `${usedPrefix}misigno 31/12/1998`
-            )
-        }
-
-        if (
-            ['borrar', 'eliminar']
-                .includes(normalizar(entrada))
-        ) {
-
-            delete database.usuarios[usuario]
-
-            guardarBase()
-
-            return responder(
-                '🗑️ Tu signo guardado fue eliminado.'
-            )
-        }
-
-        const signo =
-            obtenerSigno(entrada) ||
-            signoPorFecha(entrada)
-
-        if (!signo) {
-
-            return responder(
-                '⚠️ Ingresá un signo o una fecha válida.'
-            )
-        }
-
-        // Solo se guarda el signo.
-        // No se almacena la fecha de nacimiento.
-
-        database.usuarios[usuario] = {
-            signo: signo.clave,
-            actualizado: new Date().toISOString()
-        }
-
-        guardarBase()
-
-        return responder(
-            `💾 Signo guardado: ${signo.emoji} *${signo.nombre}*\n\n` +
-            `Consultalo con ${usedPrefix}mihoroscopo`
-        )
-    }
-
-    // ========================================================
-    // VALIDAR CONSULTA
-    // ========================================================
-
-    let signo = null
-    let segundoSigno = null
-    let periodo = 'hoy'
-    let todos = false
-
-    if (comando === 'signo') {
-
-        signo = signoPorFecha(entrada)
-
-        if (!signo) {
-
-            return responder(
-                `⚠️ Ejemplo: ${usedPrefix}signo 31/12/1998`
-            )
-        }
-
-    } else if (
-        comando === 'compatibilidad' ||
-        comando === 'compatibles'
-    ) {
-
-        const partes = normalizar(entrada)
-            .replace(/[+|,]/g, ' ')
-            .split(/\s+/)
-            .filter(Boolean)
-
-        if (partes.length !== 2) {
-
-            return responder(
-                `💘 Ejemplo: ${usedPrefix}compatibilidad aries capricornio`
-            )
-        }
-
-        signo = obtenerSigno(partes[0])
-
-        segundoSigno = obtenerSigno(
-            partes[1]
-        )
-
-        if (!signo || !segundoSigno) {
-
-            return responder(
-                '⚠️ Ingresá dos signos zodiacales válidos.'
-            )
-        }
-
-    } else if (comando === 'mihoroscopo') {
-
-        const guardado =
-            database.usuarios[usuario]
-
-        signo = guardado
-            ? obtenerSigno(guardado.signo)
-            : null
-
-        if (!signo) {
-
-            return responder(
-                `⚠️ Primero guardá tu signo con ${usedPrefix}misigno`
-            )
-        }
-
-        if (entrada) {
-
-            periodo = obtenerPeriodo(entrada)
-
-            if (!periodo) {
-
-                return responder(
-                    '⚠️ Usá hoy, mañana, semanal o mensual.'
-                )
-            }
-        }
-
-    } else if (comando === 'horoscopo') {
-
-        const partes = normalizar(entrada)
-            .split(/\s+/)
-            .filter(Boolean)
-
-        if (
-            partes.length === 1 &&
-            partes[0] === 'todos'
-        ) {
-
-            todos = true
-
-        } else if (partes.length === 1) {
-
-            signo = obtenerSigno(partes[0])
-
-        } else if (partes.length === 2) {
-
-            const primero = obtenerPeriodo(
-                partes[0]
-            )
-
-            const segundo = obtenerPeriodo(
-                partes[1]
-            )
-
-            if (primero) {
-
-                periodo = primero
-                signo = obtenerSigno(partes[1])
-
-            } else if (segundo) {
-
-                periodo = segundo
-                signo = obtenerSigno(partes[0])
-            }
-        }
-
-    } else {
-
-        signo = obtenerSigno(entrada)
-    }
-
-    if (!signo && !todos) {
-
-        return responder(
-            '⚠️ Signo no reconocido.\n\n' +
-            `Usá ${usedPrefix}astro para ver el menú.`
-        )
-    }
-
-    // ========================================================
-    // COOLDOWN — ADMINS Y OWNERS EXENTOS
-    // ========================================================
-
-    const ahora = Date.now()
-
-    for (const [id, tiempo] of cooldowns) {
-
-        if (ahora - tiempo >= CONFIG.cooldown) {
-            cooldowns.delete(id)
-        }
-    }
-
-    for (const [id, tiempo] of avisos) {
-
-        if (ahora - tiempo >= 15000) {
-            avisos.delete(id)
-        }
-    }
-
-    if (!exento) {
-
-        const ultimo =
-            cooldowns.get(usuario) || 0
-
-        const restante =
-            CONFIG.cooldown - (ahora - ultimo)
-
-        if (restante > 0) {
-
-            const claveAviso =
-                m.chat + '|' + usuario
-
-            if (!avisos.has(claveAviso)) {
-
-                avisos.set(
-                    claveAviso,
-                    ahora
-                )
-
-                return responder(
-                    '⏳ Los astros también descansan. ' +
-                    `Esperá ${Math.ceil(restante / 1000)} segundos.`
-                )
-            }
-
-            return reaccionar(
-                conn,
-                m,
-                '⏳'
-            )
-        }
-    }
-
-    // ========================================================
-    // PROTECCIÓN CONTRA PROCESOS SIMULTÁNEOS
-    // ========================================================
-
-    if (procesando.has(usuario)) return
-
-    if (
-        procesando.size >= CONFIG.maxConcurrent
-    ) {
-
-        return reaccionar(
-            conn,
-            m,
-            '⏳'
-        )
-    }
-
-    procesando.add(usuario)
-
-    try {
-
-        await reaccionar(
-            conn,
-            m,
-            signo ? signo.emoji : '🔮'
-        )
-
-        // ====================================================
-        // CALCULAR SIGNO / INFORMACIÓN ZODIACAL
-        // ====================================================
-
-        if (
-            comando === 'signo' ||
-            comando === 'zodiaco'
-        ) {
-
-            await responder(`
-╭━━〔 ${signo.emoji} *${signo.nombre.toUpperCase()}* 〕━━╮
-┃
-┃ 📅 ${signo.fechas}
-┃ 🌍 Elemento: ${signo.elemento}
-┃ 🪐 Planeta: ${signo.planeta}
-┃ 🌌 Modalidad: ${signo.modalidad}
-┃
-┣━━〔 💎 CUALIDADES 〕━━┫
-
-${signo.cualidades}
-
-┣━━〔 🌑 DEBILIDADES 〕━━┫
-
-${signo.debilidades}
-
-┣━━〔 💘 AFINIDADES 〕━━┫
-┃
-${signo.compatibles.map(id =>
-    '┃ ' +
-    SIGNOS[id].emoji + ' ' +
-    SIGNOS[id].nombre
-).join('\n')}
-┃
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-
-_Interpretación astrológica tradicional._
-`.trim())
-
-        // ====================================================
-        // COMPATIBILIDAD
-        // ====================================================
-
-        } else if (segundoSigno) {
-
-            const datos = compatibilidad(
-                signo,
-                segundoSigno
-            )
-
-            const caption = `
-╭━━〔 💘 *COMPATIBILIDAD* 〕━━╮
-┃
-┃ ${signo.emoji} ${signo.nombre}
-┃ ❤️
-┃ ${segundoSigno.emoji} ${segundoSigno.nombre}
-┃
-┃ 💞 Afinidad: *${datos.total}%*
-┃
-┣━━〔 📊 RESULTADOS 〕━━┫
-┃
-┃ ❤️ Amor: ${datos.amor}%
-┃ ${barra(datos.amor)}
-┃
-┃ 🤝 Amistad: ${datos.amistad}%
-┃ ${barra(datos.amistad)}
-┃
-┃ 🔐 Confianza: ${datos.confianza}%
-┃ ${barra(datos.confianza)}
-┃
-┃ 💬 Comunicación: ${datos.comunicacion}%
-┃ ${barra(datos.comunicacion)}
-┃
-┃ 🔥 Química: ${datos.quimica}%
-┃ ${barra(datos.quimica)}
-┃
-┣━━〔 🔮 INTERPRETACIÓN 〕━━┫
-
-${datos.descripcion}
-
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-
-_Porcentajes recreativos, no mediciones reales._
-`.trim()
-
-            let imagen = null
-
-            if (CONFIG.imagenes) {
-
-                try {
-
-                    imagen =
-                        await tarjetaCompatibilidad(
-                            signo,
-                            segundoSigno,
-                            datos
-                        )
-
-                } catch (error) {
-
-                    console.error(
-                        '[ASTRO] Canvas:',
-                        error.message
-                    )
-                }
-            }
-
-            if (imagen) {
-
-                await conn.sendMessage(
-                    m.chat,
-                    {
-                        image: imagen,
-                        caption
-                    },
-                    {
-                        quoted: m
-                    }
-                )
-
-            } else {
-
-                await responder(caption)
-            }
-
-        // ====================================================
-        // SUERTE
-        // ====================================================
-
-        } else if (comando === 'suerte') {
-
-            const datos = generarPrediccion(
-                signo,
-                'hoy'
-            )
-
-            await responder(`
-╭━━〔 🍀 *SUERTE ZODIACAL* 〕━━╮
-┃
-┃ ${signo.emoji} ${signo.nombre}
-┃ 📅 ${datos.fecha}
-┃
-┃ 🔢 Número: *${datos.numero}*
-┃ 🎨 Color: *${datos.color}*
-┃ 🍀 Suerte: *${datos.niveles.suerte}%*
-┃
-┃ ${barra(datos.niveles.suerte)}
-┃
-┣━━〔 💌 CONSEJO 〕━━┫
-
-${datos.consejo}
-
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-
-_Resultado recreativo._
-`.trim())
-
-        // ====================================================
-        // LOS 12 SIGNOS
-        // Un solo mensaje, sin spam.
-        // ====================================================
-
-        } else if (todos) {
-
-            const resultados = []
-
-            for (const clave of CLAVES) {
-
-                const actual =
-                    obtenerSigno(clave)
-
-                const datos =
-                    generarPrediccion(
-                        actual,
-                        'hoy'
-                    )
-
-                resultados.push(
-                    `${actual.emoji} *${actual.nombre}*\n` +
-                    `${datos.general}\n` +
-                    `🍀 Suerte: ${datos.niveles.suerte}%`
-                )
-            }
-
-            await responder(`
-╭━━〔 🌌 *LOS 12 SIGNOS* 〕━━╮
-
-📅 ${fechaBonita()}
-
-${resultados.join('\n\n')}
-
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-
-_Resumen recreativo generado localmente._
-`.trim())
-
-        // ====================================================
-        // HORÓSCOPO COMPLETO
-        // ====================================================
-
-        } else {
-
-            await enviarHoroscopo(
-                conn,
-                m,
-                signo,
-                periodo
-            )
-        }
-
-        if (!exento) {
-
-            cooldowns.set(
-                usuario,
-                Date.now()
-            )
-        }
-
-        await reaccionar(
-            conn,
-            m,
-            '🌠'
-        )
-
-    } catch (error) {
-
-        console.error(
-            '[ASTRO ULTRA] ERROR:',
-            error.message
-        )
-
-        if (
-            error.output &&
-            error.output.statusCode === 428
-        ) {
-            return
-        }
-
-        await reaccionar(
-            conn,
-            m,
-            '❌'
-        )
-
-        try {
-
-            await responder(
-                '⚠️ No pude completar la consulta zodiacal. Intentá nuevamente.'
-            )
-
-        } catch {}
-
-    } finally {
-
-        procesando.delete(usuario)
-    }
-}
-
-// ============================================================
-// REGISTRO DEL PLUGIN
-// ============================================================
-
-handler.help = [
-    'astro',
-    'horoscopo <signo>',
-    'horoscopo mañana <signo>',
-    'horoscopo semanal <signo>',
-    'horoscopo mensual <signo>',
-    'horoscopo todos',
-    'signo <fecha>',
-    'zodiaco <signo>',
-    'compatibilidad <signo> <signo>',
-    'suerte <signo>',
-    'misigno <signo>',
-    'mihoroscopo'
-]
-
-handler.tags = ['entretenimiento']
-
-handler.command =
-    /^(astro|menuastro|horoscopo|horóscopo|signo|zodiaco|compatibilidad|compatibles|suerte|misigno|mihoroscopo)$/i
-
-handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
-
-console.log(
-    '[ASTRO ULTRA V2] Sistema zodiacal cargado.'
-)
-
+handler.help=['astro','horoscopo <signo>','horoscopo mañana <signo>','horoscopo semanal <signo>','horoscopo mensual <signo>','horoscopo todos','signo <fecha>','zodiaco <signo>','compatibilidad <signo> <signo>','suerte <signo>','misigno <signo>','mihoroscopo']
+handler.tags=['entretenimiento']
+handler.command=/^(astro|menuastro|horoscopo|horóscopo|signo|zodiaco|compatibilidad|compatibles|suerte|misigno|mihoroscopo)$/i
+handler.group=true
 export default handler

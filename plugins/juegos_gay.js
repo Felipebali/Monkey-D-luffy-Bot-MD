@@ -1,8 +1,8 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — TEST GAY ULTRA V2.2
- * Rainbow Mention Edition
+ * WHATSAPP-BOT — TEST GAY ULTRA V3.0
+ * Rainbow Galaxy Edition
  * ============================================================
  * Imagen con mención real.
  * Compatible con PN y LID.
@@ -17,11 +17,25 @@
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
+import { LRUCache } from 'lru-cache'
 
 const require = createRequire(import.meta.url)
 
-const procesando = new Set()
-const avisos = new Map()
+const KEY = Symbol.for('whatsapp-bot.rainbow.v3')
+if (!globalThis[KEY]) globalThis[KEY] = {
+    procesando: new Set(), avisos: new Map(),
+    mensajes: new LRUCache({ max: 5000, ttl: 120000 })
+}
+const { procesando, avisos, mensajes } = globalThis[KEY]
+async function conTimeout(fn, ms = 2500) {
+    let timer
+    try {
+        return await Promise.race([
+            Promise.resolve().then(fn),
+            new Promise(resolve => { timer = setTimeout(() => resolve(null), ms) })
+        ])
+    } finally { clearTimeout(timer) }
+}
 
 let FUENTE = 'sans-serif'
 
@@ -42,7 +56,7 @@ try {
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.2 ULTRA',
+    version: '3.0 ULTRA',
     width: 1000,
     height: 1150,
     maxConcurrent: 3,
@@ -566,7 +580,7 @@ function dibujarFondo(ctx, W, H) {
     // ✨ PARTÍCULAS MULTICOLOR
     // ========================================================
 
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 85; i++) {
 
         ctx.globalAlpha =
             randomInt(10, 55) / 100
@@ -591,7 +605,7 @@ function dibujarFondo(ctx, W, H) {
 
     // Estrellas decorativas.
 
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 14; i++) {
 
         estrella(
             ctx,
@@ -610,7 +624,7 @@ function dibujarFondo(ctx, W, H) {
 
     ctx.globalAlpha = 0.10
 
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 10; i++) {
 
         corazon(
             ctx,
@@ -724,14 +738,14 @@ function crearImagen(nombre, porcentaje) {
 
     texto(
         ctx,
-        'TEST GAY ULTRA',
+        'RAINBOW ULTRA',
         500, 250, 65,
         '#FFFFFF'
     )
 
     texto(
         ctx,
-        'RAINBOW PREMIUM EDITION',
+        'RAINBOW GALAXY EDITION',
         500, 305, 25,
         '#E9B8FF'
     )
@@ -963,14 +977,14 @@ function crearImagen(nombre, porcentaje) {
 
     texto(
         ctx,
-        'WHATSAPP-BOT • RAINBOW EDITION',
+        'WHATSAPP-BOT • RAINBOW GALAXY',
         500, 1080, 23,
         '#E9B8FF'
     )
 
     texto(
         ctx,
-        'Resultado aleatorio • Solo diversión',
+        'Brillo aleatorio • No mide orientación sexual',
         500, 1107, 17,
         '#CBD5E1'
     )
@@ -1001,7 +1015,7 @@ const handler = async (
         return
     }
 
-    const prefijo = usedPrefix || '.'
+    const prefijo = '.'
 
     // ========================================================
     // 🎮 JUEGOS DESACTIVADOS — AVISO
@@ -1020,7 +1034,10 @@ const handler = async (
     // 🛡️ EVITAR SOLICITUDES SIMULTÁNEAS
     // ========================================================
 
-    if (procesando.has(m.sender)) return
+    const clave = m.key?.id || m.id
+    const id = clave ? `${m.chat}:${clave}` : null
+    if (id && mensajes.has(id)) return
+    if (procesando.has(m.chat)) return
 
     if (
         procesando.size >= CONFIG.maxConcurrent
@@ -1029,7 +1046,8 @@ const handler = async (
         return
     }
 
-    procesando.add(m.sender)
+    procesando.add(m.chat)
+    if (id) mensajes.set(id, true)
 
     try {
 
@@ -1038,10 +1056,14 @@ const handler = async (
         // Prioridad: citado > mencionado > autor.
         // ====================================================
 
-        let who =
-            (m.quoted && m.quoted.sender) ||
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            m.sender
+        // El resultado es personal; no atribuir orientación a terceros.
+        let who = m.sender
+        const objetivo = m.quoted?.sender || m.mentionedJid?.[0]
+        if (objetivo && normalizarJid(objetivo) !== normalizarJid(who)) {
+            return await conn.sendMessage(m.chat, {
+                text: '🌈 Cada participante puede usar *.gay* para sortear su propio nivel de brillo. No es un test de orientación sexual.'
+            }, { quoted: m })
+        }
 
         if (!who) return
 
@@ -1056,7 +1078,7 @@ const handler = async (
             ) {
 
                 const jid =
-                    await conn.decodeJid(who)
+                    await conTimeout(() => conn.decodeJid(who))
 
                 if (jid) {
 
@@ -1094,7 +1116,7 @@ const handler = async (
             ) {
 
                 const resultado =
-                    await conn.getName(who)
+                    await conTimeout(() => conn.getName(who))
 
                 if (resultado) {
 
@@ -1179,7 +1201,7 @@ const handler = async (
             {
                 image: imagen,
 
-                caption: `🌈 ${mention}`,
+                caption: `🌈 ${mention}\n✨ Nivel de brillo: *${porcentaje}%*\nResultado aleatorio; no mide orientación sexual.`,
 
                 mentions: [
                     who
@@ -1198,7 +1220,7 @@ const handler = async (
 
     } finally {
 
-        procesando.delete(m.sender)
+        procesando.delete(m.chat)
     }
 }
 
@@ -1209,8 +1231,7 @@ const handler = async (
 handler.command = /^gay$/i
 
 handler.help = [
-    'gay',
-    'gay @usuario'
+    'gay'
 ]
 
 handler.tags = [
@@ -1219,9 +1240,5 @@ handler.tags = [
 ]
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

@@ -76,9 +76,9 @@ const handler = async (m, { conn, usedPrefix } = {}) => {
                 `💚 ${p}fiel / ${p}fidelidad / ${p}testfiel`, `💔 ${p}infiel`,
                 `🦊 ${p}zorro / ${p}zorra`,
                 `🌈 ${p}gay — Brillo personal`,
-                `💅 ${p}brillo / ${p}trolo`, `🔥 ${p}picardia / ${p}puta / ${p}puto`,
+                `💅 ${p}trolo`, `🔥 ${p}puto / ${p}puta`,
                 'Mencioná o citá en los tests compatibles.',
-                `${p}gay y ${p}picardia (y sus alias) son de uso personal.`,
+                `${p}gay, ${p}puto y ${p}puta son de uso personal.`,
                 'No representan características reales.'
             ]),
             bloque('📊 *RANKINGS Y PERFILES*', [

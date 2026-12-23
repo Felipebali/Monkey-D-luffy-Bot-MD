@@ -1,28 +1,11 @@
-
-// 📂 plugins/juegos-verdadoreto.js
-// ============================================================
-// 🔥 WHATSAPP-BOT — VERDAD O RETO ULTRA V6.0
-// 🌶️ INFERNO EDITION
-// ============================================================
-
+/**
+ * WHATSAPP-BOT — VERDAD O RETO ULTRA V7.0 | INFERNO CLUB
+ * Node.js 24 · Baileys ESM · lru-cache
+ * Inscripción voluntaria, desafíos individuales o por rondas.
+ * Conserva global.db.data.truthDareWorld.
+ */
 import { randomInt } from 'node:crypto'
-
-const CONFIG = {
-    aviso: 15000,
-    espera: 60000,
-    desafio: 120000,
-    envio: 15000,
-    cooldown: 5000,
-    ocupado: 15000,
-    maxGrupos: 1000,
-    maxJugadores: 100,
-    avisoElegir: 15000,
-    avisoDesafio: 30000
-}
-
-// ============================================================
-// 🌶️ 160 VERDADES Y RETOS
-// ============================================================
+import { LRUCache } from 'lru-cache'
 
 const BANCO = {
     verdad: {
@@ -224,2049 +207,733 @@ const BANCO = {
     }
 }
 
-// ============================================================
-// 💾 VARIABLES Y UTILIDADES
-// ============================================================
-
-const CATS = Object.keys(BANCO.verdad)
-
-const TOTAL = Object.values(BANCO)
-    .flatMap(b => Object.values(b))
-    .reduce((n, a) => n + a.length, 0)
-
-const ALIAS = {
-    diversion: 'coqueteo',
-    amistad: 'confesiones',
-    creatividad: 'indirectas',
-    gustos: 'citas',
-    personalidad: 'amor',
-    locuras: 'atrevimiento'
+const EXTRA = {
+  "verdad": {
+    "coqueteo": [
+      "¿Cuál sería la indirecta más torpe que podrías mandar?",
+      "¿Te cuesta más recibir un cumplido o devolverlo?",
+      "¿Qué te hace sonreír cuando conocés a alguien?",
+      "¿Preferís el humor espontáneo o el misterio?",
+      "¿Qué detalle convertiría una charla común en una memorable?"
+    ],
+    "confesiones": [
+      "¿Qué cliché romántico te da vergüenza admitir que te gusta?",
+      "¿Qué canción te recuerda una etapa linda?",
+      "¿Alguna vez preparaste una respuesta ingeniosa y se te olvidó?",
+      "¿Qué harías diferente en tu próxima cita?",
+      "¿Qué consejo sobre amor te habría servido antes?"
+    ],
+    "amor": [
+      "¿Qué gesto de cariño vale más que un regalo?",
+      "¿Qué es para vos la confianza en una pareja?",
+      "¿Qué plan cotidiano te parece especialmente romántico?",
+      "¿Qué límite te parece fundamental en una relación?",
+      "¿Qué aprendiste de una historia de amor, real o ficticia?"
+    ],
+    "citas": [
+      "¿Un picnic o una noche de películas?",
+      "¿Qué harías si una cita se cancela por lluvia?",
+      "¿Cuál es tu tema de conversación favorito para romper el hielo?",
+      "¿Qué postre pedirías para compartir si ambos quisieran?",
+      "¿Qué cita de una película te gustaría recrear?"
+    ],
+    "indirectas": [
+      "¿Qué canción usarías como indirecta sin nombrar a nadie?",
+      "¿Qué mensaje simpático te gustaría recibir un lunes?",
+      "¿Te das cuenta de las indirectas o necesitás claridad?",
+      "¿Qué emoji te representa cuando alguien te gusta?",
+      "¿Qué frase romántica te parecería demasiado cursi?"
+    ],
+    "atrevimiento": [
+      "¿Te animarías a tomar la iniciativa para organizar una cita?",
+      "¿Qué cumplido inesperado te haría reír?",
+      "¿Cuándo te sale mejor el ingenio: cuando tenés confianza o cuando hay nervios?",
+      "¿Qué pregunta inesperada harías para conocer mejor a alguien?",
+      "¿Cuál sería tu respuesta si te invitaran a bailar y no supieras bailar?"
+    ],
+    "besos": [
+      "¿Qué preferís en una escena romántica: la música o la conversación?",
+      "¿Qué escena de película te parece tierna?",
+      "¿Qué importa más en un primer beso: la confianza o el lugar?",
+      "¿Te daría más vergüenza pedir un beso o recibir un cumplido?",
+      "¿Qué gesto sin palabras puede expresar cariño?"
+    ],
+    "secretos": [
+      "¿Qué talento escondido te gustaría tener?",
+      "¿Qué gusto musical sorprendería a tus amistades?",
+      "¿Qué personaje ficticio te parecía genial cuando eras más joven?",
+      "¿Qué hábito gracioso tenés cuando estás nervioso?",
+      "¿Qué plan sencillo te alegra aunque no lo digas?"
+    ]
+  },
+  "reto": {
+    "coqueteo": [
+      "Inventá un piropo que incluya una medialuna.",
+      "Escribí una invitación a tomar mate en tono de película épica.",
+      "Creá una frase de conquista usando solamente seis palabras.",
+      "Inventá un anuncio romántico como si fuera un pronóstico del tiempo.",
+      "Escribí una frase coqueta que termine con un chiste."
+    ],
+    "confesiones": [
+      "Inventá una confesión romántica narrada por un gato.",
+      "Completá: Mi corazón tiene un problema con…",
+      "Inventá el peor consejo romántico y después corregilo.",
+      "Escribí una anécdota graciosa de una cita ficticia.",
+      "Contá algo simpático que te haga feliz, sin mencionar personas."
+    ],
+    "amor": [
+      "Inventá un contrato de cariño con tres cláusulas divertidas.",
+      "Escribí una dedicatoria romántica a un personaje de ficción.",
+      "Creá una declaración de amor que incluya lluvia y café.",
+      "Inventá el nombre de una pareja de dibujos animados.",
+      "Describí el cariño en una rima de dos líneas."
+    ],
+    "citas": [
+      "Diseñá una cita perfecta con un presupuesto imaginario de 100 pesos.",
+      "Inventá una cita sorpresa en un planeta ficticio.",
+      "Proponé un plan romántico para un día de tormenta.",
+      "Describí una cita divertida sin usar la letra A.",
+      "Inventá el menú de una cafetería para una cita de película."
+    ],
+    "indirectas": [
+      "Escribí una indirecta que parezca una receta de cocina.",
+      "Convertí una invitación a salir en un titular de diario.",
+      "Usá cuatro emojis para representar un flechazo ficticio.",
+      "Inventá una indirecta en verso que rime con corazón.",
+      "Escribí una frase misteriosa que termine en una invitación a merendar."
+    ],
+    "atrevimiento": [
+      "Inventá una frase de película para un encuentro con un crush imaginario.",
+      "Hacé un discurso de tres líneas como campeón del coqueteo.",
+      "Completá: Si esto fuera una telenovela…",
+      "Inventá una respuesta divertida a un cumplido ficticio.",
+      "Creá un piropo que no se refiera al aspecto físico."
+    ],
+    "besos": [
+      "Inventá un título de canción sobre un primer beso de película.",
+      "Escribí un diálogo corto en el que alguien pregunta si puede dar un beso.",
+      "Describí una escena romántica usando tres emojis y nada más.",
+      "Inventá un verso que rime con sonrisa.",
+      "Escribí una despedida tierna para dos personajes ficticios."
+    ],
+    "secretos": [
+      "Inventá una revelación absurda que termine en una carcajada.",
+      "Escribí el diario de un corazón enamorado de la pizza.",
+      "Completá: Mi secreto mejor guardado es… (puede ser inventado).",
+      "Inventá tres pistas para que adivinen un personaje romántico ficticio.",
+      "Contá una historia inventada de un mensaje enviado por error."
+    ]
+  }
 }
+for (const tipo of Object.keys(EXTRA)) for (const cat of Object.keys(EXTRA[tipo])) BANCO[tipo][cat].push(...EXTRA[tipo][cat])
 
-const COMMANDS = [
-    'vor',
-    'verdadoreto',
-    'verdad',
-    'reto',
-    'menuvor',
-    'menuverdadoreto'
-]
-
-const grupos = new Map()
-const avisos = new Map()
-
-const unicos = a =>
-    [...new Set(a.filter(Boolean))]
-
-const norm = v => String(v || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase()
-
-const num = v =>
-    Number.isFinite(Number(v))
-        ? Math.max(0, Number(v))
-        : 0
-
-const obj = v =>
-    v && typeof v === 'object' && !Array.isArray(v)
-
-const azar = a =>
-    a[randomInt(a.length)]
-
-const coincide = (a, b) =>
-    a.some(v => b.includes(v))
-
-const grupoValido = m =>
-    m &&
-    m.isGroup &&
-    String(m.chat || '').endsWith('@g.us')
-
-const tag = id =>
-    '@' + id.split('@')[0]
-
-const segundos = t =>
-    Math.ceil(Math.max(0, t.expira - Date.now()) / 1000)
-
-const admin = (m, e) => Boolean(
-    e.isAdmin ||
-    e.isOwner ||
-    e.isROwner ||
-    m.fromMe
-)
-
-const idMensaje = m =>
-    m && ((m.key && m.key.id) || m.id) || ''
-
-function categoria(v) {
-
-    const c = norm(v)
-
-    if (
-        ['', 'picante', 'hot', 'fuego', 'inferno']
-            .includes(c)
-    ) return ''
-
-    return Object.prototype.hasOwnProperty.call(ALIAS, c)
-        ? ALIAS[c]
-        : c
+const CFG = Object.freeze({
+    notice:15000, choose:60000, challenge:120000, sending:15000,
+    startCooldown:5000, occupied:15000, maxGroups:1000, maxPlayers:100,
+    warnChoose:15000, warnChallenge:30000, idle:21600000
+})
+const CATS=Object.keys(BANCO.verdad)
+const TOTAL=Object.values(BANCO).flatMap(v=>Object.values(v)).reduce((n,a)=>n+a.length,0)
+const ALIAS={diversion:'coqueteo',amistad:'confesiones',creatividad:'indirectas',gustos:'citas',personalidad:'amor',locuras:'atrevimiento'}
+const COMMANDS=['vor','verdadoreto','verdad','reto','menuvor','menuverdadoreto']
+const cache=(max,ttl)=>new LRUCache({max,ttl})
+const K=Symbol.for('whatsapp-bot.verdadoreto.v7')
+if (!globalThis[K]) globalThis[K]={groups:new Map(),notices:cache(6000,CFG.notice),seen:cache(30000,600000),reads:cache(10000,1800),sockets:new WeakMap()}
+const mem=globalThis[K]
+const fields=['puntos','victorias','verdades','retos','racha','mejorRacha','automaticas','manuales','pasadas','expiradas']
+const n=v=>Number.isSafeInteger(Number(v))&&Number(v)>=0?Number(v):0
+const add=(a,b)=>Math.min(Number.MAX_SAFE_INTEGER,n(a)+n(b))
+const fmt=v=>n(v).toLocaleString('es-UY')
+const plain=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
+const object=v=>Boolean(v&&typeof v==='object'&&!Array.isArray(v))
+const pick=a=>a[randomInt(a.length)]
+const tag=id=>'@'+id.split('@')[0]
+const msgId=m=>m?.key?.id||m?.id||''
+const groupOK=m=>Boolean(m?.isGroup&&String(m.chat||'').endsWith('@g.us'))
+const admin=(m,e)=>Boolean(e.isAdmin||e.isOwner||e.isROwner||m.key?.fromMe||m.fromMe)
+const seconds=t=>Math.max(0,Math.ceil((t.end-Date.now())/1000))
+const compatible=(a,b)=>a.some(v=>b.includes(v))&&valid(ids(a,b))
+const rank=p=>p>=1000?'👑 Leyenda':p>=500?'💎 Maestro':p>=200?'🔥 Valiente':p>=75?'⭐ Atrevido':'🌱 Principiante'
+function category(v) {
+    const c=plain(v)
+    return ['','picante','hot','fuego','inferno'].includes(c)?'':Object.prototype.hasOwnProperty.call(ALIAS,c)?ALIAS[c]:c
 }
-
-// ============================================================
-// 👤 MENCIONES REALES PN / LID
-// ============================================================
-
-function jid(v) {
-
-    let s = String(v || '')
-        .trim()
-        .replace(/:\d+@/, '@')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (/^\+?\d+$/.test(s)) {
-        s = s.replace(/^\+/, '') + '@s.whatsapp.net'
-    }
-
-    return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)
-        ? s
-        : ''
+function enabled(chat) {
+    const c=global.db?.data?.chats?.[chat]
+    return Boolean(c?.games&&c.juegos!==false)
 }
-
-function miembros(e) {
-
-    const p =
-        e.groupMetadata &&
-        e.groupMetadata.participants
-
-    return Array.isArray(p)
-        ? p.filter(Boolean)
-        : []
+function registry(chat) {
+    const db=global.db?.data
+    if (!object(db)) throw Error('Base de datos no disponible')
+    if (db.truthDareWorld==null) db.truthDareWorld={}
+    if (!object(db.truthDareWorld)) throw Error('Registro inválido')
+    if (db.truthDareWorld[chat]==null) db.truthDareWorld[chat]={partidas:0,acertadas:0,usuarios:{}}
+    const g=db.truthDareWorld[chat]
+    if (!object(g)) throw Error('Registro del grupo inválido')
+    if (g.usuarios==null) g.usuarios={}
+    if (g.identidades==null) g.identidades={}
+    if (!object(g.usuarios)||!object(g.identidades)) throw Error('Registro de jugadores inválido')
+    for (const f of ['partidas','acertadas','pasadas','expiradas']) g[f]=n(g[f])
+    return g
 }
-
-function idsMiembro(p) {
-
-    return unicos([
-        p.id,
-        p.jid,
-        p.lid,
-        p.phoneNumber,
-        p.pn,
-        p.participant,
-        p.participantAlt
-    ].map(jid))
+function stats(g,id,create=false) {
+    if (g.usuarios[id]==null && create) g.usuarios[id]={}
+    const u=g.usuarios[id]||{}
+    if (!object(u)) throw Error('Perfil inválido')
+    for (const f of fields) u[f]=n(u[f])
+    return u
 }
-
-function ampliar(ids, e) {
-
-    const set = new Set(
-        ids.map(jid).filter(Boolean)
-    )
-
-    let n
-
-    do {
-
-        n = set.size
-
-        for (const p of miembros(e)) {
-
-            const a = idsMiembro(p)
-
-            if (a.some(v => set.has(v))) {
-
-                for (const v of a) {
-                    set.add(v)
-                }
-            }
-        }
-
-    } while (n !== set.size)
-
-    return [...set]
+// No se considera que un LID sea un teléfono por tener los mismos dígitos.
+function jid(v, domain) {
+    if (typeof v !== 'string') return ''
+    let s = v.trim().replace(/:\d+@/, '@').replace(/@c\.us$/, '@s.whatsapp.net')
+    if (domain && /^\+?\d+$/.test(s)) s = s.replace(/^\+/, '') + '@' + domain
+    return /^\d+@(s\.whatsapp\.net|lid)$/.test(s) ? s : ''
 }
-
-function contexto(e, m) {
-
-    const k = m.key || {}
-    const meta = e.groupMetadata || {}
-
-    const modo = String(
-        meta.addressingMode ||
-        k.addressingMode ||
-        ''
-    ).toLowerCase()
-
-    return {
-        ...e,
-        modo: modo === 'lid' || modo === 'pn'
-            ? modo
-            : jid(k.participant || m.sender).endsWith('@lid')
-                ? 'lid'
-                : 'pn'
-    }
+const isLid = v => v.endsWith('@lid')
+const ids = (...values) => [...new Set(values.flat(Infinity).map(v => jid(v)).filter(Boolean))]
+function aliases(p) {
+    return typeof p === 'string' ? ids(p) : ids(p?.id, p?.jid, jid(p?.lid,'lid'),
+        jid(p?.phoneNumber,'s.whatsapp.net'), jid(p?.pn,'s.whatsapp.net'))
 }
+const valid = values => values.length > 0 && values.length <= 2 &&
+    values.filter(isLid).length <= 1 && values.filter(v => !isLid(v)).length <= 1
 
-async function resolver(ids, e, conn) {
-
-    ids = ampliar(ids, e)
-
-    if (
-        !ids.length ||
-        (
-            ids.some(x => x.endsWith('@lid')) &&
-            ids.some(x => x.endsWith('@s.whatsapp.net'))
-        )
-    ) return ids
-
-    const map =
-        conn &&
-        conn.signalRepository &&
-        conn.signalRepository.lidMapping
-
-    const fn = ids[0].endsWith('@lid')
-        ? 'getPNForLID'
-        : 'getLIDForPN'
-
-    if (
-        !map ||
-        typeof map[fn] !== 'function'
-    ) return ids
-
+function bounded(fn, ms) {
     let timer
-
-    try {
-
-        const alt = await Promise.race([
-            Promise.resolve()
-                .then(() => map[fn](ids[0])),
-
-            new Promise(r => {
-                timer = setTimeout(() => r(null), 1000)
-            })
-        ])
-
-        return ampliar(
-            [...ids, jid(alt)],
-            e
-        )
-
-    } catch {
-
-        return ids
-
-    } finally {
-
-        clearTimeout(timer)
-    }
+    return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timeout')), ms) })
+    ]).finally(() => clearTimeout(timer))
 }
-
-function idsDe(m) {
-
-    const k = m.key || {}
-
-    return [
-        k.participant,
-        m.sender,
-        k.participantAlt,
-        m.senderPn,
-        m.senderLid
-    ].map(jid).filter(Boolean)
-}
-
-function mencion(ids, e, fallback) {
-
-    const a = ampliar(ids, e)
-
-    const p = miembros(e).find(v =>
-        coincide(idsMiembro(v), a)
-    )
-
-    const candidatos = unicos([
-        jid(fallback),
-        p && jid(p.id),
-        ...a
-    ]).filter(v => a.includes(v))
-
-    const suf = e.modo === 'lid'
-        ? '@lid'
-        : '@s.whatsapp.net'
-
-    return candidatos.find(v => v.endsWith(suf)) ||
-        candidatos[0] ||
-        ''
-}
-
-// ============================================================
-// 🎮 CONTROL DE MINI-JUEGOS
-// ============================================================
-
-function activo(chat) {
-
-    const db = global.db
-
-    const c =
-        db &&
-        db.data &&
-        db.data.chats &&
-        db.data.chats[chat]
-
-    return Boolean(
-        c &&
-        c.games &&
-        c.juegos !== false
-    )
-}
-
-async function aviso(m, conn, p) {
-
-    const ahora = Date.now()
-
-    for (const [c, t] of avisos) {
-
-        if (ahora - t >= CONFIG.aviso) {
-            avisos.delete(c)
-        }
-    }
-
-    if (avisos.has(m.chat)) return
-
-    avisos.set(m.chat, ahora)
-
-    try {
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                text: `🎮 *Los minijuegos están desactivados.*
-
-💡 Usá *${p}juegos* para activarlos.`
-            },
-            { quoted: m }
-        )
-
-    } catch {}
-}
-
-function enviar(conn, chat, text, mentions = [], m) {
-
-    if (!activo(chat)) {
-        return Promise.resolve(null)
-    }
-
-    const data = {
-        text,
-        mentions: unicos(mentions.map(jid))
-    }
-
-    return m
-        ? conn.sendMessage(chat, data, { quoted: m })
-        : conn.sendMessage(chat, data)
-}
-
-// ============================================================
-// 💾 ESTADÍSTICAS PERSISTENTES
-// ============================================================
-
-function registro(chat) {
-
-    const db = global.db.data
-
-    if (!obj(db.truthDareWorld)) {
-        db.truthDareWorld = {}
-    }
-
-    if (!obj(db.truthDareWorld[chat])) {
-
-        db.truthDareWorld[chat] = {
-            partidas: 0,
-            acertadas: 0,
-            usuarios: {}
-        }
-    }
-
-    const r = db.truthDareWorld[chat]
-
-    if (!obj(r.usuarios)) {
-        r.usuarios = {}
-    }
-
-    return r
-}
-
-function stats(r, ids, crear = false) {
-
-    const keys = Object.keys(r.usuarios)
-        .filter(k => ids.includes(jid(k)))
-
-    const k =
-        keys.find(x => jid(x).endsWith('@s.whatsapp.net')) ||
-        keys[0] ||
-        ids.find(x => x.endsWith('@s.whatsapp.net')) ||
-        ids[0]
-
-    const base = {
-        puntos: 0,
-        victorias: 0,
-        verdades: 0,
-        retos: 0,
-        racha: 0,
-        mejorRacha: 0,
-        automaticas: 0,
-        manuales: 0,
-        pasadas: 0,
-        expiradas: 0
-    }
-
-    if (!k) return base
-
-    if (!obj(r.usuarios[k])) {
-
-        if (!crear) return base
-
-        r.usuarios[k] = base
-    }
-
-    return r.usuarios[k]
-}
-
-function rango(p) {
-
-    if (p >= 1000) return '👑 Leyenda'
-    if (p >= 500) return '💎 Maestro'
-    if (p >= 200) return '🔥 Valiente'
-    if (p >= 75) return '⭐ Atrevido'
-
-    return '🌱 Principiante'
-}
-
-function fin(t, campo) {
-
-    const r = registro(t.chat)
-    const u = stats(r, t.ids, true)
-
-    u[campo] = num(u[campo]) + 1
-
-    r[campo] = num(r[campo]) + 1
-
-    if (t.fase === 'desafio') {
-        u.racha = 0
-    }
-}
-
-// ============================================================
-// 👥 ESTADO DE PARTIDAS
-// ============================================================
-
-function grupo(chat) {
-
-    let s = grupos.get(chat)
-
+function socket(conn) {
+    let s = mem.sockets.get(conn)
     if (!s) {
-
-        if (grupos.size >= CONFIG.maxGrupos) {
-
-            for (const [k, g] of grupos) {
-
-                if (!g.turno) {
-
-                    grupos.delete(k)
-                    break
-                }
-            }
-        }
-
-        if (grupos.size >= CONFIG.maxGrupos) {
-            return null
-        }
-
-        s = {
-            jugadores: [],
-            turno: null,
-            historial: new Map(),
-            ultimo: 0,
-            anterior: [],
-            ronda: [],
-            numeroRonda: 1
-        }
+        s = {groups:cache(200,30000), pending:new Map(), mapping:cache(5000,300000)}
+        mem.sockets.set(conn,s)
     }
-
-    grupos.delete(chat)
-    grupos.set(chat, s)
-
     return s
 }
-
-function cerrar(s, t) {
-
-    if (!s || !t || s.turno !== t) {
-        return false
-    }
-
-    clearTimeout(t.timer)
-    clearTimeout(t.avisoTimer)
-    clearInterval(t.vigilancia)
-
-    s.turno = null
-
-    return true
+async function metadata(conn, chat, ctx) {
+    if (Array.isArray(ctx.groupMetadata?.participants) && ctx.groupMetadata.participants.length) return ctx.groupMetadata
+    if (Array.isArray(ctx.participants) && ctx.participants.length) return {participants:ctx.participants}
+    const s = socket(conn)
+    const hit = s.groups.get(chat)
+    if (hit) return hit
+    if (s.pending.has(chat)) return s.pending.get(chat)
+    if (typeof conn.groupMetadata !== 'function' || s.pending.size >= 100) return {}
+    const pending = bounded(() => conn.groupMetadata(chat),3500).then(v => {
+        if (Array.isArray(v?.participants)) s.groups.set(chat,v)
+        return v || {}
+    }).catch(() => ({}))
+    s.pending.set(chat,pending)
+    try { return await pending } finally { s.pending.delete(chat) }
 }
-
-// ============================================================
-// ⌛ TIEMPO AGOTADO CON MENCIÓN REAL
-// ============================================================
-
-function expirar(s, t) {
-
-    if (
-        !cerrar(s, t) ||
-        !activo(t.chat) ||
-        t.fase === 'enviando'
-    ) return
-
-    try {
-
-        fin(t, 'expiradas')
-
-    } catch (e) {
-
-        console.error('[VOR]', e.message)
-    }
-
-    const motivo = t.fase === 'elegir'
-
-        ? 'No elegiste verdad o reto a tiempo.'
-
-        : `No respondiste tu ${t.tipo} a tiempo.`
-
-    return enviar(
-        t.conn,
-        t.chat,
-        `╭━━〔 ⌛ *¡TIEMPO AGOTADO!* 〕━━╮
-┃
-┃ 👤 ${tag(t.id)}
-┃
-┃ ${motivo}
-┃
-┃ ⭐ Sin pérdida de puntos.
-┃ 🎲 Turno libre.
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
-💡 Volvé a jugar con *${t.p}verdad* o *${t.p}reto*.
-
-> 🔥 INFERNO EDITION V6.0`,
-        [t.id]
-    ).catch(() => {})
+function locate(refs, meta) {
+    const members = Array.isArray(meta?.participants) ? meta.participants : []
+    const found = members.filter(p => aliases(p).some(v => refs.includes(v)))
+    if (found.length > 1) return null
+    const all = ids(refs, aliases(found[0]))
+    return valid(all) ? {all,member:found[0]} : null
 }
-
-function vigente(s, t) {
-
-    if (!t || s.turno !== t) return false
-
-    if (!activo(t.chat)) {
-
-        cerrar(s, t)
-
-        return false
-    }
-
-    if (Date.now() >= t.expira) {
-
-        expirar(s, t)
-
-        return false
-    }
-
-    return true
-}
-
-// ============================================================
-// ⏰ TEMPORIZADORES INTELIGENTES
-// ============================================================
-
-function reloj(s, t, ms) {
-
-    clearTimeout(t.timer)
-    clearTimeout(t.avisoTimer)
-
-    t.expira = Date.now() + ms
-
-    const fase = t.fase
-
-    const timer = setTimeout(() => {
-
-        if (
-            s.turno === t &&
-            t.timer === timer
-        ) {
-
-            expirar(s, t)
-        }
-
-    }, ms)
-
-    t.timer = timer
-    timer.unref()
-
-    const restante = fase === 'elegir'
-
-        ? CONFIG.avisoElegir
-
-        : CONFIG.avisoDesafio
-
-    if (
-        fase === 'enviando' ||
-        ms <= restante ||
-        restante <= 0
-    ) return
-
-    t.avisoTimer = setTimeout(async () => {
-
-        if (
-            t.timer !== timer ||
-            !vigente(s, t)
-        ) return
-
-        try {
-
-            const msg = await enviar(
-                t.conn,
-                t.chat,
-                `⏳ *¡ÚLTIMOS SEGUNDOS!*
-
-${tag(t.id)}, te quedan *${segundos(t)} segundos* ${fase === 'elegir' ? 'para elegir' : 'para responder tu ' + t.tipo}.
-
-💬 Citá ${fase === 'elegir' ? 'el turno' : 'el desafío'} o este aviso.
-
-⏭️ ${t.p}vor pasar`,
-                [t.id]
-            )
-
-            if (
-                t.timer === timer &&
-                vigente(s, t) &&
-                idMensaje(msg)
-            ) {
-
-                t.citas.add(idMensaje(msg))
+function stored(g, refs) {
+    const known = []
+    for (const id of refs) {
+        if (isLid(id)) {
+            const pn = jid(g.identidades[id])
+            if (pn && !isLid(pn)) known.push(pn)
+        } else {
+            for (const [lid, pn] of Object.entries(g.identidades)) {
+                if (pn === id && jid(lid) && isLid(lid)) known.push(lid)
             }
-
-        } catch {}
-
-    }, ms - restante)
-
-    t.avisoTimer.unref()
+        }
+    }
+    return ids(refs, known)
+}
+async function resolve(conn, m, meta, g) {
+    // El identificador real del paquete tiene prioridad frente a un serializer
+    // que podría haber reemplazado @lid por @s.whatsapp.net.
+    const raw = jid(m.key?.participant)
+    const sender = jid(m.sender)
+    const refs = raw ? ids(raw, m.key?.participantAlt,
+        raw === sender ? m.senderAlt : '',
+        raw === sender ? jid(m.senderPn,'s.whatsapp.net') : '',
+        raw === sender ? jid(m.senderLid,'lid') : '') :
+        ids(sender, m.senderAlt, jid(m.senderPn,'s.whatsapp.net'), jid(m.senderLid,'lid'))
+    if (!valid(refs)) return null
+    let match = locate(refs,meta)
+    if (!match) return null
+    const persisted = stored(g,match.all)
+    if (valid(persisted)) {
+        const resolved = locate(persisted,meta)
+        if (resolved) match = resolved
+    }
+    if (match.all.length === 1) {
+        const ref = match.all[0]
+        const repo = conn.signalRepository?.lidMapping
+        const fn = isLid(ref) ? repo?.getPNForLID : repo?.getLIDForPN
+        const s = socket(conn)
+        let other = s.mapping.get(ref)
+        if (other === undefined && typeof fn === 'function') {
+            try {
+                other = jid(await bounded(() => fn.call(repo,ref),1200),isLid(ref)?'s.whatsapp.net':'lid')
+                s.mapping.set(ref,other || '')
+            } catch {}
+        }
+        if (other && isLid(other) !== isLid(ref)) {
+            const resolved = locate(ids(match.all,other),meta)
+            if (resolved) match = resolved
+        }
+    }
+    const all = match.all
+    const id = all.find(v => !isLid(v)) || all[0]
+    const preferred = meta?.addressingMode === 'lid' ? all.find(isLid) : meta?.addressingMode === 'pn' ? all.find(v=>!isLid(v)) : ''
+    const who = preferred || jid(typeof match.member === 'string' ? match.member : match.member?.id) || refs[0]
+    return {id,who,all}
 }
 
-// ============================================================
-// 🎲 NUEVO TURNO
-// ============================================================
-
-function nuevo(s, chat, ids, id, conn, p) {
-
-    const t = {
-        chat,
-        ids: [...ids],
-        id,
-        conn,
-        p,
-        fase: 'enviando',
-        citas: new Set(),
-        ultimoAviso: 0,
-        expira: Date.now() + CONFIG.envio
-    }
-
-    s.turno = t
-
-    t.vigilancia = setInterval(() => {
-
-        if (!activo(chat)) {
-
-            cerrar(s, t)
+function state(chat,create=true) {
+    let s=mem.groups.get(chat)
+    if (!s&&create) {
+        if (mem.groups.size>=CFG.maxGroups) {
+            for (const [k,g] of mem.groups) {
+                if (!g.turn) {mem.groups.delete(k);break}
+            }
         }
-
-    }, 500)
-
-    t.vigilancia.unref()
-
+        if (mem.groups.size>=CFG.maxGroups) return null
+        s={turn:null, players:new Map(), round:new Set(), previous:'', roundNo:1,
+            history:new Map(), lastStart:0, touched:Date.now()}
+    }
+    if (s) {
+        if (!s.turn&&Date.now()-s.touched>CFG.idle) {
+            mem.groups.delete(chat)
+            return create?state(chat,true):null
+        }
+        s.touched=Date.now()
+        mem.groups.delete(chat);mem.groups.set(chat,s)
+    }
+    return s||null
+}
+function reconcile(g,s,person) {
+    const {id,all,who}=person
+    const lid=all.find(isLid)
+    if (lid&&!isLid(id)) {
+        const previous=jid(g.identidades[lid])
+        if ((previous&&previous!==id)||Object.entries(g.identidades).some(([l,p])=>l!==lid&&p===id)) return false
+        g.identidades[lid]=id
+    }
+    for (const alias of all) {
+        if (alias===id) continue
+        if (Object.prototype.hasOwnProperty.call(g.usuarios,alias)) {
+            const from=stats(g,alias),to=stats(g,id,true)
+            for (const f of fields) to[f]=['racha','mejorRacha'].includes(f)?Math.max(to[f],from[f]):add(to[f],from[f])
+            delete g.usuarios[alias]
+        }
+        if (!s) continue
+        if (s.players.has(alias)) {
+            const old=s.players.get(alias)
+            if (!s.players.has(id)) s.players.set(id,{...old,id,who,all})
+            s.players.delete(alias)
+        }
+        if (s.round.delete(alias)) s.round.add(id)
+        if (s.previous===alias) s.previous=id
+    }
+    if (s?.players.has(id)) s.players.set(id,{id,who,all})
+    if (s?.turn&&(s.turn.id===id||compatible(s.turn.all,all))) {
+        s.turn.id=id;s.turn.all=all;s.turn.who=who
+    }
+    return true
+}
+function fromMember(p,meta,g) {
+    const all=aliases(p)
+    if (!valid(all)) return null
+    const allStored=stored(g,all)
+    const match=valid(allStored)?locate(allStored,meta):null
+    if (!match) return null
+    const a=match.all
+    const id=a.find(v=>!isLid(v))||a[0]
+    const who=(meta.addressingMode==='lid'&&a.find(isLid))||
+        (meta.addressingMode==='pn'&&a.find(v=>!isLid(v)))||
+        jid(typeof p==='string'?p:p?.id)||id
+    return {id,who,all:a}
+}
+function refresh(g,s,meta) {
+    const members=Array.isArray(meta?.participants)?meta.participants:[]
+    if (!members.length) return
+    const known=new Set(),covered={pn:true,lid:true}
+    for (const member of members) {
+        const person=fromMember(member,meta,g)
+        if (!person) {covered.pn=false;covered.lid=false;continue}
+        for (const v of person.all) known.add(v)
+        if (!person.all.some(isLid)) covered.lid=false
+        if (!person.all.some(v=>!isLid(v))) covered.pn=false
+        if (person.all.some(v=>g.usuarios[v]||s?.players.has(v))||s?.turn&&compatible(s.turn.all,person.all)) {
+            reconcile(g,s,person)
+        }
+    }
+    if (!s) return
+    // Solamente eliminar inscripciones ausentes si ese dominio está
+    // cubierto por completo. Una metadata parcial no equivale a una baja.
+    for (const [id,p] of s.players) {
+        const a=stored(g,p.all)
+        if (!a.some(v=>known.has(v))&&a.some(v=>isLid(v)?covered.lid:covered.pn)) {
+            s.players.delete(id);s.round.delete(id)
+            if (s.turn?.id===id) close(s,s.turn)
+        }
+    }
+}
+function display(id,g,meta) {
+    const a=stored(g,[id])
+    const match=valid(a)?locate(a,meta):null
+    const all=match?.all||[id]
+    return (meta?.addressingMode==='lid'&&all.find(isLid))||
+        (meta?.addressingMode==='pn'&&all.find(v=>!isLid(v)))||
+        jid(typeof match?.member==='string'?match.member:match?.member?.id)||id
+}
+function send(conn,chat,text,mentions=[]) {
+    if (!enabled(chat)) return Promise.resolve(null)
+    return conn.sendMessage(chat,{text,mentions:[...new Set(mentions.filter(Boolean))]})
+}
+function close(s,t) {
+    if (!s||!t||s.turn!==t) return false
+    clearTimeout(t.timer);clearTimeout(t.warning)
+    s.turn=null;s.touched=Date.now()
+    return true
+}
+async function disabled(conn,m) {
+    const s=mem.groups.get(m.chat)
+    if (s?.turn) close(s,s.turn)
+    if (mem.notices.has(m.chat)) return
+    mem.notices.set(m.chat,true)
+    try {
+        await conn.sendMessage(m.chat,{text:'🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.'})
+    } catch {}
+}
+function recordSkip(t,field) {
+    const g=registry(t.chat),u=stats(g,t.id,true)
+    u[field]=add(u[field],1);g[field]=add(g[field],1)
+    if (t.phase==='challenge') u.racha=0
+}
+function expire(s,t) {
+    if (!close(s,t)||!enabled(t.chat)||t.phase==='sending') return
+    try {recordSkip(t,'expiradas')} catch(e){console.error('[VOR V7] Expiración:',e?.message||e)}
+    void send(t.conn,t.chat,'⌛ *TIEMPO AGOTADO*\n'+tag(t.who)+'\n\n'+
+        (t.phase==='choose'?'No elegiste a tiempo.':'No respondiste a tiempo.')+
+        '\nTus puntos se conservan.\n🎲 Turno libre.',[t.who]).catch(()=>{})
+}
+function live(s,t) {
+    if (!t||s.turn!==t) return false
+    if (!enabled(t.chat)) {close(s,t);return false}
+    if (Date.now()>=t.end) {expire(s,t);return false}
+    return true
+}
+function rememberQuote(t,id) {
+    if(!id)return
+    t.quotes.add(id)
+    // Mantener siempre la invitación original; limitar copias de estado.
+    while(t.quotes.size>24) {
+        const iterator=t.quotes.values()
+        iterator.next()
+        t.quotes.delete(iterator.next().value)
+    }
+}
+function arm(s,t,ms) {
+    clearTimeout(t.timer);clearTimeout(t.warning)
+    const phase=t.phase
+    t.end=Date.now()+ms
+    const timer=setTimeout(()=>{if(s.turn===t&&t.timer===timer)expire(s,t)},ms)
+    t.timer=timer;timer.unref?.()
+    if (phase==='sending') return
+    const remaining=phase==='choose'?CFG.warnChoose:CFG.warnChallenge
+    if (ms<=remaining) return
+    t.warning=setTimeout(async()=>{
+        if(t.timer!==timer||!live(s,t)) return
+        try {
+            const result=await send(t.conn,t.chat,'⏳ '+tag(t.who)+', te quedan *'+seconds(t)+'s*.\nCitá este aviso para '+(phase==='choose'?'elegir verdad o reto.':'responder tu '+t.type+'.')+
+                '\n⏭️ '+t.prefix+'vor pasar',[t.who])
+            if(t.timer===timer&&live(s,t)&&msgId(result))rememberQuote(t,msgId(result))
+        } catch {}
+    },ms-remaining)
+    t.warning.unref?.()
+}
+function newTurn(s,chat,person,conn,prefix) {
+    const t={chat,id:person.id,who:person.who,all:person.all,conn,prefix,
+        phase:'sending',quotes:new Set(),end:Date.now()+CFG.sending,lastNotice:0}
+    s.turn=t
+    arm(s,t,CFG.sending)
     return t
 }
-
-// ============================================================
-// 🧠 DESAFÍOS SIN REPETICIONES
-// ============================================================
-
-function pregunta(s, tipo, cat) {
-
-    const pool = (cat ? [cat] : CATS)
-        .flatMap(c =>
-            BANCO[tipo][c].map(texto => ({
-                texto,
-                cat: c
-            }))
-        )
-
-    const h = s.historial.get(tipo) || {
-        usadas: new Set(),
-        ultima: ''
+function challenge(s,type,cat) {
+    const pool=(cat?[cat]:CATS).flatMap(c=>BANCO[type][c].map((text,i)=>({text,cat:c,key:c+':'+i})))
+    let h=s.history.get(type)
+    if(!h){h={seen:new Set(),last:''};s.history.set(type,h)}
+    let available=pool.filter(v=>!h.seen.has(v.key))
+    if(!available.length) {
+        for(const p of pool)h.seen.delete(p.key)
+        available=pool.filter(v=>v.key!==h.last)
     }
-
-    let libres = pool.filter(q =>
-
-        !h.usadas.has(q.texto)
-    )
-
-    if (!libres.length) {
-
-        for (const q of pool) {
-
-            h.usadas.delete(q.texto)
-        }
-
-        libres = pool.filter(q =>
-
-            q.texto !== h.ultima
-        )
-
-        if (!libres.length) libres = pool
-    }
-
-    const q = azar(libres)
-
-    h.usadas.add(q.texto)
-
-    h.ultima = q.texto
-
-    s.historial.set(tipo, h)
-
-    return q
+    return pick(available.length?available:pool)
 }
-
-// ============================================================
-// 📤 ENVIAR DESAFÍO
-// ============================================================
-
-async function enviarTurno(
-    s,
-    t,
-    m,
-    texto,
-    fase,
-    ms
-) {
-
-    t.fase = 'enviando'
-
-    t.citas.clear()
-
-    reloj(s, t, CONFIG.envio)
-
+function mark(s,t) {
+    const h=s.history.get(t.type)
+    h.seen.add(t.q.key);h.last=t.q.key
+}
+function chooseText(t,s,remaining=60) {
+    return '🎭 *¡TE TOCA!* · _Inferno Club_\n'+tag(t.who)+'\n🔄 Ronda '+s.roundNo+
+        '\n\n💬 Verdad\n🔥 Reto\n🎲 Sorpresa\n\n⏳ '+remaining+' segundos\n'+
+        'Citá este mensaje y escribí tu elección, con categoría si querés.\n'+
+        '⏭️ '+t.prefix+'vor pasar'
+}
+function gameText(t,remaining=120) {
+    const truth=t.type==='verdad'
+    return (truth?'💬 *VERDAD PICANTE*':'🔥 *RETO PICANTE*')+' · _Inferno Club_\n'+tag(t.who)+
+        '\n🌶️ '+t.q.cat.toUpperCase()+'  ·  ⭐ +'+(truth?10:15)+' pts\n\n'+t.q.text+
+        '\n\n⏳ '+remaining+' segundos\n💬 Citá este mensaje para responder.\n⏭️ '+t.prefix+'vor pasar · Sin perder puntos'
+}
+async function deliver(s,t,phase,text,ms) {
+    // Bloquear la fase antes de cualquier await: dos respuestas no crean dos retos.
+    t.phase='sending';t.quotes.clear()
+    arm(s,t,CFG.sending)
     try {
-
-        const msg = await enviar(
-            t.conn,
-            t.chat,
-            texto,
-            [t.id],
-            m
-        )
-
-        if (!vigente(s, t) || !msg) {
-
-            cerrar(s, t)
-
-            return false
+        const result=await send(t.conn,t.chat,text,[t.who])
+        if (!live(s,t)||!result) {close(s,t);return false}
+        // Sin ID no se podría validar una respuesta citada.
+        if(!msgId(result))throw Error('Respuesta enviada sin ID')
+        rememberQuote(t,msgId(result))
+        t.phase=phase;t.started=Date.now()
+        if(phase==='challenge'){
+            const g=registry(t.chat)
+            g.partidas=add(g.partidas,1)
+            mark(s,t)
         }
-
-        const id = idMensaje(msg)
-
-        if (!id) {
-
-            throw Error('Mensaje sin ID')
-        }
-
-        t.citas.add(id)
-
-        t.fase = fase
-
-        t.inicio = Date.now()
-
-        if (fase === 'desafio') {
-
-            const r = registro(t.chat)
-
-            r.partidas = num(r.partidas) + 1
-        }
-
-        reloj(s, t, ms)
-
+        arm(s,t,ms)
         return true
-
-    } catch (e) {
-
-        cerrar(s, t)
-
-        throw e
-    }
+    } catch(e){close(s,t);throw e}
 }
-
-// ============================================================
-// 🌶️ VERDAD O RETO INFERNO
-// ============================================================
-
-function lanzar(s, t, m, tipo, cat) {
-
-    t.tipo = tipo === 'sorpresa'
-
-        ? azar(['verdad', 'reto'])
-
-        : tipo
-
-    t.q = pregunta(
-        s,
-        t.tipo,
-        cat
-    )
-
-    const v = t.tipo === 'verdad'
-
-    return enviarTurno(
-        s,
-        t,
-        m,
-        `╭━━〔 ${v ? '🌶️ *VERDAD PICANTE*' : '🔥 *RETO PICANTE*'} 〕━━╮
-┃
-┃ 👤 ${tag(t.id)}
-┃ 🌶️ ${t.q.cat.toUpperCase()}
-┃ ⭐ +${v ? 10 : 15} puntos
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
-${t.q.texto}
-
-⏳ Tenés ${CONFIG.desafio / 1000} segundos.
-
-💬 *Citá ESTE mensaje con cualquier respuesta.*
-
-✅ Texto, emojis o multimedia.
-
-⏭️ ${t.p}vor pasar — Sin penalización.
-
-> 🔥 WHATSAPP-BOT • INFERNO V6.0`,
-        'desafio',
-        CONFIG.desafio
-    )
+function launch(s,t,type,cat) {
+    t.type=type==='sorpresa'?pick(['verdad','reto']):type
+    t.q=challenge(s,t.type,cat)
+    return deliver(s,t,'challenge',gameText(t),CFG.challenge)
 }
-
-// ============================================================
-// 🏆 COMPLETAR DESAFÍO AUTOMÁTICAMENTE
-// ============================================================
-
-async function completar(
-    s,
-    t,
-    m,
-    ids,
-    id,
-    automatico,
-    e
-) {
-
-    if (
-        !vigente(s, t) ||
-        t.fase !== 'desafio' ||
-        !coincide(ampliar(t.ids, e), ids)
-    ) return
-
-    // Cerrar antes de sumar puntos.
-    // Evita recompensas duplicadas.
-
-    if (
-        !cerrar(s, t) ||
-        !activo(t.chat)
-    ) return
-
-    const r = registro(t.chat)
-
-    const u = stats(
-        r,
-        unicos([...t.ids, ...ids]),
-        true
-    )
-
-    const v = t.tipo === 'verdad'
-
-    const pts = v ? 10 : 15
-
-    const antes = rango(num(u.puntos))
-
-    const campo = v ? 'verdades' : 'retos'
-
-    const modo = automatico
-        ? 'automaticas'
-        : 'manuales'
-
-    u.puntos = num(u.puntos) + pts
-
-    u.victorias = num(u.victorias) + 1
-
-    u[campo] = num(u[campo]) + 1
-
-    u[modo] = num(u[modo]) + 1
-
-    u.racha = num(u.racha) + 1
-
-    u.mejorRacha = Math.max(
-        num(u.mejorRacha),
-        u.racha
-    )
-
-    r.acertadas = num(r.acertadas) + 1
-
-    const tiempo = (
-        Math.max(0, Date.now() - t.inicio) / 1000
-    ).toFixed(1)
-
-    return enviar(
-        t.conn,
-        t.chat,
-        `╭━━〔 ${v ? '💬 *¡VERDAD RESPONDIDA!*' : '🔥 *¡RETO COMPLETADO!*'} 〕━━╮
-┃
-┃ 👤 ${tag(id)}
-┃
-┃ ⭐ +${pts} puntos
-┃ 💎 Total: ${u.puntos} pts
-┃ ⚡ Tiempo: ${tiempo}s
-┃ 🔥 Racha: ${u.racha}
-┃ 🏅 ${rango(u.puntos)}
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
-${automatico ? '✅ Respuesta aceptada automáticamente.' : '✅ Confirmación manual aceptada.'}${antes !== rango(u.puntos) ? '\n🎉 ¡Subiste de rango!' : ''}
-
-🎲 Turno libre.
-
-> 🔥 INFERNO V6.0`,
-        [id],
-        m
-    )
+async function complete(s,t,person,automatic) {
+    if(!live(s,t)||t.phase!=='challenge'||!compatible(t.all,person.all))return
+    const g=registry(t.chat),u=stats(g,person.id,true)
+    if(!close(s,t))return
+    const truth=t.type==='verdad',pts=truth?10:15,oldRank=rank(u.puntos)
+    u.puntos=add(u.puntos,pts);u.victorias=add(u.victorias,1)
+    const f=truth?'verdades':'retos',mode=automatic?'automaticas':'manuales'
+    u[f]=add(u[f],1);u[mode]=add(u[mode],1);u.racha=add(u.racha,1)
+    u.mejorRacha=Math.max(u.racha,u.mejorRacha);g.acertadas=add(g.acertadas,1)
+    const title=truth?'💬 *¡VERDAD RESPONDIDA!*':'🔥 *¡RETO COMPLETADO!*'
+    const elapsed=(Math.max(0,Date.now()-t.started)/1000).toFixed(1).replace('.',',')
+    return send(t.conn,t.chat,title+'\n'+tag(person.who)+'\n\n⭐ *+'+pts+' puntos*\n'+
+        '💎 Total: '+fmt(u.puntos)+' pts\n🔥 Racha: '+fmt(u.racha)+' · ⚡ '+elapsed+'s\n'+rank(u.puntos)+
+        (oldRank!==rank(u.puntos)?'\n🎉 ¡Nuevo rango!':'')+'\n\n'+
+        (automatic?'✅ Respuesta registrada.':'✅ Confirmación manual.')+'\n🎲 Turno libre.',[person.who])
 }
-
-// ============================================================
-// 👥 ACTUALIZAR JUGADORES Y RONDAS
-// ============================================================
-
-function actualizarJugadores(s, e) {
-
-    const ps = miembros(e)
-    const nuevos = []
-
-    for (const j of s.jugadores) {
-
-        const ids = ampliar(j.ids, e)
-
-        if (
-            ps.length &&
-            !ps.some(p =>
-                coincide(idsMiembro(p), ids)
-            )
-        ) continue
-
-        const d = nuevos.find(v =>
-
-            coincide(v.ids, ids)
-        )
-
-        if (d) {
-
-            d.ids = unicos([
-                ...d.ids,
-                ...ids
-            ])
-
-        } else {
-
-            nuevos.push({
-                ids,
-                id: mencion(ids, e, j.id)
-            })
-        }
-    }
-
-    s.jugadores = nuevos
-}
-
-const pendientes = (s, e) =>
-    s.jugadores.filter(j =>
-        !s.ronda.some(a =>
-            coincide(ampliar(a, e), j.ids)
-        )
-    )
-
-// ============================================================
-// 📋 MENÚ INFERNO V6.0
-// ============================================================
-
 function menu(p) {
-
-    return `╭━━〔 🔥 *VERDAD O RETO V6.0* 〕━━╮
-┃
-┃ 🌶️ ${TOTAL} desafíos
-┃ 📚 ${CATS.length} categorías
-┃
-┃ 💬 ${p}verdad [categoría]
-┃ 🔥 ${p}reto [categoría]
-┃ 🎰 ${p}vor sorpresa [categoría]
-┃
-┣━━〔 👥 *MODO GRUPAL* 〕━━
-┃
-┃ ${p}vor entrar / salir
-┃ ${p}vor jugadores / ronda
-┃ ${p}vor jugar — Sortear turno
-┃
-┣━━〔 ⚙️ *CONTROLES* 〕━━
-┃
-┃ ${p}vor hecho — Manual
-┃ ${p}vor pasar — Saltar
-┃ ${p}vor estado
-┃ ${p}vor ranking
-┃ ${p}vor perfil
-┃ ${p}vor categorias
-┃ ${p}vor cancelar — Admin/owner
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
-📚 *CATEGORÍAS*
-
-${CATS.map(c => '🌶️ ' + c).join('\n')}
-
-💡 ${p}verdad besos
-💡 ${p}reto secretos
-
-⭐ *RECOMPENSAS*
-
-💬 Verdad: +10 puntos.
-🔥 Reto: +15 puntos.
-
-⏳ 60s para elegir y 120s para responder.
-
-🔔 Avisos con 15s y 30s restantes.
-
-🤖 *RESPUESTAS AUTOMÁTICAS*
-
-Citá el turno con verdad, reto o sorpresa.
-
-Citá el desafío o su aviso con cualquier respuesta.
-
-🤝 Participación voluntaria. Podés responder sin nombres, inventar o pasar. No se exige material íntimo.
-
-Pasar o vencer no resta puntos; reinicia la racha si había desafío.
-
-> 🐾 WHATSAPP-BOT
-> 🔥 INFERNO EDITION`
+    return '🔥 *VERDAD O RETO* · _Inferno Club_\n'+TOTAL+' desafíos · '+CATS.length+' categorías\n\n'+
+        '💬 '+p+'verdad [categoría]\n🔥 '+p+'reto [categoría]\n🎲 '+p+'vor sorpresa [categoría]\n\n'+
+        '*Modo grupal*\n'+p+'vor entrar / salir\n'+p+'vor jugar\n'+p+'vor jugadores / ronda\n\n'+
+        '*Consultas y controles*\n'+p+'vor perfil / ranking\n'+p+'vor estado / categorias\n'+p+'vor hecho / pasar\n'+
+        p+'vor cancelar (admins y owners)\n\n'+
+        '⭐ Verdad +10 · Reto +15\n⏳ 60s para elegir, 120s para responder.\n'+
+        '🤝 Participación voluntaria. Podés inventar una respuesta, no dar nombres o pasar.'
 }
+function profile(g,person) {
+    const u=stats(g,person.id)
+    return '👤 *PERFIL · INFERNO CLUB*\n'+tag(person.who)+'\n'+rank(u.puntos)+'\n\n'+
+        '⭐ *'+fmt(u.puntos)+' puntos*\n💬 Verdades: '+fmt(u.verdades)+'\n🔥 Retos: '+fmt(u.retos)+'\n🏆 Completados: '+fmt(u.victorias)+
+        '\n\n⚡ Racha: '+fmt(u.racha)+' · Récord: '+fmt(u.mejorRacha)+'\n🤖 Automáticos: '+fmt(u.automaticas)+'\n✅ Manuales: '+fmt(u.manuales)+
+        '\n⏭️ Pasados: '+fmt(u.pasadas)+' · ⌛ Vencidos: '+fmt(u.expiradas)
+}
+function claim(m) {
+    const id=msgId(m)
+    if(!id)return true
+    const k=m.chat+'|'+id
+    if(mem.seen.has(k))return false
+    mem.seen.set(k,true);return true
+}
+function pending(s){return [...s.players.values()].filter(p=>!s.round.has(p.id))}
+function occupied(conn,chat,t) {
+    if(!t||Date.now()-t.lastNotice<CFG.occupied)return
+    t.lastNotice=Date.now()
+    return send(conn,chat,'🎭 Turno de '+tag(t.who)+' · ⏳ '+seconds(t)+'s.',[t.who])
+}
+function safePrefix(e){return typeof e.usedPrefix==='string'&&e.usedPrefix.length<=10?(e.usedPrefix||'.'):'.'}
 
-// ============================================================
-// 🚀 HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (m, e = {}) => {
-
-    if (
-        !grupoValido(m) ||
-        !e.conn
-    ) return
-
-    e = contexto(e, m)
-
-    const conn = e.conn
-    const chat = m.chat
-    const p = e.usedPrefix || '.'
-    const cmd = norm(e.command)
-
-    const a = norm(
-
-        typeof e.text === 'string'
-
-            ? e.text
-
-            : Array.isArray(e.args)
-
-                ? e.args.join(' ')
-
-                : ''
-
-    ).split(/\s+/).filter(Boolean)
-
-    const accion =
-
-        ['menuvor', 'menuverdadoreto'].includes(cmd)
-
-            ? 'menu'
-
-            : ['verdad', 'reto'].includes(cmd)
-
-                ? cmd
-
-                : a.shift() || 'menu'
-
-    let s = grupos.get(chat)
-
-    const inicial = s && s.turno
-
-    const faseInicial = inicial && inicial.fase
-
-    const reply = (text, mentions = []) =>
-        enviar(conn, chat, text, mentions, m)
-
-    if (
-        !activo(chat) &&
-        accion !== 'salir'
-    ) {
-
-        if (s) cerrar(s, s.turno)
-
-        return aviso(m, conn, p)
-    }
-
+const handler=async(m,e={})=>{
+    if(!groupOK(m)||!e.conn)return
+    const conn=e.conn,chat=m.chat,p=safePrefix(e),cmd=plain(e.command)
+    const args=plain(typeof e.text==='string'?e.text:Array.isArray(e.args)?e.args.join(' '):'').split(/\s+/).filter(Boolean)
+    const action=['menuvor','menuverdadoreto'].includes(cmd)?'menu':['verdad','reto'].includes(cmd)?cmd:args.shift()||'menu'
+    let s=state(chat,false)
+    const initial=s?.turn||null,initialPhase=initial?.phase
+    if(!enabled(chat)&&action!=='salir')return disabled(conn,m)
     try {
-
-        const ids = await resolver(
-            idsDe(m),
-            e,
-            conn
-        )
-
-        const id = mencion(
-            ids,
-            e,
-            (m.key || {}).participant || m.sender
-        )
-
-        if (!id) return
-
-        s = grupos.get(chat)
-
-        // ====================================================
-        // 👋 ABANDONAR JUEGO
-        // ====================================================
-
-        if (accion === 'salir' && s) {
-
-            s.jugadores = s.jugadores.filter(j =>
-
-                !coincide(
-                    ampliar(j.ids, e),
-                    ids
-                )
-            )
-
-            if (
-                s.turno &&
-                coincide(
-                    ampliar(s.turno.ids, e),
-                    ids
-                )
-            ) {
-
-                cerrar(s, s.turno)
-            }
+        const g=registry(chat)
+        const meta=await metadata(conn,chat,e)
+        const person=await resolve(conn,m,meta,g)
+        if(!person)return enabled(chat)?send(conn,chat,'⚠️ No pude verificar tu identidad.'):disabled(conn,m)
+        if(!claim(m))return
+        s=state(chat,enabled(chat))
+        if(!s)return enabled(chat)?send(conn,chat,'⏳ Juego ocupado. Probá más tarde.'):disabled(conn,m)
+        if(!reconcile(g,s,person))return send(conn,chat,'⚠️ No pude unificar tus identificadores con seguridad.')
+        const {id,who}=person
+        // Optar por salir también funciona cuando se desactivaron los minijuegos.
+        if(action==='salir'){
+            s.players.delete(id);s.round.delete(id)
+            if(s.turn?.id===id)close(s,s.turn)
+            if(!enabled(chat))return disabled(conn,m)
+            return await send(conn,chat,'👋 '+tag(who)+', saliste del sorteo.',[who])
         }
-
-        if (!activo(chat)) {
-
-            if (s) cerrar(s, s.turno)
-
-            return aviso(m, conn, p)
+        if(!enabled(chat))return disabled(conn,m)
+        const t=live(s,s.turn)?s.turn:null
+        const reply=(text,mentions=[])=>send(conn,chat,text,mentions)
+        if(['menu','ayuda','help','categorias','perfil','stats','puntos','ranking','top','tabla','estado','jugadores','ronda'].includes(action)){
+            const readKey=chat+'|'+id+'|'+action
+            if(!admin(m,e)&&mem.reads.has(readKey))return
+            mem.reads.set(readKey,true)
         }
-
-        s = grupo(chat)
-
-        if (!s) {
-
-            return reply(
-                '⚠️ Juego ocupado. Probá más tarde.'
-            )
+        if(['menu','ayuda','help'].includes(action))return await reply(menu(p))
+        if(action==='categorias')return await reply('📚 *CATEGORÍAS*\n\n'+CATS.map(c=>'🌶️ '+c+' · '+BANCO.verdad[c].length+' verdades / '+BANCO.reto[c].length+' retos').join('\n'))
+        if(action==='entrar'){
+            if(s.players.has(id))return
+            if(s.players.size>=CFG.maxPlayers)return await reply('⚠️ Lista de jugadores llena.')
+            s.players.set(id,person)
+            return await reply('✅ '+tag(who)+' se anotó.\n👥 '+s.players.size+' participantes · 🎲 '+p+'vor jugar',[who])
         }
-
-        let t = s.turno
-
-        if (t && !vigente(s, t)) {
-
-            t = null
+        if(['jugadores','ronda'].includes(action)){
+            refresh(g,s,meta)
+            const players=[...s.players.values()]
+            return await reply('👥 *RONDA '+s.roundNo+'*\n\n'+
+                (players.map((j,i)=>(i+1)+'. '+tag(j.who)+' '+(s.round.has(j.id)?'✅':'⏳')).join('\n')||'Sin jugadores.')+
+                '\n\nPendientes: '+pending(s).length+'/'+players.length+'\n🎲 '+p+'vor entrar',players.map(j=>j.who))
         }
-
-        // Actualizar las menciones del turno.
-
-        if (t) {
-
-            t.ids = ampliar(t.ids, e)
-
-            t.id = mencion(t.ids, e, t.id) || t.id
+        if(['ranking','top','tabla'].includes(action)){
+            refresh(g,s,meta)
+            const rows=Object.entries(g.usuarios).filter(([k,u])=>jid(k)&&object(u)&&n(u.puntos)>0)
+                .sort((a,b)=>n(b[1].puntos)-n(a[1].puntos)||n(b[1].victorias)-n(a[1].victorias)||n(b[1].mejorRacha)-n(a[1].mejorRacha)||a[0].localeCompare(b[0])).slice(0,10)
+            const mentions=[]
+            return await reply('🏆 *RANKING · INFERNO CLUB*\n\n'+(rows.map(([k,u],i)=>{
+                const address=display(k,g,meta);mentions.push(address)
+                return (['🥇','🥈','🥉'][i]||i+1+'.')+' '+tag(address)+' · *'+fmt(u.puntos)+' pts*\n   💬 '+fmt(u.verdades)+' · 🔥 '+fmt(u.retos)+' · ⚡ '+fmt(u.mejorRacha)+' récord'
+            }).join('\n\n')||'Todavía no hay puntos.')+'\n\n🎭 '+fmt(g.acertadas)+' desafíos completados',mentions)
         }
-
-        // ====================================================
-        // 🛡️ ANTISPAM DE TURNO OCUPADO
-        // ====================================================
-
-        const ocupado = () => {
-
-            if (
-                !t ||
-                Date.now() - t.ultimoAviso < CONFIG.ocupado
-            ) return
-
-            t.ultimoAviso = Date.now()
-
-            return reply(
-                `⚠️ Turno de ${tag(t.id)}.
-
-⏳ ${segundos(t)} segundos.`,
-                [t.id]
-            )
-        }
-
-        // ====================================================
-        // 📋 MENÚ Y CATEGORÍAS
-        // ====================================================
-
-        if (
-            ['menu', 'ayuda', 'help'].includes(accion)
-        ) {
-
-            return await reply(menu(p))
-        }
-
-        if (accion === 'categorias') {
-
-            return await reply(
-
-                '📚 *CATEGORÍAS*\n\n' +
-
-                CATS.map(c =>
-
-                    `• ${c}: ${BANCO.verdad[c].length} verdades y ${BANCO.reto[c].length} retos`
-
-                ).join('\n')
-            )
-        }
-
-        // ====================================================
-        // 👥 INSCRIPCIÓN
-        // ====================================================
-
-        if (accion === 'entrar') {
-
-            const j = s.jugadores.find(j =>
-
-                coincide(
-                    ampliar(j.ids, e),
-                    ids
-                )
-            )
-
-            if (j) {
-
-                j.ids = unicos([
-                    ...j.ids,
-                    ...ids
-                ])
-
-                j.id = id
-
-                return
-            }
-
-            if (
-                s.jugadores.length >= CONFIG.maxJugadores
-            ) {
-
-                return await reply(
-                    '⚠️ Lista llena.'
-                )
-            }
-
-            s.jugadores.push({
-                ids,
-                id
-            })
-
-            return await reply(
-                `✅ ${tag(id)} se anotó.
-
-🎲 ${p}vor jugar`,
-                [id]
-            )
-        }
-
-        if (accion === 'salir') {
-
-            return await reply(
-                `👋 ${tag(id)}, ya no participás en el sorteo.`,
-                [id]
-            )
-        }
-
-        // ====================================================
-        // 🔄 RONDAS
-        // ====================================================
-
-        if (
-            ['jugadores', 'ronda'].includes(accion)
-        ) {
-
-            actualizarJugadores(s, e)
-
-            const falta = pendientes(s, e)
-
-            return await reply(
-                `👥 *RONDA ${s.numeroRonda}*
-
-${s.jugadores.map((j, i) =>
-
-    `${i + 1}. ${tag(j.id)} ${falta.includes(j) ? '⏳' : '✅'}`
-
-).join('\n') || 'Sin jugadores.'}
-
-Pendientes: ${falta.length}/${s.jugadores.length}
-
-${p}vor entrar`,
-                s.jugadores.map(j => j.id)
-            )
-        }
-
-        // ====================================================
-        // 🏆 RANKING INFERNO
-        // ====================================================
-
-        if (
-            ['ranking', 'top', 'tabla'].includes(accion)
-        ) {
-
-            const rows = Object.entries(
-                registro(chat).usuarios
-            )
-
-                .filter(([k, u]) =>
-
-                    jid(k) &&
-                    obj(u) &&
-                    num(u.puntos) > 0
-                )
-
-                .sort((a, b) =>
-
-                    num(b[1].puntos) -
-                    num(a[1].puntos) ||
-
-                    num(b[1].victorias) -
-                    num(a[1].victorias)
-                )
-
-            const top = []
-
-            const vistos = new Set()
-
-            for (const [k, u] of rows) {
-
-                const ids = ampliar(
-                    [jid(k)],
-                    e
-                )
-
-                if (ids.some(x => vistos.has(x))) {
-
-                    continue
-                }
-
-                for (const x of ids) {
-
-                    vistos.add(x)
-                }
-
-                top.push([
-                    mencion(ids, e, k),
-                    u
-                ])
-
-                if (top.length === 10) break
-            }
-
-            return await reply(
-
-                '🏆 *RANKING INFERNO*\n\n' +
-
-                (
-                    top.map(([k, u], i) =>
-
-                        `${['🥇', '🥈', '🥉'][i] || i + 1 + '.'} ${tag(k)} — ${num(u.puntos)} pts`
-
-                    ).join('\n') ||
-
-                    'Todavía no hay puntos.'
-                ),
-
-                top.map(x => x[0])
-            )
-        }
-
-        // ====================================================
-        // 👤 PERFIL DEL JUGADOR
-        // ====================================================
-
-        if (
-            ['perfil', 'stats', 'puntos'].includes(accion)
-        ) {
-
-            const u = stats(
-                registro(chat),
-                ids
-            )
-
-            return await reply(
-                `╭━━〔 👤 *PERFIL VOR V6.0* 〕━━╮
-┃
-┃ ${tag(id)}
-┃ ${rango(num(u.puntos))}
-┃
-┃ ⭐ Puntos: ${num(u.puntos)}
-┃ 💬 Verdades: ${num(u.verdades)}
-┃ 🔥 Retos: ${num(u.retos)}
-┃ 🏆 Completados: ${num(u.victorias)}
-┃
-┃ 🤖 Automáticos: ${num(u.automaticas)}
-┃ ✅ Manuales: ${num(u.manuales)}
-┃
-┃ 🔥 Racha: ${num(u.racha)}
-┃ ⚡ Mejor racha: ${num(u.mejorRacha)}
-┃
-┃ ⏭️ Pasados: ${num(u.pasadas)}
-┃ ⌛ Vencidos: ${num(u.expiradas)}
-┃
-╰━━━━━━━━━━━━━━━━━━╯`,
-                [id]
-            )
-        }
-
-        // ====================================================
-        // 📊 ESTADO DEL TURNO
-        // ====================================================
-
-        if (accion === 'estado') {
-
-            return await reply(
-
-                t
-
-                    ? `🎭 *TURNO ACTIVO*
-
-👤 ${tag(t.id)}
-📋 ${t.fase === 'desafio' ? t.tipo : t.fase}
-⏳ ${segundos(t)} segundos.`
-
-                    : '🎭 No hay turno activo.',
-
-                t ? [t.id] : []
-            )
-        }
-
-        // ====================================================
-        // 🛑 CANCELACIÓN ADMIN / OWNER
-        // ====================================================
-
-        if (accion === 'cancelar') {
-
-            if (!admin(m, e)) {
-
-                return await reply(
-                    '🚫 Solo admins y owners pueden cancelar.'
-                )
-            }
-
-            if (
-                t &&
-                (
-                    t !== inicial ||
-                    t.fase !== faseInicial
-                )
-            ) return
-
-            return await reply(
-
-                cerrar(s, t)
-
-                    ? `🛑 Turno de ${tag(t.id)} cancelado.`
-
-                    : '🎭 No hay turno activo.',
-
-                t ? [t.id] : []
-            )
-        }
-
-        // ====================================================
-        // ✅ CONFIRMAR O PASAR
-        // ====================================================
-
-        if (
-            ['hecho', 'pasar'].includes(accion)
-        ) {
-
-            if (
-                t &&
-                (
-                    t !== inicial ||
-                    t.fase !== faseInicial
-                )
-            ) return
-
-            if (!t) {
-
-                return await reply(
-                    '🎭 No hay turno activo.'
-                )
-            }
-
-            if (
-                !coincide(
-                    ampliar(t.ids, e),
-                    ids
-                )
-            ) {
-
-                return await ocupado()
-            }
-
-            if (accion === 'pasar') {
-
-                if (
-                    !vigente(s, t) ||
-                    !cerrar(s, t)
-                ) return
-
-                t.ids = unicos([
-                    ...t.ids,
-                    ...ids
-                ])
-
-                fin(t, 'pasadas')
-
-                return await reply(
-                    `⏭️ ${tag(id)} pasó sin perder puntos.`,
-                    [id]
-                )
-            }
-
-            if (t.fase !== 'desafio') {
-
-                return await reply(
-                    '⏳ Primero elegí verdad o reto.'
-                )
-            }
-
-            return await completar(
-                s,
-                t,
-                m,
-                ids,
-                id,
-                false,
-                e
-            )
-        }
-
-        // ====================================================
-        // 🎲 SORTEO POR RONDAS
-        // ====================================================
-
-        if (
-            ['jugar', 'azar', 'siguiente'].includes(accion)
-        ) {
-
-            if (t) {
-
-                return await ocupado()
-            }
-
-            actualizarJugadores(s, e)
-
-            if (
-                !s.jugadores.some(j =>
-                    coincide(j.ids, ids)
-                )
-            ) {
-
-                return await reply(
-                    `💡 Anotate con ${p}vor entrar.`
-                )
-            }
-
-            if (s.jugadores.length < 2) {
-
-                return await reply(
-                    '👥 Se necesitan al menos dos voluntarios.'
-                )
-            }
-
-            // Admins y owners sin cooldown.
-
-            if (
-                !admin(m, e) &&
-                Date.now() - s.ultimo < CONFIG.cooldown
-            ) return
-
-            let pool = pendientes(s, e)
-
-            if (!pool.length) {
-
-                s.ronda = []
-
-                s.numeroRonda++
-
-                pool = s.jugadores
-            }
-
-            const otros = pool.filter(j =>
-
-                !coincide(
-                    j.ids,
-                    ampliar(s.anterior, e)
-                )
-            )
-
-            const j = azar(
-
-                otros.length
-                    ? otros
-                    : pool
-            )
-
-            s.ultimo = Date.now()
-
-            t = nuevo(
-                s,
-                chat,
-                j.ids,
-                j.id,
-                conn,
-                p
-            )
-
-            const ok = await enviarTurno(
-                s,
-                t,
-                m,
-                `╭━━〔 🔥 *¡TU TURNO!* 〕━━╮
-┃
-┃ 👑 ${tag(j.id)}
-┃ 🔄 Ronda ${s.numeroRonda}
-┃
-┃ 💬 ${p}verdad
-┃ 🔥 ${p}reto
-┃ 🎰 ${p}vor sorpresa
-┃
-┃ ⏭️ ${p}vor pasar
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
-⏳ Tenés ${CONFIG.espera / 1000} segundos.
-
-💡 Citá y escribí verdad, reto o sorpresa.`,
-                'elegir',
-                CONFIG.espera
-            )
-
-            if (ok) {
-
-                s.ronda.push([...j.ids])
-
-                s.anterior = [...j.ids]
-            }
-
+        if(['perfil','stats','puntos'].includes(action))return await reply(profile(g,person),[who])
+        if(action==='estado'){
+            if(!t)return await reply('🎭 No hay turno activo.')
+            const phase=t.phase
+            if(phase==='sending')return await reply('⏳ Preparando el turno de '+tag(t.who),[t.who])
+            const result=await reply(phase==='choose'?chooseText(t,s,seconds(t)):gameText(t,seconds(t)),[t.who])
+            if(live(s,t)&&t.phase===phase&&msgId(result))rememberQuote(t,msgId(result))
             return
         }
-
-        // ====================================================
-        // 🌶️ VERDAD, RETO O SORPRESA
-        // ====================================================
-
-        if (
-            ['verdad', 'reto', 'sorpresa'].includes(accion)
-        ) {
-
-            const cat = categoria(a[0])
-
-            if (
-                a.length > 1 ||
-                (cat && !CATS.includes(cat))
-            ) {
-
-                return await reply(menu(p))
-            }
-
-            if (t) {
-
-                if (
-                    t !== inicial ||
-                    t.fase !== faseInicial ||
-                    t.fase !== 'elegir' ||
-                    !coincide(
-                        ampliar(t.ids, e),
-                        ids
-                    )
-                ) {
-
-                    return await ocupado()
-                }
-
-                t.ids = unicos([
-                    ...t.ids,
-                    ...ids
-                ])
-
-                t.id = id
-
-            } else {
-
-                // No iniciar un desafío nuevo
-                // desde una orden de un turno anterior.
-
-                if (inicial) return
-
-                if (
-                    !admin(m, e) &&
-                    Date.now() - s.ultimo < CONFIG.cooldown
-                ) return
-
-                s.ultimo = Date.now()
-
-                t = nuevo(
-                    s,
-                    chat,
-                    ids,
-                    id,
-                    conn,
-                    p
-                )
-            }
-
-            return await lanzar(
-                s,
-                t,
-                m,
-                accion,
-                cat
-            )
+        if(action==='cancelar'){
+            if(!admin(m,e))return await reply('🚫 Solo administradores y owners pueden cancelar.')
+            if(t&&(t!==initial||t.phase!==initialPhase))return
+            return await reply(close(s,t)?'🛑 Turno cancelado.':'🎭 No hay turno activo.')
         }
-
+        if(['hecho','pasar'].includes(action)){
+            if(!t)return await reply('🎭 No hay turno activo.')
+            if(t!==initial||t.phase!==initialPhase)return
+            if(!compatible(t.all,person.all))return await occupied(conn,chat,t)
+            if(action==='pasar'){
+                if(close(s,t)&&t.phase!=='sending')recordSkip(t,'pasadas')
+                return await reply('⏭️ '+tag(who)+' pasó sin perder puntos.\n🎲 Turno libre.',[who])
+            }
+            if(t.phase!=='challenge')return await reply('⏳ Primero elegí verdad o reto.')
+            return await complete(s,t,person,false)
+        }
+        if(['jugar','azar','siguiente'].includes(action)){
+            if(t)return await occupied(conn,chat,t)
+            if(initial)return
+            refresh(g,s,meta)
+            if(!s.players.has(id))return await reply('💡 Anotate con '+p+'vor entrar.')
+            if(s.players.size<2)return await reply('👥 Se necesitan al menos dos voluntarios.')
+            if(!admin(m,e)&&Date.now()-s.lastStart<CFG.startCooldown)return
+            let pool=pending(s)
+            if(!pool.length){s.round.clear();s.roundNo++;pool=[...s.players.values()]}
+            const others=pool.filter(j=>j.id!==s.previous),j=pick(others.length?others:pool)
+            s.lastStart=Date.now()
+            const next=newTurn(s,chat,j,conn,p)
+            // Marcar al jugador únicamente si recibió el turno.
+            if(await deliver(s,next,'choose',chooseText(next,s),CFG.choose)){
+                s.round.add(next.id);s.previous=next.id
+            }
+            return
+        }
+        if(['verdad','reto','sorpresa'].includes(action)){
+            const cat=category(args[0])
+            if(args.length>1||(cat&&!CATS.includes(cat)))return await reply('📚 Categoría desconocida. Usá '+p+'vor categorias.')
+            if(t){
+                if(t!==initial||t.phase!==initialPhase||t.phase!=='choose'||!compatible(t.all,person.all))return await occupied(conn,chat,t)
+                return await launch(s,t,action,cat)
+            }
+            if(initial)return
+            if(!admin(m,e)&&Date.now()-s.lastStart<CFG.startCooldown)return
+            s.lastStart=Date.now()
+            return await launch(s,newTurn(s,chat,person,conn,p),action,cat)
+        }
         return await reply(menu(p))
-
-    } catch (err) {
-
-        console.error(
-            '[VOR]',
-            err.message
-        )
-
-        try {
-
-            await reply(
-                '❌ No se pudo ejecutar el juego.'
-            )
-
-        } catch {}
+    } catch(err){
+        console.error('[VOR V7]',err?.message||err)
+        // No reintentar una entrega incierta ni volver a sumar recompensas.
     }
 }
 
-// ============================================================
-// 💬 DETECTAR MENSAJE CITADO
-// ============================================================
-
-function contenido(m) {
-
-    let msg = m.message || {}
-
-    for (let i = 0; i < 8; i++) {
-
-        const w =
-            msg.ephemeralMessage ||
-            msg.viewOnceMessage ||
-            msg.viewOnceMessageV2 ||
-            msg.viewOnceMessageV2Extension ||
-            msg.documentWithCaptionMessage ||
-            msg.deviceSentMessage
-
-        if (!w || !w.message) break
-
-        msg = w.message
+function content(m){
+    let raw=m.message||{}
+    for(let i=0;i<8;i++){
+        const wrapper=raw.ephemeralMessage||raw.viewOnceMessage||raw.viewOnceMessageV2||raw.viewOnceMessageV2Extension||
+            raw.documentWithCaptionMessage||raw.deviceSentMessage
+        if(!wrapper?.message)break
+        raw=wrapper.message
     }
-
-    const tipo = Object.keys(msg).find(k =>
-
-        k === 'conversation' ||
-
-        (
-            k.endsWith('Message') &&
-            k !== 'senderKeyDistributionMessage'
-        ) ||
-
-        /^pollCreationMessageV[2345]$/.test(k)
-
-    ) || m.mtype || ''
-
-    const c = msg[tipo] || m.msg || {}
-
-    const q = m.quoted || {}
-
-    const ctx =
-
-        c.contextInfo ||
-
-        (m.msg && m.msg.contextInfo) ||
-
-        {}
-
-    const citado =
-
-        ctx.stanzaId ||
-
-        (q.key && q.key.id) ||
-
-        q.id ||
-
-        q.stanzaId ||
-
-        ''
-
-    const raw = typeof c === 'string'
-
-        ? c
-
-        : c.text || c.caption || ''
-
-    const texto =
-
-        (
-            typeof m.text === 'string' &&
-            m.text.trim()
-        ) ||
-
-        (
-            typeof raw === 'string' &&
-            raw.trim()
-        ) ||
-
-        ''
-
-    return {
-        tipo,
-        citado,
-        texto
+    const type=Object.keys(raw).find(k=>k==='conversation'||(k.endsWith('Message')&&k!=='senderKeyDistributionMessage')||/^pollCreationMessageV[2345]$/.test(k))||m.mtype||''
+    const body=raw[type]||m.msg||{}
+    const ctx=body?.contextInfo||m.msg?.contextInfo||{}
+    const q=m.quoted||{}
+    const cited=ctx.stanzaId||q.key?.id||q.id||q.stanzaId||''
+    const quotedChat=ctx.remoteJid||q.key?.remoteJid||q.chat||''
+    const text=typeof m.text==='string'&&m.text.trim()?m.text.trim():String(typeof body==='string'?body:body.text||body.caption||'').trim()
+    return {type,cited,quotedChat,text}
+}
+function acceptable(m,d,t,e){
+    if(m.fromMe||m.key?.fromMe||!msgId(m))return false
+    if(d.quotedChat&&d.quotedChat!==m.chat)return false
+    if(/^(reactionMessage|encReactionMessage|protocolMessage|pollUpdateMessage|senderKeyDistributionMessage|messageContextInfo|editedMessage|keepInChatMessage)$/.test(d.type))return false
+    // Un comando prefijado no se contabiliza como una respuesta automática.
+    const prefixes=[t.prefix,e.usedPrefix,'.','!','/','#','-'].filter(v=>typeof v==='string'&&v.length)
+    if(d.text&&prefixes.some(p=>d.text.startsWith(p)&&/^[\p{L}\p{N}_]/u.test(d.text.slice(p.length))))return false
+    return Boolean(d.text)||/^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/.test(d.type)
+}
+handler.before=async(m,e={})=>{
+    if(!groupOK(m))return
+    const s=mem.groups.get(m.chat),t=s?.turn
+    if(!t||!live(s,t)||!['choose','challenge'].includes(t.phase))return
+    const d=content(m),phase=t.phase
+    if(!t.quotes.has(d.cited)||!acceptable(m,d,t,e))return
+    let type,cat
+    if(phase==='choose'){
+        const [choice,c,...rest]=plain(d.text).split(/\s+/)
+        type=choice;cat=category(c)
+        if(!['verdad','reto','sorpresa'].includes(type)||rest.length||(cat&&!CATS.includes(cat)))return
     }
+    try{
+        const conn=e.conn||t.conn,g=registry(m.chat)
+        const meta=await metadata(conn,m.chat,e),person=await resolve(conn,m,meta,g)
+        if(!person||!live(s,t)||t.phase!==phase||!t.quotes.has(d.cited))return
+        // Si el turno usaba el LID y la respuesta el PN, la relación tiene
+        // que estar confirmada por el paquete, metadata o mapeo de Baileys.
+        if(!compatible(t.all,person.all)||!claim(m)||!reconcile(g,s,person))return
+        if(phase==='choose')await launch(s,t,type,cat)
+        else await complete(s,t,person,true)
+    }catch(err){console.error('[VOR V7] Respuesta:',err?.message||err)}
 }
 
-// ============================================================
-// ✅ ACEPTAR CUALQUIER RESPUESTA
-// ============================================================
-
-function valida(m, d, t, e) {
-
-    if (
-        m.fromMe ||
-        (m.key && m.key.fromMe)
-    ) return false
-
-    if (
-        /^(reactionMessage|encReactionMessage|protocolMessage|pollUpdateMessage|senderKeyDistributionMessage|messageContextInfo|editedMessage|keepInChatMessage)$/
-            .test(d.tipo)
-    ) return false
-
-    const reservados = [
-        ...COMMANDS,
-        'juegos',
-        'menuj',
-        'mj'
-    ]
-
-    // Reservar los comandos del juego para
-    // no confundirlos con respuestas normales.
-
-    if (
-        d.texto &&
-
-        unicos([t.p, e.usedPrefix])
-
-            .filter(x => typeof x === 'string')
-
-            .some(p =>
-
-                d.texto.startsWith(p) &&
-
-                reservados.includes(
-
-                    norm(
-                        d.texto.slice(p.length)
-                    ).split(/\s+/)[0]
-                )
-            )
-    ) return false
-
-    // No evaluar el contenido de la respuesta.
-    // Aceptar texto o cualquier multimedia compatible.
-
-    return Boolean(d.texto) ||
-
-        /^(imageMessage|videoMessage|audioMessage|stickerMessage|documentMessage|ptvMessage|contactMessage|contactsArrayMessage|locationMessage|liveLocationMessage|pollCreationMessage(?:V[2345])?)$/
-            .test(d.tipo)
-}
-
-// ============================================================
-// 🤖 RESPUESTAS AUTOMÁTICAS INFERNO V6.0
-// ============================================================
-
-handler.before = async (m, e = {}) => {
-
-    if (!grupoValido(m)) return
-
-    const s = grupos.get(m.chat)
-
-    const t = s && s.turno
-
-    if (
-        !t ||
-        !vigente(s, t) ||
-        !['elegir', 'desafio'].includes(t.fase)
-    ) return
-
-    e = contexto(e, m)
-
-    const d = contenido(m)
-
-    const fase = t.fase
-
-    // Aceptar únicamente el mensaje del desafío
-    // o su correspondiente recordatorio.
-
-    if (
-        !t.citas.has(d.citado) ||
-        !valida(m, d, t, e)
-    ) return
-
-    try {
-
-        const ids = await resolver(
-            idsDe(m),
-            e,
-            e.conn || t.conn
-        )
-
-        // Revalidar el turno después de resolver
-        // la identidad del participante.
-
-        if (
-            !vigente(s, t) ||
-            t.fase !== fase ||
-            !t.citas.has(d.citado) ||
-            !coincide(
-                ampliar(t.ids, e),
-                ids
-            )
-        ) return
-
-        const id = mencion(
-            ids,
-            e,
-            (m.key || {}).participant || m.sender
-        )
-
-        if (!id) return
-
-        // ====================================================
-        // 🎭 ELEGIR CITANDO SIN PREFIJO
-        // ====================================================
-
-        if (fase === 'elegir') {
-
-            const [
-                tipo,
-                catOriginal,
-                ...resto
-            ] = norm(d.texto).split(/\s+/)
-
-            const cat = categoria(catOriginal)
-
-            if (
-                !['verdad', 'reto', 'sorpresa'].includes(tipo) ||
-
-                resto.length ||
-
-                (cat && !CATS.includes(cat))
-            ) return
-
-            t.ids = unicos([
-                ...t.ids,
-                ...ids
-            ])
-
-            t.id = id
-
-            await lanzar(
-                s,
-                t,
-                m,
-                tipo,
-                cat
-            )
-
-            return
-        }
-
-        // ====================================================
-        // 🏆 COMPLETAR VERDAD O RETO
-        // ====================================================
-        //
-        // Acepta cualquier respuesta citada.
-        // No importa lo que responda el participante.
-        // No requiere escribir .vor hecho.
-        //
-        // ====================================================
-
-        await completar(
-            s,
-            t,
-            m,
-            ids,
-            id,
-            true,
-            e
-        )
-
-    } catch (err) {
-
-        console.error(
-            '[VOR] Respuesta automática:',
-            err.message
-        )
-    }
-}
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN DEL PLUGIN
-// ============================================================
-
-handler.command =
-    /^(vor|verdadoreto|verdad|reto|menuvor|menuverdadoreto)$/i
-
-handler.help = COMMANDS
-
-handler.tags = ['juegos']
-
-handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
-handler.owner = false
-handler.rowner = false
-
+handler.command=/^(vor|verdadoreto|verdad|reto|menuvor|menuverdadoreto)$/i
+handler.help=COMMANDS
+handler.tags=['juegos']
+handler.group=true
 export default handler

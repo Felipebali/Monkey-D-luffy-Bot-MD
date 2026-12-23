@@ -1,8 +1,8 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — ENEMIGOS ULTRA V2.4
- * Everyone Battle Edition
+ * WHATSAPP-BOT — ENEMIGOS ULTRA V3.0
+ * Ultimate Battle Edition
  * ============================================================
  * Owners incluidos.
  * Administradores incluidos.
@@ -26,6 +26,13 @@ import {
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 import axios from 'axios'
+import sharp from 'sharp'
+import PQueue from 'p-queue'
+import { LRUCache } from 'lru-cache'
+
+const consultas = new PQueue({ concurrency: 4 })
+const cacheIds = new LRUCache({ max: 4000, ttl: 120000 })
+const vistos = new LRUCache({ max: 3000, ttl: 120000 })
 
 const require = createRequire(import.meta.url)
 
@@ -35,7 +42,7 @@ const require = createRequire(import.meta.url)
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.4 ULTRA',
+    version: '3.0 ULTRA',
     width: 1000,
     height: 1150,
     maxConcurrent: 3,
@@ -43,7 +50,7 @@ const CONFIG = {
     timeoutFoto: 5000,
     timeoutDatos: 5000,
     maxFoto: 3 * 1024 * 1024,
-    debug: true
+    debug: false
 }
 
 const procesando = new Set()
@@ -421,6 +428,15 @@ function jidValido(jid) {
 // ============================================================
 
 async function obtenerIdentidades(conn, valores) {
+    const clave = JSON.stringify([conn.user?.id, ...valores.map(normalizarJid).filter(Boolean).sort()])
+    const cache = cacheIds.get(clave)
+    if (cache) return new Set(cache)
+    const ids = await resolverIdentidades(conn, valores)
+    cacheIds.set(clave, [...ids])
+    return ids
+}
+
+async function resolverIdentidades(conn, valores) {
 
     const ids = new Set()
 
@@ -439,7 +455,7 @@ async function obtenerIdentidades(conn, valores) {
 
     await Promise.all(
 
-        [...ids].map(async jid => {
+        [...ids].map(jid => consultas.add(async () => {
 
             // Resolver identidad normalizada.
 
@@ -513,7 +529,7 @@ async function obtenerIdentidades(conn, valores) {
                 if (id) ids.add(id)
 
             } catch (error) {}
-        })
+        }))
     )
 
     return ids
@@ -800,7 +816,8 @@ async function obtenerFoto(conn, participante) {
             return null
         }
 
-        return await loadImage(buffer)
+        const optimizada = await sharp(buffer, { limitInputPixels: 16000000 }).rotate().resize(320, 320, { fit: 'cover' }).jpeg({ quality: 85 }).toBuffer()
+        return await loadImage(optimizada)
 
     } catch (error) {
 
@@ -994,7 +1011,7 @@ function dibujarFondo(ctx, W, H, tema) {
     // ✨ PARTÍCULAS DE ENERGÍA
     // ========================================================
 
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 100; i++) {
 
         const x = randomInt(W)
 
@@ -1028,7 +1045,7 @@ function dibujarFondo(ctx, W, H, tema) {
     // ⚡ RAYOS PEQUEÑOS
     // ========================================================
 
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 16; i++) {
 
         const x = randomInt(W)
 
@@ -1312,7 +1329,8 @@ function crearImagen(
     foto2,
     porcentaje,
     grupo,
-    tema
+    tema,
+    nivel = obtenerNivel(porcentaje)
 ) {
 
     const W = CONFIG.width
@@ -1323,8 +1341,6 @@ function crearImagen(
 
     const ctx = canvas.getContext('2d')
 
-    const nivel =
-        obtenerNivel(porcentaje)
 
     dibujarFondo(
         ctx,
@@ -1580,7 +1596,7 @@ function crearImagen(
 
     texto(
         ctx,
-        'WHATSAPP-BOT • BATTLE EDITION',
+        'WHATSAPP-BOT • ULTIMATE BATTLE',
         500, 1090, 22,
         tema.dorado
     )
@@ -1592,7 +1608,7 @@ function crearImagen(
         '#94A3B8'
     )
 
-    return canvas.toBuffer('image/png')
+    return canvas.toBuffer('image/jpeg', 85)
 }
 
 // ============================================================
@@ -1785,6 +1801,9 @@ const handler = async (
         return
     }
 
+    const idMensaje = m.key?.id ? `${m.chat}:${m.key.id}` : null
+    if (idMensaje && vistos.has(idMensaje)) return
+    if (idMensaje) vistos.set(idMensaje, true)
     procesando.add(m.chat)
 
     let etapa = 'inicio'
@@ -2172,6 +2191,7 @@ const handler = async (
         // 🎨 GENERAR IMAGEN
         // ====================================================
 
+        const nivel = obtenerNivel(porcentaje)
         etapa = 'canvas'
 
         let imagen
@@ -2185,7 +2205,8 @@ const handler = async (
                 foto2,
                 porcentaje,
                 grupo,
-                tema
+                tema,
+                nivel
             )
 
         } catch (error) {
@@ -2203,7 +2224,8 @@ const handler = async (
                 null,
                 porcentaje,
                 grupo,
-                tema
+                tema,
+                nivel
             )
         }
 
@@ -2244,7 +2266,15 @@ const handler = async (
                 image: imagen,
 
                 caption:
-                    `⚔️ ${mention1} VS ${mention2}`,
+                    `⚔️ *DUELO ULTRA*
+
+${mention1} VS ${mention2}
+
+🔥 Rivalidad: *${porcentaje}%*
+🏆 ${nivel.rango}
+💬 ${nivel.frase}
+
+> Simulación aleatoria • Solo diversión`,
 
                 mentions: [
                     jid1,
@@ -2302,11 +2332,5 @@ handler.tags = [
 ]
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
-handler.rowner = false
-handler.owner = false
 
 export default handler

@@ -1,7 +1,7 @@
 
 /**
- * WHATSAPP-BOT — TOP 10 ULTRA V2.2
- * Golden Avatar Edition
+ * WHATSAPP-BOT — TOP 10 ULTRA V3.0
+ * Golden Legends Edition
  *
  * Fotos de perfil para el TOP 3.
  * Avatares aleatorios si no hay fotografía.
@@ -22,6 +22,13 @@ import {
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 import axios from 'axios'
+import sharp from 'sharp'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+
+const consultas = new PQueue({ concurrency: 4 })
+const identidades = new LRUCache({ max: 4000, ttl: 60000 })
+const vistos = new LRUCache({ max: 5000, ttl: 120000 })
 
 const require = createRequire(import.meta.url)
 
@@ -46,7 +53,7 @@ try {
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '2.2 ULTRA',
+    version: '3.0 ULTRA',
     maxParticipantes: 10,
     maxConcurrent: 3,
     maxCategoria: 120,
@@ -208,6 +215,9 @@ async function obtenerIdentidades(conn, valores) {
     if (!mapping) return ids
 
     for (const jid of [...ids]) {
+        const clave = String(conn.user?.id || "bot") + ":" + jid
+        const cache = identidades.get(clave)
+        if (cache) { ids.add(cache); continue }
 
         try {
 
@@ -222,6 +232,7 @@ async function obtenerIdentidades(conn, valores) {
 
                 if (jidValido(pn)) {
                     ids.add(pn)
+                    identidades.set(clave, pn)
                 }
             }
 
@@ -236,6 +247,7 @@ async function obtenerIdentidades(conn, valores) {
 
                 if (jidValido(lid)) {
                     ids.add(lid)
+                    identidades.set(clave, lid)
                 }
             }
 
@@ -544,7 +556,8 @@ async function obtenerFoto(conn, participante) {
             buffer.length > CONFIG.maxFoto
         ) return null
 
-        const foto = await loadImage(buffer)
+        const optimizada = await sharp(buffer, { limitInputPixels: 16000000 }).rotate().resize(320, 320, { fit: 'cover' }).png().toBuffer()
+        const foto = await loadImage(optimizada)
 
         return foto && foto.width > 0 && foto.height > 0
             ? foto
@@ -831,7 +844,7 @@ function dibujarFondo(ctx, W, H) {
 
     // Partículas doradas.
 
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 65; i++) {
 
         ctx.globalAlpha =
             randomInt(10, 45) / 100
@@ -856,7 +869,7 @@ function dibujarFondo(ctx, W, H) {
 
     // Estrellas.
 
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 12; i++) {
 
         estrella(
             ctx,
@@ -1280,14 +1293,14 @@ function dibujarPodio(ctx, ranking) {
         {
             indice: 1,
             x: 205,
-            y: 480,
+            y: 485,
             alto: 105
         },
 
         {
             indice: 0,
             x: 500,
-            y: 430,
+            y: 435,
             alto: 155
         },
 
@@ -1410,7 +1423,7 @@ function crearImagen(ranking, categoria, grupo) {
         Math.max(0, ranking.length - 3)
 
     const H =
-        900 + restantes * 88
+        940 + restantes * 88
 
     const canvas = createCanvas(W, H)
     const ctx = canvas.getContext('2d')
@@ -1436,7 +1449,7 @@ function crearImagen(ranking, categoria, grupo) {
 
     texto(
         ctx,
-        'GOLDEN RANKING EDITION',
+        'GOLDEN LEGENDS EDITION',
         500, 275, 25,
         '#FDE68A'
     )
@@ -1564,7 +1577,7 @@ function crearImagen(ranking, categoria, grupo) {
 
     texto(
         ctx,
-        'WHATSAPP-BOT • GOLDEN EDITION',
+        'WHATSAPP-BOT • GOLDEN LEGENDS',
         500, H - 48, 21,
         '#FDE68A'
     )
@@ -1626,6 +1639,9 @@ const handler = async (
         return
     }
 
+    const claveMensaje = m.key?.id ? `${m.chat}:${m.key.id}` : null
+    if (claveMensaje && vistos.has(claveMensaje)) return
+    if (claveMensaje) vistos.set(claveMensaje, true)
     procesando.add(m.chat)
 
     try {
@@ -1768,17 +1784,11 @@ const handler = async (
                     const [nombre, foto] =
                         await Promise.all([
 
-                            obtenerNombre(
-                                conn,
-                                participante
-                            ),
+                            consultas.add(() => obtenerNombre(conn, participante)),
 
                             i < 3
 
-                                ? obtenerFoto(
-                                    conn,
-                                    participante
-                                )
+                                ? consultas.add(() => obtenerFoto(conn, participante))
 
                                 : Promise.resolve(null)
                         ])
@@ -1906,9 +1916,5 @@ handler.tags = ['fun', 'juego']
 handler.command = /^(top10|top|ranking)$/i
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

@@ -1,1302 +1,621 @@
-
 /**
- * ============================================================
- * WHATSAPP-BOT — TEST DE BELLEZA ULTRA V2.2
- * Love Mention Edition
- * ============================================================
- * Imagen con mención real.
- * Compatible con PN y LID.
- * Sin cooldown de juego.
- * Aviso de juegos desactivados cada 15 segundos.
- * Sin reacciones.
- * Sin registros de consola.
- * Exclusivamente en grupos.
- * ============================================================
+ * WHATSAPP-BOT | BELLEZA ULTRA V3.0 — ROYAL CHARM
+ * Node.js 24 · Baileys ESM
+ * .lindo / .linda | autor, respuesta o mención
+ * Resultado aleatorio, exclusivamente en grupos.
+ * Requiere @napi-rs/canvas, @fontsource/roboto y lru-cache.
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { LRUCache } from 'lru-cache'
 
 const require = createRequire(import.meta.url)
+const CONFIG = Object.freeze({
+    width: 900, height: 1000,
+    concurrency: 3, maxPending: 24, maxWait: 30000,
+    metadataTTL: 15000, nameTTL: 120000,
+    metadataTimeout: 4000, nameTimeout: 2000, mappingTimeout: 1400
+})
 
-const procesando = new Set()
-const avisos = new Map()
-
-let FUENTE = 'sans-serif'
-
-try {
-    const font = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
-    )
-
-    if (GlobalFonts.registerFromPath(font, 'BellezaRoboto')) {
-        FUENTE = 'BellezaRoboto'
-    }
-
-} catch (error) {}
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    nombre: 'WHATSAPP-BOT',
-    version: '2.2 ULTRA',
-    width: 1000,
-    height: 1100,
-    maxConcurrent: 3,
-    cooldownAviso: 15000
+const KEY = Symbol.for('whatsapp-bot.belleza.v3')
+if (!globalThis[KEY]) globalThis[KEY] = {
+    sockets: new WeakMap(), active: 0, queue: [], fonts: null
 }
+const mem = globalThis[KEY]
+const cache = (max, ttl) => new LRUCache({ max, ttl })
 
-// ============================================================
-// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
-// ============================================================
-
-function juegosActivos(chatId) {
-
-    const db = global.db
-
-    const chat =
-        db &&
-        db.data &&
-        db.data.chats &&
-        db.data.chats[chatId]
-
-    return Boolean(
-        chat &&
-        chat.games &&
-        chat.juegos !== false
-    )
-}
-
-// ============================================================
-// ⚠️ AVISO DE JUEGOS DESACTIVADOS
-// Máximo un aviso cada 15 segundos por grupo.
-// ============================================================
-
-async function avisarDesactivados(m, conn, prefijo = '.') {
-
-    const ahora = Date.now()
-
-    // Limpiar avisos antiguos.
-
-    for (const [chat, tiempo] of avisos) {
-
-        if (
-            ahora - tiempo >= CONFIG.cooldownAviso
-        ) {
-            avisos.delete(chat)
+function state(conn) {
+    let s = mem.sockets.get(conn)
+    if (!s) {
+        s = {
+            notices: cache(5000, 15000),
+            seen: cache(12000, 120000),
+            groups: cache(200, CONFIG.metadataTTL),
+            names: cache(3000, CONFIG.nameTTL),
+            pending: new Map()
         }
+        mem.sockets.set(conn, s)
     }
-
-    // Protección antispam.
-
-    if (avisos.has(m.chat)) return
-
-    avisos.set(m.chat, ahora)
-
-    try {
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                text:
-`🎮 *Los minijuegos están desactivados.*
-
-💡 Usá *${prefijo}juegos* para activarlos.`
-            },
-            {
-                quoted: m
-            }
-        )
-
-    } catch (error) {}
+    return s
 }
-
-// ============================================================
-// 🎨 DISEÑOS PERSONALIZADOS
-// ============================================================
 
 const TEMAS = {
-
-    lindo: {
-        titulo: 'TEST DE LINDO',
-        subtitulo: 'FACHERO EDITION',
-
-        fondo1: '#050B18',
-        fondo2: '#102B50',
-        fondo3: '#080F24',
-
-        principal: '#38BDF8',
-        secundario: '#FFD166',
-
-        colores: [
-            '#2563EB',
-            '#0EA5E9',
-            '#38BDF8',
-            '#67E8F9',
-            '#FACC15',
-            '#FFD166'
-        ]
+    lindo:{
+        title:'TEST DE LINDO',subtitle:'SAPPHIRE EDITION',bg:'#101A31',glow:'#193C62',
+        primary:'#7CCAFF',secondary:'#F6DEA0',muted:'#B6CBE3',ink:'#102039',
+        colors:['#4068A8','#4D8BCC','#64B8EB','#7CCAFF','#F6DEA0']
     },
-
-    linda: {
-        titulo: 'TEST DE LINDA',
-        subtitulo: 'BEAUTY EDITION',
-
-        fondo1: '#19091E',
-        fondo2: '#48143D',
-        fondo3: '#260D35',
-
-        principal: '#FF4DA6',
-        secundario: '#F5BFFF',
-
-        colores: [
-            '#FF1744',
-            '#FF4081',
-            '#FF69B4',
-            '#E879F9',
-            '#C084FC',
-            '#F5BFFF'
+    linda:{
+        title:'TEST DE LINDA',subtitle:'ROSE EDITION',bg:'#29152F',glow:'#643554',
+        primary:'#F6A7D4',secondary:'#FAD8E8',muted:'#DBC1D8',ink:'#311A37',
+        colors:['#92539B','#BA6FBD','#DD8BC7','#F6A7D4','#FAD8E8']
+    }
+}
+const FRASES = {
+    "lindo": [
+        [
+            95,
+            "CELESTIAL",
+            [
+                "¡Fachero legendario!",
+                "Rompecorazones nivel celestial",
+                "La facha tiene nombre y apellido",
+                "El universo te puso todas las estrellas.",
+                "Se desbloqueó la edición de lujo.",
+                "El encanto llegó a otra galaxia."
+            ]
+        ],
+        [
+            80,
+            "LEGENDARIO",
+            [
+                "Fachero facherito",
+                "Demasiado estilo para este grupo",
+                "Rompecorazones profesional",
+                "El estilo se robó el espectáculo.",
+                "Hasta el brillo pidió un autógrafo.",
+                "La elegancia está de celebración."
+            ]
+        ],
+        [
+            65,
+            "PREMIUM",
+            [
+                "La facha nunca se pierde",
+                "Irresistible y con estilo propio",
+                "Todo un galán certificado",
+                "La pasarela tiene una estrella nueva.",
+                "Estilo con sello propio.",
+                "La actitud ilumina cualquier día."
+            ]
+        ],
+        [
+            50,
+            "ESPECIAL",
+            [
+                "La actitud hace la diferencia",
+                "Fachero en pleno desarrollo",
+                "Mucho encanto y personalidad",
+                "El encanto nunca necesita un filtro.",
+                "La personalidad se lleva el premio.",
+                "Cada detalle tiene su magia."
+            ]
+        ],
+        [
+            35,
+            "ENCANTADOR",
+            [
+                "El estilo viene de fábrica",
+                "La facha está despertando",
+                "Un encanto muy particular",
+                "La mejor versión siempre es la propia.",
+                "El estilo no pasa de moda.",
+                "Una chispa que ilumina el día."
+            ]
+        ],
+        [
+            20,
+            "BRILLANTE",
+            [
+                "Modo fachero en entrenamiento",
+                "La personalidad suma puntos",
+                "La facha se está cargando",
+                "El medidor solo está jugando.",
+                "El encanto va mucho más allá del número.",
+                "La actitud hace brillar todo."
+            ]
+        ],
+        [
+            5,
+            "ÚNICO",
+            [
+                "Facha en modo ahorro de energía",
+                "El encanto sigue intacto",
+                "Actualización de facha pendiente",
+                "La elegancia tiene días tranquilos.",
+                "El estilo no necesita una puntuación.",
+                "El medidor está en modo descanso."
+            ]
+        ],
+        [
+            0,
+            "ÚNICO",
+            [
+                "El medidor necesita vacaciones",
+                "La facha no se mide en números",
+                "Error del universo, sobra estilo",
+                "Ningún número puede medir tu valor.",
+                "El juego no define tu encanto.",
+                "El universo se quedó sin medidor."
+            ]
         ]
+    ],
+    "linda": [
+        [
+            95,
+            "CELESTIAL",
+            [
+                "¡Belleza nivel celestial!",
+                "Una reina de otro planeta",
+                "Demasiado brillo para el universo",
+                "El universo te puso todas las estrellas.",
+                "Se desbloqueó la edición de lujo.",
+                "El encanto llegó a otra galaxia."
+            ]
+        ],
+        [
+            80,
+            "LEGENDARIA",
+            [
+                "Una diosa con encanto natural",
+                "Tan linda que ilumina el chat",
+                "Pura elegancia y belleza",
+                "El estilo se robó el espectáculo.",
+                "Hasta el brillo pidió un autógrafo.",
+                "La elegancia está de celebración."
+            ]
+        ],
+        [
+            65,
+            "PREMIUM",
+            [
+                "Hermosa y con estilo propio",
+                "Una sonrisa que ilumina todo",
+                "Brillando como una estrella",
+                "La pasarela tiene una estrella nueva.",
+                "Estilo con sello propio.",
+                "La actitud ilumina cualquier día."
+            ]
+        ],
+        [
+            50,
+            "ESPECIAL",
+            [
+                "Mucho encanto y personalidad",
+                "Una belleza muy especial",
+                "Elegancia en cada detalle",
+                "El encanto nunca necesita un filtro.",
+                "La personalidad se lleva el premio.",
+                "Cada detalle tiene su magia."
+            ]
+        ],
+        [
+            35,
+            "ENCANTADORA",
+            [
+                "El encanto nunca desaparece",
+                "Una estrella que está despertando",
+                "Brillando a su propia manera",
+                "La mejor versión siempre es la propia.",
+                "El estilo no pasa de moda.",
+                "Una chispa que ilumina el día."
+            ]
+        ],
+        [
+            20,
+            "BRILLANTE",
+            [
+                "La belleza está en los detalles",
+                "Modo princesa en entrenamiento",
+                "El brillo se está cargando",
+                "El medidor solo está jugando.",
+                "El encanto va mucho más allá del número.",
+                "La actitud hace brillar todo."
+            ]
+        ],
+        [
+            5,
+            "ÚNICA",
+            [
+                "Belleza en modo ahorro de energía",
+                "El encanto sigue intacto",
+                "Actualización de brillo pendiente",
+                "La elegancia tiene días tranquilos.",
+                "El estilo no necesita una puntuación.",
+                "El medidor está en modo descanso."
+            ]
+        ],
+        [
+            0,
+            "ÚNICA",
+            [
+                "El medidor no entiende de belleza",
+                "La belleza no se mide en números",
+                "Error del universo, sobra encanto",
+                "Ningún número puede medir tu valor.",
+                "El juego no define tu encanto.",
+                "El universo se quedó sin medidor."
+            ]
+        ]
+    ]
+}
+function nivel(porcentaje,tipo){
+    const [,rango,frases]=FRASES[tipo].find(item=>porcentaje>=item[0])
+    return {rango,frase:frases[randomInt(frases.length)]}
+}
+
+function juegosActivos(chat) {
+    const g = global.db?.data?.chats?.[chat]
+    return Boolean(g?.games && g.juegos !== false)
+}
+
+async function aviso(m, conn, s, prefix) {
+    if (s.notices.has(m.chat)) return
+    s.notices.set(m.chat, true)
+    try {
+        await conn.sendMessage(m.chat, {
+            text: '🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *' +
+                prefix + 'juegos* para activarlos.'
+        }, { quoted: m })
+    } catch {}
+}
+
+// No hay cooldown del juego: se ordenan las solicitudes concurrentes.
+function pump() {
+    while (mem.active < CONFIG.concurrency && mem.queue.length) {
+        const task = mem.queue.shift()
+        clearTimeout(task.timer)
+        mem.active += 1
+        Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
+            mem.active -= 1
+            pump()
+        })
     }
 }
 
-// ============================================================
-// 💗 FRASES PERSONALIZADAS
-// ============================================================
+function enqueue(run) {
+    if (mem.queue.length >= CONFIG.maxPending) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+        const task = { run, resolve, reject, timer: null }
+        task.timer = setTimeout(() => {
+            const index = mem.queue.indexOf(task)
+            if (index !== -1) {
+                mem.queue.splice(index, 1)
+                resolve()
+            }
+        }, CONFIG.maxWait)
+        task.timer.unref?.()
+        mem.queue.push(task)
+        pump()
+    })
+}
 
-const FRASES = {
+function withTimeout(fn, ms) {
+    let timer
+    return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Tiempo de espera agotado')), ms)
+        })
+    ]).finally(() => clearTimeout(timer))
+}
 
-    lindo: [
+// PN y LID son dominios diferentes. Nunca se comparan solamente sus dígitos.
+function jid(value, domain) {
+    let raw = String(value || '').trim().replace(/:\d+@/, '@').replace(/@c\.us$/, '@s.whatsapp.net')
+    if (domain && /^\+?\d+$/.test(raw)) raw = raw.replace(/^\+/, '') + '@' + domain
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw) ? raw : ''
+}
 
-        {
-            min: 95,
-            textos: [
-                '¡Fachero legendario!',
-                'Rompecorazones nivel celestial',
-                'La facha tiene nombre y apellido'
-            ]
-        },
+const ids = (...values) => [...new Set(values.flat(Infinity).map(v => jid(v)).filter(Boolean))]
+const compatible = values => values.length > 0 && values.length <= 2 &&
+    values.filter(v => v.endsWith('@lid')).length <= 1 &&
+    values.filter(v => v.endsWith('@s.whatsapp.net')).length <= 1
 
-        {
-            min: 80,
-            textos: [
-                'Fachero facherito',
-                'Demasiado estilo para este grupo',
-                'Rompecorazones profesional'
-            ]
-        },
+function aliases(p) {
+    if (typeof p === 'string') return ids(p)
+    return ids(p?.id, p?.jid, jid(p?.lid, 'lid'), jid(p?.phoneNumber, 's.whatsapp.net'),
+        jid(p?.pn, 's.whatsapp.net'), p?.participant, p?.participantAlt)
+}
 
-        {
-            min: 65,
-            textos: [
-                'La facha nunca se pierde',
-                'Irresistible y con estilo propio',
-                'Todo un galán certificado'
-            ]
-        },
+function context(m) {
+    if (m.msg?.contextInfo || m.contextInfo) return m.msg?.contextInfo || m.contextInfo
+    let raw = m.message || {}
+    for (let n = 0; n < 6; n++) {
+        const child = raw.ephemeralMessage?.message || raw.viewOnceMessage?.message ||
+            raw.viewOnceMessageV2?.message || raw.viewOnceMessageV2Extension?.message ||
+            raw.documentWithCaptionMessage?.message
+        if (!child) break
+        raw = child
+    }
+    return Object.values(raw).find(v => v && typeof v === 'object' && v.contextInfo)?.contextInfo || {}
+}
 
-        {
-            min: 50,
-            textos: [
-                'La actitud hace la diferencia',
-                'Fachero en pleno desarrollo',
-                'Mucho encanto y personalidad'
-            ]
-        },
+function target(m) {
+    const c = context(m), q = m.quoted || {}, k = q.key || {}
+    const quotedChat = q.chat || k.remoteJid || c.remoteJid
+    const qrefs = ids(q.sender, q.participant, k.participant, k.participantAlt, q.senderAlt,
+        jid(q.senderPn, 's.whatsapp.net'), jid(q.senderLid, 'lid'),
+        c.stanzaId && c.quotedMessage && c.participant)
+    if ((!quotedChat || quotedChat === m.chat) && qrefs.length) {
+        return { refs: compatible(qrefs) ? qrefs : [qrefs[0]], name: q.pushName }
+    }
+    const mention = ids(Array.isArray(m.mentionedJid) ? m.mentionedJid : [],
+        Array.isArray(c.mentionedJid) ? c.mentionedJid : [])[0]
+    if (mention) return { refs: [mention], name: '' }
+    const refs = ids(m.sender, m.key?.participant, m.key?.participantAlt, m.senderAlt,
+        jid(m.senderPn, 's.whatsapp.net'), jid(m.senderLid, 'lid'))
+    return { refs: compatible(refs) ? refs : refs.slice(0, 1), name: m.pushName }
+}
 
-        {
-            min: 35,
-            textos: [
-                'El estilo viene de fábrica',
-                'La facha está despertando',
-                'Un encanto muy particular'
-            ]
-        },
+async function metadata(conn, chat, s, e) {
+    if (Array.isArray(e.groupMetadata?.participants) && e.groupMetadata.participants.length) return e.groupMetadata
+    if (Array.isArray(e.participants) && e.participants.length) return { participants: e.participants }
+    const hit = s.groups.get(chat)
+    if (hit) return hit
+    if (s.pending.has(chat)) return s.pending.get(chat)
+    if (typeof conn.groupMetadata !== 'function') return {}
+    const p = withTimeout(() => conn.groupMetadata(chat), CONFIG.metadataTimeout)
+        .then(result => {
+            if (Array.isArray(result?.participants)) s.groups.set(chat, result)
+            return result || {}
+        }).catch(() => ({}))
+    s.pending.set(chat, p)
+    try { return await p } finally { s.pending.delete(chat) }
+}
 
-        {
-            min: 20,
-            textos: [
-                'Modo fachero en entrenamiento',
-                'La personalidad suma puntos',
-                'La facha se está cargando'
-            ]
-        },
+function locate(refs, members) {
+    const matches = members.filter(p => aliases(p).some(v => refs.includes(v)))
+    if (matches.length > 1) return { conflict: true }
+    const member = matches[0]
+    const all = ids(refs, aliases(member))
+    if (!compatible(all)) return { conflict: true }
+    return { member, all }
+}
 
-        {
-            min: 5,
-            textos: [
-                'Facha en modo ahorro de energía',
-                'El encanto sigue intacto',
-                'Actualización de facha pendiente'
-            ]
-        },
+async function identity(conn, m, targetInfo, meta) {
+    if (!targetInfo.refs.length) return null
+    const members = Array.isArray(meta.participants) ? meta.participants : []
+    let result = locate(targetInfo.refs, members)
+    if (result.conflict) return null
 
-        {
-            min: 0,
-            textos: [
-                'El medidor necesita vacaciones',
-                'La facha no se mide en números',
-                'Error del universo, sobra estilo'
-            ]
+    // Si la metadata no une las identidades, consultar el mapeo real de Baileys.
+    if (result.all.length === 1 && !result.member) {
+        const ref = result.all[0], isLid = ref.endsWith('@lid')
+        const repository = conn.signalRepository?.lidMapping
+        const fn = isLid ? repository?.getPNForLID : repository?.getLIDForPN
+        if (typeof fn === 'function') {
+            try {
+                const other = jid(await withTimeout(() => fn.call(repository, ref), CONFIG.mappingTimeout),
+                    isLid ? 's.whatsapp.net' : 'lid')
+                if (other && other.endsWith('@lid') !== isLid) {
+                    result = locate(ids(result.all, other), members)
+                    if (result.conflict) return null
+                }
+            } catch {}
         }
-    ],
+    }
+    const preferred = meta.addressingMode === 'lid' ? '@lid' :
+        meta.addressingMode === 'pn' ? '@s.whatsapp.net' : ''
+    const memberIds = aliases(result.member)
+    const who = (preferred && memberIds.find(v => v.endsWith(preferred))) ||
+        jid(typeof result.member === 'string' ? result.member : result.member?.id) ||
+        (preferred && result.all.find(v => v.endsWith(preferred))) ||
+        targetInfo.refs[0]
+    return { who, member: result.member, all: result.all }
+}
 
-    linda: [
+const segments = new Intl.Segmenter('es', { granularity: 'grapheme' })
+function graphemes(s) { return [...segments.segment(s)].map(x => x.segment) }
 
-        {
-            min: 95,
-            textos: [
-                '¡Belleza nivel celestial!',
-                'Una reina de otro planeta',
-                'Demasiado brillo para el universo'
-            ]
-        },
+function cleanName(raw) {
+    if (typeof raw !== 'string') return ''
+    let val = raw.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
+        .replace(/\s+/g, ' ').trim()
+    if (!val || /^\+?[\d\s()-]+$/.test(val) || /@(lid|s\.whatsapp\.net|c\.us)/i.test(val)) return ''
+    const parts = graphemes(val)
+    return parts.length > 36 ? parts.slice(0, 35).join('') + '…' : val
+}
 
-        {
-            min: 80,
-            textos: [
-                'Una diosa con encanto natural',
-                'Tan linda que ilumina el chat',
-                'Pura elegancia y belleza'
-            ]
-        },
+async function displayName(conn, m, s, person, targetInfo) {
+    const key = m.chat + ':' + person.who
+    const immediate = [targetInfo.name, person.member?.notify, person.member?.name, person.member?.verifiedName]
+        .map(cleanName).find(Boolean)
+    if (immediate) { s.names.set(key, immediate); return immediate }
+    const stored = s.names.get(key)
+    if (stored) return stored
+    if (typeof conn.getName === 'function') {
+        try {
+            const value = cleanName(await withTimeout(() => conn.getName(person.who), CONFIG.nameTimeout))
+            if (value) { s.names.set(key, value); return value }
+        } catch {}
+    }
+    return 'Participante'
+}
 
-        {
-            min: 65,
-            textos: [
-                'Hermosa y con estilo propio',
-                'Una sonrisa que ilumina todo',
-                'Brillando como una estrella'
-            ]
-        },
-
-        {
-            min: 50,
-            textos: [
-                'Mucho encanto y personalidad',
-                'Una belleza muy especial',
-                'Elegancia en cada detalle'
-            ]
-        },
-
-        {
-            min: 35,
-            textos: [
-                'El encanto nunca desaparece',
-                'Una estrella que está despertando',
-                'Brillando a su propia manera'
-            ]
-        },
-
-        {
-            min: 20,
-            textos: [
-                'La belleza está en los detalles',
-                'Modo princesa en entrenamiento',
-                'El brillo se está cargando'
-            ]
-        },
-
-        {
-            min: 5,
-            textos: [
-                'Belleza en modo ahorro de energía',
-                'El encanto sigue intacto',
-                'Actualización de brillo pendiente'
-            ]
-        },
-
-        {
-            min: 0,
-            textos: [
-                'El medidor no entiende de belleza',
-                'La belleza no se mide en números',
-                'Error del universo, sobra encanto'
-            ]
+// Fuentes de proyecto y de sistema; los dibujos no dependen de una fuente emoji.
+function fonts() {
+    if (mem.fonts) return mem.fonts
+    const f = { family: '"DejaVu Sans", Arial, sans-serif', emoji: false }
+    for (const weight of ['700', '400']) {
+        for (const ext of ['woff2', 'woff', 'ttf']) {
+            try {
+                const file = require.resolve('@fontsource/roboto/files/roboto-latin-' + weight + '-normal.' + ext)
+                if (GlobalFonts.registerFromPath(file, 'Belleza Roboto')) {
+                    f.family = '"Belleza Roboto", "DejaVu Sans", Arial, sans-serif'
+                    break
+                }
+            } catch {}
         }
+    }
+    const locations = [
+        path.resolve('NotoColorEmoji.ttf'), path.resolve('NotoColorEmoji9.ttf'),
+        path.resolve('fonts/NotoColorEmoji.ttf'), path.resolve('fonts/NotoColorEmoji9.ttf'),
+        path.resolve('assets/fonts/NotoColorEmoji.ttf'), path.resolve('media/fonts/NotoColorEmoji.ttf'),
+        path.resolve('src/fonts/NotoColorEmoji.ttf'), '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
     ]
+    for (const file of locations) {
+        try {
+            if (existsSync(file) && GlobalFonts.registerFromPath(file, 'Belleza Emoji')) {
+                f.emoji = true
+                f.family = f.family.replace('sans-serif', '"Belleza Emoji", "Noto Color Emoji", sans-serif')
+                break
+            }
+        } catch {}
+    }
+    mem.fonts = f
+    return f
 }
 
-// ============================================================
-// 💬 OBTENER FRASE
-// ============================================================
-
-function obtenerFrase(tipo, porcentaje) {
-
-    const nivel = FRASES[tipo].find(
-        item => porcentaje >= item.min
-    )
-
-    return nivel.textos[
-        randomInt(nivel.textos.length)
-    ]
-}
-
-// ============================================================
-// 🏆 OBTENER CLASIFICACIÓN
-// ============================================================
-
-function obtenerRango(porcentaje) {
-
-    if (porcentaje >= 95) return 'CELESTIAL'
-
-    if (porcentaje >= 80) return 'LEGENDARIO'
-
-    if (porcentaje >= 65) return 'PREMIUM'
-
-    if (porcentaje >= 50) return 'ESPECIAL'
-
-    if (porcentaje >= 35) return 'ENCANTADOR'
-
-    if (porcentaje >= 20) return 'BRILLANTE'
-
-    return 'ÚNICO'
-}
-
-// ============================================================
-// 🔲 RECTÁNGULOS REDONDEADOS
-// ============================================================
-
-function rectangulo(ctx, x, y, w, h, r) {
-
-    r = Math.min(r, w / 2, h / 2)
-
+function rounded(ctx, x, y, w, h, r, fill, stroke) {
     ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-
-    ctx.arcTo(
-        x + w, y,
-        x + w, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x + w, y + h,
-        x, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x, y + h,
-        x, y,
-        r
-    )
-
-    ctx.arcTo(
-        x, y,
-        x + w, y,
-        r
-    )
-
-    ctx.closePath()
+    ctx.roundRect(x, y, w, h, r)
+    if (fill) { ctx.fillStyle = fill; ctx.fill() }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.4; ctx.stroke() }
 }
 
-// ============================================================
-// 🔤 TEXTO ADAPTABLE
-// ============================================================
-
-function texto(
-    ctx,
-    contenido,
-    x,
-    y,
-    size,
-    color,
-    ancho = 850
-) {
-
-    contenido = String(contenido)
-
-    ctx.font = `bold ${size}px ${FUENTE}`
+function label(ctx, text, x, y, size, color, maxWidth = 780, weight = 700, min = 16) {
+    const f = fonts()
+    text = String(text)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-
-    while (
-        ctx.measureText(contenido).width > ancho &&
-        size > 16
-    ) {
-
-        size -= 2
-
-        ctx.font = `bold ${size}px ${FUENTE}`
+    ctx.font = weight + ' ' + size + 'px ' + f.family
+    while (size > min && ctx.measureText(text).width > maxWidth) {
+        size -= 1
+        ctx.font = weight + ' ' + size + 'px ' + f.family
     }
-
+    if (ctx.measureText(text).width > maxWidth) {
+        const chars = graphemes(text)
+        while (chars.length && ctx.measureText(chars.join('') + '…').width > maxWidth) chars.pop()
+        text = chars.join('') + '…'
+    }
     ctx.fillStyle = color
-
-    ctx.fillText(
-        contenido,
-        x,
-        y,
-        ancho
-    )
+    ctx.fillText(text, x, y)
 }
 
-// ============================================================
-// ❤️ DIBUJAR CORAZÓN VECTORIAL
-// ============================================================
-
-function corazon(
-    ctx,
-    x,
-    y,
-    size,
-    color,
-    opacidad = 1
-) {
-
-    ctx.save()
-
-    ctx.translate(x, y)
-
-    ctx.scale(
-        size / 100,
-        size / 100
-    )
-
-    ctx.globalAlpha = opacidad
-
-    ctx.beginPath()
-
-    ctx.moveTo(0, 35)
-
-    ctx.bezierCurveTo(
-        -110, -35,
-        -40, -85,
-        0, -35
-    )
-
-    ctx.bezierCurveTo(
-        40, -85,
-        110, -35,
-        0, 35
-    )
-
-    ctx.closePath()
-
-    ctx.fillStyle = color
-
-    ctx.fill()
-
+function spark(ctx,x,y,r,color){
+    ctx.beginPath();ctx.moveTo(x,y-r);ctx.quadraticCurveTo(x+r*.12,y-r*.13,x+r,y)
+    ctx.quadraticCurveTo(x+r*.13,y+r*.12,x,y+r)
+    ctx.quadraticCurveTo(x-r*.13,y+r*.12,x-r,y)
+    ctx.quadraticCurveTo(x-r*.12,y-r*.13,x,y-r);ctx.closePath()
+    ctx.fillStyle=color;ctx.fill()
+}
+function jewel(ctx,x,y,size,t,kind){
+    ctx.save();ctx.translate(x,y);ctx.scale(size/100,size/100)
+    const g=ctx.createLinearGradient(-48,-45,48,45)
+    g.addColorStop(0,t.secondary);g.addColorStop(.48,t.primary);g.addColorStop(1,t.primary)
+    ctx.shadowColor=t.primary;ctx.shadowBlur=12;ctx.fillStyle=g;ctx.strokeStyle=t.secondary;ctx.lineWidth=1.2
+    if(kind==='lindo'){
+        ctx.beginPath();ctx.moveTo(-53,-28);ctx.lineTo(-28,-48);ctx.lineTo(28,-48);ctx.lineTo(53,-28);ctx.lineTo(0,48);ctx.closePath();ctx.fill();ctx.stroke()
+        ctx.shadowBlur=0;ctx.strokeStyle='#FFFFFF90';ctx.beginPath();ctx.moveTo(-53,-28);ctx.lineTo(53,-28);ctx.moveTo(-28,-48);ctx.lineTo(-17,-28);ctx.lineTo(0,48);ctx.lineTo(17,-28);ctx.lineTo(28,-48);ctx.stroke()
+    }else{
+        ctx.beginPath();ctx.moveTo(0,45);ctx.bezierCurveTo(-12,34,-50,11,-50,-17);ctx.bezierCurveTo(-50,-44,-18,-46,0,-24);ctx.bezierCurveTo(18,-46,50,-44,50,-17);ctx.bezierCurveTo(50,11,12,34,0,45);ctx.closePath();ctx.fill();ctx.stroke()
+        ctx.shadowBlur=0;ctx.strokeStyle='#FFFFFF70';ctx.beginPath();ctx.moveTo(0,-24);ctx.lineTo(-17,5);ctx.lineTo(0,45);ctx.lineTo(17,5);ctx.lineTo(0,-24);ctx.moveTo(-50,-17);ctx.lineTo(-17,5);ctx.lineTo(17,5);ctx.lineTo(50,-17);ctx.stroke()
+    }
     ctx.restore()
 }
-
-// ============================================================
-// ✨ DIBUJAR ESTRELLAS
-// ============================================================
-
-function estrella(
-    ctx,
-    x,
-    y,
-    radio,
-    color
-) {
-
-    ctx.save()
-
-    ctx.translate(x, y)
-
-    ctx.beginPath()
-
-    for (let i = 0; i < 8; i++) {
-
-        const angulo =
-            i * Math.PI / 4 - Math.PI / 2
-
-        const r =
-            i % 2 === 0
-                ? radio
-                : radio * 0.25
-
-        const px = Math.cos(angulo) * r
-
-        const py = Math.sin(angulo) * r
-
-        if (i === 0) {
-
-            ctx.moveTo(px, py)
-
-        } else {
-
-            ctx.lineTo(px, py)
-        }
+async function render(name,percent,kind,result){
+    const t=TEMAS[kind],f=fonts(),canvas=createCanvas(CONFIG.width,CONFIG.height),ctx=canvas.getContext('2d')
+    const bg=ctx.createLinearGradient(0,0,900,1000)
+    bg.addColorStop(0,t.glow);bg.addColorStop(.55,t.bg);bg.addColorStop(1,'#0F1324')
+    ctx.fillStyle=bg;ctx.fillRect(0,0,900,1000)
+    const halo=ctx.createRadialGradient(450,265,20,450,265,450)
+    halo.addColorStop(0,t.primary+'35');halo.addColorStop(1,t.primary+'00')
+    ctx.fillStyle=halo;ctx.fillRect(0,0,900,1000)
+    // Marco elegante y estrellas decorativas.
+    const edge=ctx.createLinearGradient(25,25,875,975)
+    edge.addColorStop(0,t.secondary);edge.addColorStop(.5,t.primary);edge.addColorStop(1,t.secondary)
+    rounded(ctx,26,26,848,948,36,null,edge)
+    rounded(ctx,39,39,822,922,27,'#0D0D1A22','#FFFFFF20')
+    for(const [x,y,r] of [[78,78,6],[822,78,6],[78,922,6],[822,922,6],[218,193,7],[675,151,8]])spark(ctx,x,y,r,t.secondary)
+    label(ctx,'ROYAL CHARM',450,87,23,t.secondary,740)
+    label(ctx,t.subtitle,450,119,18,t.muted,740,400)
+    // Sello de joya rodeado por anillos finos.
+    for(const r of [83,92]){
+        ctx.beginPath();ctx.arc(450,226,r,0,Math.PI*2);ctx.strokeStyle=t.primary+(r===83?'70':'35');ctx.lineWidth=1.5;ctx.stroke()
     }
-
-    ctx.closePath()
-
-    ctx.fillStyle = color
-
-    ctx.fill()
-
-    ctx.restore()
+    jewel(ctx,450,230,115,t,kind)
+    spark(ctx,335,195,7,t.secondary);spark(ctx,565,253,10,t.primary)
+    label(ctx,t.title,450,354,52,'#FFF9FF',740)
+    const visibleName=f.emoji?name:name.replace(/\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u200d\ufe0e\ufe0f\u20e3]/gu,'').trim()
+    label(ctx,visibleName||'Participante',450,414,34,t.muted,730)
+    // Puntuación de encanto con degradado. El resultado es una broma, no una valoración de apariencia.
+    rounded(ctx,76,461,748,237,25,'#0A0D1B88','#FFFFFF22')
+    label(ctx,'NIVEL DE ENCANTO',450,500,21,t.secondary,680)
+    label(ctx,String(percent)+'%',450,575,115,t.primary,680)
+    const x=114,y=655,w=672
+    rounded(ctx,x,y,w,13,6,'#FFFFFF1C')
+    if(percent>0){
+        const progress=ctx.createLinearGradient(x,y,x+w,y)
+        progress.addColorStop(0,t.primary);progress.addColorStop(1,t.secondary)
+        rounded(ctx,x,y,w*percent/100,13,Math.min(6,w*percent/200),progress)
+    }
+    spark(ctx,x+w*percent/100,y-11,6,t.secondary)
+    // Rango con líneas de joyería, sin badges innecesarios.
+    ctx.strokeStyle=t.secondary+'65';ctx.lineWidth=1
+    ctx.beginPath();ctx.moveTo(89,749);ctx.lineTo(275,749);ctx.moveTo(625,749);ctx.lineTo(811,749);ctx.stroke()
+    label(ctx,result.rango,450,750,33,t.secondary,340)
+    rounded(ctx,73,806,754,77,19,'#FFFFFF0E','#FFFFFF20')
+    label(ctx,result.frase,450,844,27,'#FFF8FC',705,400)
+    label(ctx,'WHATSAPP-BOT',450,920,21,t.muted,600)
+    label(ctx,'Resultado aleatorio · Solo diversión',450,946,16,'#C0AFBD',700,400)
+    return canvas.encode('jpeg',91)
 }
 
-// ============================================================
-// 👑 DIBUJAR CORONA
-// ============================================================
-
-function corona(
-    ctx,
-    x,
-    y,
-    escala,
-    tema
-) {
-
-    ctx.save()
-
-    ctx.translate(x, y)
-
-    ctx.scale(escala, escala)
-
-    ctx.shadowColor = tema.secundario
-    ctx.shadowBlur = 30
-
-    const gradiente =
-        ctx.createLinearGradient(
-            -100, -70,
-            100, 70
-        )
-
-    gradiente.addColorStop(
-        0,
-        tema.principal
-    )
-
-    gradiente.addColorStop(
-        0.5,
-        tema.secundario
-    )
-
-    gradiente.addColorStop(
-        1,
-        tema.principal
-    )
-
-    ctx.beginPath()
-
-    ctx.moveTo(-95, -45)
-    ctx.lineTo(-45, -5)
-    ctx.lineTo(0, -90)
-    ctx.lineTo(45, -5)
-    ctx.lineTo(95, -45)
-    ctx.lineTo(70, 60)
-    ctx.lineTo(-70, 60)
-
-    ctx.closePath()
-
-    ctx.fillStyle = gradiente
-
-    ctx.fill()
-
-    ctx.shadowBlur = 0
-
-    // Joyas de la corona.
-
-    for (const px of [-45, 0, 45]) {
-
-        ctx.beginPath()
-
-        ctx.arc(
-            px, 35, 9,
-            0, Math.PI * 2
-        )
-
-        ctx.fillStyle = '#FFFFFF'
-
-        ctx.fill()
-    }
-
-    ctx.restore()
-}
-
-// ============================================================
-// 🎨 FONDO PERSONALIZADO
-// ============================================================
-
-function dibujarFondo(ctx, W, H, tema) {
-
-    const fondo =
-        ctx.createLinearGradient(
-            0, 0, W, H
-        )
-
-    fondo.addColorStop(0, tema.fondo1)
-    fondo.addColorStop(0.5, tema.fondo2)
-    fondo.addColorStop(1, tema.fondo3)
-
-    ctx.fillStyle = fondo
-
-    ctx.fillRect(0, 0, W, H)
-
-    // Resplandor central.
-
-    const brillo =
-        ctx.createRadialGradient(
-            500, 500, 0,
-            500, 500, 650
-        )
-
-    brillo.addColorStop(
-        0,
-        tema.principal + '35'
-    )
-
-    brillo.addColorStop(
-        1,
-        tema.principal + '00'
-    )
-
-    ctx.fillStyle = brillo
-
-    ctx.fillRect(0, 0, W, H)
-
-    // Partículas de colores.
-
-    for (let i = 0; i < 150; i++) {
-
-        ctx.globalAlpha =
-            randomInt(10, 50) / 100
-
-        ctx.fillStyle =
-            tema.colores[
-                randomInt(tema.colores.length)
-            ]
-
-        ctx.beginPath()
-
-        ctx.arc(
-            randomInt(W),
-            randomInt(H),
-            randomInt(1, 6),
-            0,
-            Math.PI * 2
-        )
-
-        ctx.fill()
-    }
-
-    ctx.globalAlpha = 1
-
-    // Corazones decorativos.
-
-    for (let i = 0; i < 25; i++) {
-
-        corazon(
-            ctx,
-            randomInt(W),
-            randomInt(H),
-            randomInt(15, 55),
-            tema.principal,
-            0.12
-        )
-    }
-
-    // Destellos.
-
-    for (let i = 0; i < 18; i++) {
-
-        estrella(
-            ctx,
-            randomInt(W),
-            randomInt(H),
-            randomInt(4, 15),
-            tema.secundario + '65'
-        )
-    }
-}
-
-// ============================================================
-// 🎨 GENERAR IMAGEN PREMIUM
-// ============================================================
-
-function crearImagen(
-    nombre,
-    porcentaje,
-    tipo
-) {
-
-    const tema = TEMAS[tipo]
-
-    const W = CONFIG.width
-    const H = CONFIG.height
-
-    const canvas = createCanvas(W, H)
-
-    const ctx = canvas.getContext('2d')
-
-    dibujarFondo(
-        ctx,
-        W,
-        H,
-        tema
-    )
-
-    // ========================================================
-    // DEGRADADO PRINCIPAL
-    // ========================================================
-
-    const gradiente =
-        ctx.createLinearGradient(
-            0, 0, W, H
-        )
-
-    tema.colores.forEach((color, i) => {
-
-        gradiente.addColorStop(
-            i / (tema.colores.length - 1),
-            color
-        )
-    })
-
-    // ========================================================
-    // MARCO EXTERIOR
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        25, 25,
-        W - 50,
-        H - 50,
-        45
-    )
-
-    ctx.strokeStyle = gradiente
-    ctx.lineWidth = 5
-    ctx.stroke()
-
-    // ========================================================
-    // 👑 CORONA PRINCIPAL
-    // ========================================================
-
-    corona(
-        ctx,
-        500,
-        125,
-        0.9,
-        tema
-    )
-
-    // Corazones laterales.
-
-    corazon(
-        ctx,
-        345, 130, 45,
-        tema.principal,
-        0.8
-    )
-
-    corazon(
-        ctx,
-        655, 130, 45,
-        tema.principal,
-        0.8
-    )
-
-    // ========================================================
-    // ENCABEZADO
-    // ========================================================
-
-    texto(
-        ctx,
-        tema.titulo,
-        500, 235, 65,
-        '#FFFFFF'
-    )
-
-    texto(
-        ctx,
-        tema.subtitulo,
-        500, 290, 28,
-        tema.secundario
-    )
-
-    // ========================================================
-    // NOMBRE DEL PARTICIPANTE
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        100, 325,
-        800, 65,
-        20
-    )
-
-    ctx.fillStyle = '#FFFFFF12'
-
-    ctx.fill()
-
-    texto(
-        ctx,
-        nombre.toUpperCase(),
-        500, 357, 40,
-        '#FFFFFF',
-        740
-    )
-
-    // ========================================================
-    // MEDIDOR CIRCULAR
-    // ========================================================
-
-    const cx = 500
-    const cy = 585
-    const radio = 150
-
-    // Círculo decorativo exterior.
-
-    ctx.beginPath()
-
-    ctx.arc(
-        cx, cy,
-        radio + 25,
-        0,
-        Math.PI * 2
-    )
-
-    ctx.strokeStyle =
-        tema.principal + '35'
-
-    ctx.lineWidth = 2
-
-    ctx.stroke()
-
-    // Fondo del medidor.
-
-    ctx.beginPath()
-
-    ctx.arc(
-        cx, cy,
-        radio,
-        0,
-        Math.PI * 2
-    )
-
-    ctx.strokeStyle = '#FFFFFF18'
-
-    ctx.lineWidth = 25
-
-    ctx.stroke()
-
-    // ========================================================
-    // PROGRESO LUMINOSO
-    // ========================================================
-
-    if (porcentaje > 0) {
-
-        ctx.beginPath()
-
-        ctx.arc(
-            cx,
-            cy,
-            radio,
-            -Math.PI / 2,
-            -Math.PI / 2 +
-                Math.PI * 2 * porcentaje / 100
-        )
-
-        ctx.strokeStyle = gradiente
-        ctx.lineWidth = 25
-        ctx.lineCap = 'round'
-
-        ctx.shadowColor = tema.principal
-        ctx.shadowBlur = 35
-
-        ctx.stroke()
-
-        ctx.shadowBlur = 0
-        ctx.lineCap = 'butt'
-    }
-
-    // ========================================================
-    // PORCENTAJE CENTRAL
-    // ========================================================
-
-    texto(
-        ctx,
-        `${porcentaje}%`,
-        cx, cy - 10, 105,
-        '#FFFFFF'
-    )
-
-    texto(
-        ctx,
-        'NIVEL DE BELLEZA',
-        cx, cy + 65, 24,
-        tema.secundario
-    )
-
-    // ========================================================
-    // ❤️ BARRA DE CORAZONES
-    // ========================================================
-
-    const total = 15
-
-    const llenos = Math.round(
-        porcentaje / 100 * total
-    )
-
-    for (let i = 0; i < total; i++) {
-
-        const x = 108 + i * 56
-
-        const color = i < llenos
-
-            ? tema.colores[
-                Math.floor(
-                    i * tema.colores.length / total
-                )
-            ]
-
-            : '#FFFFFF20'
-
-        corazon(
-            ctx,
-            x,
-            800,
-            45,
-            color
-        )
-    }
-
-    // ========================================================
-    // 🏆 CLASIFICACIÓN
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        230, 845,
-        540, 55,
-        25
-    )
-
-    ctx.fillStyle =
-        tema.principal + '25'
-
-    ctx.fill()
-
-    ctx.strokeStyle =
-        tema.principal + '90'
-
-    ctx.lineWidth = 2
-
-    ctx.stroke()
-
-    texto(
-        ctx,
-        obtenerRango(porcentaje),
-        500, 872, 28,
-        tema.secundario,
-        500
-    )
-
-    // ========================================================
-    // FRASE PERSONALIZADA
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        65, 925,
-        870, 75,
-        20
-    )
-
-    ctx.fillStyle = '#FFFFFF12'
-
-    ctx.fill()
-
-    ctx.strokeStyle =
-        tema.principal + '50'
-
-    ctx.lineWidth = 2
-
-    ctx.stroke()
-
-    texto(
-        ctx,
-        obtenerFrase(tipo, porcentaje),
-        500, 962, 34,
-        '#FFFFFF',
-        820
-    )
-
-    // ========================================================
-    // PIE DE IMAGEN
-    // ========================================================
-
-    texto(
-        ctx,
-        'WHATSAPP-BOT • LOVE EDITION',
-        500, 1030, 23,
-        tema.secundario
-    )
-
-    texto(
-        ctx,
-        'Resultado aleatorio • Solo diversión',
-        500, 1057, 17,
-        '#CBD5E1'
-    )
-
-    return canvas.toBuffer('image/png')
-}
-
-// ============================================================
-// 👤 NORMALIZAR JID — PN Y LID
-// ============================================================
-
-function normalizarJid(valor) {
-
-    if (!valor) return ''
-
-    const jid = String(valor)
-
-        .trim()
-
-        .replace(/:\d+@/, '@')
-
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
-
-        return ''
-    }
-
-    return jid
-}
-
-// ============================================================
-// ⚙️ HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (
-    m,
-    { conn, command, usedPrefix }
-) => {
-
-    // ========================================================
-    // 👥 EXCLUSIVAMENTE EN GRUPOS
-    // ========================================================
-
-    if (!conn || !m.isGroup) return
-
-    if (!String(m.chat || '').endsWith('@g.us')) {
-
-        return
-    }
-
-    const prefijo = usedPrefix || '.'
-
-    // ========================================================
-    // 🎮 JUEGOS DESACTIVADOS — AVISO
-    // ========================================================
-
-    if (!juegosActivos(m.chat)) {
-
-        return avisarDesactivados(
-            m,
-            conn,
-            prefijo
-        )
-    }
-
-    // ========================================================
-    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
-    // ========================================================
-
-    if (procesando.has(m.sender)) return
-
-    if (procesando.size >= CONFIG.maxConcurrent) {
-
-        return
-    }
-
-    procesando.add(m.sender)
-
+const handler = async (m, e = {}) => {
+    const { conn, command } = e
+    if (!conn || !m?.isGroup || !String(m.chat || '').endsWith('@g.us')) return
+    const kind = String(command || '').toLowerCase()
+    if (!Object.prototype.hasOwnProperty.call(TEMAS, kind)) return
+    const s = state(conn), prefix = e.usedPrefix || '.'
+    if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+
+    const messageId = m.key?.id || m.id
+    const duplicate = messageId ? m.chat + ':' + messageId : ''
+    if (duplicate && s.seen.has(duplicate)) return
+    if (duplicate) s.seen.set(duplicate, true)
     try {
-
-        // ====================================================
-        // 👤 OBTENER PARTICIPANTE
-        // Prioridad: citado > mencionado > autor.
-        // ====================================================
-
-        let who =
-            (m.quoted && m.quoted.sender) ||
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            m.sender
-
-        if (!who) return
-
-        // ====================================================
-        // DECODIFICAR IDENTIDAD
-        // ====================================================
-
-        if (typeof conn.decodeJid === 'function') {
-
-            try {
-
-                const decoded =
-                    await conn.decodeJid(who)
-
-                if (normalizarJid(decoded)) {
-
-                    who = decoded
-                }
-
-            } catch (error) {}
-        }
-
-        // ====================================================
-        // 🔧 NORMALIZAR JID — PN Y LID
-        // ====================================================
-
-        who = normalizarJid(who)
-
-        if (!who) return
-
-        // ====================================================
-        // 👤 OBTENER NOMBRE
-        // ====================================================
-
-        let nombre = 'Participante'
-
-        try {
-
-            if (typeof conn.getName === 'function') {
-
-                const resultado =
-                    await conn.getName(who)
-
-                if (resultado) {
-
-                    nombre = String(resultado)
-                }
-            }
-
-        } catch (error) {}
-
-        nombre = nombre
-            .replace(/[\r\n\t]/g, ' ')
-            .trim()
-            .slice(0, 40)
-
-        // Evitar mostrar números o identificadores LID
-        // dentro de la imagen.
-
-        if (
-            !nombre ||
-            /^\+?[\d\s-]+$/.test(nombre) ||
-            nombre.includes('@lid') ||
-            nombre.includes('@s.whatsapp.net')
-        ) {
-
-            nombre = 'Participante'
-        }
-
-        // ====================================================
-        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
-        // Evitar generar imágenes si fueron desactivados
-        // mientras se obtenía el nombre.
-        // ====================================================
-
-        if (!juegosActivos(m.chat)) {
-
-            return await avisarDesactivados(
-                m,
-                conn,
-                prefijo
-            )
-        }
-
-        // ====================================================
-        // 🎨 SELECCIONAR DISEÑO
-        // ====================================================
-
-        const tipo = /^linda$/i.test(command)
-
-            ? 'linda'
-
-            : 'lindo'
-
-        // ====================================================
-        // 🎲 PORCENTAJE ALEATORIO ENTRE 0 Y 100
-        // ====================================================
-
-        const porcentaje = randomInt(0, 101)
-
-        // ====================================================
-        // 🎨 GENERAR IMAGEN PERSONALIZADA
-        // ====================================================
-
-        const imagen = crearImagen(
-            nombre,
-            porcentaje,
-            tipo
-        )
-
-        // ====================================================
-        // 🔔 MENCIÓN REAL — IGUAL QUE .FIEL
-        // ====================================================
-
-        const mention =
-            '@' + who.split('@')[0]
-
-        const emoji =
-            tipo === 'linda'
-                ? '💗'
-                : '😎'
-
-        // ====================================================
-        // 📤 ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
-        // ====================================================
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                image: imagen,
-
-                caption: `${emoji} ${mention}`,
-
-                mentions: [who]
-            },
-            {
-                quoted: m
-            }
-        )
-
-    } catch (error) {
-
-        // Silencio total ante errores.
-        // Sin registros ni mensajes adicionales.
-
-    } finally {
-
-        procesando.delete(m.sender)
+        return await enqueue(async () => {
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const t = target(m)
+            const meta = await metadata(conn, m.chat, s, e)
+            const person = await identity(conn, m, t, meta)
+            if (!person) return
+            const name = await displayName(conn, m, s, person, t)
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const percentage = randomInt(0, 101), result = nivel(percentage,kind)
+            const caption = (kind === 'linda' ? '💗' : '😎') + ' @' + person.who.split('@')[0]
+            let image
+            try { image = await render(name, percentage, kind, result) } catch {}
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const content = image?.length
+                ? { image, caption, mentions: [person.who] }
+                : { text: caption + '\n*' + percentage + '% · ' + result.rango + '*\n_' +
+                    result.frase + '_\nResultado aleatorio · Solo diversión', mentions: [person.who] }
+            await withTimeout(() => conn.sendMessage(m.chat, content, { quoted: m }), 30000)
+        })
+    } catch {
+        // No repetir el envío ante un fallo de transporte ni inundar la consola.
     }
 }
 
-// ============================================================
-// 📚 CONFIGURACIÓN DEL PLUGIN
-// ============================================================
-
-handler.command = /^(lindo|linda)$/i
-
-handler.help = [
-    'lindo',
-    'linda',
-    'lindo @usuario',
-    'linda @usuario'
-]
-
+handler.help = ['lindo', 'linda', 'lindo @usuario', 'linda @usuario']
 handler.tags = ['fun', 'juego']
-
+handler.command = /^(lindo|linda)$/i
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

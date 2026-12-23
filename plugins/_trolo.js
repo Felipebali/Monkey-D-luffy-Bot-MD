@@ -1,825 +1,533 @@
-
 /**
- * ============================================================
- * WHATSAPP-BOT — RAINBOW ULTRA V2.2
- * Mention Edition
- * ============================================================
- *
- * Imagen con mención real.
- * Compatible con PN y LID.
- * Sin cooldown de juego.
- * Aviso de juegos desactivados cada 15 segundos.
- * Sin registros de consola.
- * Exclusivamente en grupos.
- *
- * ============================================================
+ * WHATSAPP-BOT | RAINBOW ULTRA V3.0 — PRISM EDITION
+ * Node.js 24 · Baileys ESM
+ * .trolo / .brillo | autor, respuesta o mención
+ * Resultado aleatorio, exclusivamente en grupos.
+ * Requiere @napi-rs/canvas, @fontsource/roboto y lru-cache.
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { LRUCache } from 'lru-cache'
 
 const require = createRequire(import.meta.url)
+const CONFIG = Object.freeze({
+    width: 900, height: 1000,
+    concurrency: 3, maxPending: 24, maxWait: 30000,
+    metadataTTL: 15000, nameTTL: 120000,
+    metadataTimeout: 4000, nameTimeout: 2000, mappingTimeout: 1400
+})
 
-const procesando = new Set()
-const avisos = new Map()
-
-let FUENTE = 'sans-serif'
-
-try {
-
-    const font = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
-    )
-
-    if (GlobalFonts.registerFromPath(font, 'TroloRoboto')) {
-
-        FUENTE = 'TroloRoboto'
-    }
-
-} catch (error) {}
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    width: 1000,
-    height: 1000,
-    maxConcurrent: 3,
-    cooldownAviso: 15000
+const KEY = Symbol.for('whatsapp-bot.rainbow.v3')
+if (!globalThis[KEY]) globalThis[KEY] = {
+    sockets: new WeakMap(), active: 0, queue: [], fonts: null
 }
+const mem = globalThis[KEY]
+const cache = (max, ttl) => new LRUCache({ max, ttl })
 
-// ============================================================
-// 🌈 COLORES
-// ============================================================
-
-const COLORES = [
-    '#FF375F',
-    '#FF9500',
-    '#FFD60A',
-    '#30D158',
-    '#0A84FF',
-    '#BF5AF2'
-]
-
-// ============================================================
-// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
-// ============================================================
-
-function juegosActivos(chatId) {
-
-    const db = global.db
-
-    const chat =
-        db &&
-        db.data &&
-        db.data.chats &&
-        db.data.chats[chatId]
-
-    return Boolean(
-        chat &&
-        chat.games &&
-        chat.juegos !== false
-    )
-}
-
-// ============================================================
-// ⚠️ AVISO DE JUEGOS DESACTIVADOS
-// Igual que Capital World.
-// Máximo un aviso cada 15 segundos por grupo.
-// ============================================================
-
-async function avisarDesactivados(m, conn, prefijo) {
-
-    const ahora = Date.now()
-
-    // Limpiar avisos antiguos.
-
-    for (const [chat, tiempo] of avisos) {
-
-        if (
-            ahora - tiempo >= CONFIG.cooldownAviso
-        ) {
-
-            avisos.delete(chat)
+function state(conn) {
+    let s = mem.sockets.get(conn)
+    if (!s) {
+        s = {
+            notices: cache(5000, 15000),
+            seen: cache(12000, 120000),
+            groups: cache(200, CONFIG.metadataTTL),
+            names: cache(3000, CONFIG.nameTTL),
+            pending: new Map()
         }
+        mem.sockets.set(conn, s)
     }
-
-    // Protección antispam.
-
-    if (avisos.has(m.chat)) return
-
-    avisos.set(m.chat, ahora)
-
-    try {
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                text:
-`🎮 *Los minijuegos están desactivados.*
-
-💡 Usá *${prefijo}juegos* para activarlos.`
-            },
-            {
-                quoted: m
-            }
-        )
-
-    } catch (error) {}
+    return s
 }
 
-// ============================================================
-// 🔲 RECTÁNGULO REDONDEADO
-// ============================================================
-
-function rectangulo(ctx, x, y, w, h, r) {
-
-    r = Math.min(r, w / 2, h / 2)
-
-    ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-
-    ctx.arcTo(
-        x + w, y,
-        x + w, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x + w, y + h,
-        x, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x, y + h,
-        x, y,
-        r
-    )
-
-    ctx.arcTo(
-        x, y,
-        x + w, y,
-        r
-    )
-
-    ctx.closePath()
-}
-
-// ============================================================
-// 🔤 TEXTO ADAPTABLE
-// ============================================================
-
-function texto(
-    ctx,
-    contenido,
-    x,
-    y,
-    size,
-    color,
-    ancho = 850
-) {
-
-    contenido = String(contenido)
-
-    ctx.font = `bold ${size}px ${FUENTE}`
-
-    ctx.textAlign = 'center'
-
-    ctx.textBaseline = 'middle'
-
-    while (
-        ctx.measureText(contenido).width > ancho &&
-        size > 14
-    ) {
-
-        size -= 2
-
-        ctx.font = `bold ${size}px ${FUENTE}`
-    }
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        contenido,
-        x,
-        y,
-        ancho
-    )
-}
-
-// ============================================================
-// 🌈 FRASES SEGÚN PORCENTAJE
-// ============================================================
-
-function obtenerFrase(porcentaje) {
-
-    if (porcentaje === 100) {
-
-        return '¡Arcoíris legendario!'
-    }
-
-    if (porcentaje >= 90) {
-
-        return '¡Brillo nivel máximo!'
-    }
-
-    if (porcentaje >= 80) {
-
-        return 'Modo diva activado'
-    }
-
-    if (porcentaje >= 65) {
-
-        return 'Brillando con estilo'
-    }
-
-    if (porcentaje >= 50) {
-
-        return 'Mitad del arcoíris'
-    }
-
-    if (porcentaje >= 35) {
-
-        return 'Destellos de colores'
-    }
-
-    if (porcentaje >= 20) {
-
-        return 'Un poquito de brillo'
-    }
-
-    if (porcentaje >= 5) {
-
-        return 'Modo discreto'
-    }
-
-    return 'Arcoíris en mantenimiento'
-}
-
-// ============================================================
-// 🎨 GENERAR IMAGEN PREMIUM
-// ============================================================
-
-function crearImagen(nombre, porcentaje) {
-
-    const W = CONFIG.width
-    const H = CONFIG.height
-
-    const canvas = createCanvas(W, H)
-
-    const ctx = canvas.getContext('2d')
-
-    // ========================================================
-    // FONDO DEGRADADO
-    // ========================================================
-
-    const fondo = ctx.createLinearGradient(
-        0, 0,
-        W, H
-    )
-
-    fondo.addColorStop(
-        0,
-        '#100B24'
-    )
-
-    fondo.addColorStop(
-        0.5,
-        '#29143D'
-    )
-
-    fondo.addColorStop(
-        1,
-        '#10172D'
-    )
-
-    ctx.fillStyle = fondo
-
-    ctx.fillRect(
-        0, 0,
-        W, H
-    )
-
-    // ========================================================
-    // PARTÍCULAS DECORATIVAS
-    // ========================================================
-
-    for (let i = 0; i < 120; i++) {
-
-        ctx.globalAlpha =
-            randomInt(10, 45) / 100
-
-        ctx.fillStyle =
-            COLORES[
-                randomInt(COLORES.length)
-            ]
-
-        ctx.beginPath()
-
-        ctx.arc(
-            randomInt(W),
-            randomInt(H),
-            randomInt(2, 7),
-            0,
-            Math.PI * 2
-        )
-
-        ctx.fill()
-    }
-
-    ctx.globalAlpha = 1
-
-    // ========================================================
-    // MARCO MULTICOLOR
-    // ========================================================
-
-    const arcoiris = ctx.createLinearGradient(
-        0, 0,
-        W, H
-    )
-
-    COLORES.forEach((color, i) => {
-
-        arcoiris.addColorStop(
-            i / (COLORES.length - 1),
-            color
-        )
-    })
-
-    rectangulo(
-        ctx,
-        25, 25,
-        950, 950,
-        45
-    )
-
-    ctx.strokeStyle = arcoiris
-
-    ctx.lineWidth = 5
-
-    ctx.stroke()
-
-    // ========================================================
-    // BANDERA ARCOÍRIS
-    // ========================================================
-
-    ctx.save()
-
-    rectangulo(
-        ctx,
-        420, 65,
-        160, 95,
-        12
-    )
-
-    ctx.clip()
-
-    COLORES.forEach((color, i) => {
-
-        ctx.fillStyle = color
-
-        ctx.fillRect(
-            420,
-            65 + i * (95 / 6),
-            160,
-            95 / 6 + 1
-        )
-    })
-
-    ctx.restore()
-
-    // ========================================================
-    // ENCABEZADO
-    // ========================================================
-
-    texto(
-        ctx,
-        'TEST DE TROLO',
-        500, 220,
+const TEMA = Object.freeze({
+    bg:'#100F26', light:'#F8F7FF', muted:'#C7C2EF',
+    rainbow:['#FF597D','#FFA85D','#FDE170','#52E0AF','#5DD6FF','#B28DFF']
+})
+
+const NIVELES = [
+    [
+        100,
+        "ARCOÍRIS LEGENDARIO",
+        [
+            "¡Arcoíris legendario!",
+            "La galaxia pidió prestado tu brillo.",
+            "Se desbloquearon todos los colores.",
+            "El prisma llegó a su nivel máximo.",
+            "Una supernova en versión multicolor.",
+            "Brillo cósmico desbloqueado."
+        ]
+    ],
+    [
+        90,
+        "BRILLO SUPREMO",
+        [
+            "¡Brillo nivel máximo!",
+            "La luz del escenario te sigue.",
+            "Los colores están en modo turbo.",
+            "La paleta pidió una edición especial.",
+            "Se prendieron todas las luces.",
+            "Modo estrella activado."
+        ]
+    ],
+    [
+        80,
+        "MODO ESTRELLA",
+        [
+            "Modo diva activado.",
+            "El arcoíris se puso de gala.",
+            "El brillo acaba de subir de nivel.",
+            "El escenario ya está preparado.",
+            "Modo pasarela desbloqueado.",
+            "La luz está de fiesta."
+        ]
+    ],
+    [
         65,
-        '#FFFFFF'
-    )
-
-    texto(
-        ctx,
-        'RAINBOW EDITION',
-        500, 280,
-        28,
-        '#D8B4FE'
-    )
-
-    // ========================================================
-    // NOMBRE DEL PARTICIPANTE
-    // ========================================================
-
-    texto(
-        ctx,
-        nombre.toUpperCase(),
-        500, 340,
-        42,
-        '#FFFFFF',
-        850
-    )
-
-    // ========================================================
-    // MEDIDOR CIRCULAR
-    // ========================================================
-
-    const cx = 500
-
-    const cy = 540
-
-    const radio = 150
-
-    ctx.beginPath()
-
-    ctx.arc(
-        cx,
-        cy,
-        radio,
-        0,
-        Math.PI * 2
-    )
-
-    ctx.strokeStyle = '#FFFFFF20'
-
-    ctx.lineWidth = 24
-
-    ctx.stroke()
-
-    // ========================================================
-    // PROGRESO LUMINOSO
-    // ========================================================
-
-    if (porcentaje > 0) {
-
-        ctx.beginPath()
-
-        ctx.arc(
-            cx,
-            cy,
-            radio,
-            -Math.PI / 2,
-            -Math.PI / 2 +
-                Math.PI * 2 * porcentaje / 100
-        )
-
-        ctx.strokeStyle = arcoiris
-
-        ctx.lineWidth = 24
-
-        ctx.lineCap = 'round'
-
-        ctx.shadowColor = '#BF5AF2'
-
-        ctx.shadowBlur = 25
-
-        ctx.stroke()
-
-        ctx.shadowBlur = 0
-
-        ctx.lineCap = 'butt'
-    }
-
-    // ========================================================
-    // PORCENTAJE PRINCIPAL
-    // ========================================================
-
-    texto(
-        ctx,
-        `${porcentaje}%`,
-        cx, cy,
-        105,
-        '#FFFFFF',
-        280
-    )
-
-    texto(
-        ctx,
-        'NIVEL DE BRILLO',
-        cx, cy + 65,
-        23,
-        '#D8B4FE',
-        280
-    )
-
-    // ========================================================
-    // BARRA DE PROGRESO
-    // ========================================================
-
-    const barras = 20
-
-    const llenas = Math.round(
-        porcentaje / 100 * barras
-    )
-
-    for (let i = 0; i < barras; i++) {
-
-        const x = 100 + i * 40
-
-        rectangulo(
-            ctx,
-            x, 745,
-            32, 40,
-            8
-        )
-
-        ctx.fillStyle =
-            i < llenas
-
-                ? COLORES[
-                    Math.floor(i * 6 / barras)
-                ]
-
-                : '#FFFFFF18'
-
-        ctx.fill()
-    }
-
-    // ========================================================
-    // FRASE DEL RESULTADO
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        75, 815,
-        850, 80,
-        20
-    )
-
-    ctx.fillStyle = '#FFFFFF12'
-
-    ctx.fill()
-
-    texto(
-        ctx,
-        obtenerFrase(porcentaje),
-        500, 855,
+        "ESTILO GALÁCTICO",
+        [
+            "Brillando con estilo.",
+            "El prisma está en su mejor momento.",
+            "Los colores encontraron su ritmo.",
+            "Destellos de otro planeta.",
+            "La creatividad está a pleno.",
+            "Una buena dosis de color."
+        ]
+    ],
+    [
+        50,
+        "MITAD DEL ARCOÍRIS",
+        [
+            "Mitad del arcoíris.",
+            "El medidor está en perfecto equilibrio.",
+            "La paleta sigue mezclando colores.",
+            "Un poquito de magia y otro de misterio.",
+            "El siguiente color está cargando.",
+            "La mitad del viaje ya está completa."
+        ]
+    ],
+    [
         35,
-        '#FFFFFF',
-        800
-    )
-
-    // ========================================================
-    // PIE DE IMAGEN
-    // ========================================================
-
-    texto(
-        ctx,
-        'WHATSAPP-BOT • MINI JUEGOS',
-        500, 925,
-        23,
-        '#D8B4FE'
-    )
-
-    texto(
-        ctx,
-        'Resultado aleatorio • Solo diversión',
-        500, 952,
-        17,
-        '#B8A8CC'
-    )
-
-    return canvas.toBuffer('image/png')
-}
-
-// ============================================================
-// 👤 NORMALIZAR JID — PN Y LID
-// ============================================================
-
-function normalizarJid(valor) {
-
-    if (!valor) return ''
-
-    const jid = String(valor)
-
-        .trim()
-
-        .replace(/:\d+@/, '@')
-
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
-
-        return ''
-    }
-
-    return jid
-}
-
-// ============================================================
-// ⚙️ HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (
-    m,
-    { conn, usedPrefix }
-) => {
-
-    // ========================================================
-    // 👥 EXCLUSIVAMENTE EN GRUPOS
-    // ========================================================
-
-    if (!conn || !m.isGroup) return
-
-    if (!String(m.chat || '').endsWith('@g.us')) {
-
-        return
-    }
-
-    const prefijo = usedPrefix || '.'
-
-    // ========================================================
-    // 🎮 JUEGOS DESACTIVADOS — AVISO
-    // ========================================================
-
-    if (!juegosActivos(m.chat)) {
-
-        return avisarDesactivados(
-            m,
-            conn,
-            prefijo
-        )
-    }
-
-    // ========================================================
-    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
-    // ========================================================
-
-    if (procesando.has(m.sender)) return
-
-    if (procesando.size >= CONFIG.maxConcurrent) {
-
-        return
-    }
-
-    procesando.add(m.sender)
-
-    try {
-
-        // ====================================================
-        // 👤 OBTENER PARTICIPANTE
-        // Prioridad: citado > mencionado > autor.
-        // ====================================================
-
-        let who =
-            (m.quoted && m.quoted.sender) ||
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            m.sender
-
-        if (!who) return
-
-        // ====================================================
-        // DECODIFICAR IDENTIDAD
-        // ====================================================
-
-        if (typeof conn.decodeJid === 'function') {
-
-            try {
-
-                who =
-                    await conn.decodeJid(who) || who
-
-            } catch (error) {}
-        }
-
-        // ====================================================
-        // 🔧 NORMALIZAR JID — PN Y LID
-        // ====================================================
-
-        who = normalizarJid(who)
-
-        if (!who) return
-
-        // ====================================================
-        // 👤 OBTENER NOMBRE
-        // ====================================================
-
-        let nombre = 'Participante'
-
-        try {
-
-            if (typeof conn.getName === 'function') {
-
-                const resultado =
-                    await conn.getName(who)
-
-                if (resultado) {
-
-                    nombre = String(resultado)
-                }
-            }
-
-        } catch (error) {}
-
-        nombre = nombre
-
-            .replace(/[\r\n\t]/g, ' ')
-
-            .trim()
-
-            .slice(0, 40)
-
-        // Evitar mostrar números o identificadores LID
-        // dentro de la imagen.
-
-        if (
-            !nombre ||
-            /^\+?[\d\s-]+$/.test(nombre) ||
-            nombre.includes('@lid') ||
-            nombre.includes('@s.whatsapp.net')
-        ) {
-
-            nombre = 'Participante'
-        }
-
-        // ====================================================
-        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
-        // Evitar generar imágenes si se desactivaron
-        // mientras se obtenía el nombre.
-        // ====================================================
-
-        if (!juegosActivos(m.chat)) {
-
-            return await avisarDesactivados(
-                m,
-                conn,
-                prefijo
-            )
-        }
-
-        // ====================================================
-        // 🎲 PORCENTAJE ALEATORIO ENTRE 0 Y 100
-        // ====================================================
-
-        const porcentaje = randomInt(0, 101)
-
-        // ====================================================
-        // 🎨 GENERAR IMAGEN PERSONALIZADA
-        // ====================================================
-
-        const imagen = crearImagen(
-            nombre,
-            porcentaje
-        )
-
-        // ====================================================
-        // 🔔 MENCIÓN REAL — IGUAL QUE .FIEL
-        // ====================================================
-
-        const mention =
-            '@' + who.split('@')[0]
-
-        // ====================================================
-        // 📤 ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
-        // ====================================================
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                image: imagen,
-
-                caption: `🌈 ${mention}`,
-
-                mentions: [who]
-            },
-            {
-                quoted: m
-            }
-        )
-
-    } catch (error) {
-
-        // Silencio total ante errores.
-        // Sin registros ni mensajes adicionales.
-
-    } finally {
-
-        procesando.delete(m.sender)
-    }
-}
-
-// ============================================================
-// 📚 CONFIGURACIÓN DEL PLUGIN
-// ============================================================
-
-handler.command = /^trolo$/i
-
-handler.help = [
-    'trolo',
-    'trolo @usuario'
+        "DESTELLOS DE COLORES",
+        [
+            "Destellos de colores.",
+            "El brillo está calentando motores.",
+            "El arcoíris se está formando.",
+            "Los colores van despertando.",
+            "Se viene un festival de luz.",
+            "Modo chispa activado."
+        ]
+    ],
+    [
+        20,
+        "CHISPA INICIAL",
+        [
+            "Un poquito de brillo.",
+            "El prisma empezó a funcionar.",
+            "Las primeras luces ya aparecieron.",
+            "El color está tomando impulso.",
+            "La magia va arrancando.",
+            "Todavía queda luz por descubrir."
+        ]
+    ],
+    [
+        5,
+        "MODO DISCRETO",
+        [
+            "Modo discreto.",
+            "El brillo está en modo ahorro.",
+            "La paleta se tomó un descanso.",
+            "Destellos minimalistas activados.",
+            "Un día de luces suaves.",
+            "Luminosidad en modo tranquilo."
+        ]
+    ],
+    [
+        0,
+        "ARCOÍRIS EN PAUSA",
+        [
+            "Arcoíris en mantenimiento.",
+            "Los colores están de vacaciones.",
+            "El prisma se fue a tomar unos mates.",
+            "Modo nocturno activado.",
+            "Las luces esperan al próximo show.",
+            "El arcoíris está recargando energía."
+        ]
+    ]
 ]
+function nivel(porcentaje) {
+    const [, rango, frases] = NIVELES.find(item => porcentaje >= item[0])
+    return { rango, frase: frases[randomInt(frases.length)] }
+}
 
+function juegosActivos(chat) {
+    const g = global.db?.data?.chats?.[chat]
+    return Boolean(g?.games && g.juegos !== false)
+}
+
+async function aviso(m, conn, s, prefix) {
+    if (s.notices.has(m.chat)) return
+    s.notices.set(m.chat, true)
+    try {
+        await conn.sendMessage(m.chat, {
+            text: '🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *' +
+                prefix + 'juegos* para activarlos.'
+        }, { quoted: m })
+    } catch {}
+}
+
+// No hay cooldown del juego: se ordenan las solicitudes concurrentes.
+function pump() {
+    while (mem.active < CONFIG.concurrency && mem.queue.length) {
+        const task = mem.queue.shift()
+        clearTimeout(task.timer)
+        mem.active += 1
+        Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
+            mem.active -= 1
+            pump()
+        })
+    }
+}
+
+function enqueue(run) {
+    if (mem.queue.length >= CONFIG.maxPending) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+        const task = { run, resolve, reject, timer: null }
+        task.timer = setTimeout(() => {
+            const index = mem.queue.indexOf(task)
+            if (index !== -1) {
+                mem.queue.splice(index, 1)
+                resolve()
+            }
+        }, CONFIG.maxWait)
+        task.timer.unref?.()
+        mem.queue.push(task)
+        pump()
+    })
+}
+
+function withTimeout(fn, ms) {
+    let timer
+    return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Tiempo de espera agotado')), ms)
+        })
+    ]).finally(() => clearTimeout(timer))
+}
+
+// PN y LID son dominios diferentes. Nunca se comparan solamente sus dígitos.
+function jid(value, domain) {
+    let raw = String(value || '').trim().replace(/:\d+@/, '@').replace(/@c\.us$/, '@s.whatsapp.net')
+    if (domain && /^\+?\d+$/.test(raw)) raw = raw.replace(/^\+/, '') + '@' + domain
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw) ? raw : ''
+}
+
+const ids = (...values) => [...new Set(values.flat(Infinity).map(v => jid(v)).filter(Boolean))]
+const compatible = values => values.length > 0 && values.length <= 2 &&
+    values.filter(v => v.endsWith('@lid')).length <= 1 &&
+    values.filter(v => v.endsWith('@s.whatsapp.net')).length <= 1
+
+function aliases(p) {
+    if (typeof p === 'string') return ids(p)
+    return ids(p?.id, p?.jid, jid(p?.lid, 'lid'), jid(p?.phoneNumber, 's.whatsapp.net'),
+        jid(p?.pn, 's.whatsapp.net'), p?.participant, p?.participantAlt)
+}
+
+function context(m) {
+    if (m.msg?.contextInfo || m.contextInfo) return m.msg?.contextInfo || m.contextInfo
+    let raw = m.message || {}
+    for (let n = 0; n < 6; n++) {
+        const child = raw.ephemeralMessage?.message || raw.viewOnceMessage?.message ||
+            raw.viewOnceMessageV2?.message || raw.viewOnceMessageV2Extension?.message ||
+            raw.documentWithCaptionMessage?.message
+        if (!child) break
+        raw = child
+    }
+    return Object.values(raw).find(v => v && typeof v === 'object' && v.contextInfo)?.contextInfo || {}
+}
+
+function target(m) {
+    const c = context(m), q = m.quoted || {}, k = q.key || {}
+    const quotedChat = q.chat || k.remoteJid || c.remoteJid
+    const qrefs = ids(q.sender, q.participant, k.participant, k.participantAlt, q.senderAlt,
+        jid(q.senderPn, 's.whatsapp.net'), jid(q.senderLid, 'lid'),
+        c.stanzaId && c.quotedMessage && c.participant)
+    if ((!quotedChat || quotedChat === m.chat) && qrefs.length) {
+        return { refs: compatible(qrefs) ? qrefs : [qrefs[0]], name: q.pushName }
+    }
+    const mention = ids(Array.isArray(m.mentionedJid) ? m.mentionedJid : [],
+        Array.isArray(c.mentionedJid) ? c.mentionedJid : [])[0]
+    if (mention) return { refs: [mention], name: '' }
+    const refs = ids(m.sender, m.key?.participant, m.key?.participantAlt, m.senderAlt,
+        jid(m.senderPn, 's.whatsapp.net'), jid(m.senderLid, 'lid'))
+    return { refs: compatible(refs) ? refs : refs.slice(0, 1), name: m.pushName }
+}
+
+async function metadata(conn, chat, s, e) {
+    if (Array.isArray(e.groupMetadata?.participants) && e.groupMetadata.participants.length) return e.groupMetadata
+    if (Array.isArray(e.participants) && e.participants.length) return { participants: e.participants }
+    const hit = s.groups.get(chat)
+    if (hit) return hit
+    if (s.pending.has(chat)) return s.pending.get(chat)
+    if (typeof conn.groupMetadata !== 'function') return {}
+    const p = withTimeout(() => conn.groupMetadata(chat), CONFIG.metadataTimeout)
+        .then(result => {
+            if (Array.isArray(result?.participants)) s.groups.set(chat, result)
+            return result || {}
+        }).catch(() => ({}))
+    s.pending.set(chat, p)
+    try { return await p } finally { s.pending.delete(chat) }
+}
+
+function locate(refs, members) {
+    const matches = members.filter(p => aliases(p).some(v => refs.includes(v)))
+    if (matches.length > 1) return { conflict: true }
+    const member = matches[0]
+    const all = ids(refs, aliases(member))
+    if (!compatible(all)) return { conflict: true }
+    return { member, all }
+}
+
+async function identity(conn, m, targetInfo, meta) {
+    if (!targetInfo.refs.length) return null
+    const members = Array.isArray(meta.participants) ? meta.participants : []
+    let result = locate(targetInfo.refs, members)
+    if (result.conflict) return null
+
+    // Si la metadata no une las identidades, consultar el mapeo real de Baileys.
+    if (result.all.length === 1 && !result.member) {
+        const ref = result.all[0], isLid = ref.endsWith('@lid')
+        const repository = conn.signalRepository?.lidMapping
+        const fn = isLid ? repository?.getPNForLID : repository?.getLIDForPN
+        if (typeof fn === 'function') {
+            try {
+                const other = jid(await withTimeout(() => fn.call(repository, ref), CONFIG.mappingTimeout),
+                    isLid ? 's.whatsapp.net' : 'lid')
+                if (other && other.endsWith('@lid') !== isLid) {
+                    result = locate(ids(result.all, other), members)
+                    if (result.conflict) return null
+                }
+            } catch {}
+        }
+    }
+    const preferred = meta.addressingMode === 'lid' ? '@lid' :
+        meta.addressingMode === 'pn' ? '@s.whatsapp.net' : ''
+    const memberIds = aliases(result.member)
+    const who = (preferred && memberIds.find(v => v.endsWith(preferred))) ||
+        jid(typeof result.member === 'string' ? result.member : result.member?.id) ||
+        (preferred && result.all.find(v => v.endsWith(preferred))) ||
+        targetInfo.refs[0]
+    return { who, member: result.member, all: result.all }
+}
+
+const segments = new Intl.Segmenter('es', { granularity: 'grapheme' })
+function graphemes(s) { return [...segments.segment(s)].map(x => x.segment) }
+
+function cleanName(raw) {
+    if (typeof raw !== 'string') return ''
+    let val = raw.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
+        .replace(/\s+/g, ' ').trim()
+    if (!val || /^\+?[\d\s()-]+$/.test(val) || /@(lid|s\.whatsapp\.net|c\.us)/i.test(val)) return ''
+    const parts = graphemes(val)
+    return parts.length > 36 ? parts.slice(0, 35).join('') + '…' : val
+}
+
+async function displayName(conn, m, s, person, targetInfo) {
+    const key = m.chat + ':' + person.who
+    const immediate = [targetInfo.name, person.member?.notify, person.member?.name, person.member?.verifiedName]
+        .map(cleanName).find(Boolean)
+    if (immediate) { s.names.set(key, immediate); return immediate }
+    const stored = s.names.get(key)
+    if (stored) return stored
+    if (typeof conn.getName === 'function') {
+        try {
+            const value = cleanName(await withTimeout(() => conn.getName(person.who), CONFIG.nameTimeout))
+            if (value) { s.names.set(key, value); return value }
+        } catch {}
+    }
+    return 'Participante'
+}
+
+// Fuentes de proyecto y de sistema; los dibujos no dependen de una fuente emoji.
+function fonts() {
+    if (mem.fonts) return mem.fonts
+    const f = { family: '"DejaVu Sans", Arial, sans-serif', emoji: false }
+    for (const weight of ['700', '400']) {
+        for (const ext of ['woff2', 'woff', 'ttf']) {
+            try {
+                const file = require.resolve('@fontsource/roboto/files/roboto-latin-' + weight + '-normal.' + ext)
+                if (GlobalFonts.registerFromPath(file, 'Rainbow Roboto')) {
+                    f.family = '"Rainbow Roboto", "DejaVu Sans", Arial, sans-serif'
+                    break
+                }
+            } catch {}
+        }
+    }
+    const locations = [
+        path.resolve('NotoColorEmoji.ttf'), path.resolve('NotoColorEmoji9.ttf'),
+        path.resolve('fonts/NotoColorEmoji.ttf'), path.resolve('fonts/NotoColorEmoji9.ttf'),
+        path.resolve('assets/fonts/NotoColorEmoji.ttf'), path.resolve('media/fonts/NotoColorEmoji.ttf'),
+        path.resolve('src/fonts/NotoColorEmoji.ttf'), '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+    ]
+    for (const file of locations) {
+        try {
+            if (existsSync(file) && GlobalFonts.registerFromPath(file, 'Rainbow Emoji')) {
+                f.emoji = true
+                f.family = f.family.replace('sans-serif', '"Rainbow Emoji", "Noto Color Emoji", sans-serif')
+                break
+            }
+        } catch {}
+    }
+    mem.fonts = f
+    return f
+}
+
+function rounded(ctx, x, y, w, h, r, fill, stroke) {
+    ctx.beginPath()
+    ctx.roundRect(x, y, w, h, r)
+    if (fill) { ctx.fillStyle = fill; ctx.fill() }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.4; ctx.stroke() }
+}
+
+function label(ctx, text, x, y, size, color, maxWidth = 780, weight = 700, min = 16) {
+    const f = fonts()
+    text = String(text)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = weight + ' ' + size + 'px ' + f.family
+    while (size > min && ctx.measureText(text).width > maxWidth) {
+        size -= 1
+        ctx.font = weight + ' ' + size + 'px ' + f.family
+    }
+    if (ctx.measureText(text).width > maxWidth) {
+        const chars = graphemes(text)
+        while (chars.length && ctx.measureText(chars.join('') + '…').width > maxWidth) chars.pop()
+        text = chars.join('') + '…'
+    }
+    ctx.fillStyle = color
+    ctx.fillText(text, x, y)
+}
+
+function gradient(ctx,x1,y1,x2,y2){
+    const g=ctx.createLinearGradient(x1,y1,x2,y2)
+    TEMA.rainbow.forEach((color,i)=>g.addColorStop(i/(TEMA.rainbow.length-1),color))
+    return g
+}
+function sparkle(ctx,x,y,r,color){
+    ctx.beginPath();ctx.moveTo(x,y-r);ctx.quadraticCurveTo(x+r*.2,y-r*.2,x+r,y)
+    ctx.quadraticCurveTo(x+r*.2,y+r*.2,x,y+r)
+    ctx.quadraticCurveTo(x-r*.2,y+r*.2,x-r,y)
+    ctx.quadraticCurveTo(x-r*.2,y-r*.2,x,y-r);ctx.closePath()
+    ctx.fillStyle=color;ctx.fill()
+}
+function prism(ctx,x,y,s){
+    ctx.save();ctx.translate(x,y);ctx.scale(s/100,s/100)
+    // Haz luminoso y refracción de colores.
+    ctx.strokeStyle='#DADFFF';ctx.lineWidth=4;ctx.lineCap='round'
+    ctx.beginPath();ctx.moveTo(-81,21);ctx.lineTo(-31,2);ctx.stroke()
+    TEMA.rainbow.forEach((color,i)=>{
+        ctx.strokeStyle=color;ctx.lineWidth=4
+        ctx.beginPath();ctx.moveTo(24,-4+i*2.3);ctx.lineTo(84,-36+i*14);ctx.stroke()
+    })
+    const g=gradient(ctx,-46,-42,46,42)
+    ctx.beginPath();ctx.moveTo(0,-47);ctx.lineTo(45,38);ctx.lineTo(-45,38);ctx.closePath()
+    ctx.fillStyle='#222441';ctx.fill()
+    ctx.strokeStyle=g;ctx.lineWidth=3.6;ctx.stroke()
+    ctx.beginPath();ctx.moveTo(0,-47);ctx.lineTo(0,38);ctx.strokeStyle='#FFFFFF38';ctx.lineWidth=1.5;ctx.stroke()
+    ctx.beginPath();ctx.moveTo(-45,38);ctx.lineTo(17,-15);ctx.lineTo(45,38);ctx.closePath()
+    ctx.fillStyle='#B1B8FF20';ctx.fill()
+    ctx.restore()
+}
+async function render(name,percent,result){
+    const t=TEMA,f=fonts(),canvas=createCanvas(CONFIG.width,CONFIG.height),ctx=canvas.getContext('2d')
+    const bg=ctx.createLinearGradient(0,0,900,1000)
+    bg.addColorStop(0,'#2B1841');bg.addColorStop(.48,'#14162E');bg.addColorStop(1,'#101B30')
+    ctx.fillStyle=bg;ctx.fillRect(0,0,900,1000)
+    for(const [x,y,color] of [[160,300,'#DF51D9'],[720,180,'#476FF0'],[690,785,'#37BFA7']]){
+        const halo=ctx.createRadialGradient(x,y,0,x,y,410)
+        halo.addColorStop(0,color+'44');halo.addColorStop(1,color+'00')
+        ctx.fillStyle=halo;ctx.fillRect(0,0,900,1000)
+    }
+    ctx.fillStyle='#FFFFFF12'
+    for(let i=0;i<55;i++){
+        const x=55+(i*173)%789,y=53+(i*107)%891
+        ctx.beginPath();ctx.arc(x,y,i%4===0?2:1,0,Math.PI*2);ctx.fill()
+    }
+    const border=gradient(ctx,25,30,875,970)
+    rounded(ctx,25,25,850,950,36,null,border)
+    rounded(ctx,36,36,828,928,29,'#12132D33','#FFFFFF20')
+    label(ctx,'PRISM EDITION',450,84,23,t.muted,700)
+    prism(ctx,450,170,112)
+    sparkle(ctx,290,143,8,'#FFBFD8');sparkle(ctx,612,211,12,'#A5E8FF')
+    label(ctx,'RAINBOW ULTRA',450,268,51,t.light,760)
+    const visibleName=f.emoji?name:name.replace(/\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u200d\ufe0e\ufe0f\u20e3]/gu,'').trim()
+    label(ctx,visibleName||'Participante',450,326,35,t.muted,730)
+    // Anillo de color según porcentaje. A 100% se completa, a 0 queda vacío.
+    const radius=156,start=-Math.PI/2
+    ctx.lineWidth=20;ctx.lineCap='round'
+    ctx.beginPath();ctx.arc(450,535,radius,0,Math.PI*2);ctx.strokeStyle='#FFFFFF18';ctx.stroke()
+    if(percent>0){
+        ctx.beginPath();ctx.arc(450,535,radius,start,start+Math.PI*2*percent/100)
+        ctx.strokeStyle=gradient(ctx,294,379,606,691);ctx.shadowColor='#B28DFF';ctx.shadowBlur=13;ctx.stroke();ctx.shadowBlur=0
+    }
+    label(ctx,String(percent)+'%',450,514,105,t.light,300)
+    label(ctx,'NIVEL DE BRILLO',450,577,20,t.muted,280)
+    const x0=89,w=722,count=24,filled=Math.round(percent*count/100)
+    for(let i=0;i<count;i++){
+        const step=w/count
+        rounded(ctx,x0+i*step,729,step-5,15,5,i<filled?t.rainbow[Math.floor(i/4)]:'#FFFFFF18')
+    }
+    label(ctx,result.rango,450,788,31,'#F8E0FF',730)
+    rounded(ctx,70,820,760,69,17,'#FFFFFF10','#FFFFFF22')
+    label(ctx,result.frase,450,854,27,t.light,710,400)
+    label(ctx,'WHATSAPP-BOT',450,921,21,t.muted,600)
+    label(ctx,'Resultado aleatorio · Solo diversión',450,948,16,'#C1BED3',700,400)
+    return canvas.encode('jpeg',91)
+}
+
+const handler = async (m, e = {}) => {
+    const { conn, command } = e
+    if (!conn || !m?.isGroup || !String(m.chat || '').endsWith('@g.us')) return
+    if (!/^(trolo|brillo)$/i.test(String(command || ''))) return
+    const s = state(conn), prefix = e.usedPrefix || '.'
+    if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+
+    const messageId = m.key?.id || m.id
+    const duplicate = messageId ? m.chat + ':' + messageId : ''
+    if (duplicate && s.seen.has(duplicate)) return
+    if (duplicate) s.seen.set(duplicate, true)
+    try {
+        return await enqueue(async () => {
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const t = target(m)
+            const meta = await metadata(conn, m.chat, s, e)
+            const person = await identity(conn, m, t, meta)
+            if (!person) return
+            const name = await displayName(conn, m, s, person, t)
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const percentage = randomInt(0, 101), result = nivel(percentage)
+            const caption = '🌈 @' + person.who.split('@')[0]
+            let image
+            try { image = await render(name, percentage, result) } catch {}
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const content = image?.length
+                ? { image, caption, mentions: [person.who] }
+                : { text: caption + '\n*' + percentage + '% · ' + result.rango + '*\n_' +
+                    result.frase + '_\nResultado aleatorio · Solo diversión', mentions: [person.who] }
+            await withTimeout(() => conn.sendMessage(m.chat, content, { quoted: m }), 30000)
+        })
+    } catch {
+        // No repetir el envío ante un fallo de transporte ni inundar la consola.
+    }
+}
+
+handler.help = ['brillo', 'brillo @usuario', 'trolo', 'trolo @usuario']
 handler.tags = ['fun', 'juego']
-
+handler.command = /^(trolo|brillo)$/i
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

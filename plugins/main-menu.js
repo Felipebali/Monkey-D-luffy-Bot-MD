@@ -1,8 +1,8 @@
 
 // 📂 plugins/main-menu.js
 // ============================================================
-// 🤖 WHATSAPP-BOT — MAIN MENU V12.2
-// 👑 NEXT GENERATION FULL EDITION
+// 🤖 WHATSAPP-BOT — MAIN MENU V14.2
+// 👑 ROYAL FRAME EDITION
 //
 // ✅ Menús originales y Perfil Ultra V3.1 actualizado
 // ✅ Menús de stickers completos
@@ -19,13 +19,13 @@
 // ✅ Estado real de AntiLink y AntiLink2
 // ============================================================
 
-import fs from 'node:fs'
+import fs from 'node:fs/promises'
 import { LRUCache } from 'lru-cache'
 
 const botname = 'WhatsApp-Bot'
 const creador = 'Anónimo🐼'
-const versionBot = '12.2 ULTRA'
-const edicion = 'NEXT GENERATION'
+const versionBot = '14.2 ULTRA'
+const edicion = 'ROYAL FRAME'
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -43,7 +43,7 @@ const CONFIG = {
 // ============================================================
 
 const REGISTRO = Symbol.for(
-    'whatsapp-bot.main-menu.v12.2'
+    'whatsapp-bot.main-menu.v14.2'
 )
 
 if (!global[REGISTRO]) {
@@ -302,10 +302,10 @@ function estadoFlag(chat, propiedad) {
 }
 
 // AntiLink y AntiLink2 guardan su configuración por separado.
-function estadoAntilink(chat, propiedad) {
+async function estadoAntilink(chat, propiedad) {
     try {
         const config = JSON.parse(
-            fs.readFileSync('./database/' + propiedad + '.json', 'utf8')
+            await fs.readFile('./database/' + propiedad + '.json', 'utf8')
         )
         const grupos = config?.grupos
         if (!grupos || typeof grupos !== 'object' || Array.isArray(grupos)) {
@@ -324,7 +324,7 @@ function estadoAntilink(chat, propiedad) {
 // 🛡️ PANEL DE ESTADO DEL GRUPO
 // ============================================================
 
-function panelGrupo(m) {
+async function panelGrupo(m) {
 
     if (!m.isGroup) {
 
@@ -349,8 +349,9 @@ function panelGrupo(m) {
 ┃ 🎮 Minijuegos: ${estado(juegos)}
 ┃ 🎭 Acciones: ${estado(juegos)}
 ┃ 🔞 Contenido +18: ${estado(nsfw)}
-┃ 🔗 Antilink: ${estadoAntilink(m.chat, 'antilink')}
-┃ 📵 Antilink2: ${estadoAntilink(m.chat, 'antilink2')}
+┃ ──────────────
+┃ 🔗 Antilink: ${await estadoAntilink(m.chat, 'antilink')}
+┃ 📵 Antilink2: ${await estadoAntilink(m.chat, 'antilink2')}
 ┃ 📊 Contador: ${estado(chat.contador === true)}
 ┃ 🛡️ Antifake: ${estadoFlag(chat, 'antifake')}
 ┃ 🚫 Antispam: ${estadoFlag(chat, 'antispam')}
@@ -368,7 +369,7 @@ const handler = async (m, contexto = {}) => {
 
     const conn = contexto.conn
 
-    if (!conn || !m.chat) return
+    if (!conn || !m.isGroup || !String(m.chat || '').endsWith('@g.us')) return
 
     const inicio = process.hrtime.bigint()
 
@@ -424,7 +425,7 @@ const handler = async (m, contexto = {}) => {
 
         const { fecha, hora } = fechaHora()
 
-        const panel = panelGrupo(m)
+        const panel = await panelGrupo(m)
 
         const herramientasOwner = rol.owner && m.isGroup ? `
 ╭━━〔 👑 *HERRAMIENTAS OWNER* 〕━━╮
@@ -442,7 +443,7 @@ ${rol.principal ? '┃ ♻️ ' + p + 're @usuario — Reset de usuario\n' : ''}
 ` : ''
 
         // ====================================================
-        // 📋 MENÚ PRINCIPAL V12.2
+        // 📋 MENÚ PRINCIPAL V14.2
         // ====================================================
 
         const menu = `
@@ -458,11 +459,13 @@ ${rol.principal ? '┃ ♻️ ' + p + 're @usuario — Reset de usuario\n' : ''}
 ┃
 ┃ 👋 Hola, *${usuario}*
 ┃ ${rango}
+┃ ──────────────
 ┃ 🐼 Creador: ${creador}
 ┃ 💎 Versión: ${versionBot}
 ┃ 🟢 Estado: Online
 ┃ ⏳ Activo: ${activo}
 ┃ 🧩 Plugins con comandos: ${plugins}
+┃ ──────────────
 ┃ 📅 Fecha: ${fecha}
 ┃ 🕐 Hora: ${hora}
 ┃ 🇺🇾 Uruguay
@@ -474,17 +477,11 @@ ${panel}
 
 ╭━━〔 💌 *SUGERENCIAS* 〕━━╮
 ┃
-┃ ¿Tenés alguna idea para mejorar
-┃ el bot o agregar nuevos comandos?
-┃
 ┃ 💡 *${p}sug <sugerencia>*
 ┃ └ Enviá tu idea al creador.
 ┃
 ┃ 📌 Ejemplo:
 ┃ ${p}sug Agregar nuevos juegos
-┃
-┃ ✨ ¡Tu opinión también ayuda
-┃ a mejorar WhatsApp-Bot!
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -494,7 +491,7 @@ ${panel}
 ┃ └ Administración de grupos.
 ┃
 ┃ 🎮 *${p}menuj* | *${p}mj*
-┃ └ Todos los minijuegos.
+┃ └ Ultimate Collection V5.0.
 ┃
 ┃ 🎭 *${p}menuacciones* | *${p}menua*
 ┃ └ Acciones, bromas y venganzas.
@@ -571,10 +568,17 @@ ${panel}
 ┃ 🏛️ ${p}menucapital
 ┃ 🧠 ${p}menutrivia
 ┃ 🧩 ${p}menuadivinanza
-┃ 🔢 ${p}mayormenor menu
+┃ 🔢 ${p}menumayormenor
 ┃ 💡 ${p}menuconsejo
 ┃ 🎭 ${p}menuvor
 ┃ 🎯 ${p}menuopciones
+┃ ✊ ${p}menuppt
+┃ ──────────────
+┃ 🔮 ${p}aura / ${p}pensar
+┃ 💘 ${p}match / ${p}enemigos
+┃ 🔢 ${p}numero / ${p}top10
+┃ ✨ ${p}gay / ${p}trolo
+┃ 🔥 ${p}puto / ${p}puta
 ┃
 ┃ 📚 Todos los demás juegos:
 ┃ *${p}menuj* | *${p}mj*
@@ -739,6 +743,7 @@ ${panel}
 ╭━━〔 🛡️ *ADMINISTRACIÓN* 〕━━╮
 ┃
 ┃ 🎮 ${p}juegos — Activar/desactivar
+┃ 📊 ${p}juegos estado — Consultar
 ┃ 👢 ${p}k — Expulsar
 ┃ 🗑️ ${p}del — Eliminar mensaje
 ┃ ⬆️ ${p}p — Dar administrador
@@ -803,6 +808,12 @@ ${herramientasOwner}
                 tiempo
             )
 
+            .trim()
+            .replace(/^╭━━〔 (.*?) 〕━━╮$/gm, '╭─〔 $1 〕')
+            .replace(/^╰━+╯$/gm, '╰────────────────')
+            .replace(/^┃/gm, '│')
+            .replace(/^│[ \t]*\n(?=│[ \t]*\n)/gm, '')
+            .replace(/\n{3,}/g, '\n\n')
             .trim()
 
         // ====================================================
@@ -895,6 +906,7 @@ handler.help = [
     'help'
 ]
 
+handler.group = true
 handler.tags = ['main']
 
 handler.command = /^(menu|menú|help)$/i

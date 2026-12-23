@@ -1,10 +1,10 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — TRIVIA WORLD ULTRA V3.1
+ * WHATSAPP-BOT — TRIVIA WORLD ULTRA V4.0 — Mastermind Edition
  * plugins/trivia.js
  * ============================================================
- * 72 preguntas | 8 categorías | 3 dificultades.
+ * 96 preguntas | 8 categorías | 3 dificultades.
  * Ranking, perfiles, rachas, pistas y puntos.
  * Compatible con PN y LID.
  * Aviso de juegos desactivados cada 15 segundos.
@@ -13,6 +13,8 @@
  * Sin dependencias externas.
  * ============================================================
  */
+
+import { randomInt } from 'node:crypto'
 
 const CONFIG = {
     maxRanking: 10,
@@ -381,6 +383,31 @@ agregar('uruguay', 'dificil', [
 // 🧠 MEMORIA GLOBAL
 // ============================================================
 
+agregar('ciencia', 'facil', [["¿Qué gas absorben las plantas durante la fotosíntesis?", "Dióxido de carbono", "Helio", "Hidrógeno", "Neón"]])
+agregar('ciencia', 'normal', [["¿Cuál es la unidad de frecuencia?", "Hercio", "Julio", "Pascal", "Tesla"]])
+agregar('ciencia', 'dificil', [["¿Qué elemento tiene número atómico 26?", "Hierro", "Cobre", "Zinc", "Níquel"]])
+agregar('geografia', 'facil', [["¿Cuál es la capital de Italia?", "Roma", "Milán", "Turín", "Nápoles"]])
+agregar('geografia', 'normal', [["¿Qué país tiene capital en Helsinki?", "Finlandia", "Suecia", "Noruega", "Dinamarca"]])
+agregar('geografia', 'dificil', [["¿Cuál es la capital de Namibia?", "Windhoek", "Lusaka", "Harare", "Gaborone"]])
+agregar('historia', 'facil', [["¿En qué país nació Napoleón Bonaparte?", "Francia", "Italia", "España", "Portugal"]])
+agregar('historia', 'normal', [["¿En qué año terminó la Segunda Guerra Mundial?", "1945", "1944", "1946", "1939"]])
+agregar('historia', 'dificil', [["¿En qué año se firmó la Carta Magna inglesa?", "1215", "1066", "1492", "1315"]])
+agregar('deportes', 'facil', [["¿Con qué deporte se asocia el Tour de Francia?", "Ciclismo", "Tenis", "Natación", "Golf"]])
+agregar('deportes', 'normal', [["¿Cuántos sets debe ganar un tenista en un partido al mejor de tres?", "2", "1", "3", "4"]])
+agregar('deportes', 'dificil', [["¿En qué ciudad se celebraron los Juegos Olímpicos de 1992?", "Barcelona", "Seúl", "Atlanta", "Roma"]])
+agregar('tecnologia', 'facil', [["¿Qué dispositivo muestra imágenes de una computadora?", "Monitor", "Ratón", "Micrófono", "Teclado"]])
+agregar('tecnologia', 'normal', [["¿Qué lenguaje se utiliza principalmente para estilos web?", "CSS", "SQL", "HTML", "Bash"]])
+agregar('tecnologia', 'dificil', [["¿Qué código HTTP indica acceso prohibido?", "403", "404", "201", "500"]])
+agregar('cultura', 'facil', [["¿Qué instrumento tiene seis cuerdas habitualmente?", "Guitarra", "Flauta", "Trompeta", "Tambor"]])
+agregar('cultura', 'normal', [["¿Quién escribió El principito?", "Antoine de Saint-Exupéry", "Julio Verne", "Victor Hugo", "Albert Camus"]])
+agregar('cultura', 'dificil', [["¿Quién escribió La metamorfosis?", "Franz Kafka", "Thomas Mann", "Hermann Hesse", "Bertolt Brecht"]])
+agregar('matematica', 'facil', [["¿Cuánto es 9 × 9?", "81", "72", "90", "99"]])
+agregar('matematica', 'normal', [["¿Cuánto es el 25% de 360?", "90", "80", "100", "120"]])
+agregar('matematica', 'dificil', [["¿Cuál es la raíz cúbica de 729?", "9", "7", "8", "12"]])
+agregar('uruguay', 'facil', [["¿Cuál es la moneda oficial de Uruguay?", "Peso uruguayo", "Real", "Guaraní", "Euro"]])
+agregar('uruguay', 'normal', [["¿En qué departamento está Punta del Este?", "Maldonado", "Rocha", "Canelones", "Colonia"]])
+agregar('uruguay', 'dificil', [["¿En qué año se fundó la ciudad de Colonia del Sacramento?", "1680", "1726", "1811", "1830"]])
+
 if (!global.triviaWorld) {
 
     global.triviaWorld = {
@@ -435,7 +462,7 @@ function existe(obj, key) {
 function azar(lista) {
 
     return lista[
-        Math.floor(Math.random() * lista.length)
+        randomInt(lista.length)
     ]
 }
 
@@ -445,9 +472,7 @@ function mezclar(lista) {
 
     for (let i = copia.length - 1; i > 0; i--) {
 
-        const j = Math.floor(
-            Math.random() * (i + 1)
-        )
+        const j = randomInt(i + 1)
 
         const tmp = copia[i]
 
@@ -494,31 +519,19 @@ function juegosActivos(chat) {
 // ============================================================
 
 async function obtenerJid(m, conn) {
-
-    let jid =
-        m.sender ||
-        (m.key && m.key.participant) ||
-        ''
-
-    if (!jid) return ''
-
-    try {
-
-        if (typeof conn.decodeJid === 'function') {
-
-            jid = await conn.decodeJid(jid) || jid
-        }
-
-    } catch (error) {}
-
-    jid = String(jid)
-        .trim()
-        .replace(/:\d+@/, '@')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    return /^\d+@(s\.whatsapp\.net|lid)$/.test(jid)
-        ? jid
-        : ''
+    const normal = v => String(v || '').trim().replace(/:\d+@/, '@').replace(/@c\.us$/, '@s.whatsapp.net')
+    const valid = v => /^\d+@(s\.whatsapp\.net|lid)$/.test(v)
+    const key = m.key || {}
+    const ids = new Set([m.sender, key.participant, m.senderAlt, key.participantAlt, m.senderPn, m.senderLid].map(normal).filter(valid))
+    const mapping = conn.signalRepository?.lidMapping
+    for (const id of [...ids]) {
+        try {
+            const alt = normal(await (id.endsWith('@lid') ? mapping?.getPNForLID?.(id) : mapping?.getLIDForPN?.(id)))
+            if (valid(alt)) ids.add(alt)
+        } catch {}
+    }
+    const users = global.db?.data?.triviaWorld?.[m.chat]?.usuarios || {}
+    return [...ids].find(id => users[id]) || [...ids].find(id => id.endsWith('@s.whatsapp.net')) || [...ids][0] || ''
 }
 
 function mencionar(jid) {
@@ -668,7 +681,7 @@ async function avisarDesactivados(
             m,
             `🎮 *Los minijuegos están desactivados.*
 
-💡 Usá *${prefijo}juegos* para activarlos.`
+💡 Usá *.juegos* para activarlos.`
         )
 
     } catch (error) {}
@@ -862,7 +875,7 @@ ${categorias}
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-> WHATSAPP-BOT • Trivia World`
+> WHATSAPP-BOT • Mastermind Edition`
 }
 
 // ============================================================
@@ -975,7 +988,7 @@ async function perfil(m, conn, prefijo) {
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-> WHATSAPP-BOT • Trivia World`,
+> WHATSAPP-BOT • Mastermind Edition`,
         [jid]
     )
 }
@@ -1017,6 +1030,7 @@ async function pista(m, conn) {
     const eliminadas = mezclar(incorrectas)
         .slice(0, 2)
 
+    game.eliminadas = new Set(eliminadas)
     const lista = game.opciones.map(
         (o, i) => eliminadas.includes(i)
 
@@ -1064,6 +1078,7 @@ ${lista}
         if (memoria.partidas.get(m.chat) === game) {
 
             game.pistaUsada = false
+            game.eliminadas = new Set()
         }
     }
 }
@@ -1197,7 +1212,7 @@ ${lista}
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-> WHATSAPP-BOT • Trivia World`
+> WHATSAPP-BOT • Mastermind Edition`
         )
 
         if (
@@ -1246,6 +1261,8 @@ ${lista}
             intentos: 0,
 
             pistaUsada: false,
+            eliminadas: new Set(),
+            vistos: new Set(),
 
             errores: new Map(),
 
@@ -1611,6 +1628,7 @@ handler.before = async (m, contexto = {}) => {
     const respuesta = normalizar(texto)
 
     let correcta
+    let opcionElegida = -1
 
     // ========================================================
     // 🔢 RESPUESTAS NUMÉRICAS
@@ -1618,8 +1636,8 @@ handler.before = async (m, contexto = {}) => {
 
     if (/^[1-4]$/.test(respuesta)) {
 
-        correcta =
-            Number(respuesta) - 1 === game.indice
+        opcionElegida = Number(respuesta) - 1
+        correcta = opcionElegida === game.indice
 
     // ========================================================
     // 🔤 RESPUESTAS A, B, C Y D
@@ -1632,8 +1650,8 @@ handler.before = async (m, contexto = {}) => {
         )
     ) {
 
-        correcta =
-            'abcd'.indexOf(respuesta) === game.indice
+        opcionElegida = 'abcd'.indexOf(respuesta)
+        correcta = opcionElegida === game.indice
 
     // ========================================================
     // 📝 RESPUESTAS POR TEXTO
@@ -1641,15 +1659,15 @@ handler.before = async (m, contexto = {}) => {
 
     } else {
 
-        correcta =
-            respuesta.replace(/^respuesta\s+/, '') ===
-            normalizar(game.pregunta.respuesta)
+        opcionElegida = game.opciones.findIndex(o => normalizar(o) === respuesta.replace(/^respuesta\s+/, ''))
+        correcta = opcionElegida === game.indice
     }
 
     // ========================================================
     // 👤 OBTENER IDENTIDAD PN Y LID
     // ========================================================
 
+    if (game.eliminadas?.has(opcionElegida)) return
     const jid = await obtenerJid(m, conn)
 
     // Verificar nuevamente después de decodificar el JID.
@@ -1663,6 +1681,10 @@ handler.before = async (m, contexto = {}) => {
 
     try {
 
+        const idMensaje = m.key?.id
+        if (!(game.vistos instanceof Set)) game.vistos = new Set()
+        if (idMensaje && game.vistos.has(idMensaje)) return
+        if (idMensaje) game.vistos.add(idMensaje)
         const u = jugador(m.chat, jid)
 
         // ====================================================
@@ -1812,7 +1834,7 @@ handler.before = async (m, contexto = {}) => {
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-> WHATSAPP-BOT • Trivia World`,
+> WHATSAPP-BOT • Mastermind Edition`,
             [jid]
         )
 
@@ -1862,11 +1884,5 @@ handler.command =
     /^(trivia|trivias|menutrivia|quiz|mundialtrivia)$/i
 
 handler.group = true
-handler.admin = false
-handler.botAdmin = false
-handler.owner = false
-handler.rowner = false
-handler.register = false
-handler.limit = false
 
 export default handler

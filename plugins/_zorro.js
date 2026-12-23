@@ -1,1136 +1,616 @@
-
 /**
- * ============================================================
- * WHATSAPP-BOT — ASTUCIA ULTRA V2.2
- * Fire & Pink Mention Edition
- * ============================================================
- * Imagen con mención real.
- * Compatible con PN y LID.
- * Sin cooldown de juego.
- * Aviso de juegos desactivados cada 15 segundos.
- * Sin registros de consola.
- * Exclusivamente en grupos.
- * ============================================================
+ * WHATSAPP-BOT | ASTUCIA ULTRA V3.0 — FOX LEGENDS
+ * Node.js 24 · Baileys ESM
+ * .zorro / .zorra | autor, respuesta o mención
+ * Resultado aleatorio, exclusivamente en grupos.
+ * Requiere @napi-rs/canvas, @fontsource/roboto y lru-cache.
  */
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { LRUCache } from 'lru-cache'
 
 const require = createRequire(import.meta.url)
+const CONFIG = Object.freeze({
+    width: 900, height: 1000,
+    concurrency: 3, maxPending: 24, maxWait: 30000,
+    metadataTTL: 15000, nameTTL: 120000,
+    metadataTimeout: 4000, nameTimeout: 2000, mappingTimeout: 1400
+})
 
-const procesando = new Set()
-const avisos = new Map()
-
-let FUENTE = 'sans-serif'
-
-try {
-
-    const font = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
-    )
-
-    if (GlobalFonts.registerFromPath(font, 'ZorroRoboto')) {
-        FUENTE = 'ZorroRoboto'
-    }
-
-} catch (error) {}
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    width: 1000,
-    height: 1000,
-    maxConcurrent: 3,
-    cooldownAviso: 15000
+const KEY = Symbol.for('whatsapp-bot.astucia.v3')
+if (!globalThis[KEY]) globalThis[KEY] = {
+    sockets: new WeakMap(), active: 0, queue: [], fonts: null
 }
+const mem = globalThis[KEY]
+const cache = (max, ttl) => new LRUCache({ max, ttl })
 
-// ============================================================
-// 🎨 TEMAS PERSONALIZADOS
-// ============================================================
+function state(conn) {
+    let s = mem.sockets.get(conn)
+    if (!s) {
+        s = {
+            notices: cache(5000, 15000),
+            seen: cache(12000, 120000),
+            groups: cache(200, CONFIG.metadataTTL),
+            names: cache(3000, CONFIG.nameTTL),
+            pending: new Map()
+        }
+        mem.sockets.set(conn, s)
+    }
+    return s
+}
 
 const TEMAS = {
-
     zorro: {
-        titulo: 'TEST DE ZORRO',
-        subtitulo: 'FIRE EDITION',
-        fondo1: '#100805',
-        fondo2: '#381508',
-        fondo3: '#170D08',
-        principal: '#FF7900',
-        secundario: '#FFD166',
-
-        colores: [
-            '#FF2400',
-            '#FF4500',
-            '#FF7900',
-            '#FF9500',
-            '#FFB700',
-            '#FFD166'
-        ]
+        title:'TEST DE ZORRO',subtitle:'FIRE FOX',bg:'#20100C',glow:'#66320E',
+        primary:'#FF9F43',secondary:'#FFE0A0',muted:'#D8B99E',ink:'#28150C',
+        dark:'#A34622',colors:['#964022','#C25C22','#E9782E','#FF9F43','#FFD096']
     },
-
     zorra: {
-        titulo: 'TEST DE ZORRA',
-        subtitulo: 'PINK EDITION',
-        fondo1: '#15091E',
-        fondo2: '#40133F',
-        fondo3: '#210D35',
-        principal: '#FF46A8',
-        secundario: '#E0AAFF',
-
-        colores: [
-            '#FF1744',
-            '#FF4081',
-            '#FF46A8',
-            '#E040FB',
-            '#B537F2',
-            '#D8B4FE'
-        ]
+        title:'TEST DE ZORRA',subtitle:'PINK FOX',bg:'#21112D',glow:'#63304E',
+        primary:'#F49ACD',secondary:'#E8C8FF',muted:'#D9B7D7',ink:'#2C1432',
+        dark:'#A8529A',colors:['#894391','#AA56A5','#CE71BC','#F49ACD','#E8C8FF']
     }
 }
-
-// ============================================================
-// 🦊 FRASES SEGÚN PORCENTAJE
-// ============================================================
-
 const FRASES = {
-
-    zorro: [
-
-        {
-            min: 95,
-            textos: [
-                '¡Zorro legendario!',
-                'Nivel máximo de astucia',
-                'El rey de los zorros'
+    "zorro": [
+        [
+            95,
+            "ASTUCIA LEGENDARIA",
+            [
+                "¡Zorro legendario!",
+                "Nivel máximo de astucia",
+                "El rey de los zorros",
+                "Se desbloqueó el nivel secreto del bosque.",
+                "El bosque coronó a su guardián.",
+                "La astucia se llevó la medalla de oro."
             ]
-        },
-
-        {
-            min: 80,
-            textos: [
-                'Todo un zorro profesional',
-                'Astucia de otro planeta',
-                'Modo zorro imparable'
+        ],
+        [
+            80,
+            "ZORRO IMPARABLE",
+            [
+                "Todo un zorro profesional",
+                "Astucia de otro planeta",
+                "Modo zorro imparable",
+                "Modo leyenda del bosque desbloqueado.",
+                "La aventura está en modo turbo.",
+                "El bosque tiene una historia nueva."
             ]
-        },
-
-        {
-            min: 65,
-            textos: [
-                'Astuto y con mucho estilo',
-                'El zorro anda suelto',
-                'Nivel experto en travesuras'
+        ],
+        [
+            65,
+            "EXPERTO EN TRAVESURAS",
+            [
+                "Astuto y con mucho estilo",
+                "El zorro anda suelto",
+                "Nivel experto en travesuras",
+                "Las travesuras llegaron al siguiente nivel.",
+                "El bosque está lleno de aventuras.",
+                "La misión lleva muy buen ritmo."
             ]
-        },
-
-        {
-            min: 50,
-            textos: [
-                'Mitad inocente, mitad travieso',
-                'Modo zorro activado',
-                'La astucia va creciendo'
+        ],
+        [
+            50,
+            "MODO ZORRO",
+            [
+                "Mitad inocente, mitad travieso",
+                "Modo zorro activado",
+                "La astucia va creciendo",
+                "La aventura apenas se pone interesante.",
+                "La brújula apunta a una travesura.",
+                "El bosque guarda algunos misterios."
             ]
-        },
-
-        {
-            min: 35,
-            textos: [
-                'Un poquito travieso',
-                'Todavía está aprendiendo',
-                'Zorro en entrenamiento'
+        ],
+        [
+            35,
+            "EN ENTRENAMIENTO",
+            [
+                "Un poquito travieso",
+                "Todavía está aprendiendo",
+                "Zorro en entrenamiento",
+                "La próxima misión está en camino.",
+                "Se están preparando las habilidades.",
+                "El tutorial sigue funcionando."
             ]
-        },
-
-        {
-            min: 20,
-            textos: [
-                'Bastante tranquilo',
-                'Astucia en desarrollo',
-                'Modo inocente activado'
+        ],
+        [
+            20,
+            "ASTUCIA EN DESARROLLO",
+            [
+                "Bastante tranquilo",
+                "Astucia en desarrollo",
+                "Modo inocente activado",
+                "El bosque está de lo más tranquilo.",
+                "El día está para una caminata.",
+                "La aventura va tomando forma."
             ]
-        },
-
-        {
-            min: 5,
-            textos: [
-                'Casi un angelito',
-                'Zorro principiante',
-                'Muy poca travesura'
+        ],
+        [
+            5,
+            "ZORRO PRINCIPIANTE",
+            [
+                "Casi un angelito",
+                "Zorro principiante",
+                "Muy poca travesura",
+                "La misión de práctica está abierta.",
+                "La astucia está calentando motores.",
+                "El bosque está sin novedades."
             ]
-        },
-
-        {
-            min: 0,
-            textos: [
-                'Inocencia nivel máximo',
-                'Un angelito certificado',
-                'Zorro fuera de servicio'
+        ],
+        [
+            0,
+            "INOCENCIA LEGENDARIA",
+            [
+                "Inocencia nivel máximo",
+                "Un angelito certificado",
+                "Zorro fuera de servicio",
+                "Los zorros se fueron a tomar unos mates.",
+                "Modo tranquilidad absoluta activado.",
+                "El bosque cerró por descanso."
             ]
-        }
+        ]
     ],
-
-    zorra: [
-
-        {
-            min: 95,
-            textos: [
-                '¡Zorra legendaria!',
-                'La reina de las zorritas',
-                'Nivel máximo de astucia'
+    "zorra": [
+        [
+            95,
+            "ASTUCIA LEGENDARIA",
+            [
+                "¡Zorra legendaria!",
+                "La reina de las zorritas",
+                "Nivel máximo de astucia",
+                "Se desbloqueó el nivel secreto del bosque.",
+                "El bosque coronó a su guardián.",
+                "La astucia se llevó la medalla de oro."
             ]
-        },
-
-        {
-            min: 80,
-            textos: [
-                'Una diva profesional',
-                'Modo reina imparable',
-                'Astucia de otro planeta'
+        ],
+        [
+            80,
+            "ZORRA IMPARABLE",
+            [
+                "Una diva profesional",
+                "Modo reina imparable",
+                "Astucia de otro planeta",
+                "Modo leyenda del bosque desbloqueado.",
+                "La aventura está en modo turbo.",
+                "El bosque tiene una historia nueva."
             ]
-        },
-
-        {
-            min: 65,
-            textos: [
-                'Astuta y con mucho estilo',
-                'Brillando como una reina',
-                'Experta en travesuras'
+        ],
+        [
+            65,
+            "EXPERTA EN TRAVESURAS",
+            [
+                "Astuta y con mucho estilo",
+                "Brillando como una reina",
+                "Experta en travesuras",
+                "Las travesuras llegaron al siguiente nivel.",
+                "El bosque está lleno de aventuras.",
+                "La misión lleva muy buen ritmo."
             ]
-        },
-
-        {
-            min: 50,
-            textos: [
-                'Mitad inocente, mitad traviesa',
-                'Modo zorrita activado',
-                'La astucia va creciendo'
+        ],
+        [
+            50,
+            "MODO ZORRITA",
+            [
+                "Mitad inocente, mitad traviesa",
+                "Modo zorrita activado",
+                "La astucia va creciendo",
+                "La aventura apenas se pone interesante.",
+                "La brújula apunta a una travesura.",
+                "El bosque guarda algunos misterios."
             ]
-        },
-
-        {
-            min: 35,
-            textos: [
-                'Un poquito traviesa',
-                'Zorrita en entrenamiento',
-                'Todavía está aprendiendo'
+        ],
+        [
+            35,
+            "EN ENTRENAMIENTO",
+            [
+                "Un poquito traviesa",
+                "Zorrita en entrenamiento",
+                "Todavía está aprendiendo",
+                "La próxima misión está en camino.",
+                "Se están preparando las habilidades.",
+                "El tutorial sigue funcionando."
             ]
-        },
-
-        {
-            min: 20,
-            textos: [
-                'Bastante tranquila',
-                'Astucia en desarrollo',
-                'Modo inocente activado'
+        ],
+        [
+            20,
+            "ASTUCIA EN DESARROLLO",
+            [
+                "Bastante tranquila",
+                "Astucia en desarrollo",
+                "Modo inocente activado",
+                "El bosque está de lo más tranquilo.",
+                "El día está para una caminata.",
+                "La aventura va tomando forma."
             ]
-        },
-
-        {
-            min: 5,
-            textos: [
-                'Casi una angelita',
-                'Zorrita principiante',
-                'Muy poca travesura'
+        ],
+        [
+            5,
+            "ZORRITA PRINCIPIANTE",
+            [
+                "Casi una angelita",
+                "Zorrita principiante",
+                "Muy poca travesura",
+                "La misión de práctica está abierta.",
+                "La astucia está calentando motores.",
+                "El bosque está sin novedades."
             ]
-        },
-
-        {
-            min: 0,
-            textos: [
-                'Inocencia nivel máximo',
-                'Una angelita certificada',
-                'Zorrita fuera de servicio'
+        ],
+        [
+            0,
+            "INOCENCIA LEGENDARIA",
+            [
+                "Inocencia nivel máximo",
+                "Una angelita certificada",
+                "Zorrita fuera de servicio",
+                "Los zorros se fueron a tomar unos mates.",
+                "Modo tranquilidad absoluta activado.",
+                "El bosque cerró por descanso."
             ]
-        }
+        ]
     ]
 }
-
-// ============================================================
-// 🎮 COMPROBAR CONFIGURACIÓN DE JUEGOS
-// ============================================================
-
-function juegosActivos(chatId) {
-
-    const db = global.db
-
-    const chat =
-        db &&
-        db.data &&
-        db.data.chats &&
-        db.data.chats[chatId]
-
-    return Boolean(
-        chat &&
-        chat.games &&
-        chat.juegos !== false
-    )
+function nivel(porcentaje,tipo){
+    const [,rango,frases]=FRASES[tipo].find(item=>porcentaje>=item[0])
+    return {rango,frase:frases[randomInt(frases.length)]}
 }
 
-// ============================================================
-// ⚠️ AVISO DE JUEGOS DESACTIVADOS
-// Máximo un aviso cada 15 segundos por grupo.
-// ============================================================
+function juegosActivos(chat) {
+    const g = global.db?.data?.chats?.[chat]
+    return Boolean(g?.games && g.juegos !== false)
+}
 
-async function avisarDesactivados(m, conn, prefijo) {
+async function aviso(m, conn, s, prefix) {
+    if (s.notices.has(m.chat)) return
+    s.notices.set(m.chat, true)
+    try {
+        await conn.sendMessage(m.chat, {
+            text: '🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *' +
+                prefix + 'juegos* para activarlos.'
+        }, { quoted: m })
+    } catch {}
+}
 
-    const ahora = Date.now()
+// No hay cooldown del juego: se ordenan las solicitudes concurrentes.
+function pump() {
+    while (mem.active < CONFIG.concurrency && mem.queue.length) {
+        const task = mem.queue.shift()
+        clearTimeout(task.timer)
+        mem.active += 1
+        Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
+            mem.active -= 1
+            pump()
+        })
+    }
+}
 
-    // Limpiar avisos antiguos.
+function enqueue(run) {
+    if (mem.queue.length >= CONFIG.maxPending) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+        const task = { run, resolve, reject, timer: null }
+        task.timer = setTimeout(() => {
+            const index = mem.queue.indexOf(task)
+            if (index !== -1) {
+                mem.queue.splice(index, 1)
+                resolve()
+            }
+        }, CONFIG.maxWait)
+        task.timer.unref?.()
+        mem.queue.push(task)
+        pump()
+    })
+}
 
-    for (const [chat, tiempo] of avisos) {
+function withTimeout(fn, ms) {
+    let timer
+    return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Tiempo de espera agotado')), ms)
+        })
+    ]).finally(() => clearTimeout(timer))
+}
 
-        if (
-            ahora - tiempo >= CONFIG.cooldownAviso
-        ) {
+// PN y LID son dominios diferentes. Nunca se comparan solamente sus dígitos.
+function jid(value, domain) {
+    let raw = String(value || '').trim().replace(/:\d+@/, '@').replace(/@c\.us$/, '@s.whatsapp.net')
+    if (domain && /^\+?\d+$/.test(raw)) raw = raw.replace(/^\+/, '') + '@' + domain
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw) ? raw : ''
+}
 
-            avisos.delete(chat)
+const ids = (...values) => [...new Set(values.flat(Infinity).map(v => jid(v)).filter(Boolean))]
+const compatible = values => values.length > 0 && values.length <= 2 &&
+    values.filter(v => v.endsWith('@lid')).length <= 1 &&
+    values.filter(v => v.endsWith('@s.whatsapp.net')).length <= 1
+
+function aliases(p) {
+    if (typeof p === 'string') return ids(p)
+    return ids(p?.id, p?.jid, jid(p?.lid, 'lid'), jid(p?.phoneNumber, 's.whatsapp.net'),
+        jid(p?.pn, 's.whatsapp.net'), p?.participant, p?.participantAlt)
+}
+
+function context(m) {
+    if (m.msg?.contextInfo || m.contextInfo) return m.msg?.contextInfo || m.contextInfo
+    let raw = m.message || {}
+    for (let n = 0; n < 6; n++) {
+        const child = raw.ephemeralMessage?.message || raw.viewOnceMessage?.message ||
+            raw.viewOnceMessageV2?.message || raw.viewOnceMessageV2Extension?.message ||
+            raw.documentWithCaptionMessage?.message
+        if (!child) break
+        raw = child
+    }
+    return Object.values(raw).find(v => v && typeof v === 'object' && v.contextInfo)?.contextInfo || {}
+}
+
+function target(m) {
+    const c = context(m), q = m.quoted || {}, k = q.key || {}
+    const quotedChat = q.chat || k.remoteJid || c.remoteJid
+    const qrefs = ids(q.sender, q.participant, k.participant, k.participantAlt, q.senderAlt,
+        jid(q.senderPn, 's.whatsapp.net'), jid(q.senderLid, 'lid'),
+        c.stanzaId && c.quotedMessage && c.participant)
+    if ((!quotedChat || quotedChat === m.chat) && qrefs.length) {
+        return { refs: compatible(qrefs) ? qrefs : [qrefs[0]], name: q.pushName }
+    }
+    const mention = ids(Array.isArray(m.mentionedJid) ? m.mentionedJid : [],
+        Array.isArray(c.mentionedJid) ? c.mentionedJid : [])[0]
+    if (mention) return { refs: [mention], name: '' }
+    const refs = ids(m.sender, m.key?.participant, m.key?.participantAlt, m.senderAlt,
+        jid(m.senderPn, 's.whatsapp.net'), jid(m.senderLid, 'lid'))
+    return { refs: compatible(refs) ? refs : refs.slice(0, 1), name: m.pushName }
+}
+
+async function metadata(conn, chat, s, e) {
+    if (Array.isArray(e.groupMetadata?.participants) && e.groupMetadata.participants.length) return e.groupMetadata
+    if (Array.isArray(e.participants) && e.participants.length) return { participants: e.participants }
+    const hit = s.groups.get(chat)
+    if (hit) return hit
+    if (s.pending.has(chat)) return s.pending.get(chat)
+    if (typeof conn.groupMetadata !== 'function') return {}
+    const p = withTimeout(() => conn.groupMetadata(chat), CONFIG.metadataTimeout)
+        .then(result => {
+            if (Array.isArray(result?.participants)) s.groups.set(chat, result)
+            return result || {}
+        }).catch(() => ({}))
+    s.pending.set(chat, p)
+    try { return await p } finally { s.pending.delete(chat) }
+}
+
+function locate(refs, members) {
+    const matches = members.filter(p => aliases(p).some(v => refs.includes(v)))
+    if (matches.length > 1) return { conflict: true }
+    const member = matches[0]
+    const all = ids(refs, aliases(member))
+    if (!compatible(all)) return { conflict: true }
+    return { member, all }
+}
+
+async function identity(conn, m, targetInfo, meta) {
+    if (!targetInfo.refs.length) return null
+    const members = Array.isArray(meta.participants) ? meta.participants : []
+    let result = locate(targetInfo.refs, members)
+    if (result.conflict) return null
+
+    // Si la metadata no une las identidades, consultar el mapeo real de Baileys.
+    if (result.all.length === 1 && !result.member) {
+        const ref = result.all[0], isLid = ref.endsWith('@lid')
+        const repository = conn.signalRepository?.lidMapping
+        const fn = isLid ? repository?.getPNForLID : repository?.getLIDForPN
+        if (typeof fn === 'function') {
+            try {
+                const other = jid(await withTimeout(() => fn.call(repository, ref), CONFIG.mappingTimeout),
+                    isLid ? 's.whatsapp.net' : 'lid')
+                if (other && other.endsWith('@lid') !== isLid) {
+                    result = locate(ids(result.all, other), members)
+                    if (result.conflict) return null
+                }
+            } catch {}
         }
     }
-
-    // Protección antispam.
-
-    if (avisos.has(m.chat)) return
-
-    avisos.set(m.chat, ahora)
-
-    try {
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                text:
-`🎮 *Los minijuegos están desactivados.*
-
-💡 Usá *${prefijo}juegos* para activarlos.`
-            },
-            {
-                quoted: m
-            }
-        )
-
-    } catch (error) {}
+    const preferred = meta.addressingMode === 'lid' ? '@lid' :
+        meta.addressingMode === 'pn' ? '@s.whatsapp.net' : ''
+    const memberIds = aliases(result.member)
+    const who = (preferred && memberIds.find(v => v.endsWith(preferred))) ||
+        jid(typeof result.member === 'string' ? result.member : result.member?.id) ||
+        (preferred && result.all.find(v => v.endsWith(preferred))) ||
+        targetInfo.refs[0]
+    return { who, member: result.member, all: result.all }
 }
 
-// ============================================================
-// 🏅 OBTENER FRASE
-// ============================================================
+const segments = new Intl.Segmenter('es', { granularity: 'grapheme' })
+function graphemes(s) { return [...segments.segment(s)].map(x => x.segment) }
 
-function obtenerFrase(tipo, porcentaje) {
+function cleanName(raw) {
+    if (typeof raw !== 'string') return ''
+    let val = raw.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
+        .replace(/\s+/g, ' ').trim()
+    if (!val || /^\+?[\d\s()-]+$/.test(val) || /@(lid|s\.whatsapp\.net|c\.us)/i.test(val)) return ''
+    const parts = graphemes(val)
+    return parts.length > 36 ? parts.slice(0, 35).join('') + '…' : val
+}
 
-    const nivel = FRASES[tipo].find(
-        item => porcentaje >= item.min
-    )
+async function displayName(conn, m, s, person, targetInfo) {
+    const key = m.chat + ':' + person.who
+    const immediate = [targetInfo.name, person.member?.notify, person.member?.name, person.member?.verifiedName]
+        .map(cleanName).find(Boolean)
+    if (immediate) { s.names.set(key, immediate); return immediate }
+    const stored = s.names.get(key)
+    if (stored) return stored
+    if (typeof conn.getName === 'function') {
+        try {
+            const value = cleanName(await withTimeout(() => conn.getName(person.who), CONFIG.nameTimeout))
+            if (value) { s.names.set(key, value); return value }
+        } catch {}
+    }
+    return 'Participante'
+}
 
-    return nivel.textos[
-        randomInt(nivel.textos.length)
+// Fuentes de proyecto y de sistema; los dibujos no dependen de una fuente emoji.
+function fonts() {
+    if (mem.fonts) return mem.fonts
+    const f = { family: '"DejaVu Sans", Arial, sans-serif', emoji: false }
+    for (const weight of ['700', '400']) {
+        for (const ext of ['woff2', 'woff', 'ttf']) {
+            try {
+                const file = require.resolve('@fontsource/roboto/files/roboto-latin-' + weight + '-normal.' + ext)
+                if (GlobalFonts.registerFromPath(file, 'Astucia Roboto')) {
+                    f.family = '"Astucia Roboto", "DejaVu Sans", Arial, sans-serif'
+                    break
+                }
+            } catch {}
+        }
+    }
+    const locations = [
+        path.resolve('NotoColorEmoji.ttf'), path.resolve('NotoColorEmoji9.ttf'),
+        path.resolve('fonts/NotoColorEmoji.ttf'), path.resolve('fonts/NotoColorEmoji9.ttf'),
+        path.resolve('assets/fonts/NotoColorEmoji.ttf'), path.resolve('media/fonts/NotoColorEmoji.ttf'),
+        path.resolve('src/fonts/NotoColorEmoji.ttf'), '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
     ]
+    for (const file of locations) {
+        try {
+            if (existsSync(file) && GlobalFonts.registerFromPath(file, 'Astucia Emoji')) {
+                f.emoji = true
+                f.family = f.family.replace('sans-serif', '"Astucia Emoji", "Noto Color Emoji", sans-serif')
+                break
+            }
+        } catch {}
+    }
+    mem.fonts = f
+    return f
 }
 
-// ============================================================
-// 🔲 RECTÁNGULO REDONDEADO
-// ============================================================
-
-function rectangulo(ctx, x, y, w, h, r) {
-
-    r = Math.min(r, w / 2, h / 2)
-
+function rounded(ctx, x, y, w, h, r, fill, stroke) {
     ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-
-    ctx.arcTo(
-        x + w, y,
-        x + w, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x + w, y + h,
-        x, y + h,
-        r
-    )
-
-    ctx.arcTo(
-        x, y + h,
-        x, y,
-        r
-    )
-
-    ctx.arcTo(
-        x, y,
-        x + w, y,
-        r
-    )
-
-    ctx.closePath()
+    ctx.roundRect(x, y, w, h, r)
+    if (fill) { ctx.fillStyle = fill; ctx.fill() }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.4; ctx.stroke() }
 }
 
-// ============================================================
-// 🔤 TEXTO ADAPTABLE
-// ============================================================
-
-function texto(
-    ctx,
-    contenido,
-    x,
-    y,
-    size,
-    color,
-    ancho = 850
-) {
-
-    contenido = String(contenido)
-
-    ctx.font = `bold ${size}px ${FUENTE}`
-    ctx.fillStyle = color
+function label(ctx, text, x, y, size, color, maxWidth = 780, weight = 700, min = 16) {
+    const f = fonts()
+    text = String(text)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-
-    while (
-        ctx.measureText(contenido).width > ancho &&
-        size > 16
-    ) {
-
-        size -= 2
-
-        ctx.font = `bold ${size}px ${FUENTE}`
+    ctx.font = weight + ' ' + size + 'px ' + f.family
+    while (size > min && ctx.measureText(text).width > maxWidth) {
+        size -= 1
+        ctx.font = weight + ' ' + size + 'px ' + f.family
     }
-
-    ctx.fillText(
-        contenido,
-        x,
-        y,
-        ancho
-    )
+    if (ctx.measureText(text).width > maxWidth) {
+        const chars = graphemes(text)
+        while (chars.length && ctx.measureText(chars.join('') + '…').width > maxWidth) chars.pop()
+        text = chars.join('') + '…'
+    }
+    ctx.fillStyle = color
+    ctx.fillText(text, x, y)
 }
 
-// ============================================================
-// 🦊 DIBUJAR ZORRO VECTORIAL
-// ============================================================
-
-function dibujarZorro(ctx, x, y, escala, tema) {
-
-    ctx.save()
-
-    ctx.translate(x, y)
-    ctx.scale(escala, escala)
-
-    // Oreja izquierda.
-
-    ctx.beginPath()
-    ctx.moveTo(-70, -5)
-    ctx.lineTo(-80, -90)
-    ctx.lineTo(-15, -45)
-    ctx.closePath()
-
-    ctx.fillStyle = tema.principal
-    ctx.fill()
-
-    // Oreja derecha.
-
-    ctx.beginPath()
-    ctx.moveTo(70, -5)
-    ctx.lineTo(80, -90)
-    ctx.lineTo(15, -45)
-    ctx.closePath()
-    ctx.fill()
-
-    // Interior de las orejas.
-
-    ctx.fillStyle = '#231018'
-
-    ctx.beginPath()
-    ctx.moveTo(-62, -30)
-    ctx.lineTo(-69, -70)
-    ctx.lineTo(-32, -42)
-    ctx.closePath()
-    ctx.fill()
-
-    ctx.beginPath()
-    ctx.moveTo(62, -30)
-    ctx.lineTo(69, -70)
-    ctx.lineTo(32, -42)
-    ctx.closePath()
-    ctx.fill()
-
-    // Cabeza.
-
-    ctx.beginPath()
-    ctx.moveTo(-75, -20)
-
-    ctx.quadraticCurveTo(
-        0, -75,
-        75, -20
-    )
-
-    ctx.quadraticCurveTo(
-        85, 35,
-        0, 75
-    )
-
-    ctx.quadraticCurveTo(
-        -85, 35,
-        -75, -20
-    )
-
-    ctx.closePath()
-    ctx.fillStyle = tema.principal
-    ctx.fill()
-
-    // Mejillas.
-
-    ctx.beginPath()
-    ctx.moveTo(-75, 0)
-
-    ctx.quadraticCurveTo(
-        -25, 5,
-        0, 50
-    )
-
-    ctx.quadraticCurveTo(
-        25, 5,
-        75, 0
-    )
-
-    ctx.quadraticCurveTo(
-        60, 50,
-        0, 75
-    )
-
-    ctx.quadraticCurveTo(
-        -60, 50,
-        -75, 0
-    )
-
-    ctx.closePath()
-    ctx.fillStyle = '#FFF1E6'
-    ctx.fill()
-
-    // Ojos.
-
-    ctx.fillStyle = '#201018'
-
-    ctx.beginPath()
-
-    ctx.ellipse(
-        -32, -5,
-        8, 13,
-        -0.3,
-        0,
-        Math.PI * 2
-    )
-
-    ctx.fill()
-
-    ctx.beginPath()
-
-    ctx.ellipse(
-        32, -5,
-        8, 13,
-        0.3,
-        0,
-        Math.PI * 2
-    )
-
-    ctx.fill()
-
-    // Nariz.
-
-    ctx.beginPath()
-    ctx.moveTo(-12, 42)
-
-    ctx.quadraticCurveTo(
-        0, 35,
-        12, 42
-    )
-
-    ctx.quadraticCurveTo(
-        0, 60,
-        -12, 42
-    )
-
-    ctx.closePath()
-    ctx.fill()
-
+// Ilustración original de un zorro, trazada en el lienzo.
+function fox(ctx,x,y,size,t){
+    ctx.save();ctx.translate(x,y);ctx.scale(size/100,size/100)
+    function poly(pts,fill,stroke=null){
+        ctx.beginPath();pts.forEach(([px,py],i)=>i?ctx.lineTo(px,py):ctx.moveTo(px,py));ctx.closePath()
+        ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.2;ctx.stroke()}
+    }
+    const fur=ctx.createLinearGradient(-40,-55,40,40)
+    fur.addColorStop(0,t.secondary);fur.addColorStop(.36,t.primary);fur.addColorStop(1,t.dark)
+    poly([[-49,-55],[-10,-28],[10,-28],[49,-55],[49,-2],[38,17],[0,51],[-38,17],[-49,-2]],fur,t.secondary)
+    poly([[-43,-46],[-18,-26],[-39,-13]],t.dark)
+    poly([[43,-46],[18,-26],[39,-13]],t.dark)
+    poly([[-47,-2],[-18,13],[0,51],[-38,17]],'#FFF1DD')
+    poly([[47,-2],[18,13],[0,51],[38,17]],'#FFF1DD')
+    poly([[-38,3],[-15,12],[-9,19],[-26,13]],t.ink)
+    poly([[38,3],[15,12],[9,19],[26,13]],t.ink)
+    poly([[-8,28],[8,28],[0,37]],t.ink)
     ctx.restore()
 }
-
-// ============================================================
-// 🎨 GENERAR IMAGEN PREMIUM
-// ============================================================
-
-function crearImagen(nombre, porcentaje, tipo) {
-
-    const tema = TEMAS[tipo] || TEMAS.zorro
-
-    const W = CONFIG.width
-    const H = CONFIG.height
-
-    const canvas = createCanvas(W, H)
-    const ctx = canvas.getContext('2d')
-
-    // ========================================================
-    // FONDO DEGRADADO
-    // ========================================================
-
-    const fondo = ctx.createLinearGradient(
-        0, 0,
-        W, H
-    )
-
-    fondo.addColorStop(0, tema.fondo1)
-    fondo.addColorStop(0.5, tema.fondo2)
-    fondo.addColorStop(1, tema.fondo3)
-
-    ctx.fillStyle = fondo
-    ctx.fillRect(0, 0, W, H)
-
-    // ========================================================
-    // RESPLANDOR CENTRAL
-    // ========================================================
-
-    const brillo = ctx.createRadialGradient(
-        500, 500, 0,
-        500, 500, 500
-    )
-
-    brillo.addColorStop(
-        0,
-        tema.principal + '25'
-    )
-
-    brillo.addColorStop(
-        1,
-        tema.principal + '00'
-    )
-
-    ctx.fillStyle = brillo
-    ctx.fillRect(0, 0, W, H)
-
-    // ========================================================
-    // PARTÍCULAS DECORATIVAS
-    // ========================================================
-
-    for (let i = 0; i < 130; i++) {
-
-        ctx.globalAlpha =
-            randomInt(10, 50) / 100
-
-        ctx.fillStyle =
-            tema.colores[
-                randomInt(tema.colores.length)
-            ]
-
-        ctx.beginPath()
-
-        ctx.arc(
-            randomInt(W),
-            randomInt(H),
-            randomInt(2, 7),
-            0,
-            Math.PI * 2
-        )
-
-        ctx.fill()
-    }
-
-    ctx.globalAlpha = 1
-
-    // ========================================================
-    // DEGRADADO PRINCIPAL
-    // ========================================================
-
-    const gradiente = ctx.createLinearGradient(
-        0, 0,
-        W, H
-    )
-
-    tema.colores.forEach((color, i) => {
-
-        gradiente.addColorStop(
-            i / (tema.colores.length - 1),
-            color
-        )
-    })
-
-    // ========================================================
-    // MARCO EXTERIOR
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        25, 25,
-        950, 950,
-        45
-    )
-
-    ctx.strokeStyle = gradiente
-    ctx.lineWidth = 5
-    ctx.stroke()
-
-    // ========================================================
-    // ICONO VECTORIAL
-    // ========================================================
-
-    dibujarZorro(
-        ctx,
-        500,
-        120,
-        0.85,
-        tema
-    )
-
-    // ========================================================
-    // ENCABEZADO
-    // ========================================================
-
-    texto(
-        ctx,
-        tema.titulo,
-        500, 220,
-        65,
-        '#FFFFFF'
-    )
-
-    texto(
-        ctx,
-        tema.subtitulo,
-        500, 275,
-        28,
-        tema.secundario
-    )
-
-    // ========================================================
-    // NOMBRE DEL PARTICIPANTE
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        100, 310,
-        800, 65,
-        20
-    )
-
-    ctx.fillStyle = '#FFFFFF10'
-    ctx.fill()
-
-    texto(
-        ctx,
-        nombre.toUpperCase(),
-        500, 342,
-        40,
-        '#FFFFFF',
-        740
-    )
-
-    // ========================================================
-    // MEDIDOR CIRCULAR
-    // ========================================================
-
-    const cx = 500
-    const cy = 550
-    const radio = 145
-
+function spark(ctx,x,y,r,t){
+    ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r*.24,y-r*.24);ctx.lineTo(x+r,y);ctx.lineTo(x+r*.24,y+r*.24);ctx.lineTo(x,y+r);ctx.lineTo(x-r*.24,y+r*.24);ctx.lineTo(x-r,y);ctx.lineTo(x-r*.24,y-r*.24);ctx.closePath()
+    ctx.fillStyle=t;ctx.fill()
+}
+async function render(name,percent,kind,result){
+    const t=TEMAS[kind],f=fonts(),canvas=createCanvas(CONFIG.width,CONFIG.height),ctx=canvas.getContext('2d')
+    const bg=ctx.createLinearGradient(0,0,900,1000)
+    bg.addColorStop(0,t.glow);bg.addColorStop(.45,t.bg);bg.addColorStop(1,'#100D18')
+    ctx.fillStyle=bg;ctx.fillRect(0,0,900,1000)
+    const halo=ctx.createRadialGradient(450,195,10,450,195,420)
+    halo.addColorStop(0,t.primary+'36');halo.addColorStop(1,t.primary+'00')
+    ctx.fillStyle=halo;ctx.fillRect(0,0,900,1000)
+    // Relieve diagonal y detalles luminosos.
+    ctx.strokeStyle='#FFFFFF07';ctx.lineWidth=1.5
+    for(let i=-1000;i<1100;i+=85){ctx.beginPath();ctx.moveTo(i,0);ctx.lineTo(i+1000,1000);ctx.stroke()}
+    rounded(ctx,26,26,848,948,37,'#180E1944',t.primary+'77')
+    rounded(ctx,38,38,824,924,27,null,'#FFFFFF18')
+    label(ctx,'FOX LEGENDS · '+t.subtitle,450,85,22,t.secondary,740)
+    // Medallón hexagonal.
     ctx.beginPath()
-
-    ctx.arc(
-        cx,
-        cy,
-        radio,
-        0,
-        Math.PI * 2
-    )
-
-    ctx.strokeStyle = '#FFFFFF18'
-    ctx.lineWidth = 24
-    ctx.stroke()
-
-    // ========================================================
-    // PROGRESO LUMINOSO
-    // ========================================================
-
-    if (porcentaje > 0) {
-
-        ctx.beginPath()
-
-        ctx.arc(
-            cx,
-            cy,
-            radio,
-            -Math.PI / 2,
-            -Math.PI / 2 +
-                Math.PI * 2 * porcentaje / 100
-        )
-
-        ctx.strokeStyle = gradiente
-        ctx.lineWidth = 24
-        ctx.lineCap = 'round'
-
-        ctx.shadowColor = tema.principal
-        ctx.shadowBlur = 30
-
-        ctx.stroke()
-
-        ctx.shadowBlur = 0
-        ctx.lineCap = 'butt'
+    for(let i=0;i<6;i++){const a=Math.PI/3*i-Math.PI/2,x=450+91*Math.cos(a),y=190+91*Math.sin(a);i?ctx.lineTo(x,y):ctx.moveTo(x,y)}
+    ctx.closePath();ctx.fillStyle='#00000028';ctx.fill();ctx.strokeStyle=t.primary+'90';ctx.lineWidth=2;ctx.stroke()
+    fox(ctx,450,192,125,t)
+    spark(ctx,334,154,7,t.secondary);spark(ctx,571,221,10,t.primary)
+    label(ctx,t.title,450,311,52,'#FFF6EF',740)
+    const visibleName=f.emoji?name:name.replace(/\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u200d\ufe0e\ufe0f\u20e3]/gu,'').trim()
+    label(ctx,visibleName||'Participante',450,371,34,t.muted,730)
+    rounded(ctx,73,420,754,258,25,'#09081288','#FFFFFF28')
+    label(ctx,'NIVEL DE ASTUCIA',450,465,23,t.secondary,680)
+    label(ctx,String(percent)+'%',450,548,119,t.primary,680)
+    const x0=112,w=675,count=20,filled=Math.round(percent*count/100)
+    for(let i=0;i<count;i++){
+        const step=w/count
+        rounded(ctx,x0+i*step,625,step-5,19,5,i<filled?t.colors[Math.floor(i/4)]:'#FFFFFF15')
     }
-
-    // ========================================================
-    // PORCENTAJE CENTRAL
-    // ========================================================
-
-    texto(
-        ctx,
-        `${porcentaje}%`,
-        cx, cy - 10,
-        105,
-        '#FFFFFF',
-        270
-    )
-
-    texto(
-        ctx,
-        'NIVEL DE ASTUCIA',
-        cx, cy + 65,
-        23,
-        tema.secundario,
-        270
-    )
-
-    // ========================================================
-    // BARRA DE PROGRESO
-    // ========================================================
-
-    const total = 20
-
-    const llenas = Math.round(
-        porcentaje / 100 * total
-    )
-
-    for (let i = 0; i < total; i++) {
-
-        const x = 100 + i * 40
-
-        rectangulo(
-            ctx,
-            x, 745,
-            32, 40,
-            8
-        )
-
-        ctx.fillStyle =
-            i < llenas
-
-                ? tema.colores[
-                    Math.floor(
-                        i * tema.colores.length / total
-                    )
-                ]
-
-                : '#FFFFFF18'
-
-        ctx.fill()
-    }
-
-    // ========================================================
-    // FRASE PERSONALIZADA
-    // ========================================================
-
-    rectangulo(
-        ctx,
-        75, 815,
-        850, 80,
-        20
-    )
-
-    ctx.fillStyle = '#FFFFFF12'
-    ctx.fill()
-
-    ctx.strokeStyle = tema.principal + '60'
-    ctx.lineWidth = 2
-    ctx.stroke()
-
-    texto(
-        ctx,
-        obtenerFrase(tipo, porcentaje),
-        500, 855,
-        35,
-        '#FFFFFF',
-        800
-    )
-
-    // ========================================================
-    // PIE DE IMAGEN
-    // ========================================================
-
-    texto(
-        ctx,
-        'WHATSAPP-BOT • MINI JUEGOS',
-        500, 925,
-        23,
-        tema.secundario
-    )
-
-    texto(
-        ctx,
-        'Resultado aleatorio • Solo diversión',
-        500, 952,
-        17,
-        '#FFFFFF90'
-    )
-
-    return canvas.toBuffer('image/png')
+    spark(ctx,x0+(w-5)*percent/100,610,5,t.secondary)
+    rounded(ctx,73,715,754,68,17,t.primary)
+    label(ctx,result.rango,450,748,30,t.ink,710)
+    rounded(ctx,73,806,754,77,19,'#FFFFFF0E','#FFFFFF20')
+    label(ctx,result.frase,450,844,27,'#FFF8F5',705,400)
+    label(ctx,'WHATSAPP-BOT',450,920,21,t.muted,600)
+    label(ctx,'Resultado aleatorio · Solo diversión',450,946,16,'#C0AFBD',700,400)
+    return canvas.encode('jpeg',91)
 }
 
-// ============================================================
-// 👤 NORMALIZAR JID — PN Y LID
-// ============================================================
+const handler = async (m, e = {}) => {
+    const { conn, command } = e
+    if (!conn || !m?.isGroup || !String(m.chat || '').endsWith('@g.us')) return
+    const kind = String(command || '').toLowerCase()
+    if (!Object.prototype.hasOwnProperty.call(TEMAS, kind)) return
+    const s = state(conn), prefix = e.usedPrefix || '.'
+    if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
 
-function normalizarJid(valor) {
-
-    if (!valor) return ''
-
-    const jid = String(valor)
-        .trim()
-        .replace(/:\d+@/, '@')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
-
-        return ''
-    }
-
-    return jid
-}
-
-// ============================================================
-// ⚙️ HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (
-    m,
-    { conn, command, usedPrefix }
-) => {
-
-    // ========================================================
-    // 👥 EXCLUSIVAMENTE EN GRUPOS
-    // ========================================================
-
-    if (!conn || !m.isGroup) return
-
-    if (!String(m.chat || '').endsWith('@g.us')) {
-
-        return
-    }
-
-    const prefijo = usedPrefix || '.'
-
-    // ========================================================
-    // 🎮 JUEGOS DESACTIVADOS — AVISO
-    // ========================================================
-
-    if (!juegosActivos(m.chat)) {
-
-        return avisarDesactivados(
-            m,
-            conn,
-            prefijo
-        )
-    }
-
-    // ========================================================
-    // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
-    // ========================================================
-
-    if (procesando.has(m.sender)) return
-
-    if (procesando.size >= CONFIG.maxConcurrent) {
-
-        return
-    }
-
-    procesando.add(m.sender)
-
+    const messageId = m.key?.id || m.id
+    const duplicate = messageId ? m.chat + ':' + messageId : ''
+    if (duplicate && s.seen.has(duplicate)) return
+    if (duplicate) s.seen.set(duplicate, true)
     try {
-
-        // ====================================================
-        // 👤 OBTENER PARTICIPANTE
-        // Prioridad: citado > mencionado > autor.
-        // ====================================================
-
-        let who =
-            (m.quoted && m.quoted.sender) ||
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            m.sender
-
-        if (!who) return
-
-        // ====================================================
-        // DECODIFICAR IDENTIDAD
-        // ====================================================
-
-        if (typeof conn.decodeJid === 'function') {
-
-            try {
-
-                who =
-                    await conn.decodeJid(who) || who
-
-            } catch (error) {}
-        }
-
-        // ====================================================
-        // 🔧 NORMALIZAR JID — PN Y LID
-        // ====================================================
-
-        who = normalizarJid(who)
-
-        if (!who) return
-
-        // ====================================================
-        // 👤 OBTENER NOMBRE
-        // ====================================================
-
-        let nombre = 'Participante'
-
-        try {
-
-            if (typeof conn.getName === 'function') {
-
-                const resultado =
-                    await conn.getName(who)
-
-                if (resultado) {
-
-                    nombre = String(resultado)
-                }
-            }
-
-        } catch (error) {}
-
-        nombre = nombre
-            .replace(/[\r\n\t]/g, ' ')
-            .trim()
-            .slice(0, 40)
-
-        // Evitar mostrar números o identificadores LID
-        // dentro de la imagen.
-
-        if (
-            !nombre ||
-            /^\+?[\d\s-]+$/.test(nombre) ||
-            nombre.includes('@lid') ||
-            nombre.includes('@s.whatsapp.net')
-        ) {
-
-            nombre = 'Participante'
-        }
-
-        // ====================================================
-        // 🎮 COMPROBAR NUEVAMENTE LOS JUEGOS
-        // Evitar generar imágenes si fueron desactivados
-        // mientras se obtenía el nombre.
-        // ====================================================
-
-        if (!juegosActivos(m.chat)) {
-
-            return await avisarDesactivados(
-                m,
-                conn,
-                prefijo
-            )
-        }
-
-        // ====================================================
-        // 🎨 SELECCIONAR TEMA
-        // ====================================================
-
-        const tipo = /^zorra$/i.test(command)
-
-            ? 'zorra'
-
-            : 'zorro'
-
-        // ====================================================
-        // 🎲 PORCENTAJE ALEATORIO
-        // ====================================================
-
-        const porcentaje = randomInt(0, 101)
-
-        // ====================================================
-        // 🎨 GENERAR IMAGEN PERSONALIZADA
-        // ====================================================
-
-        const imagen = crearImagen(
-            nombre,
-            porcentaje,
-            tipo
-        )
-
-        // ====================================================
-        // 🔔 MENCIÓN REAL — IGUAL QUE .FIEL
-        // ====================================================
-
-        const mention =
-            '@' + who.split('@')[0]
-
-        const emoji =
-            tipo === 'zorra'
-                ? '🦊💗'
-                : '🦊🔥'
-
-        // ====================================================
-        // 📤 ENVIAR IMAGEN Y MENCIÓN EN UN ÚNICO MENSAJE
-        // ====================================================
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                image: imagen,
-
-                caption: `${emoji} ${mention}`,
-
-                mentions: [who]
-            },
-            {
-                quoted: m
-            }
-        )
-
-    } catch (error) {
-
-        // Silencio total ante errores.
-        // Sin registros ni mensajes adicionales.
-
-    } finally {
-
-        procesando.delete(m.sender)
+        return await enqueue(async () => {
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const t = target(m)
+            const meta = await metadata(conn, m.chat, s, e)
+            const person = await identity(conn, m, t, meta)
+            if (!person) return
+            const name = await displayName(conn, m, s, person, t)
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const percentage = randomInt(0, 101), result = nivel(percentage,kind)
+            const caption = (kind === 'zorra' ? '🦊💗' : '🦊🔥') + ' @' + person.who.split('@')[0]
+            let image
+            try { image = await render(name, percentage, kind, result) } catch {}
+            if (!juegosActivos(m.chat)) return aviso(m, conn, s, prefix)
+            const content = image?.length
+                ? { image, caption, mentions: [person.who] }
+                : { text: caption + '\n*' + percentage + '% · ' + result.rango + '*\n_' +
+                    result.frase + '_\nResultado aleatorio · Solo diversión', mentions: [person.who] }
+            await withTimeout(() => conn.sendMessage(m.chat, content, { quoted: m }), 30000)
+        })
+    } catch {
+        // No repetir el envío ante un fallo de transporte ni inundar la consola.
     }
 }
 
-// ============================================================
-// 📚 CONFIGURACIÓN DEL PLUGIN
-// ============================================================
-
-handler.help = [
-    'zorro',
-    'zorra',
-    'zorro @usuario',
-    'zorra @usuario'
-]
-
+handler.help = ['zorro', 'zorra', 'zorro @usuario', 'zorra @usuario']
 handler.tags = ['fun', 'juego']
-
-handler.command = /^(zorra|zorro)$/i
-
+handler.command = /^(zorro|zorra)$/i
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

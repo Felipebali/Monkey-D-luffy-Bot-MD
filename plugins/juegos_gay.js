@@ -1,8 +1,8 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — TEST GAY ULTRA V3.0
- * Rainbow Galaxy Edition
+ * WHATSAPP-BOT — TEST GAY ULTRA V3.1
+ * Rainbow Galaxy Hotfix
  * ============================================================
  * Imagen con mención real.
  * Compatible con PN y LID.
@@ -22,11 +22,18 @@ import { LRUCache } from 'lru-cache'
 const require = createRequire(import.meta.url)
 
 const KEY = Symbol.for('whatsapp-bot.rainbow.v3')
-if (!globalThis[KEY]) globalThis[KEY] = {
-    procesando: new Set(), avisos: new Map(),
-    mensajes: new LRUCache({ max: 5000, ttl: 120000 })
+// Migración segura: una recarga de Baileys puede dejar la memoria de otra versión.
+const anterior = globalThis[KEY] && typeof globalThis[KEY] === 'object'
+    ? globalThis[KEY] : {}
+const estado = {
+    procesando: anterior.procesando instanceof Set ? anterior.procesando : new Set(),
+    avisos: anterior.avisos instanceof Map ? anterior.avisos : new Map(),
+    mensajes: anterior.mensajes instanceof LRUCache
+        ? anterior.mensajes
+        : new LRUCache({ max: 5000, ttl: 120000 })
 }
-const { procesando, avisos, mensajes } = globalThis[KEY]
+globalThis[KEY] = estado
+const { procesando, avisos, mensajes } = estado
 async function conTimeout(fn, ms = 2500) {
     let timer
     try {
@@ -56,7 +63,7 @@ try {
 
 const CONFIG = {
     nombre: 'WHATSAPP-BOT',
-    version: '3.0 ULTRA',
+    version: '3.1 ULTRA',
     width: 1000,
     height: 1150,
     maxConcurrent: 3,

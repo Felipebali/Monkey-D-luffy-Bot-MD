@@ -1,124 +1,228 @@
-// plugins/menuj.js — MINI-JUEGOS ULTRA V5.0
-const handler = async (m, { conn, usedPrefix } = {}) => {
-    if (!conn || !m.isGroup || !String(m.chat || '').endsWith('@g.us')) return
-    const p = usedPrefix || '.'
-    const chat = global.db?.data?.chats?.[m.chat]
-    const activo = Boolean(chat?.games && chat.juegos !== false)
-    const bloque = (titulo, lineas) => [`╭─〔 ${titulo} 〕`, ...lineas.map(l => `│ ${l}`), '╰──────────────'].join('\n')
-    const cmd = (nombre, detalle) => `*${p}${nombre}*${detalle ? ' — ' + detalle : ''}`
-    const partes = [bloque('🎮 *MINI-JUEGOS ULTRA*', ['📱 WHATSAPP-BOT • 11.0 ULTRA', '⚡ Ultimate Collection • V5.0', `Estado: ${activo ? '🟢 Activados' : '🔴 Desactivados'}`])]
-    if (!activo) {
-        partes.push(`🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.\n\n📊 ${cmd('juegos estado')}\n> Solo administradores y owners pueden activarlos.`)
-    } else {
-        partes.push(
-            bloque('🏆 *COMPETITIVOS*', [
-                '🌍 ' + cmd('menubandera', 'Banderas'),
-                '🏛️ ' + cmd('menucapital', 'Capitales'),
-                '🧠 ' + cmd('menutrivia', 'Cultura general'),
-                '🧩 ' + cmd('menuadivinanza', 'Adivinanzas'),
-                '🔢 ' + cmd('menumayormenor', 'Mayor o menor'),
-                '🎲 ' + cmd('menuopciones', 'Emojis y opciones'),
-                '✊ ' + cmd('menuppt', 'Piedra, papel o tijera'),
-                `🎯 ${p}mayor / ${p}menor`,
-                `🎯 ${p}opcion / ${p}plato / ${p}varios`,
-                `↳ ${p}flag / ${p}flags / ${p}banderas`,
-                `↳ ${p}capitales / ${p}mundialcapital`,
-                `↳ ${p}quiz / ${p}trivias / ${p}mundialtrivia`,
-                `↳ ${p}riddle / ${p}enigma / ${p}enigmas / ${p}adivinanzas`,
-                `↳ ${p}mm / ${p}higher / ${p}lower / ${p}higherlower`,
-                `↳ ${p}menuopcion / ${p}mundialbandera`,
-                'Abrí cada menú para ver sus modos.'
-            ]),
-            bloque('✨ *ENTRETENIMIENTO*', [
-                '🌌 ' + cmd('aura', 'Tu aura'),
-                `↳ ${p}aurapro / ${p}testaura / ${p}energia / ${p}energy`,
-                '💡 ' + cmd('consejo', 'Consejos'),
-                '📚 ' + cmd('menuconsejo', 'Categorías'),
-                '🔮 ' + cmd('pensar <pregunta>', 'Bola mágica'),
-                '❓ ' + cmd('pregunta <pregunta>', 'Elegí alguien al azar'),
-                `↳ Alias: ${p}quien`,
-                '🥠 ' + cmd('fortuna', 'Tu fortuna'),
-                '🔢 ' + cmd('numero', 'Número mágico del 1 al 100'),
-                `↳ Alias: ${p}número / ${p}num`
-            ]),
-            bloque('💞 *SOCIALES Y GRUPALES*', [
-                '🏆 ' + cmd('top10 <categoría>', 'Ranking aleatorio'),
-                `↳ Alias: ${p}top / ${p}ranking`,
-                '💃 ' + cmd('dance', 'Baile aleatorio'),
-                '🕺 ' + cmd('dance @usuario'),
-                '📚 ' + cmd('dance menu'),
-                '💘 ' + cmd('match', 'Pareja aleatoria'),
-                '❤️ ' + cmd('match @usuario'),
-                '💞 ' + cmd('match all', 'Todo el grupo'),
-                `↳ Alias: ${p}macht`,
-                '⚔️ ' + cmd('enemigos', 'Rivalidad aleatoria'),
-                '💢 ' + cmd('duelo @usuario'),
-                `↳ Alias: ${p}enemigo / ${p}rival / ${p}rivales`,
-                'Match y duelo también admiten mensajes citados.',
-                'Resultados aleatorios, solo diversión.'
-            ]),
-            bloque('🎭 *VERDAD O RETO*', [
-                '📚 ' + cmd('menuvor'),
-                '💬 ' + cmd('verdad <categoría>'),
-                '🔥 ' + cmd('reto <categoría>'),
-                'Categorías: amistad, diversion, creatividad.',
-                `👥 ${p}vor entrar / salir / jugadores`,
-                `🎲 ${p}vor jugar / verdad / reto`,
-                `✅ ${p}vor hecho / pasar`,
-                `📊 ${p}vor estado / cancelar`,
-                `↳ Alias: ${p}verdadoreto / ${p}menuverdadoreto`,
-                'Podés pasar cualquier desafío sin penalización.'
-            ]),
-            bloque('💯 *TESTS ALEATORIOS*', [
-                `😻 ${p}lindo / ${p}linda`,
-                `😹 ${p}feo / ${p}fea`,
-                `🧢 ${p}cornudo / ${p}cornuda`,
-                `💚 ${p}fiel / ${p}fidelidad / ${p}testfiel`, `💔 ${p}infiel`,
-                `🦊 ${p}zorro / ${p}zorra`,
-                `🌈 ${p}gay — Brillo personal`,
-                `💅 ${p}trolo`, `🔥 ${p}puto / ${p}puta`,
-                'Mencioná o citá en los tests compatibles.',
-                `${p}gay, ${p}puto y ${p}puta son de uso personal.`,
-                'No representan características reales.'
-            ]),
-            bloque('📊 *RANKINGS Y PERFILES*', [
-                ...['bandera','capital','trivia','adivinanza','mayormenor','opcion','vor'].map(j => `${p}${j} ranking / perfil`),
-                `✊ ${p}ppt perfil`,
-                '🏅 ' + cmd('logros', 'Estadísticas generales'),
-                '🪪 ' + cmd('perfil', 'Tarjeta personal'),
-                '📚 ' + cmd('menuperfil', 'Configuración')
-            ]),
-            bloque('🎁 *SORTEOS*', [
-                '🎉 ' + cmd('sortear <premio>'),
-                '🏆 ' + cmd('sortear 3 | <premio>'),
-                'Varios ganadores: exclusivo para owners.'
-            ]),
-            bloque('💡 *EJEMPLOS*', [
-                `${p}bandera europa dificil`, `${p}capital america`, `${p}trivia uruguay`,
-                `${p}adivinanza animales`, `${p}opcion peliculas dificil`,
-                `${p}opcion comidas facil`, `${p}opcion animales normal`,
-                `${p}verdad amistad`, `${p}reto diversion`, `${p}reto creatividad`,
-                `${p}ppt piedra`, `${p}ppt azar`, `${p}consejo amor`,
-                `${p}top10 más divertidos`, `${p}pensar ¿Tendré suerte?`,
-                `${p}pregunta ¿Quién invita el mate?`
-            ]),
-            bloque('📌 *REGLAS*', ['Citá la pregunta cuando corresponda.', 'Sumá puntos y rachas en juegos compatibles.', 'Las pistas pueden reducir recompensas.', 'Evitá el spam de respuestas.']),
-            bloque('⚙️ *CONFIGURACIÓN*', [
-                cmd('juegos', 'Activar o desactivar (admins y owners)'),
-                cmd('juegos estado', 'Consultar estado'),
-                `${p}menuj / ${p}mj — Este menú`,
-                cmd('menu', 'Menú principal'),
-                cmd('sug <sugerencia>', 'Enviar una idea al creador')
-            ])
-        )
+/**
+ * WHATSAPP-BOT | MINIJUEGOS ULTRA V6.0
+ * Catálogo completo de los juegos originales y actualizados.
+ * Node.js 24 · ESM · Baileys
+ * .menuj / .mj
+ *
+ * No instala los juegos ni altera sus permisos, puntos o estadísticas.
+ * Mantiene la configuración por grupo: games && juegos !== false.
+ */
+
+const SECCIONES = [
+    {
+        title: '🏆 *COMPETITIVOS*',
+        rows: p => [
+            '🌍 ' + p + 'bandera — Banderas',
+            '🏛️ ' + p + 'capital — Capitales',
+            '🧠 ' + p + 'trivia — Cultura general',
+            '🧩 ' + p + 'adivinanza — Enigmas',
+            '🎲 ' + p + 'opcion — Adiviná por emojis',
+            '🔢 ' + p + 'mayormenor — Mayor o menor',
+            '✊ ' + p + 'ppt — Piedra, papel o tijera',
+            '',
+            '*Menús de cada juego*',
+            p + 'menubandera · ' + p + 'menucapital',
+            p + 'menutrivia · ' + p + 'menuadivinanza',
+            p + 'menuopciones · ' + p + 'menumayormenor',
+            p + 'menuppt'
+        ]
+    },
+    {
+        title: '🎭 *VERDAD O RETO*',
+        rows: p => [
+            '💬 ' + p + 'verdad [categoría]',
+            '🔥 ' + p + 'reto [categoría]',
+            '🎲 ' + p + 'vor sorpresa [categoría]',
+            '👥 ' + p + 'vor entrar / salir',
+            '🎯 ' + p + 'vor jugar',
+            '📋 ' + p + 'vor jugadores / ronda',
+            '⏭️ ' + p + 'vor hecho / pasar',
+            '⏳ ' + p + 'vor estado',
+            '🛑 ' + p + 'vor cancelar (admin/owner)',
+            '📚 ' + p + 'menuvor · ' + p + 'vor categorias',
+            '',
+            'Coqueteo · confesiones · amor · citas',
+            'Indirectas · atrevimiento · besos · secretos',
+            'Participación voluntaria; podés pasar.'
+        ]
+    },
+    {
+        title: '🔮 *AZAR Y ENTRETENIMIENTO*',
+        rows: p => [
+            '🌌 ' + p + 'aura — Resultado aleatorio',
+            '📜 ' + p + 'aura historial',
+            '🔮 ' + p + 'pensar <pregunta>',
+            '❓ ' + p + 'pregunta <pregunta>',
+            '🥠 ' + p + 'fortuna',
+            '🔢 ' + p + 'numero — Del 1 al 100',
+            '💡 ' + p + 'consejo [categoría]',
+            '📚 ' + p + 'menuconsejo'
+        ]
+    },
+    {
+        title: '💞 *SOCIALES Y GRUPALES*',
+        rows: p => [
+            '💘 ' + p + 'match — Pareja al azar',
+            '❤️ ' + p + 'match @usuario',
+            '💞 ' + p + 'match all — Todo el grupo',
+            '⚔️ ' + p + 'enemigos — Rivalidad al azar',
+            '💢 ' + p + 'duelo @usuario',
+            '💃 ' + p + 'dance / ' + p + 'dance @usuario',
+            '📚 ' + p + 'menudance',
+            '🏅 ' + p + 'top10 <categoría> — Aleatorio',
+            '',
+            'Match y duelo también admiten citas.',
+            'Ej.: ' + p + 'top10 más divertidos'
+        ]
+    },
+    {
+        title: '🎯 *TESTS ALEATORIOS*',
+        rows: p => [
+            '😻 ' + p + 'lindo / ' + p + 'linda',
+            '😹 ' + p + 'feo / ' + p + 'fea',
+            '🧢 ' + p + 'cornudo / ' + p + 'cornuda',
+            '💚 ' + p + 'fiel / ' + p + 'fidelidad',
+            '💔 ' + p + 'infiel',
+            '🦊 ' + p + 'zorro / ' + p + 'zorra',
+            '🌈 ' + p + 'gay / ' + p + 'trolo',
+            '🎭 ' + p + 'puto / ' + p + 'puta',
+            '',
+            'Resultados al azar; no son rasgos reales.',
+            'Los cuatro últimos están sugeridos para uso personal.'
+        ]
+    },
+    {
+        title: '🏅 *PROGRESO Y ESTADÍSTICAS*',
+        rows: p => [
+            ...['bandera','capital','trivia','adivinanza','mayormenor','opcion','vor'].map(j => p + j + ' ranking / perfil'),
+            '✊ ' + p + 'ppt perfil',
+            '🏅 ' + p + 'logros · ' + p + 'insignias',
+            '👤 ' + p + 'perfil · ' + p + 'menuperfil',
+            '',
+            'Los rankings competitivos registran los puntos que ganás jugando.'
+        ]
+    },
+    {
+        title: '🎁 *SORTEOS*',
+        rows: p => [
+            '🎉 ' + p + 'sortear <premio>',
+            '🏆 ' + p + 'sortear 3 | <premio> (owner)',
+            '📋 ' + p + 'ultimosorteo'
+        ]
+    },
+    {
+        title: '🌟 *OTROS SISTEMAS*',
+        rows: p => [
+            '🎌 ' + p + 'menupj — Personajes',
+            '💗 ' + p + 'menuparejas — Parejas',
+            '🤝 ' + p + 'hermano @usuario — Hermandad',
+            '💼 ' + p + 'menutrabajo — Trabajos',
+            '🎭 ' + p + 'menuacciones — Interacciones',
+            '',
+            'Cada sistema tiene sus propios permisos y reglas.'
+        ]
+    },
+    {
+        title: '💡 *CÓMO JUGAR*',
+        rows: p => [
+            '*Dificultad y categoría*',
+            p + 'bandera europa dificil',
+            p + 'capital america normal',
+            p + 'trivia uruguay',
+            p + 'adivinanza animales dificil',
+            p + 'opcion peliculas facil',
+            '',
+            '*Durante la partida*',
+            p + 'mayor / ' + p + 'menor',
+            p + 'ppt piedra / papel / tijera / azar',
+            'Citá la pregunta en los juegos que lo pidan.',
+            'Usá el menú del juego para pistas y controles.'
+        ]
     }
-    partes.push('> 🎮 WHATSAPP-BOT • V5.0\n> 👑 Creado por Anónimo🐼\n> ¡Elegí, competí y divertite!')
+]
+
+const ALIASES = [
+    ['bandera', ['banderas','flag','flags','mundialbandera']],
+    ['capital', ['capitales','mundialcapital']],
+    ['trivia', ['quiz','trivias','mundialtrivia']],
+    ['adivinanza', ['adivinanzas','riddle','enigma','enigmas']],
+    ['mayormenor', ['mm','higherlower','higher','lower']],
+    ['opcion', ['plato','varios','menuopcion']],
+    ['vor', ['verdadoreto','menuverdadoreto']],
+    ['aura', ['aurapro','testaura','energia','energy']],
+    ['pregunta', ['preguntar','quien','quién']],
+    ['numero', ['número','num']],
+    ['fortuna', ['galleta','galletafortuna','fortunacookie']],
+    ['consejo', ['consejos','sabiduria','sabiduría','tip']],
+    ['top10', ['top','ranking']],
+    ['dance', ['bailar']],
+    ['match', ['macht']],
+    ['enemigos', ['enemigo','rival','rivales']],
+    ['fiel', ['testfiel']],
+    ['sortear', ['sorteo','rifar']]
+]
+
+function bloque(titulo, filas) {
+    return ['╭─〔 ' + titulo + ' 〕', ...filas.map(fila => fila ? '│ ' + fila : '│'), '╰──────────────'].join('\n')
+}
+
+function activo(chat) {
+    const c = global.db?.data?.chats?.[chat]
+    return Boolean(c?.games && c.juegos !== false)
+}
+
+// El menú se genera en una única respuesta. El registro solo evita duplicados
+// del mismo mensaje reentregado, nunca cobra ni aplica cooldown por jugador.
+const KEY = Symbol.for('whatsapp-bot.menuj.v6')
+if (!(globalThis[KEY] instanceof Map)) globalThis[KEY] = new Map()
+const vistos = globalThis[KEY]
+function duplicado(m) {
+    const id = m.key?.id || m.id
+    if (!id) return false
+    const k = m.chat + '|' + id
+    const now = Date.now()
+    const ultimo = vistos.get(k)
+    if (ultimo && now - ultimo < 60000) return true
+    vistos.delete(k)
+    vistos.set(k, now)
+    while (vistos.size > 2500) vistos.delete(vistos.keys().next().value)
+    return false
+}
+
+const handler = async (m, { conn, usedPrefix } = {}) => {
+    if (!conn || !m?.isGroup || !String(m.chat || '').endsWith('@g.us') || duplicado(m)) return
+    const p = typeof usedPrefix === 'string' && usedPrefix.length <= 10 ? usedPrefix || '.' : '.'
+    const enabled = activo(m.chat)
+    const encabezado = bloque('🎮 *MINIJUEGOS ULTRA*', [
+        '⚡ Ultimate Collection V6.0',
+        'Estado: ' + (enabled ? '🟢 Activados' : '🔴 Desactivados')
+    ])
+    const partes = [encabezado]
+    if (!enabled) {
+        partes.push('🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.\n\n' +
+            '📊 ' + p + 'juegos estado\n_Solo administradores y owners pueden cambiar el estado._')
+    } else {
+        for (const seccion of SECCIONES) partes.push(bloque(seccion.title, seccion.rows(p)))
+        // Conservar los alias útiles agrupados para no duplicar fichas de juegos.
+        partes.push(bloque('🔗 *ATAJOS Y ALIAS*', ALIASES.map(([base, alias]) =>
+            p + base + ' → ' + alias.map(a => p + a).join(' / '))))
+        partes.push(bloque('⚙️ *CONFIGURACIÓN*', [
+            p + 'juegos — Activar/desactivar',
+            p + 'juegos estado — Consultar estado',
+            p + 'menuj / ' + p + 'mj — Este menú',
+            p + 'menu — Menú principal',
+            p + 'sug <sugerencia> — Ideas para el bot'
+        ]))
+    }
+    partes.push('> WHATSAPP-BOT • 11.0 ULTRA\n> Creado por Anónimo🐼')
     try {
         await conn.sendMessage(m.chat, { text: partes.join('\n\n') }, { quoted: m })
-    } catch {
-        // Evitar reintentos y mensajes duplicados ante errores de envío.
+    } catch (error) {
+        // No reenviar automáticamente ante un resultado de red incierto.
+        console.error('[MENUJ]', error?.message || error)
     }
 }
+
 handler.command = /^(menuj|mj)$/i
 handler.help = ['menuj', 'mj']
 handler.tags = ['main', 'juegos']

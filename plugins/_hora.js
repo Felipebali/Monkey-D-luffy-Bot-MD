@@ -1,95 +1,40 @@
-/**
- * WHATSAPP-BOT — HORA MUNDIAL ULTRA V2
- * 🌎 Búsqueda internacional
- * 🕒 Relojes analógicos y digitales
- * 🎨 Tarjetas Canvas
- * 💾 Ubicación personalizada
- * 👑 Admins y owners sin cooldown
- * 🔑 Sin API Key
+/** plugins/hora.js | WHATSAPP-BOT HORA MUNDIAL V3.0 SMART CLOCK
+ * Node.js 24 | Baileys ESM | conservación de hora-usuarios.json V2
  */
-
 import axios from 'axios'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import sharp from 'sharp'
+import { LRUCache } from 'lru-cache'
+import writeFileAtomic from 'write-file-atomic'
 import fs from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-
 const require = createRequire(import.meta.url)
-
-// ============================================================
-// CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    nombre: 'WhatsApp-Bot',
-    creador: 'Anónimo🐼',
-    version: '2.0 ULTRA',
-    zona: 'America/Montevideo',
-    archivo: './database/hora-usuarios.json',
-    cooldown: 30000,
-    timeout: 8000,
-    cacheTiempo: 86400000,
-    maxCache: 500,
-    maxConcurrent: 3,
-    maxCiudades: 6,
-    imagenes: true
+const CONFIG = { archivo: path.resolve('./database/hora-usuarios.json'), cooldown: 30000,
+  timeout: 8000, maxConcurrent: 3, maxCola: 30, maxCiudades: 6, imagenes: true }
+const KEY = Symbol.for('whatsapp-bot.hora.v3')
+if (!globalThis[KEY]) globalThis[KEY] = {
+  geo: new LRUCache({max: 500, ttl: 24*3600000}),
+  fallos: new LRUCache({max: 250, ttl: 60000}),
+  cooldown: new LRUCache({max: 20000, ttl: CONFIG.cooldown}),
+  avisos: new LRUCache({max: 20000, ttl: 15000}),
+  enCurso: new Set(), consultas: new Map(), queue: [], workers: 0,
+  db: null, escritura: Promise.resolve(), fuentes: null
 }
-
-const cooldowns = new Map()
-const avisos = new Map()
-const cache = new Map()
-const procesando = new Set()
-const consultas = new Map()
-
-// ============================================================
-// FUENTES CANVAS
-// ============================================================
-
-let FUENTE = 'sans-serif'
-
-try {
-
-    const regular = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-400-normal.woff'
-    )
-
-    const bold = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-700-normal.woff'
-    )
-
-    const registrada = GlobalFonts.registerFromPath(
-        regular,
-        'HoraRoboto'
-    )
-
-    GlobalFonts.registerFromPath(
-        bold,
-        'HoraRoboto'
-    )
-
-    if (registrada) FUENTE = 'HoraRoboto'
-
-} catch {}
-
-// ============================================================
-// NORMALIZAR TEXTO
-// ============================================================
-
-function normalizar(texto = '') {
-
-    return String(texto)
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
+const mem = globalThis[KEY]
+function normalizar(s='') {
+  return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase().replace(/\s+/g,' ').trim()
 }
-
-// ============================================================
-// BASE DE CIUDADES OFFLINE
-// ============================================================
-
+function zonaValida(zona) {
+  if (typeof zona !== 'string' || !zona) return false
+  try { new Intl.DateTimeFormat('es-UY',{timeZone:zona}); return true } catch { return false }
+}
+function bandera(codigo) {
+  return /^[A-Z]{2}$/.test(codigo || '') ?
+    String.fromCodePoint(...codigo.split('').map(x=>x.charCodeAt(0)+127397)) : '🌎'
+}
+const LUGARES = []
 const ZONAS = new Map()
 
 function registrar(nombre, pais, codigo, zona, alias = []) {
@@ -101,6 +46,7 @@ function registrar(nombre, pais, codigo, zona, alias = []) {
         zona
     }
 
+    LUGARES.push(datos)
     const nombres = [
         nombre,
         ...alias
@@ -266,7 +212,7 @@ registrar(
 registrar(
     'Santiago', 'Chile', 'CL',
     'America/Santiago',
-    ['chile', 'santiago de chile', 'valparaiso']
+    ['chile', 'santiago de chile']
 )
 
 registrar(
@@ -283,13 +229,13 @@ registrar(
 registrar(
     'La Paz', 'Bolivia', 'BO',
     'America/La_Paz',
-    ['bolivia', 'santa cruz']
+    ['bolivia']
 )
 
 registrar(
     'Lima', 'Perú', 'PE',
     'America/Lima',
-    ['peru', 'cusco']
+    ['peru']
 )
 
 registrar(
@@ -541,7 +487,7 @@ for (const ciudad of [
 registrar(
     'Islas Canarias', 'España', 'ES',
     'Atlantic/Canary',
-    ['canarias', 'tenerife']
+    ['canarias']
 )
 
 registrar(
@@ -606,7 +552,7 @@ registrar(
 registrar(
     'Berna', 'Suiza', 'CH',
     'Europe/Zurich',
-    ['suiza', 'zurich']
+    ['suiza']
 )
 
 registrar(
@@ -676,7 +622,7 @@ registrar(
 registrar(
     'Tokio', 'Japón', 'JP',
     'Asia/Tokyo',
-    ['japon', 'tokyo', 'osaka']
+    ['japon', 'tokyo']
 )
 
 registrar(
@@ -715,7 +661,7 @@ registrar(
 registrar(
     'Dubái', 'Emiratos Árabes Unidos', 'AE',
     'Asia/Dubai',
-    ['emiratos', 'emiratos arabes', 'abu dabi']
+    ['emiratos', 'emiratos arabes']
 )
 
 registrar(
@@ -847,360 +793,14 @@ registrar(
     ['gmt', 'hora universal']
 )
 
-// ============================================================
-// BASE DE DATOS PERSONAL
-// ============================================================
 
-fs.mkdirSync(
-    path.dirname(CONFIG.archivo),
-    { recursive: true }
-)
-
-function cargarBase() {
-
-    if (!fs.existsSync(CONFIG.archivo)) {
-
-        return {
-            version: 2,
-            usuarios: {}
-        }
-    }
-
-    const datos = JSON.parse(
-        fs.readFileSync(
-            CONFIG.archivo,
-            'utf8'
-        )
-    )
-
-    if (
-        !datos ||
-        !datos.usuarios ||
-        typeof datos.usuarios !== 'object' ||
-        Array.isArray(datos.usuarios)
-    ) {
-
-        throw new Error(
-            'Base de datos HORA inválida.'
-        )
-    }
-
-    return datos
-}
-
-const database = cargarBase()
-
-function guardarBase() {
-
-    const temporal =
-        CONFIG.archivo + '.tmp'
-
-    fs.writeFileSync(
-        temporal,
-        JSON.stringify(database, null, 2),
-        {
-            encoding: 'utf8',
-            mode: 0o600
-        }
-    )
-
-    fs.renameSync(
-        temporal,
-        CONFIG.archivo
-    )
-}
-
-// ============================================================
-// IDENTIDAD PN / LID
-// ============================================================
-
-async function obtenerUsuario(conn, m) {
-
-    let id = String(m.sender || '')
-        .replace(/:\d+@/, '@')
-
-    const key = m.key || {}
-
-    const alternativo = String(
-        key.participantAlt || ''
-    ).replace(/:\d+@/, '@')
-
-    if (
-        alternativo.endsWith('@s.whatsapp.net')
-    ) {
-
-        return alternativo
-    }
-
-    if (id.endsWith('@lid')) {
-
-        try {
-
-            const repository =
-                conn.signalRepository || {}
-
-            const mapping =
-                repository.lidMapping
-
-            if (
-                mapping &&
-                typeof mapping.getPNForLID === 'function'
-            ) {
-
-                const pn =
-                    await mapping.getPNForLID(id)
-
-                if (pn) {
-
-                    id = String(pn)
-                        .replace(/:\d+@/, '@')
-                }
-            }
-
-        } catch {}
-    }
-
-    return id
-}
-
-// ============================================================
-// VALIDAR ZONAS HORARIAS
-// ============================================================
-
-function zonaValida(zona) {
-
-    try {
-
-        new Intl.DateTimeFormat(
-            'es-UY',
-            { timeZone: zona }
-        )
-
-        return true
-
-    } catch {
-
-        return false
-    }
-}
-
-function bandera(codigo) {
-
-    if (
-        !/^[A-Z]{2}$/.test(
-            String(codigo || '')
-        )
-    ) {
-
-        return '🌐'
-    }
-
-    return String.fromCodePoint(
-        ...codigo.split('').map(
-            letra =>
-                letra.charCodeAt(0) + 127397
-        )
-    )
-}
-
-// ============================================================
-// BÚSQUEDA OFFLINE
-// ============================================================
-
-function buscarLocal(texto) {
-
-    const limpio = normalizar(texto)
-
-    const encontrado =
-        ZONAS.get(limpio) ||
-        ZONAS.get(
-            limpio.replace(/\s/g, '')
-        )
-
-    if (
-        encontrado &&
-        zonaValida(encontrado.zona)
-    ) {
-
-        return encontrado
-    }
-
-    // Permitir zonas IANA directamente.
-
-    if (
-        texto.includes('/') &&
-        zonaValida(texto)
-    ) {
-
-        return {
-            nombre: texto.split('/').pop()
-                .replace(/_/g, ' '),
-
-            pais: 'Zona horaria IANA',
-            codigo: '',
-            zona: texto
-        }
-    }
-
-    return null
-}
-
-// ============================================================
-// BÚSQUEDA INTERNACIONAL OPEN-METEO
-// ============================================================
-
-async function buscarCiudad(texto) {
-
-    const entrada = String(texto || '')
-        .trim()
-
-    if (!entrada) {
-
-        return buscarLocal('uruguay')
-    }
-
-    if (entrada.length > 100) {
-
-        throw new Error('INVALID_CITY')
-    }
-
-    const local = buscarLocal(entrada)
-
-    if (local) return local
-
-    const clave = normalizar(entrada)
-
-    const guardado = cache.get(clave)
-
-    if (
-        guardado &&
-        guardado.expira > Date.now()
-    ) {
-
-        return guardado.datos
-    }
-
-    if (consultas.has(clave)) {
-
-        return consultas.get(clave)
-    }
-
-    const consulta = (async () => {
-
-        const partes = entrada.split(',')
-            .map(valor => valor.trim())
-            .filter(Boolean)
-
-        const ciudad = partes[0]
-
-        const paisBuscado = partes.length > 1
-            ? normalizar(partes[1])
-            : null
-
-        const respuesta = await axios.get(
-            'https://geocoding-api.open-meteo.com/v1/search',
-            {
-                params: {
-                    name: ciudad,
-                    count: 20,
-                    language: 'es',
-                    format: 'json'
-                },
-
-                timeout: CONFIG.timeout,
-
-                maxContentLength: 1024 * 1024
-            }
-        )
-
-        const resultados =
-            respuesta.data &&
-            Array.isArray(respuesta.data.results)
-
-                ? respuesta.data.results
-
-                : []
-
-        const validos = resultados.filter(
-            item =>
-                item.name &&
-                item.timezone &&
-                zonaValida(item.timezone)
-        )
-
-        let elegido = null
-
-        if (paisBuscado) {
-
-            elegido = validos.find(item =>
-
-                normalizar(item.country) === paisBuscado ||
-
-                normalizar(item.country_code) === paisBuscado ||
-
-                normalizar(item.admin1) === paisBuscado
-            )
-
-        } else {
-
-            elegido = validos.find(item =>
-
-                normalizar(item.name) ===
-                normalizar(ciudad)
-
-            ) || validos[0]
-        }
-
-        if (!elegido) return null
-
-        const datos = {
-
-            nombre: elegido.name,
-
-            pais: elegido.country || '',
-
-            region: elegido.admin1 || '',
-
-            codigo: elegido.country_code || '',
-
-            zona: elegido.timezone
-        }
-
-        cache.set(clave, {
-
-            datos,
-
-            expira:
-                Date.now() + CONFIG.cacheTiempo
-        })
-
-        while (cache.size > CONFIG.maxCache) {
-
-            const primero =
-                cache.keys().next().value
-
-            cache.delete(primero)
-        }
-
-        return datos
-
-    })()
-
-    consultas.set(clave, consulta)
-
-    try {
-
-        return await consulta
-
-    } finally {
-
-        consultas.delete(clave)
-    }
-}
-
-// ============================================================
-// OBTENER FECHA Y HORA
-// ============================================================
+registrar('Valparaíso','Chile','CL','America/Santiago')
+registrar('Cusco','Perú','PE','America/Lima')
+registrar('Santa Cruz de la Sierra','Bolivia','BO','America/La_Paz',['santa cruz'])
+registrar('Tenerife','España','ES','Atlantic/Canary')
+registrar('Zúrich','Suiza','CH','Europe/Zurich',['zurich'])
+registrar('Osaka','Japón','JP','Asia/Tokyo')
+registrar('Abu Dabi','Emiratos Árabes Unidos','AE','Asia/Dubai',['abu dhabi'])
 
 function obtenerHora(
     lugar,
@@ -1451,1537 +1051,420 @@ function diferenciaTexto(a, b) {
     )
 }
 
-// ============================================================
-// CANVAS — UTILIDADES
-// ============================================================
 
-function fuente(ctx, size, bold = false) {
-
-    ctx.font =
-        `${bold ? 'bold ' : ''}${size}px ${FUENTE}`
+// Identidades del mismo usuario: nunca se identifica un LID por sus dígitos.
+function jid(id) {
+  const raw=String(id||'').replace(/:\d+@/,'@')
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw) ? raw : ''
 }
-
-function rectangulo(
-    ctx, x, y, w, h, radio
-) {
-
-    const r = Math.min(
-        radio,
-        w / 2,
-        h / 2
-    )
-
-    ctx.beginPath()
-    ctx.moveTo(x + r, y)
-    ctx.lineTo(x + w - r, y)
-
-    ctx.quadraticCurveTo(
-        x + w, y,
-        x + w, y + r
-    )
-
-    ctx.lineTo(x + w, y + h - r)
-
-    ctx.quadraticCurveTo(
-        x + w, y + h,
-        x + w - r, y + h
-    )
-
-    ctx.lineTo(x + r, y + h)
-
-    ctx.quadraticCurveTo(
-        x, y + h,
-        x, y + h - r
-    )
-
-    ctx.lineTo(x, y + r)
-
-    ctx.quadraticCurveTo(
-        x, y,
-        x + r, y
-    )
-
-    ctx.closePath()
-}
-
-function textoAjustado(
-    ctx,
-    texto,
-    x,
-    y,
-    ancho,
-    size,
-    color,
-    bold = false
-) {
-
-    let actual = size
-
-    fuente(ctx, actual, bold)
-
-    while (
-        ctx.measureText(texto).width > ancho &&
-        actual > 14
-    ) {
-
-        actual -= 2
-
-        fuente(ctx, actual, bold)
-    }
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        texto,
-        x,
-        y,
-        ancho
-    )
-}
-
-// ============================================================
-// FONDO DINÁMICO
-// ============================================================
-
-function dibujarFondo(
-    ctx,
-    W,
-    H,
-    momento
-) {
-
-    const fondo =
-        ctx.createLinearGradient(
-            0, 0, W, H
-        )
-
-    fondo.addColorStop(
-        0,
-        momento.fondo
-    )
-
-    fondo.addColorStop(
-        1,
-        momento.secundario
-    )
-
-    ctx.fillStyle = fondo
-
-    ctx.fillRect(
-        0, 0, W, H
-    )
-
-    const brillo =
-        ctx.createRadialGradient(
-            W / 2, H / 3, 0,
-            W / 2, H / 3, W / 1.5
-        )
-
-    brillo.addColorStop(
-        0,
-        momento.color + '22'
-    )
-
-    brillo.addColorStop(
-        1,
-        momento.color + '00'
-    )
-
-    ctx.fillStyle = brillo
-
-    ctx.fillRect(
-        0, 0, W, H
-    )
-
-    if (
-        ['Noche', 'Madrugada']
-            .includes(momento.nombre)
-    ) {
-
-        for (let i = 0; i < 100; i++) {
-
-            const x =
-                (i * 137 + 31) % W
-
-            const y =
-                (i * 193 + 57) % H
-
-            ctx.globalAlpha =
-                0.2 + (i % 4) * 0.1
-
-            ctx.fillStyle = '#FFFFFF'
-
-            ctx.beginPath()
-
-            ctx.arc(
-                x,
-                y,
-                i % 3 + 1,
-                0,
-                Math.PI * 2
-            )
-
-            ctx.fill()
-        }
-
-        ctx.globalAlpha = 1
-    }
-}
-
-// ============================================================
-// DIBUJAR RELOJ ANALÓGICO
-// ============================================================
-
-function dibujarReloj(
-    ctx,
-    x,
-    y,
-    radio,
-    datos
-) {
-
-    ctx.save()
-
-    ctx.translate(x, y)
-
-    const color =
-        datos.momento.color
-
-    // Borde exterior
-
-    ctx.beginPath()
-
-    ctx.arc(
-        0, 0, radio,
-        0, Math.PI * 2
-    )
-
-    ctx.fillStyle = '#FFFFFF15'
-    ctx.fill()
-
-    ctx.strokeStyle = color
-    ctx.lineWidth = radio * 0.018
-    ctx.stroke()
-
-    // Interior
-
-    ctx.beginPath()
-
-    ctx.arc(
-        0, 0, radio * 0.92,
-        0, Math.PI * 2
-    )
-
-    ctx.fillStyle = '#081326'
-    ctx.fill()
-
-    // Marcas de minutos
-
-    for (let i = 0; i < 60; i++) {
-
-        const angulo =
-            i * Math.PI / 30
-
-        const exterior =
-            radio * 0.86
-
-        const interior =
-            radio * (
-                i % 5 === 0
-                    ? 0.75
-                    : 0.82
-            )
-
-        ctx.beginPath()
-
-        ctx.moveTo(
-            Math.sin(angulo) * interior,
-            -Math.cos(angulo) * interior
-        )
-
-        ctx.lineTo(
-            Math.sin(angulo) * exterior,
-            -Math.cos(angulo) * exterior
-        )
-
-        ctx.strokeStyle =
-            i % 5 === 0
-                ? '#FFFFFF'
-                : '#64748B'
-
-        ctx.lineWidth =
-            radio * (
-                i % 5 === 0
-                    ? 0.018
-                    : 0.007
-            )
-
-        ctx.stroke()
-    }
-
-    // Números
-
-    fuente(
-        ctx,
-        Math.round(radio * 0.15),
-        true
-    )
-
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillStyle = '#FFFFFF'
-
-    for (let n = 1; n <= 12; n++) {
-
-        const angulo =
-            n * Math.PI / 6
-
-        ctx.fillText(
-            String(n),
-            Math.sin(angulo) * radio * 0.61,
-            -Math.cos(angulo) * radio * 0.61
-        )
-    }
-
-    // Agujas
-
-    function aguja(
-        angulo,
-        longitud,
-        ancho,
-        colorAguja,
-        cola = 0
-    ) {
-
-        ctx.beginPath()
-
-        ctx.moveTo(
-            -Math.sin(angulo) * cola,
-            Math.cos(angulo) * cola
-        )
-
-        ctx.lineTo(
-            Math.sin(angulo) * longitud,
-            -Math.cos(angulo) * longitud
-        )
-
-        ctx.lineWidth = ancho
-        ctx.lineCap = 'round'
-        ctx.strokeStyle = colorAguja
-        ctx.stroke()
-    }
-
-    const anguloHora = (
-        datos.horas % 12 +
-        datos.minutos / 60 +
-        datos.segundos / 3600
-    ) * Math.PI / 6
-
-    const anguloMinuto = (
-        datos.minutos +
-        datos.segundos / 60
-    ) * Math.PI / 30
-
-    const anguloSegundo =
-        datos.segundos * Math.PI / 30
-
-    aguja(
-        anguloHora,
-        radio * 0.43,
-        radio * 0.055,
-        '#FFFFFF'
-    )
-
-    aguja(
-        anguloMinuto,
-        radio * 0.68,
-        radio * 0.035,
-        color
-    )
-
-    aguja(
-        anguloSegundo,
-        radio * 0.78,
-        radio * 0.012,
-        '#FF9A76',
-        radio * 0.12
-    )
-
-    // Centro
-
-    ctx.beginPath()
-
-    ctx.arc(
-        0, 0,
-        radio * 0.045,
-        0, Math.PI * 2
-    )
-
-    ctx.fillStyle = '#FFFFFF'
-    ctx.fill()
-
-    ctx.restore()
-}
-
-// ============================================================
-// TARJETA INDIVIDUAL
-// ============================================================
-
-async function tarjetaHora(datos) {
-
-    const W = 1000
-    const H = 1120
-
-    const canvas = createCanvas(W, H)
-
-    const ctx = canvas.getContext('2d')
-
-    const color =
-        datos.momento.color
-
-    dibujarFondo(
-        ctx, W, H,
-        datos.momento
-    )
-
-    ctx.strokeStyle = color + '88'
-    ctx.lineWidth = 2
-
-    rectangulo(
-        ctx, 25, 25,
-        W - 50,
-        H - 50,
-        35
-    )
-
-    ctx.stroke()
-
-    ctx.textAlign = 'center'
-
-    fuente(ctx, 25, true)
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        'HORA MUNDIAL ULTRA',
-        500, 80
-    )
-
-    textoAjustado(
-        ctx,
-        datos.nombre.toUpperCase(),
-        500, 150,
-        870, 65,
-        '#FFFFFF',
-        true
-    )
-
-    textoAjustado(
-        ctx,
-        datos.pais,
-        500, 195,
-        850, 30,
-        '#D6E5FA'
-    )
-
-    dibujarReloj(
-        ctx,
-        500,
-        445,
-        205,
-        datos
-    )
-
-    textoAjustado(
-        ctx,
-        datos.hora,
-        500, 760,
-        870, 90,
-        '#FFFFFF',
-        true
-    )
-
-    fuente(ctx, 32, true)
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        datos.momento.saludo,
-        500, 815
-    )
-
-    rectangulo(
-        ctx,
-        65, 855,
-        870, 165,
-        25
-    )
-
-    ctx.fillStyle = '#FFFFFF12'
-    ctx.fill()
-
-    textoAjustado(
-        ctx,
-        datos.fecha,
-        500, 900,
-        810, 30,
-        '#FFFFFF'
-    )
-
-    fuente(ctx, 35, true)
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        datos.offsetTexto,
-        500, 950
-    )
-
-    textoAjustado(
-        ctx,
-        datos.zona,
-        500, 990,
-        810, 22,
-        '#D6E5FA'
-    )
-
-    fuente(ctx, 23, true)
-
-    ctx.fillStyle = color
-
-    ctx.fillText(
-        'WHATSAPP-BOT • ULTRA V2',
-        500, 1070
-    )
-
-    return sharp(
-        canvas.toBuffer('image/png')
-    )
-        .jpeg({ quality: 88 })
-        .toBuffer()
-}
-
-// ============================================================
-// TARJETA MUNDIAL
-// ============================================================
-
-async function tarjetaMundo(datos) {
-
-    const columnas = 2
-
-    const filas = Math.ceil(
-        datos.length / columnas
-    )
-
-    const W = 1000
-
-    const H =
-        180 + filas * 350 + 70
-
-    const canvas = createCanvas(W, H)
-
-    const ctx = canvas.getContext('2d')
-
-    dibujarFondo(
-        ctx, W, H,
-        obtenerMomento(23)
-    )
-
-    ctx.textAlign = 'center'
-
-    fuente(ctx, 45, true)
-
-    ctx.fillStyle = '#FFFFFF'
-
-    ctx.fillText(
-        'RELOJ MUNDIAL',
-        500, 75
-    )
-
-    fuente(ctx, 24)
-
-    ctx.fillStyle = '#A7CAFF'
-
-    ctx.fillText(
-        'Diferentes lugares, un mismo instante',
-        500, 120
-    )
-
-    for (let i = 0; i < datos.length; i++) {
-
-        const item = datos[i]
-
-        const columna = i % 2
-
-        const fila =
-            Math.floor(i / 2)
-
-        const x =
-            35 + columna * 475
-
-        const y =
-            155 + fila * 350
-
-        const centro = x + 227
-
-        rectangulo(
-            ctx,
-            x, y,
-            455, 330,
-            25
-        )
-
-        ctx.fillStyle = '#FFFFFF0D'
-        ctx.fill()
-
-        textoAjustado(
-            ctx,
-            item.nombre.toUpperCase(),
-            centro, y + 38,
-            420, 30,
-            '#FFFFFF',
-            true
-        )
-
-        dibujarReloj(
-            ctx,
-            centro,
-            y + 145,
-            87,
-            item
-        )
-
-        ctx.textAlign = 'center'
-
-        textoAjustado(
-            ctx,
-            item.hora,
-            centro, y + 260,
-            420, 43,
-            item.momento.color,
-            true
-        )
-
-        fuente(ctx, 23)
-
-        ctx.fillStyle = '#FFFFFF'
-
-        ctx.fillText(
-            item.dia +
-            ' • ' +
-            item.offsetTexto,
-            centro,
-            y + 295
-        )
-
-        fuente(ctx, 19)
-
-        ctx.fillStyle = '#A7CAFF'
-
-        ctx.fillText(
-            item.fechaISO,
-            centro,
-            y + 319
-        )
-    }
-
-    fuente(ctx, 25, true)
-
-    ctx.fillStyle = '#A7CAFF'
-
-    ctx.fillText(
-        'WHATSAPP-BOT — WORLD CLOCK',
-        500,
-        H - 35
-    )
-
-    return sharp(
-        canvas.toBuffer('image/png')
-    )
-        .jpeg({ quality: 86 })
-        .toBuffer()
-}
-
-// ============================================================
-// FORMATO INDIVIDUAL
-// ============================================================
-
-function formatoHora(datos) {
-
-    return `
-╭━━〔 ${datos.momento.emoji} *HORA MUNDIAL ULTRA* 〕━━╮
-┃
-┃ ${datos.bandera} *${datos.nombre.toUpperCase()}*
-┃ 🌎 País: ${datos.pais}
-┃
-┣━━〔 🕒 HORA LOCAL 〕━━┫
-┃
-┃ ⏰ Hora: *${datos.hora}*
-┃ 📅 Fecha: ${datos.fecha}
-┃ 🌐 Zona: ${datos.zona}
-┃ 🌍 UTC: ${datos.offsetTexto}
-┃
-┣━━〔 ${datos.momento.emoji} MOMENTO DEL DÍA 〕━━┫
-┃
-┃ ${datos.momento.nombre}
-┃ ${datos.momento.saludo}
-┃
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-`.trim()
-}
-
-// ============================================================
-// FORMATO MUNDIAL
-// ============================================================
-
-function formatoMundo(datos) {
-
-    const bloques = datos.map(item =>
-
-        `${item.bandera} *${item.nombre}*\n` +
-        `⏰ ${item.hora}\n` +
-        `📅 ${item.dia} ${item.fechaISO}\n` +
-        `🌐 ${item.offsetTexto}`
-    )
-
-    return `
-╭━━〔 🌎 *RELOJ MUNDIAL* 〕━━╮
-
-${bloques.join('\n\n')}
-
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-`.trim()
-}
-
-// ============================================================
-// MENÚ
-// ============================================================
-
-function menu(prefix) {
-
-    return `
-╭━━━〔 🕒 *HORA ULTRA V2* 〕━━━⬣
-┃
-┃ 🤖 WhatsApp-Bot
-┃ 👑 Anónimo🐼
-┃ 🌎 Reloj internacional
-┃
-┣━━〔 ⏰ HORA LOCAL 〕━━┫
-┃
-┃ ${prefix}hora
-┃ ${prefix}hora Mercedes
-┃ ${prefix}hora Argentina
-┃ ${prefix}hora Japón
-┃ ${prefix}hora Nueva York
-┃ ${prefix}hora UTC
-┃
-┣━━〔 🌍 HORA MUNDIAL 〕━━┫
-┃
-┃ ${prefix}hora mundo
-┃ ${prefix}horamundo
-┃ ${prefix}hora Uruguay | Japón
-┃ ${prefix}hora Uruguay | México | España
-┃
-┣━━〔 🔄 DIFERENCIA HORARIA 〕━━┫
-┃
-┃ ${prefix}diferencia Uruguay Japón
-┃ ${prefix}diferencia Nueva York | Madrid
-┃
-┣━━〔 🔢 FORMATOS 〕━━┫
-┃
-┃ ${prefix}hora 12h México
-┃ ${prefix}hora 24h Japón
-┃
-┣━━〔 💾 UBICACIÓN PERSONAL 〕━━┫
-┃
-┃ ${prefix}sethora Mercedes
-┃ ${prefix}mihora
-┃ ${prefix}sethora borrar
-┃
-┣━━〔 🔎 BÚSQUEDA GLOBAL 〕━━┫
-┃
-┃ ${prefix}hora ciudad, país
-┃ ${prefix}hora Córdoba, España
-┃ ${prefix}hora Córdoba, Argentina
-┃ ${prefix}hora Asia/Tokyo
-┃ ${prefix}hora lista
-┃
-┣━━〔 ⚙️ SISTEMA 〕━━┫
-┃
-┃ 🎨 Relojes personalizados
-┃ 🌐 Búsqueda internacional
-┃ 💾 Memoria permanente
-┃ 👑 Admins sin cooldown
-┃ 🔑 Sin API Key
-┃
-╰━━━〔 🐼 WHATSAPP-BOT 〕━━━⬣
-`.trim()
-}
-
-// ============================================================
-// LISTA DE LUGARES
-// ============================================================
-
-function listaLugares() {
-
-    const paises = new Map()
-
-    for (const datos of ZONAS.values()) {
-
-        if (!paises.has(datos.pais)) {
-
-            paises.set(
-                datos.pais,
-                new Set()
-            )
-        }
-
-        paises.get(datos.pais)
-            .add(datos.nombre)
-    }
-
-    const bloques = []
-
-    for (const [pais, ciudades] of paises) {
-
-        bloques.push(
-            `🌎 *${pais}*\n` +
-            [...ciudades].join(', ')
-        )
-    }
-
-    return `
-╭━━〔 🌐 *CIUDADES OFFLINE* 〕━━╮
-
-${bloques.join('\n\n')}
-
-╰━━〔 🐼 WHATSAPP-BOT 〕━━╯
-
-💡 También podés buscar otras ciudades mediante internet.
-`.trim()
-}
-
-// ============================================================
-// SEPARAR CIUDADES
-// ============================================================
-
-function separarCiudades(texto) {
-
-    const entrada =
-        String(texto || '').trim()
-
-    if (entrada.includes('|')) {
-
-        return entrada.split('|')
-            .map(item => item.trim())
-            .filter(Boolean)
-    }
-
-    // Primero comprobar el nombre completo.
-
-    if (buscarLocal(entrada)) {
-
-        return [entrada]
-    }
-
-    // Ciudad y país: se conserva como
-    // una sola consulta geográfica.
-
-    if (entrada.includes(',')) {
-
-        return [entrada]
-    }
-
-    // Detectar dos lugares conocidos.
-
-    const palabras =
-        entrada.split(/\s+/)
-
-    for (let i = 1; i < palabras.length; i++) {
-
-        const primero =
-            palabras.slice(0, i).join(' ')
-
-        const segundo =
-            palabras.slice(i).join(' ')
-
-        if (
-            buscarLocal(primero) &&
-            buscarLocal(segundo)
-        ) {
-
-            return [
-                primero,
-                segundo
-            ]
-        }
-    }
-
-    return [entrada]
-}
-
-// ============================================================
-// REACCIONES
-// ============================================================
-
-async function reaccionar(conn, m, emoji) {
-
+async function identidad(conn,m) {
+  const ids=new Set()
+  for(const id of [m.sender,m.key?.participant,m.key?.participantAlt,m.senderAlt].map(jid).filter(Boolean)){
+    if(![...ids].some(x=>x.split('@')[1]===id.split('@')[1]))ids.add(id)
+  }
+  const mapping=conn.signalRepository?.lidMapping
+  // El par PN/LID se utiliza solo cuando es suministrado por el mensaje o por Baileys.
+  for (const id of [...ids]) {
     try {
-
-        await conn.sendMessage(
-            m.chat,
-            {
-                react: {
-                    text: emoji,
-                    key: m.key
-                }
-            }
-        )
-
+      if (id.endsWith('@lid') && typeof mapping?.getPNForLID==='function' && ![...ids].some(x=>x.endsWith('@s.whatsapp.net'))) {
+        const pn=jid(await mapping.getPNForLID(id)); if(pn.endsWith('@s.whatsapp.net')) ids.add(pn)
+      }
+      if (id.endsWith('@s.whatsapp.net') && typeof mapping?.getLIDForPN==='function' && ![...ids].some(x=>x.endsWith('@lid'))) {
+        const lid=jid(await mapping.getLIDForPN(id)); if(lid.endsWith('@lid')) ids.add(lid)
+      }
     } catch {}
+  }
+  // Recuperar el par ya verificado en una guardada anterior si la sesión
+  // actual todavía no conoce la relación. Nunca asociar por semejanza numérica.
+  if(ids.size===1){
+    const solo=[...ids][0], estado=await leerBase()
+    const pares=estado.datos.identidades
+    const alterno=jid(pares?.[solo])
+    if(alterno&&pares?.[alterno]===solo&&solo.split('@')[1]!==alterno.split('@')[1])ids.add(alterno)
+  }
+  const lista=[...ids]
+  return { ids:lista, principal:lista.find(x=>x.endsWith('@s.whatsapp.net')) || lista[0] || '' }
+}
+function registroValido(x) {
+  return x && typeof x==='object' && typeof x.nombre==='string' && zonaValida(x.zona)
+}
+function parseBase(raw) {
+  const db=JSON.parse(raw)
+  if (!db || !db.usuarios || typeof db.usuarios!=='object' || Array.isArray(db.usuarios)) throw Error('INVALID_DB')
+  return {...db, usuarios:Object.assign(Object.create(null), db.usuarios),
+    identidades:Object.assign(Object.create(null),db.identidades&&typeof db.identidades==='object'&&!Array.isArray(db.identidades)?db.identidades:{})}
+}
+async function leerBase() {
+  if (!mem.db) mem.db=(async()=>{
+    try { return {datos:parseBase(await fsp.readFile(CONFIG.archivo,'utf8')),soloLectura:false} }
+    catch (e) {
+      if(e.code==='ENOENT'){
+        try {return {datos:parseBase(await fsp.readFile(CONFIG.archivo+'.bak','utf8')),soloLectura:true}}
+        catch(backupError){
+          if(backupError.code==='ENOENT')return {datos:{version:3,usuarios:Object.create(null)},soloLectura:false}
+          return {datos:{version:3,usuarios:Object.create(null)},soloLectura:true}
+        }
+      }
+      // Nunca sobrescribir un archivo principal dañado. El respaldo permite consultar.
+      console.error('[HORA V3] Base principal no legible:',e.message)
+      try { return {datos:parseBase(await fsp.readFile(CONFIG.archivo+'.bak','utf8')),soloLectura:true} }
+      catch { return {datos:{version:3,usuarios:Object.create(null)},soloLectura:true} }
+    }
+  })()
+  return mem.db
+}
+async function mutarBase(fn) {
+  const job=mem.escritura.then(async()=>{
+    const estado=await leerBase()
+    if(estado.soloLectura) throw Error('DB_READ_ONLY')
+    const next={...estado.datos,version:3,usuarios:Object.assign(Object.create(null),estado.datos.usuarios),
+      identidades:Object.assign(Object.create(null),estado.datos.identidades)}
+    fn(next.usuarios,next.identidades)
+    await fsp.mkdir(path.dirname(CONFIG.archivo),{recursive:true})
+    await writeFileAtomic(CONFIG.archivo+'.bak',JSON.stringify(estado.datos,null,2),{mode:0o600})
+    await writeFileAtomic(CONFIG.archivo,JSON.stringify(next,null,2),{mode:0o600})
+    estado.datos=next
+  })
+  mem.escritura=job.catch(()=>{})
+  return job
+}
+function obtenerGuardado(base,identidad) {
+  return identidad.ids.map(x=>base.usuarios[x]).filter(registroValido).sort((a,b)=>
+    String(b.actualizado||'').localeCompare(String(a.actualizado||'')))[0] || null
 }
 
-// ============================================================
-// ENVIAR TARJETA CON FALLBACK
-// ============================================================
-
-async function enviarResultado(
-    conn,
-    m,
-    datos,
-    caption
-) {
-
-    let imagen = null
-
-    if (CONFIG.imagenes) {
-
-        try {
-
-            imagen = datos.length === 1
-
-                ? await tarjetaHora(datos[0])
-
-                : await tarjetaMundo(datos)
-
-        } catch (error) {
-
-            console.error(
-                '[HORA ULTRA] Canvas:',
-                error.message
-            )
-        }
-    }
-
-    if (imagen) {
-
-        return conn.sendMessage(
-            m.chat,
-            {
-                image: imagen,
-                caption
-            },
-            {
-                quoted: m
-            }
-        )
-    }
-
-    return conn.sendMessage(
-        m.chat,
-        {
-            text: caption
-        },
-        {
-            quoted: m
-        }
-    )
+// Búsqueda con calificadores: no reemplazar silenciosamente una ciudad por otra.
+const paisNombre=new Intl.DisplayNames(['es'],{type:'region'})
+const paisNombreEn=new Intl.DisplayNames(['en'],{type:'region'})
+function coincidePais(pais,code,calificador) {
+  const k=normalizar(calificador)
+  const candidatos=[pais,code]
+  if(/^[A-Z]{2}$/.test(code||'')) candidatos.push(paisNombre.of(code),paisNombreEn.of(code))
+  if(code==='US') candidatos.push('usa','eeuu','ee. uu.')
+  if(code==='GB') candidatos.push('uk','reino unido')
+  return candidatos.some(x=>normalizar(x)===k)
 }
-
-// ============================================================
-// LIMPIEZA DE COOLDOWNS
-// ============================================================
-
-function limpiarMapas() {
-
-    const ahora = Date.now()
-
-    for (const [id, tiempo] of cooldowns) {
-
-        if (
-            ahora - tiempo >= CONFIG.cooldown
-        ) {
-
-            cooldowns.delete(id)
-        }
-    }
-
-    for (const [id, tiempo] of avisos) {
-
-        if (ahora - tiempo >= 15000) {
-
-            avisos.delete(id)
-        }
-    }
-
-    for (const [id, datos] of cache) {
-
-        if (datos.expira <= ahora) {
-
-            cache.delete(id)
-        }
-    }
+function partesConsulta(texto) {return String(texto||'').split(',').map(x=>x.trim()).filter(Boolean)}
+function buscarLocal(texto) {
+  const [nombre,...filtros]=partesConsulta(texto)
+  if(!nombre)return null
+  if (nombre.includes('/') && zonaValida(nombre) && !filtros.length)
+    return {nombre:nombre.split('/').pop().replace(/_/g,' '),pais:'Zona horaria IANA',codigo:'',zona:nombre}
+  const k=normalizar(nombre)
+  const candidatos=[ZONAS.get(k),ZONAS.get(k.replace(/\s/g,'')),
+     ...LUGARES.filter(x=>normalizar(x.nombre)===k)].filter(Boolean)
+  return candidatos.find(x=>zonaValida(x.zona)&&filtros.every(f=>coincidePais(x.pais,x.codigo,f)||normalizar(x.region)===normalizar(f)))||null
 }
-
-// ============================================================
-// HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (
-    m,
-    {
-        conn,
-        text = '',
-        command = '',
-        usedPrefix = '.',
-        isAdmin,
-        isOwner,
-        isROwner
-    }
-) => {
-
-    // Exclusivamente grupos.
-
-    if (!m.isGroup) return
-
-    if (
-        !String(m.chat || '')
-            .endsWith('@g.us')
-    ) {
-
-        return
-    }
-
-    const comando = normalizar(command)
-
-    let entrada =
-        String(text || '').trim()
-
-    const responder = contenido =>
-
-        conn.sendMessage(
-            m.chat,
-            { text: contenido },
-            { quoted: m }
-        )
-
-    const usuario = await obtenerUsuario(
-        conn,
-        m
-    )
-
-    if (!usuario) return
-
-    const exento =
-        isAdmin === true ||
-        isOwner === true ||
-        isROwner === true ||
-        m.fromMe === true
-
-    limpiarMapas()
-
-    // ========================================================
-    // MENÚ
-    // ========================================================
-
-    if (
-        comando === 'menuhora' ||
-        comando === 'horamenu' ||
-        ['menu', 'ayuda'].includes(
-            normalizar(entrada)
-        )
-    ) {
-
-        return responder(
-            menu(usedPrefix)
-        )
-    }
-
-    // ========================================================
-    // COOLDOWN
-    // ========================================================
-
-    if (!exento) {
-
-        const ultimo =
-            cooldowns.get(usuario) || 0
-
-        const restante =
-            CONFIG.cooldown -
-            (Date.now() - ultimo)
-
-        if (restante > 0) {
-
-            const clave =
-                m.chat + '|' + usuario
-
-            if (!avisos.has(clave)) {
-
-                avisos.set(
-                    clave,
-                    Date.now()
-                )
-
-                return responder(
-                    '🕒 ¡El reloj no se va a escapar! ' +
-                    `Esperá *${Math.ceil(restante / 1000)} segundos*.`
-                )
-            }
-
-            return reaccionar(
-                conn,
-                m,
-                '⏳'
-            )
-        }
-    }
-
-    // ========================================================
-    // CONTROL DE PROCESOS
-    // ========================================================
-
-    if (procesando.has(usuario)) {
-
-        return
-    }
-
-    if (
-        procesando.size >= CONFIG.maxConcurrent
-    ) {
-
-        return reaccionar(
-            conn,
-            m,
-            '⏳'
-        )
-    }
-
-    procesando.add(usuario)
-
+const esperar=ms=>new Promise(r=>setTimeout(r,ms))
+function reintentar(e){return !e.response && /ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(e.code||'') || [500,502,503,504].includes(e.response?.status)}
+async function geocoding(ciudad) {
+  for(let i=0;i<2;i++) {
     try {
-
-        // ====================================================
-        // LISTA OFFLINE
-        // ====================================================
-
-        if (
-            normalizar(entrada) === 'lista' ||
-            comando === 'horalista'
-        ) {
-
-            await responder(
-                listaLugares()
-            )
-
-            if (!exento) {
-
-                cooldowns.set(
-                    usuario,
-                    Date.now()
-                )
-            }
-
-            return
-        }
-
-        // ====================================================
-        // GUARDAR UBICACIÓN PERSONAL
-        // ====================================================
-
-        if (comando === 'sethora') {
-
-            if (!entrada) {
-
-                const guardado =
-                    database.usuarios[usuario]
-
-                return responder(
-
-                    guardado
-
-                        ? `📍 Tu ubicación guardada es *${guardado.nombre}, ${guardado.pais}*.`
-
-                        : `📍 Usá ${usedPrefix}sethora Mercedes`
-                )
-            }
-
-            if (
-                ['borrar', 'eliminar']
-                    .includes(normalizar(entrada))
-            ) {
-
-                delete database.usuarios[usuario]
-
-                guardarBase()
-
-                await responder(
-                    '🗑️ Tu ubicación guardada fue eliminada.'
-                )
-
-                if (!exento) {
-
-                    cooldowns.set(
-                        usuario,
-                        Date.now()
-                    )
-                }
-
-                return
-            }
-
-            const lugar =
-                await buscarCiudad(entrada)
-
-            if (!lugar) {
-
-                return responder(
-                    '❌ No encontré esa ubicación.'
-                )
-            }
-
-            database.usuarios[usuario] = {
-
-                nombre: lugar.nombre,
-
-                pais: lugar.pais,
-
-                codigo: lugar.codigo,
-
-                zona: lugar.zona,
-
-                actualizado:
-                    new Date().toISOString()
-            }
-
-            guardarBase()
-
-            await responder(
-                `💾 Ubicación guardada: ${bandera(lugar.codigo)} *${lugar.nombre}, ${lugar.pais}*\n\n` +
-                `Consultala con ${usedPrefix}mihora`
-            )
-
-            if (!exento) {
-
-                cooldowns.set(
-                    usuario,
-                    Date.now()
-                )
-            }
-
-            return
-        }
-
-        // ====================================================
-        // FORMATO 12 / 24 HORAS
-        // ====================================================
-
-        let formato = 24
-
-        const formatoMatch = entrada.match(
-            /^(12h|24h|am\/pm)(?:\s+|$)/i
-        )
-
-        if (formatoMatch) {
-
-            formato =
-                formatoMatch[1].toLowerCase() === '24h'
-                    ? 24
-                    : 12
-
-            entrada = entrada.slice(
-                formatoMatch[0].length
-            ).trim()
-        }
-
-        let lugares = []
-
-        // ====================================================
-        // UBICACIÓN PERSONAL
-        // ====================================================
-
-        if (comando === 'mihora') {
-
-            const guardado =
-                database.usuarios[usuario]
-
-            if (
-                !guardado ||
-                !zonaValida(guardado.zona)
-            ) {
-
-                return responder(
-                    '📍 Primero guardá tu ubicación.\n\n' +
-                    `Ejemplo: ${usedPrefix}sethora Mercedes`
-                )
-            }
-
-            lugares.push(guardado)
-
-        // ====================================================
-        // RELOJ MUNDIAL
-        // ====================================================
-
-        } else if (
-            comando === 'horamundo' ||
-            normalizar(entrada) === 'mundo' ||
-            normalizar(entrada) === 'mundial'
-        ) {
-
-            lugares = [
-
-                'uruguay',
-                'argentina',
-                'mexico',
-                'nueva york',
-                'espana',
-                'japon'
-
-            ].map(buscarLocal)
-                .filter(Boolean)
-
-        // ====================================================
-        // CONSULTA NORMAL O COMPARACIÓN
-        // ====================================================
-
-        } else {
-
-            if (
-                !entrada &&
-                comando === 'diferencia'
-            ) {
-
-                return responder(
-                    `🌎 Ejemplo: ${usedPrefix}diferencia Uruguay | Japón`
-                )
-            }
-
-            const nombres = separarCiudades(
-                entrada || 'uruguay'
-            )
-
-            if (
-                nombres.length > CONFIG.maxCiudades
-            ) {
-
-                return responder(
-                    `⚠️ Podés comparar hasta ${CONFIG.maxCiudades} ciudades.`
-                )
-            }
-
-            if (
-                comando === 'diferencia' &&
-                nombres.length !== 2
-            ) {
-
-                return responder(
-                    '⚠️ Ingresá dos lugares separados por |.\n\n' +
-                    `${usedPrefix}diferencia Uruguay | Japón`
-                )
-            }
-
-            await reaccionar(
-                conn,
-                m,
-                '🔎'
-            )
-
-            for (const nombre of nombres) {
-
-                const lugar =
-                    await buscarCiudad(nombre)
-
-                if (!lugar) {
-
-                    return responder(
-                        `❌ No encontré *${nombre.slice(0, 100)}*.\n\n` +
-                        'Probá indicando ciudad y país.\n' +
-                        `Ejemplo: ${usedPrefix}hora Córdoba, España`
-                    )
-                }
-
-                lugares.push(lugar)
-            }
-        }
-
-        if (!lugares.length) {
-
-            return responder(
-                '❌ No encontré lugares válidos.'
-            )
-        }
-
-        // ====================================================
-        // MISMO INSTANTE PARA TODOS LOS RELOJES
-        // ====================================================
-
-        const instante = new Date()
-
-        const datos = lugares.map(lugar =>
-
-            obtenerHora(
-                lugar,
-                instante,
-                formato
-            )
-        )
-
-        // ====================================================
-        // RESPUESTA INDIVIDUAL
-        // ====================================================
-
-        if (datos.length === 1) {
-
-            await enviarResultado(
-                conn,
-                m,
-                datos,
-                formatoHora(datos[0])
-            )
-
-        // ====================================================
-        // RESPUESTA COMPARATIVA
-        // ====================================================
-
-        } else {
-
-            let caption =
-                formatoMundo(datos)
-
-            if (datos.length === 2) {
-
-                caption +=
-                    '\n\n🔄 *Diferencia horaria:*\n' +
-                    diferenciaTexto(
-                        datos[0],
-                        datos[1]
-                    )
-            }
-
-            await enviarResultado(
-                conn,
-                m,
-                datos,
-                caption
-            )
-        }
-
-        if (!exento) {
-
-            cooldowns.set(
-                usuario,
-                Date.now()
-            )
-        }
-
-        await reaccionar(
-            conn,
-            m,
-            datos.length === 1
-
-                ? datos[0].momento.emoji
-
-                : '🌎'
-        )
-
-    } catch (error) {
-
-        console.error(
-            '[HORA ULTRA V2] ERROR:',
-            error.message
-        )
-
-        if (
-            error.output &&
-            error.output.statusCode === 428
-        ) {
-
-            return
-        }
-
-        await reaccionar(
-            conn,
-            m,
-            '❌'
-        )
-
-        try {
-
-            if (
-                error.code === 'ECONNABORTED' ||
-                error.code === 'ENOTFOUND' ||
-                error.code === 'ETIMEDOUT' ||
-                error.code === 'ECONNRESET'
-            ) {
-
-                return await responder(
-                    '🌐 La búsqueda internacional no está disponible.\n\n' +
-                    `Usá ${usedPrefix}hora lista para consultar ciudades offline.`
-                )
-            }
-
-            if (
-                error.message === 'INVALID_CITY'
-            ) {
-
-                return await responder(
-                    '⚠️ El nombre de la ciudad es demasiado largo.'
-                )
-            }
-
-            await responder(
-                '⚠️ No pude completar la consulta horaria. Intentá nuevamente.'
-            )
-
-        } catch {}
-
-    } finally {
-
-        procesando.delete(usuario)
+      return await axios.get('https://geocoding-api.open-meteo.com/v1/search',{
+        params:{name:ciudad,count:40,language:'es',format:'json'},timeout:CONFIG.timeout,
+        maxContentLength:1024*1024
+      })
+    } catch(e) {
+      if(i===1||!reintentar(e))throw e
+      await esperar(250)
     }
+  }
+}
+async function buscarCiudad(texto) {
+  const entrada=String(texto||'').trim()||'uruguay'
+  if(entrada.length>100||/[\u0000-\u001F\u007F]/.test(entrada))throw Error('INVALID_CITY')
+  const local=buscarLocal(entrada)
+  if(local)return local
+  const clave=normalizar(entrada)
+  if(mem.geo.has(clave))return mem.geo.get(clave)
+  if(mem.fallos.has(clave))return null
+  if(mem.consultas.has(clave))return mem.consultas.get(clave)
+  const consulta=(async()=>{
+    const [ciudad,...filtros]=partesConsulta(entrada)
+    const r=await geocoding(ciudad)
+    const candidatos=(Array.isArray(r.data?.results)?r.data.results:[]).filter(x=>
+      x.name&&zonaValida(x.timezone)&&filtros.every(f=>coincidePais(x.country,x.country_code,f)||
+      [x.admin1,x.admin2,x.admin3].some(y=>normalizar(y)===normalizar(f))))
+    candidatos.sort((a,b)=>{
+      const score=x=>(normalizar(x.name)===normalizar(ciudad)?4:0)+(!filtros.length&&x.country_code==='UY'?2:0)
+      return score(b)-score(a)
+    })
+    const x=candidatos[0]
+    if(!x){mem.fallos.set(clave,true);return null}
+    const lugar={nombre:x.name,pais:x.country||'',region:x.admin1||'',codigo:x.country_code||'',zona:x.timezone}
+    mem.geo.set(clave,lugar)
+    return lugar
+  })()
+  mem.consultas.set(clave,consulta)
+  try{return await consulta}finally{mem.consultas.delete(clave)}
+}
+function encolar(fn) {
+  if(mem.queue.length>=CONFIG.maxCola) return Promise.reject(Error('QUEUE_FULL'))
+  return new Promise((resolve,reject)=>{mem.queue.push({fn,resolve,reject});despachar()})
+}
+function despachar(){
+  while(mem.workers<CONFIG.maxConcurrent&&mem.queue.length){
+    const {fn,resolve,reject}=mem.queue.shift()
+    mem.workers++
+    Promise.resolve().then(fn).then(resolve,reject).finally(()=>{mem.workers--;despachar()})
+  }
 }
 
-// ============================================================
-// REGISTRO DEL PLUGIN
-// ============================================================
+// Diseño: íconos vectoriales, sin emojis en el Canvas.
+function fuentes(){
+  if(mem.fuentes)return mem.fuentes
+  let f='DejaVu Sans, sans-serif'
+  try{
+    const base=path.dirname(require.resolve('@fontsource/roboto/package.json'))
+    for(const peso of [400,700]){
+      for(const ext of ['woff2','woff']){
+        const p=path.join(base,'files','roboto-latin-'+peso+'-normal.'+ext)
+        if(fs.existsSync(p)&&GlobalFonts.registerFromPath(p,'Hora Roboto')){f='"Hora Roboto", DejaVu Sans, sans-serif';break}
+      }
+    }
+  }catch{}
+  mem.fuentes=f
+  return f
+}
+const W=1000, white='#FFFFFF', sub='#D7E5F5'
+function text(ctx,s,x,y,size=24,color=white,bold=false,align='left',width=0){
+  ctx.save();s=String(s??'').replace(/[\u0000-\u001f\u007f]/g,' ')
+  const font=()=>ctx.font=(bold?'700 ':'400 ')+size+'px '+fuentes()
+  font()
+  while(width&&ctx.measureText(s).width>width&&size>14){size--;font()}
+  if(width&&ctx.measureText(s).width>width){
+    const list=[...new Intl.Segmenter('es',{granularity:'grapheme'}).segment(s)].map(x=>x.segment)
+    while(list.length&&ctx.measureText(list.join('')+'…').width>width)list.pop()
+    s=list.join('')+'…'
+  }
+  ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(s,x,y);ctx.restore()
+}
+function panel(ctx,x,y,w,h,color='#FFFFFF12'){
+  ctx.beginPath();ctx.roundRect(x,y,w,h,26);ctx.fillStyle=color;ctx.fill()
+  ctx.strokeStyle='#FFFFFF20';ctx.lineWidth=1.5;ctx.stroke()
+}
+function fondo(h,momento){
+  const canvas=createCanvas(W,h),ctx=canvas.getContext('2d')
+  const g=ctx.createLinearGradient(0,0,W,h);g.addColorStop(0,momento.fondo);g.addColorStop(1,momento.secundario)
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,h)
+  return {canvas,ctx}
+}
+function line(ctx,x,y,x2,y2,c,w=2){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke()}
+function reloj(ctx,cx,cy,r,d){
+  const accent=d.momento.color
+  ctx.beginPath();ctx.arc(cx,cy,r,0,2*Math.PI);ctx.fillStyle='#0B162844';ctx.fill()
+  ctx.strokeStyle='#FFFFFF50';ctx.lineWidth=2;ctx.stroke()
+  for(let i=0;i<60;i++){
+    const a=i*Math.PI/30-Math.PI/2, p=i%5===0
+    line(ctx,cx+Math.cos(a)*r*(p?.83:.91),cy+Math.sin(a)*r*(p?.83:.91),
+      cx+Math.cos(a)*r*.95,cy+Math.sin(a)*r*.95,p?accent:'#FFFFFF70',p?3:1)
+  }
+  for(let n=1;n<=12;n++){
+    const a=n*Math.PI/6-Math.PI/2
+    text(ctx,n,cx+Math.cos(a)*r*.67,cy+Math.sin(a)*r*.67,Math.round(r*.135),white,true,'center')
+  }
+  const hand=(a,len,c,w)=>line(ctx,cx,cy,cx+Math.cos(a-Math.PI/2)*len,cy+Math.sin(a-Math.PI/2)*len,c,w)
+  hand((d.horas%12+d.minutos/60+d.segundos/3600)*Math.PI/6,r*.43,white,r*.045)
+  hand((d.minutos+d.segundos/60)*Math.PI/30,r*.65,white,r*.028)
+  hand(d.segundos*Math.PI/30,r*.76,accent,r*.012)
+  ctx.beginPath();ctx.arc(cx,cy,r*.045,0,Math.PI*2);ctx.fillStyle=accent;ctx.fill()
+}
+function iconoMomento(ctx,x,y,size,h,color){
+  const noche=h<5||h>=21
+  if(noche){
+    ctx.beginPath();ctx.arc(x,y,size*.38,.5,Math.PI*1.75)
+    ctx.quadraticCurveTo(x-size*.04,y+size*.02,x+size*.335,y+size*.18)
+    ctx.fillStyle=color;ctx.closePath();ctx.fill()
+  }else{
+    const r=size*.23
+    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()
+    for(let i=0;i<8;i++){const a=i*Math.PI/4;line(ctx,x+Math.cos(a)*r*1.45,y+Math.sin(a)*r*1.45,x+Math.cos(a)*r*1.9,y+Math.sin(a)*r*1.9,color,2.5)}
+  }
+}
+function diferenciaCorta(a,b){
+  const val=b.offset-a.offset, abs=Math.abs(val)
+  if(!val)return 'Misma hora'
+  return (val>0?'+':'−')+(Math.floor(abs/60)?Math.floor(abs/60)+' h':'')+(abs%60?(abs>=60?' ':'')+abs%60+' min':'')
+}
+function diaRelativo(a,b){
+  const dif=Math.round((Date.parse(b.fechaISO)-Date.parse(a.fechaISO))/86400000)
+  return dif===0?'Mismo día':dif===1?'Día siguiente':dif===-1?'Día anterior':(dif>0?'+':'')+dif+' días'
+}
+function tarjetaHora(d){
+  const H=850,{canvas,ctx}=fondo(H,d.momento)
+  const c=d.momento.color
+  text(ctx,'HORA LOCAL',44,43,21,c,true)
+  text(ctx,d.offsetTexto,956,43,21,sub,true,'right')
+  text(ctx,d.nombre,44,115,62,white,true,'left',912)
+  text(ctx,[d.region,d.pais].filter(Boolean).join(', '),46,172,27,sub,false,'left',908)
+  panel(ctx,44,218,912,392)
+  reloj(ctx,263,414,158,d)
+  text(ctx,d.hora,675,356,66,white,true,'center',470)
+  iconoMomento(ctx,675,449,65,d.horas,c)
+  text(ctx,d.momento.nombre,675,506,27,c,true,'center',440)
+  text(ctx,d.momento.saludo,675,549,22,sub,false,'center',450)
+  panel(ctx,44,635,912,142)
+  text(ctx,'FECHA LOCAL',67,665,19,sub,true)
+  text(ctx,d.fecha,67,706,30,white,true,'left',860)
+  text(ctx,d.zona,67,749,23,sub,false,'left',860)
+  text(ctx,'WHATSAPP-BOT',44,817,18,sub,true)
+  text(ctx,'Reloj al momento de la consulta',956,817,18,sub,false,'right')
+  return canvas.toBuffer('image/jpeg',89)
+}
+function tarjetaMundo(datos){
+  const columnas=2, rows=Math.ceil(datos.length/columnas), H=180+rows*373+60
+  const {canvas,ctx}=fondo(H,obtenerMomento(23)), base=datos[0]
+  text(ctx,'RELOJ MUNDIAL',42,55,45,white,true)
+  text(ctx,'Referencia: '+base.nombre,44,118,25,sub,false,'left',912)
+  datos.forEach((d,i)=>{
+    const x=44+(i%2)*465, y=157+Math.floor(i/2)*373, w=447, c=d.momento.color
+    panel(ctx,x,y,w,353,d.momento.secundario+'65')
+    text(ctx,d.nombre,x+20,y+30,30,white,true,'left',w-40)
+    text(ctx,d.pais,x+20,y+65,22,sub,false,'left',w-40)
+    reloj(ctx,x+100,y+175,76,d)
+    text(ctx,d.hora,x+301,y+148,39,white,true,'center',220)
+    iconoMomento(ctx,x+301,y+208,44,d.horas,c)
+    text(ctx,d.momento.nombre,x+301,y+246,19,c,true,'center',220)
+    text(ctx,d.dia+' · '+d.fechaISO,x+20,y+281,21,sub,false,'left',w-40)
+    text(ctx,d.offsetTexto,x+20,y+321,23,white,true)
+    text(ctx,i===0?'Referencia':diferenciaCorta(base,d),x+w-20,y+321,22,c,true,'right',215)
+  })
+  text(ctx,'WHATSAPP-BOT',44,H-31,18,sub,true)
+  text(ctx,'Mismo instante · Horas locales',956,H-31,18,sub,false,'right')
+  return canvas.toBuffer('image/jpeg',88)
+}
 
-handler.help = [
-    'hora',
-    'hora <ciudad>',
-    'hora <país>',
-    'hora mundo',
-    'hora lista',
-    'hora 12h <ciudad>',
-    'hora 24h <ciudad>',
-    'horamundo',
-    'diferencia <ciudad> | <ciudad>',
-    'sethora <ciudad>',
-    'mihora',
-    'menuhora'
-]
-
-handler.tags = ['utilidad']
-
-handler.command =
-    /^(hora|time|horamundo|menuhora|horamenu|horalista|diferencia|sethora|mihora)$/i
-
-handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
-
-console.log(
-    '[HORA ULTRA V2] Sistema horario cargado correctamente.'
-)
-
+function formatoHora(d){
+  return [d.bandera+' *'+d.nombre+'*'+(d.pais?' · '+d.pais:''),
+    '',d.momento.emoji+' *'+d.hora+'* · '+d.momento.nombre,
+    '📅 '+d.fecha,'🌐 '+d.offsetTexto+' · '+d.zona,'',d.momento.saludo].join('\n')
+}
+function formatoMundo(datos){
+  const a=datos[0]
+  return '🌎 *RELOJ MUNDIAL*\n\n'+datos.map((d,i)=>d.bandera+' *'+d.nombre+'* · '+d.hora+
+    '\n'+d.dia+' '+d.fechaISO+' · '+d.offsetTexto+(i?' · '+diferenciaCorta(a,d):'')).join('\n\n')+
+    (datos.length===2?'\n\n🔄 '+diferenciaTexto(a,datos[1])+'\n📅 '+diaRelativo(a,datos[1])+'.':'\n\n_Referencia: '+a.nombre+'._')
+}
+function menu(p){
+  return ['🕒 *HORA MUNDIAL*','',p+'hora Mercedes — hora local',p+'hora mundo — seis relojes',
+    p+'hora 12h México — AM/PM',p+'hora Uruguay | Japón — comparar',
+    p+'diferencia Nueva York | Madrid',p+'sethora Mercedes — guardar ubicación',
+    p+'mihora — tu hora',p+'sethora borrar — eliminar ubicación',p+'hora lista — ciudades offline',
+    '', '🌐 Para distinguir ciudades: '+p+'hora Córdoba, España'].join('\n')
+}
+function listaLugares(){
+  const paises=new Map()
+  for(const d of LUGARES){if(!paises.has(d.pais))paises.set(d.pais,new Set());paises.get(d.pais).add(d.nombre)}
+  return '🌐 *CIUDADES OFFLINE*\n\n'+[...paises].map(([p,c])=>'*'+p+'*\n'+[...c].join(', ')).join('\n\n')+
+    '\n\nTambién podés buscar otras ciudades.'
+}
+function separarCiudades(entrada){
+  if(entrada.includes('|'))return entrada.split('|').map(x=>x.trim()).filter(Boolean)
+  if(buscarLocal(entrada)||entrada.includes(','))return [entrada]
+  const palabras=entrada.split(/\s+/)
+  for(let i=1;i<palabras.length;i++){
+    const a=palabras.slice(0,i).join(' '),b=palabras.slice(i).join(' ')
+    if(buscarLocal(a)&&buscarLocal(b))return [a,b]
+  }
+  return [entrada]
+}
+async function reaccionar(conn,m,emoji){try{await conn.sendMessage(m.chat,{react:{text:emoji,key:m.key}})}catch{}}
+async function enviarResultado(conn,m,datos){
+  const caption=datos.length===1?formatoHora(datos[0]):formatoMundo(datos)
+  let image
+  if(CONFIG.imagenes){try{image=datos.length===1?tarjetaHora(datos[0]):tarjetaMundo(datos)}catch(e){console.warn('[HORA V3] Canvas:',e.message)}}
+  return conn.sendMessage(m.chat,image?{image,mimetype:'image/jpeg',caption}:{text:caption},{quoted:m})
+}
+const handler=async(m,{conn,text='',args=[],command='hora',usedPrefix='.',isOwner,isROwner,isAdmin})=>{
+  if(!m.chat?.endsWith('@g.us'))return
+  const cmd=normalizar(command), p=usedPrefix||'.'
+  let entrada=String(text||args.join(' ')).trim()
+  const responder=contenido=>conn.sendMessage(m.chat,{text:contenido},{quoted:m})
+  if(['menuhora','horamenu'].includes(cmd)||['menu','ayuda'].includes(normalizar(entrada)))return responder(menu(p))
+  let identidadActual
+  try{identidadActual=await identidad(conn,m)}catch{return}
+  const {principal,ids}=identidadActual
+  if(!principal)return
+  const exento=Boolean(isOwner||isROwner||isAdmin||m.fromMe||m.key?.fromMe)
+  if(!exento){
+    const last=Math.max(0,...ids.map(x=>mem.cooldown.get(x)||0)),resto=CONFIG.cooldown-(Date.now()-last)
+    if(resto>0){
+      if(ids.some(x=>mem.avisos.has(m.chat+'|'+x)))return reaccionar(conn,m,'⏳')
+      ids.forEach(x=>mem.avisos.set(m.chat+'|'+x,true))
+      return responder('⏳ Esperá *'+Math.ceil(resto/1000)+' segundos*.')
+    }
+  }
+  if(ids.some(x=>mem.enCurso.has(x)))return reaccionar(conn,m,'⏳')
+  ids.forEach(x=>mem.enCurso.add(x))
+  const recibido=Date.now()
+  try{
+    if(mem.workers>=CONFIG.maxConcurrent)void reaccionar(conn,m,'⏳')
+    const ok=await encolar(async()=>{
+      if(Date.now()-recibido>120000)throw Error('QUEUE_EXPIRED')
+      if(cmd==='horalista'||normalizar(entrada)==='lista'){await responder(listaLugares());return true}
+      if(cmd==='sethora'){
+        const estado=await leerBase(),guardado=obtenerGuardado(estado.datos,identidadActual)
+        if(!entrada){await responder(guardado?'📍 Tu ubicación: *'+guardado.nombre+', '+guardado.pais+'*.':'📍 Usá '+p+'sethora Mercedes');return false}
+        if(['borrar','eliminar'].includes(normalizar(entrada))){
+          await mutarBase((u,pares)=>ids.forEach(x=>{delete u[x];if(pares[pares[x]]===x)delete pares[pares[x]];delete pares[x]}))
+          await responder('🗑️ Ubicación eliminada.');return true
+        }
+        const lugar=await buscarCiudad(entrada)
+        if(!lugar){await responder('📍 No encontré esa ubicación. Indicá ciudad y país.');return false}
+        await mutarBase((u,pares)=>{
+          const pn=ids.find(x=>x.endsWith('@s.whatsapp.net')),lid=ids.find(x=>x.endsWith('@lid'))
+          if(pn&&lid){
+            for(const x of [pn,lid]){const previo=pares[x];if(previo&&pares[previo]===x)delete pares[previo];delete pares[x]}
+            pares[pn]=lid;pares[lid]=pn
+          }
+          const registro={...lugar,actualizado:new Date().toISOString()}
+          ids.forEach(x=>{u[x]=registro})
+        })
+        await responder(lugar.codigo?bandera(lugar.codigo)+' *'+lugar.nombre+'* · '+lugar.pais+'\n✅ Ubicación guardada. Consultala con '+p+'mihora':
+          '📍 *'+lugar.nombre+'*\n✅ Ubicación guardada. Consultala con '+p+'mihora')
+        return true
+      }
+      let formato=24
+      const match=entrada.match(/^(12h|24h|am\/pm)(?:\s+|$)/i)
+      if(match){formato=match[1].toLowerCase()==='24h'?24:12;entrada=entrada.slice(match[0].length).trim()}
+      let lugares=[]
+      if(cmd==='mihora'){
+        const {datos}=await leerBase(), guardado=obtenerGuardado(datos,identidadActual)
+        if(!guardado){await responder('📍 Guardá tu ubicación con '+p+'sethora Mercedes');return false}
+        lugares=[guardado]
+      }else if(cmd==='horamundo'||['mundo','mundial'].includes(normalizar(entrada))){
+        lugares=['uruguay','argentina','mexico','nueva york','espana','japon'].map(buscarLocal).filter(Boolean)
+      }else{
+        const nombres=separarCiudades(entrada||'uruguay')
+        if(!nombres.length||nombres.length>CONFIG.maxCiudades||(cmd==='diferencia'&&nombres.length!==2)){
+          await responder(cmd==='diferencia'?'🌎 Usá '+p+'diferencia Uruguay | Japón':'🌎 Podés comparar hasta 6 ciudades.');return false
+        }
+        await reaccionar(conn,m,'🔎')
+        // Secuencial dentro de cada trabajo: límite real de consultas simultáneas.
+        for(const nombre of nombres){
+          const lugar=await buscarCiudad(nombre)
+          if(!lugar){await responder('📍 No encontré *'+nombre.slice(0,100)+'*. Probá con ciudad y país.');return false}
+          lugares.push(lugar)
+        }
+      }
+      const instante=new Date(),datos=lugares.map(l=>obtenerHora(l,instante,formato))
+      await enviarResultado(conn,m,datos)
+      await reaccionar(conn,m,datos.length===1?datos[0].momento.emoji:'🌎')
+      return true
+    })
+    if(ok&&!exento)ids.forEach(x=>mem.cooldown.set(x,Date.now()))
+  }catch(e){
+    console.error('[HORA V3]',e.response?.status||e.code||e.message)
+    await reaccionar(conn,m,'❌')
+    const mensajes={INVALID_CITY:'📍 Escribí un nombre de ciudad válido (máximo 100 caracteres).',
+      QUEUE_FULL:'⏳ Hay muchas consultas en espera. Probá en unos segundos.',
+      QUEUE_EXPIRED:'⏳ La consulta tardó demasiado. Volvé a intentarlo.',
+      DB_READ_ONLY:'⚠️ No pude escribir la base de ubicaciones. Los datos existentes no se modificaron.'}
+    await responder(mensajes[e.message]||'⚠️ No pude completar la consulta. Probá '+p+'hora lista para ver las ciudades disponibles sin internet.').catch(()=>{})
+  }finally{ids.forEach(x=>mem.enCurso.delete(x))}
+}
+handler.help=['hora','hora <ciudad>','hora <país>','hora mundo','hora lista','hora 12h <ciudad>','hora 24h <ciudad>','horamundo','diferencia <ciudad> | <ciudad>','sethora <ciudad>','mihora','menuhora']
+handler.tags=['utilidad']
+handler.command=/^(hora|time|horamundo|menuhora|horamenu|horalista|diferencia|sethora|mihora)$/i
+handler.group=true
 export default handler

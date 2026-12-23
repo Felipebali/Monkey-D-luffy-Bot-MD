@@ -1,48 +1,26 @@
-
-// 📂 plugins/juegos-opciones.js
-// 🤖 WHATSAPP-BOT
-// 🎲 OPCIONES WORLD ULTRA V3.0
-// ✨ Emoji Challenge Edition
-
+/**
+ * OPCIONES WORLD V4.0 — EMOJI QUEST
+ * Node.js 24 · Baileys ESM · lru-cache
+ * Compatible con global.db.data.optionWorld.
+ * 144 desafíos · 6 categorías · 3 niveles.
+ */
 import { randomInt } from 'node:crypto'
+import { LRUCache } from 'lru-cache'
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    aviso: 15000,
-    error: 3500,
-    avisoPartida: 5000,
-    esperaPista: 8000,
-    esperaEnvio: 15000,
-    maxHistoriales: 1000,
-    maxRanking: 10
-}
-
+const CONFIG = Object.freeze({
+    aviso:15000, error:3500, avisoPartida:5000, esperaPista:8000,
+    esperaEnvio:15000, maxHistoriales:1000, maxRanking:10, metaTTL:20000,
+    maxPartidas:300
+})
 const NIVELES = {
-    facil: {
-        nombre: '🟢 Fácil',
-        tiempo: 30000,
-        puntos: 10
-    },
-    normal: {
-        nombre: '🟡 Normal',
-        tiempo: 25000,
-        puntos: 20
-    },
-    dificil: {
-        nombre: '🔴 Difícil',
-        tiempo: 20000,
-        puntos: 30
-    }
+    facil:{nombre:'🟢 Fácil',tiempo:30000,puntos:10},
+    normal:{nombre:'🟡 Normal',tiempo:25000,puntos:20},
+    dificil:{nombre:'🔴 Difícil',tiempo:20000,puntos:30}
 }
-
-// ============================================================
-// 🎲 BASE DE DATOS — 72 PREGUNTAS
-// 4 preguntas por dificultad en cada categoría.
-// ============================================================
-
+const CATEGORIAS = {
+    comidas:'🍔 Comidas',animales:'🐾 Animales',objetos:'🔧 Objetos',
+    personajes:'🎭 Personajes',peliculas:'🎬 Películas y series',frases:'💬 Frases y refranes'
+}
 const BANCO = {
 
     // 🍔 COMIDAS
@@ -160,1508 +138,730 @@ const BANCO = {
     ]
 }
 
-// ============================================================
-// 📚 PREPARAR PREGUNTAS
-// ============================================================
+const EXTRA = {
+  "comidas": [
+    [
+      [
+        "Manzana",
+        "🍎"
+      ],
+      [
+        "Sandía",
+        "🍉"
+      ],
+      [
+        "Queso",
+        "🧀"
+      ],
+      [
+        "Galletitas",
+        "🍪",
+        [
+          "galletas"
+        ]
+      ]
+    ],
+    [
+      [
+        "Empanada",
+        "🥟"
+      ],
+      [
+        "Pancho",
+        "🌭",
+        [
+          "hot dog",
+          "perrito caliente"
+        ]
+      ],
+      [
+        "Donas",
+        "🍩",
+        [
+          "donut",
+          "dona"
+        ]
+      ],
+      [
+        "Palomitas de maíz",
+        "🍿",
+        [
+          "pochoclos",
+          "pop"
+        ]
+      ]
+    ],
+    [
+      [
+        "Milanesa con papas",
+        "🥩🍞🍟"
+      ],
+      [
+        "Dulce de leche",
+        "🥛🍯🇺🇾"
+      ],
+      [
+        "Tostada con mermelada",
+        "🍞🍓"
+      ],
+      [
+        "Mate con bizcochos",
+        "🧉🥐"
+      ]
+    ]
+  ],
+  "animales": [
+    [
+      [
+        "Conejo",
+        "🐰"
+      ],
+      [
+        "Zorro",
+        "🦊"
+      ],
+      [
+        "Foca",
+        "🦭"
+      ],
+      [
+        "Koala",
+        "🐨"
+      ]
+    ],
+    [
+      [
+        "Jirafa",
+        "🦒"
+      ],
+      [
+        "Pavo real",
+        "🦚"
+      ],
+      [
+        "Flamenco",
+        "🦩"
+      ],
+      [
+        "Canguro",
+        "🦘"
+      ]
+    ],
+    [
+      [
+        "Carpincho",
+        "🌿💧🐹",
+        [
+          "capibara"
+        ]
+      ],
+      [
+        "Búho nocturno",
+        "🌙🦉",
+        [
+          "buho"
+        ]
+      ],
+      [
+        "Tortuga marina",
+        "🐢🌊"
+      ],
+      [
+        "Abeja reina",
+        "🐝👑"
+      ]
+    ]
+  ],
+  "objetos": [
+    [
+      [
+        "Llave",
+        "🔑"
+      ],
+      [
+        "Linterna",
+        "🔦"
+      ],
+      [
+        "Mochila",
+        "🎒"
+      ],
+      [
+        "Martillo",
+        "🔨"
+      ]
+    ],
+    [
+      [
+        "Auriculares",
+        "🎧",
+        [
+          "audifonos"
+        ]
+      ],
+      [
+        "Candado",
+        "🔒"
+      ],
+      [
+        "Calculadora",
+        "🧮🔢"
+      ],
+      [
+        "Serrucho",
+        "🪚"
+      ]
+    ],
+    [
+      [
+        "Máquina de escribir",
+        "⌨️📄🕰️"
+      ],
+      [
+        "Botiquín",
+        "🩹💊🧰"
+      ],
+      [
+        "Detector de metales",
+        "🧲🔍🪙"
+      ],
+      [
+        "Despertador",
+        "🛏️⏰🌅"
+      ]
+    ]
+  ],
+  "personajes": [
+    [
+      [
+        "Sonic",
+        "🦔💨💙"
+      ],
+      [
+        "Mario",
+        "🍄👨🏻‍🔧🔴"
+      ],
+      [
+        "Pikachu",
+        "⚡🐭💛"
+      ],
+      [
+        "Hulk",
+        "💚💪"
+      ]
+    ],
+    [
+      [
+        "Dora la exploradora",
+        "🎒🗺️🐒",
+        [
+          "dora"
+        ]
+      ],
+      [
+        "Elsa",
+        "❄️👸🏻"
+      ],
+      [
+        "Rapunzel",
+        "🏰💇‍♀️"
+      ],
+      [
+        "Shrek",
+        "🟢👹🏰"
+      ]
+    ],
+    [
+      [
+        "Willy Wonka",
+        "🍫🎩🏭"
+      ],
+      [
+        "Robin Hood",
+        "🏹🌳💰"
+      ],
+      [
+        "Alicia",
+        "🐇🕰️🎩",
+        [
+          "alicia en el pais de las maravillas"
+        ]
+      ],
+      [
+        "Capitán Garfio",
+        "🏴‍☠️🪝"
+      ]
+    ]
+  ],
+  "peliculas": [
+    [
+      [
+        "Frozen",
+        "❄️☃️👸"
+      ],
+      [
+        "Cars",
+        "🏎️🚗🏁"
+      ],
+      [
+        "Toy Story",
+        "🤠🚀🧸"
+      ],
+      [
+        "Moana",
+        "🌊⛵🌺",
+        [
+          "vaiana"
+        ]
+      ]
+    ],
+    [
+      [
+        "Ratatouille",
+        "🐀👨‍🍳🍲"
+      ],
+      [
+        "Coco",
+        "🎸💀🌼"
+      ],
+      [
+        "Los Increíbles",
+        "🦸‍♀️🦸‍♂️👨‍👩‍👧‍👦"
+      ],
+      [
+        "Kung Fu Panda",
+        "🐼🥋"
+      ]
+    ],
+    [
+      [
+        "El origen",
+        "💤🌀🏙️",
+        [
+          "inception"
+        ]
+      ],
+      [
+        "Interestelar",
+        "🚀🪐⏳",
+        [
+          "interstellar"
+        ]
+      ],
+      [
+        "E.T.",
+        "👽🚲🌕",
+        [
+          "et",
+          "el extraterrestre"
+        ]
+      ],
+      [
+        "La vida es bella",
+        "❤️🎞️🎭"
+      ]
+    ]
+  ],
+  "frases": [
+    [
+      [
+        "A dormir",
+        "🛏️😴"
+      ],
+      [
+        "Buena suerte",
+        "🍀🤞"
+      ],
+      [
+        "Feliz cumpleaños",
+        "🎉🎂"
+      ],
+      [
+        "Buen viaje",
+        "🧳✈️"
+      ]
+    ],
+    [
+      [
+        "En boca cerrada no entran moscas",
+        "🤐🪰"
+      ],
+      [
+        "Perro que ladra no muerde",
+        "🐕🗣️🚫🦷"
+      ],
+      [
+        "De tal palo, tal astilla",
+        "🪵🪓"
+      ],
+      [
+        "La unión hace la fuerza",
+        "🤝💪"
+      ]
+    ],
+    [
+      [
+        "El que mucho abarca, poco aprieta",
+        "🤲📦🤏"
+      ],
+      [
+        "Como Pedro por su casa",
+        "🚶🏠😎"
+      ],
+      [
+        "No hay mal que por bien no venga",
+        "🌧️➡️🌈"
+      ],
+      [
+        "Cría cuervos y te sacarán los ojos",
+        "🐦‍⬛🪺👀"
+      ]
+    ]
+  ]
+}
 
-const PREGUNTAS = Object.entries(BANCO).flatMap(
-
-    ([categoria, lista]) => lista.map(
-
-        ([name, hint, nombres], i) => ({
-
-            id: categoria + ':' + i,
-            categoria,
-            name,
-            hint,
-            nombres: nombres || [],
-            nivel: Object.keys(NIVELES)[Math.floor(i / 4)]
-        })
-    )
-)
-
-// ============================================================
-// 💾 SISTEMA DE PARTIDAS
-// ============================================================
-
-const partidas = new Map()
-const recientes = new Map()
-const avisos = new Map()
-
-const own = (obj, key) =>
-    Object.prototype.hasOwnProperty.call(obj, key)
-
-// ============================================================
-// 🎲 FUNCIONES ALEATORIAS
-// ============================================================
-
-const elegir = lista =>
-    lista[randomInt(lista.length)]
-
-function mezclar(lista) {
-
-    const r = [...lista]
-
-    for (let i = r.length - 1; i > 0; i--) {
-
-        const j = randomInt(i + 1)
-
-        const temp = r[i]
-
-        r[i] = r[j]
-
-        r[j] = temp
+// Conservar IDs y dificultad de las 72 preguntas originales.
+const PREGUNTAS = Object.entries(BANCO).flatMap(([categoria, lista]) => {
+    const niveles=Object.keys(NIVELES)
+    return [
+        ...lista.map(([name,hint,nombres],i)=>({id:categoria+':'+i,categoria,name,hint,nombres:nombres||[],nivel:niveles[Math.floor(i/4)]})),
+        ...EXTRA[categoria].flatMap((items,n)=>items.map(([name,hint,nombres],i)=>({
+            id:categoria+':extra:'+n+':'+i,categoria,name,hint,nombres:nombres||[],nivel:niveles[n]
+        })))
+    ]
+})
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k)
+const cache=(max,ttl)=>new LRUCache({max,ttl})
+const KEY=Symbol.for('whatsapp-bot.opciones.v4')
+if(!globalThis[KEY])globalThis[KEY]={
+    partidas:new Map(), recientes:cache(CONFIG.maxHistoriales,7*86400000),
+    avisos:cache(5000,CONFIG.aviso), mensajes:cache(20000,120000),
+    metadata:new WeakMap(), vigilancia:null
+}
+const mem=globalThis[KEY], partidas=mem.partidas
+function esGrupo(m){return Boolean(m?.isGroup&&String(m.chat).endsWith('@g.us'))}
+function juegosActivos(chat){const c=global.db?.data?.chats?.[chat];return Boolean(c?.games&&c.juegos!==false)}
+function normalizar(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim()}
+function jid(v,domain){
+    let s=String(v||'').trim().replace(/:\d+@/,'@').replace(/@c\.us$/,'@s.whatsapp.net')
+    if(domain&&/^\+?\d+$/.test(s))s=s.replace(/^\+/,'')+'@'+domain
+    return /^\d+@(s\.whatsapp\.net|lid)$/.test(s)?s:''
+}
+const storedJid=v=>jid(v,'s.whatsapp.net')
+const ids=(...v)=>[...new Set(v.flat(Infinity).map(x=>jid(x)).filter(Boolean))]
+const compatible=r=>r.length>0&&r.length<=2&&r.filter(x=>x.endsWith('@lid')).length<=1&&r.filter(x=>x.endsWith('@s.whatsapp.net')).length<=1
+function aliases(p){return typeof p==='string'?ids(p):ids(p?.id,p?.jid,jid(p?.lid,'lid'),jid(p?.phoneNumber,'s.whatsapp.net'),jid(p?.pn,'s.whatsapp.net'),p?.participant,p?.participantAlt)}
+function mezclar(a){const out=[...a];for(let i=out.length-1;i>0;i--){const j=randomInt(i+1);[out[i],out[j]]=[out[j],out[i]]}return out}
+function limite(fn,ms){
+    let timer
+    return Promise.race([Promise.resolve().then(fn),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('TIMEOUT')),ms)})]).finally(()=>clearTimeout(timer))
+}
+function grupoCache(conn){
+    let s=mem.metadata.get(conn)
+    if(!s){s={datos:cache(250,CONFIG.metaTTL),pendientes:new Map()};mem.metadata.set(conn,s)}
+    return s
+}
+function metaDisponible(conn,chat,e){
+    if(Array.isArray(e.groupMetadata?.participants)&&e.groupMetadata.participants.length)return e.groupMetadata
+    if(Array.isArray(e.participants)&&e.participants.length)return {participants:e.participants}
+    return grupoCache(conn).datos.get(chat)||{}
+}
+async function metadata(conn,chat,e){
+    const local=metaDisponible(conn,chat,e)
+    if(Array.isArray(local.participants))return local
+    const s=grupoCache(conn)
+    if(s.pendientes.has(chat))return s.pendientes.get(chat)
+    if(typeof conn.groupMetadata!=='function')return {}
+    const p=limite(()=>conn.groupMetadata(chat),3500).then(m=>{if(Array.isArray(m?.participants))s.datos.set(chat,m);return m||{}}).catch(()=>({}))
+    s.pendientes.set(chat,p)
+    try{return await p}finally{s.pendientes.delete(chat)}
+}
+function contexto(m){
+    if(m.msg?.contextInfo||m.contextInfo)return m.msg?.contextInfo||m.contextInfo
+    let raw=m.message||{}
+    for(let i=0;i<6;i++){
+        const child=raw.ephemeralMessage?.message||raw.viewOnceMessage?.message||raw.viewOnceMessageV2?.message||raw.viewOnceMessageV2Extension?.message||raw.documentWithCaptionMessage?.message
+        if(!child)break
+        raw=child
     }
-
+    return Object.values(raw).find(v=>v&&typeof v==='object'&&v.contextInfo)?.contextInfo||{}
+}
+function autor(m){
+    const k=m.key||{},principal=jid(k.participant||m.sender)
+    if(!principal)return []
+    const refs=ids(principal,m.sender,m.senderAlt,k.participantAlt,jid(m.senderPn,'s.whatsapp.net'),jid(m.senderLid,'lid'),jid(k.participantPn,'s.whatsapp.net'),jid(k.participantLid,'lid'))
+    return compatible(refs)?refs:[principal]
+}
+function objetivo(m){
+    const c=contexto(m),mention=ids(m.mentionedJid||[],c.mentionedJid||[])[0]
+    if(mention)return [mention]
+    const q=m.quoted||{},k=q.key||{},chat=q.chat||k.remoteJid||c.remoteJid
+    if(!chat||chat===m.chat){
+        const refs=ids(q.sender,q.participant,k.participant,k.participantAlt,q.senderAlt,jid(q.senderPn,'s.whatsapp.net'),jid(q.senderLid,'lid'),c.stanzaId&&c.quotedMessage&&c.participant)
+        if(refs.length)return compatible(refs)?refs:[refs[0]]
+    }
+    return autor(m)
+}
+function resolver(refs,meta){
+    if(!compatible(refs))return {ids:refs.slice(0,1),who:refs[0]||''}
+    const miembros=Array.isArray(meta?.participants)?meta.participants:[]
+    const matches=miembros.filter(p=>aliases(p).some(x=>refs.includes(x)))
+    let all=refs,member=null
+    if(matches.length===1){
+        const combined=ids(refs,aliases(matches[0]))
+        if(compatible(combined)){all=combined;member=matches[0]}
+    }
+    const suf=meta?.addressingMode==='lid'?'@lid':meta?.addressingMode==='pn'?'@s.whatsapp.net':''
+    const who=(suf&&aliases(member).find(x=>x.endsWith(suf)))||jid(typeof member==='string'?member:member?.id)||refs[0]
+    return {ids:all,who}
+}
+function registro(chat){
+    const db=global.db?.data
+    if(!db)throw new Error('DB no disponible')
+    if(!db.optionWorld||typeof db.optionWorld!=='object'||Array.isArray(db.optionWorld))db.optionWorld={}
+    if(!db.optionWorld[chat]||typeof db.optionWorld[chat]!=='object'||Array.isArray(db.optionWorld[chat]))db.optionWorld[chat]={partidas:0,acertadas:0,usuarios:{}}
+    const r=db.optionWorld[chat]
+    if(!r.usuarios||typeof r.usuarios!=='object'||Array.isArray(r.usuarios))r.usuarios={}
     return r
 }
-
-// ============================================================
-// 🔤 NORMALIZAR TEXTO
-// ============================================================
-
-function normalizar(v) {
-
-    return String(v || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
+const numero=v=>Number.isFinite(Number(v))?Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,Math.trunc(Number(v)))):0
+const suma=(a,b)=>Math.min(Number.MAX_SAFE_INTEGER,numero(a)+numero(b))
+const vacio=()=>({puntos:0,victorias:0,errores:0,racha:0,mejorRacha:0})
+function limpiarStats(obj){
+    const v=obj&&typeof obj==='object'?obj:{}
+    for(const campo of Object.keys(vacio()))v[campo]=numero(v[campo])
+    v.mejorRacha=Math.max(v.mejorRacha,v.racha)
+    return v
 }
-
-// ============================================================
-// 👤 NORMALIZAR IDENTIFICADORES
-// ============================================================
-
-function jid(v) {
-
-    const s = String(v || '')
-        .trim()
-        .replace(/:\d+@/, '@')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (/^\d+$/.test(s)) {
-
-        return s + '@s.whatsapp.net'
+function estadistica(r,refs,crear=false){
+    if(!refs.length)return null
+    const existentes=Object.keys(r.usuarios).filter(k=>refs.includes(storedJid(k)))
+    const canonical=refs.find(x=>x.endsWith('@s.whatsapp.net'))||refs[0]
+    if(!existentes.length&&!crear)return {key:canonical,u:vacio()}
+    // Unir solo identidades respaldadas por el mensaje o la metadata.
+    const principal=existentes.find(k=>storedJid(k)===canonical)||existentes[0]
+    let u=limpiarStats(principal?r.usuarios[principal]:vacio())
+    const vistos=new Set([r.usuarios[principal],u])
+    for(const k of existentes){
+        const other=r.usuarios[k]
+        if(vistos.has(other))continue
+        vistos.add(other)
+        const v=limpiarStats(other)
+        for(const f of ['puntos','victorias','errores'])u[f]=suma(u[f],v[f])
+        u.racha=Math.max(u.racha,v.racha)
+        u.mejorRacha=Math.max(u.mejorRacha,v.mejorRacha,u.racha)
     }
-
-    return /^\d+@(s\.whatsapp\.net|lid)$/.test(s)
-
-        ? s
-
-        : null
+    for(const k of existentes)if(k!==canonical)delete r.usuarios[k]
+    r.usuarios[canonical]=u
+    return {key:canonical,u}
 }
-
-// ============================================================
-// 🛡️ VALIDAR GRUPO
-// ============================================================
-
-function esGrupo(m) {
-
-    return Boolean(
-
-        m &&
-
-        m.isGroup &&
-
-        String(m.chat).endsWith('@g.us')
-    )
-}
-
-// ============================================================
-// 🎮 CONTROL DE MINIJUEGOS
-// ============================================================
-
-function juegosActivos(chat) {
-
-    const db = global.db
-
-    const c =
-        db &&
-        db.data &&
-        db.data.chats &&
-        db.data.chats[chat]
-
-    return Boolean(
-
-        c &&
-
-        c.games &&
-
-        c.juegos !== false
-    )
-}
-
-// ============================================================
-// ⚠️ AVISO UNIFICADO
-// ============================================================
-
-async function avisarDesactivados(m, conn, p = '.') {
-
-    const ahora = Date.now()
-
-    for (const [chat, t] of avisos) {
-
-        if (ahora - t >= CONFIG.aviso) {
-
-            avisos.delete(chat)
-        }
+function reconciliar(r,meta){
+    const members=Array.isArray(meta?.participants)?meta.participants:[]
+    const counts=new Map()
+    for(const p of members)for(const a of aliases(p))counts.set(a,(counts.get(a)||0)+1)
+    for(const p of members){
+        const refs=aliases(p)
+        if(compatible(refs)&&refs.every(x=>counts.get(x)===1))estadistica(r,refs,false)
     }
-
-    if (avisos.has(m.chat)) return
-
-    avisos.set(m.chat, ahora)
-
-    try {
-
-        await conn.sendMessage(
-
-            m.chat,
-
-            {
-                text: `🎮 *Los minijuegos están desactivados.*
-
-💡 Usá *${p}juegos* para activarlos.`
-            },
-
-            { quoted: m }
-        )
-
-    } catch {}
 }
-
-function responder(conn, m, text, mentions = []) {
-
-    if (!juegosActivos(m.chat)) return
-
-    return conn.sendMessage(
-
-        m.chat,
-
-        {
-            text,
-            mentions
-        },
-
-        { quoted: m }
-    )
-}
-
-// ============================================================
-// 🔗 IDENTIDAD PN / LID
-// ============================================================
-
-function identidad(m, extra, id = m.sender) {
-
-    const principal = jid(id)
-
-    if (!principal) return []
-
-    const ids = new Set([principal])
-
-    if (principal === jid(m.sender)) {
-
-        for (const v of [
-
-            m.senderPn,
-
-            m.senderLid,
-
-            m.key && m.key.participantAlt
-
-        ]) {
-
-            const alt = jid(v)
-
-            if (alt) ids.add(alt)
-        }
-    }
-
-    const members =
-
-        extra.groupMetadata &&
-
-        extra.groupMetadata.participants
-
-    if (Array.isArray(members)) {
-
-        for (const member of members) {
-
-            if (!member) continue
-
-            const values = [
-
-                member.id,
-
-                member.jid,
-
-                member.lid,
-
-                member.phoneNumber
-
-            ].map(jid).filter(Boolean)
-
-            if (values.some(v => ids.has(v))) {
-
-                for (const v of values) {
-
-                    ids.add(v)
-                }
-            }
-        }
-    }
-
-    return [...ids]
-}
-
-// ============================================================
-// 💾 ESTADÍSTICAS PERSISTENTES
-// ============================================================
-
-function registro(chat) {
-
-    if (!global.db || !global.db.data) {
-
-        throw new Error('Base de datos no disponible')
-    }
-
-    const db = global.db.data
-
-    if (
-
-        !db.optionWorld ||
-
-        typeof db.optionWorld !== 'object'
-
-    ) {
-
-        db.optionWorld = {}
-    }
-
-    if (!db.optionWorld[chat]) {
-
-        db.optionWorld[chat] = {
-
-            partidas: 0,
-
-            acertadas: 0,
-
-            usuarios: {}
-        }
-    }
-
-    const r = db.optionWorld[chat]
-
-    if (
-
-        !r.usuarios ||
-
-        typeof r.usuarios !== 'object'
-
-    ) {
-
-        r.usuarios = {}
-    }
-
-    return r
-}
-
-function numero(v) {
-
-    return Number.isFinite(Number(v))
-
-        ? Math.max(0, Number(v))
-
-        : 0
-}
-
-function estadistica(r, ids, crear = false) {
-
-    const existentes = Object.keys(r.usuarios)
-
-        .filter(k => ids.includes(jid(k)))
-
-    const key =
-
-        existentes.find(k =>
-            jid(k).endsWith('@s.whatsapp.net')
-        ) ||
-
-        existentes[0] ||
-
-        ids.find(v =>
-            v.endsWith('@s.whatsapp.net')
-        ) ||
-
-        ids[0]
-
-    if (!key) return null
-
-    if (!own(r.usuarios, key)) {
-
-        const inicial = {
-
-            puntos: 0,
-
-            victorias: 0,
-
-            errores: 0,
-
-            racha: 0,
-
-            mejorRacha: 0
-        }
-
-        if (!crear) return inicial
-
-        r.usuarios[key] = inicial
-    }
-
-    return r.usuarios[key]
-}
-
-// ============================================================
-// 🏅 SISTEMA DE RANGOS
-// ============================================================
-
-function rango(p) {
-
-    if (p >= 3000) return '👑 Leyenda Emoji'
-
-    if (p >= 1500) return '💎 Maestro'
-
-    if (p >= 750) return '🔥 Experto'
-
-    if (p >= 300) return '⭐ Avanzado'
-
-    if (p >= 100) return '🎯 Explorador'
-
+function rango(p){
+    if(p>=3000)return '👑 Leyenda Emoji'
+    if(p>=1500)return '💎 Maestro'
+    if(p>=750)return '🔥 Experto'
+    if(p>=300)return '⭐ Avanzado'
+    if(p>=100)return '🎯 Explorador'
     return '🌱 Principiante'
 }
-
-// ============================================================
-// 🧠 PREGUNTAS SIN REPETICIONES
-// ============================================================
-
-function pregunta(chat, categoria, nivel) {
-
-    const pool = PREGUNTAS.filter(q =>
-
-        (!categoria || q.categoria === categoria) &&
-
-        (!nivel || q.nivel === nivel)
-    )
-
-    let h = recientes.get(chat) || {
-
-        usadas: new Set(),
-
-        ultima: null
-    }
-
-    let libres = pool.filter(q =>
-
-        !h.usadas.has(q.id)
-    )
-
-    // Reiniciar el ciclo cuando no queden preguntas.
-
-    if (!libres.length) {
-
-        for (const q of pool) {
-
-            h.usadas.delete(q.id)
-        }
-
-        libres = pool.filter(q =>
-
-            q.id !== h.ultima
-        )
-
-        if (!libres.length) libres = pool
-    }
-
-    const q = elegir(libres)
-
-    h.usadas.add(q.id)
-
-    h.ultima = q.id
-
-    recientes.delete(chat)
-
-    recientes.set(chat, h)
-
-    while (recientes.size > CONFIG.maxHistoriales) {
-
-        recientes.delete(
-            recientes.keys().next().value
-        )
-    }
-
+function pregunta(chat,categoria,nivel){
+    const pool=PREGUNTAS.filter(q=>(!categoria||q.categoria===categoria)&&(!nivel||q.nivel===nivel))
+    let h=mem.recientes.get(chat)||{usadas:new Set(),ultima:null}
+    let libres=pool.filter(q=>!h.usadas.has(q.id))
+    if(!libres.length){for(const q of pool)h.usadas.delete(q.id);libres=pool.filter(q=>q.id!==h.ultima);if(!libres.length)libres=pool}
+    const q=libres[randomInt(libres.length)]
+    h.usadas.add(q.id);h.ultima=q.id;mem.recientes.set(chat,h)
     return q
 }
-
-// ============================================================
-// 🔀 GENERAR ALTERNATIVAS
-// ============================================================
-
-function alternativas(q) {
-
-    const otras = mezclar(
-
-        PREGUNTAS.filter(v =>
-
-            v.categoria === q.categoria &&
-
-            v.id !== q.id &&
-
-            v.hint !== q.hint
-        )
-    )
-
-    return mezclar([
-
-        q,
-
-        ...otras.slice(0, 3)
-    ])
-}
-
-// ============================================================
-// 🧹 CERRAR PARTIDA
-// ============================================================
-
-function cerrar(chat, g) {
-
-    if (!g || partidas.get(chat) !== g) {
-
-        return false
+const formas=q=>[q.name,...q.nombres].map(normalizar).filter(Boolean)
+function alternativas(q){
+    const used=new Set(formas(q)),result=[q]
+    const pool=mezclar(PREGUNTAS.filter(v=>v.categoria===q.categoria&&v.id!==q.id&&v.hint!==q.hint))
+    for(const v of pool){
+        const words=formas(v)
+        if(words.some(w=>used.has(w)))continue
+        result.push(v);for(const w of words)used.add(w)
+        if(result.length===4)break
     }
-
-    clearTimeout(g.timeout)
-
-    clearTimeout(g.pendiente)
-
-    clearInterval(g.vigilancia)
-
-    partidas.delete(chat)
-
+    return mezclar(result)
+}
+function cerrar(chat,g){
+    if(!g||partidas.get(chat)!==g)return false
+    clearTimeout(g.timeout);clearTimeout(g.pendiente);partidas.delete(chat)
+    if(!partidas.size&&mem.vigilancia){clearInterval(mem.vigilancia);mem.vigilancia=null}
     return true
 }
-
-// ============================================================
-// ⏰ TIEMPO AGOTADO
-// ============================================================
-
-async function expirar(chat, g, conn) {
-
-    if (!cerrar(chat, g) || !juegosActivos(chat)) {
-
-        return
-    }
-
-    try {
-
-        await conn.sendMessage(
-
-            chat,
-
-            {
-                text: `⏰ *¡TIEMPO AGOTADO!*
-
-🎯 Era *${g.q.name}* ${g.q.hint}
-
-> OPCIONES WORLD ULTRA V3`
-            },
-
-            { quoted: g.message }
-        )
-
-    } catch {}
+function vigilar(){
+    if(mem.vigilancia)return
+    mem.vigilancia=setInterval(()=>{
+        for(const [chat,g] of partidas)if(!juegosActivos(chat))cerrar(chat,g)
+    },500)
+    mem.vigilancia.unref?.()
 }
-
-// ============================================================
-// 📋 MENÚ PRINCIPAL
-// ============================================================
-
-function menu(p) {
-
-    return `╭━━〔 🎲 *OPCIONES WORLD ULTRA* 〕━━╮
-┃ 72 desafíos • 6 categorías
-┃ ${p}opcion — Jugar al azar
-┃ ${p}opcion comidas
-┃ ${p}opcion animales
-┃ ${p}opcion objetos
-┃ ${p}opcion personajes
-┃ ${p}opcion peliculas
-┃ ${p}opcion frases
-┃ ${p}opcion facil / normal / dificil
-┃ ${p}opcion comidas dificil
-┃ ${p}opcion pista
-┃ ${p}opcion estado
-┃ ${p}opcion ranking
-┃ ${p}opcion perfil [@tag]
-┃ ${p}opcion cancelar (admin/owner)
-╰━━━━━━━━━━━━━━━━━━╯
-
-🟢 Fácil: 30s / 10 pts
-🟡 Normal: 25s / 20 pts
-🔴 Difícil: 20s / 30 pts
-
-⚡ +5 pts si acertás en 5s.
-🔥 Bonus por racha desde 3 victorias.
-💡 Una pista elimina dos opciones y reduce los puntos base a la mitad.
-
-> 🐾 WHATSAPP-BOT`
+async function enviar(conn,chat,text,mentions=[],quoted=null){
+    const content={text}
+    if(mentions.length)content.mentions=[...new Set(mentions)]
+    return limite(()=>conn.sendMessage(chat,content,quoted?{quoted}:undefined),CONFIG.esperaEnvio)
 }
-
-// ============================================================
-// 🚀 HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (m, extra = {}) => {
-
-    const conn = extra.conn
-
-    if (!conn || !esGrupo(m)) return
-
-    const p = extra.usedPrefix || '.'
-
-    const chat = m.chat
-
-    // ========================================================
-    // 🎮 COMPROBAR ESTADO
-    // ========================================================
-
-    if (!juegosActivos(chat)) {
-
-        cerrar(chat, partidas.get(chat))
-
-        return avisarDesactivados(m, conn, p)
-    }
-
-    const texto = normalizar(
-
-        typeof extra.text === 'string'
-
-            ? extra.text
-
-            : (extra.args || []).join(' ')
-    )
-
-    const tokens = texto.split(' ').filter(Boolean)
-
-    const accion = tokens[0] || ''
-
-    let g = partidas.get(chat)
-
-    try {
-
-        // ====================================================
-        // 📋 MENÚ Y AYUDA
-        // ====================================================
-
-        if (
-
-            [
-                'menuopcion',
-                'menuopciones'
-            ].includes(
-                String(extra.command).toLowerCase()
-            ) ||
-
-            [
-                'menu',
-                'ayuda',
-                'categorias',
-                'help'
-            ].includes(accion)
-
-        ) {
-
-            return responder(conn, m, menu(p))
-        }
-
-        // ====================================================
-        // 🏆 RANKING
-        // ====================================================
-
-        if (['ranking', 'top', 'tabla'].includes(accion)) {
-
-            const lista = Object.entries(
-                registro(chat).usuarios
-            )
-
-                .filter(([k, u]) =>
-
-                    jid(k) &&
-
-                    u &&
-
-                    numero(u.puntos) > 0
-                )
-
-                .sort((a, b) =>
-
-                    numero(b[1].puntos) -
-                    numero(a[1].puntos) ||
-
-                    numero(b[1].victorias) -
-                    numero(a[1].victorias)
-                )
-
-                .slice(0, CONFIG.maxRanking)
-
-            const ranking = lista.map(([k, u], i) =>
-
-                `${i + 1}. @${jid(k).split('@')[0]} — ${numero(u.puntos)} pts | ${numero(u.victorias)} aciertos`
-
-            ).join('\n')
-
-            return responder(
-
-                conn,
-
-                m,
-
-                `🏆 *RANKING DE OPCIONES*
-
-${ranking || 'Todavía no hay ganadores.'}`,
-
-                lista.map(([k]) => jid(k))
-            )
-        }
-
-        // ====================================================
-        // 👤 PERFIL DEL JUGADOR
-        // ====================================================
-
-        if (['perfil', 'stats', 'puntos'].includes(accion)) {
-
-            const target = jid(
-
-                (m.mentionedJid || [])[0] ||
-
-                (m.quoted && m.quoted.sender) ||
-
-                m.sender
-            )
-
-            if (!target) return
-
-            const u = estadistica(
-
-                registro(chat),
-
-                identidad(m, extra, target)
-            )
-
-            return responder(
-
-                conn,
-
-                m,
-
-                `👤 *PERFIL DE OPCIONES*
-
-@${target.split('@')[0]}
-${rango(numero(u.puntos))}
-
-⭐ Puntos: ${numero(u.puntos)}
-🏆 Aciertos: ${numero(u.victorias)}
-❌ Errores: ${numero(u.errores)}
-🔥 Racha: ${numero(u.racha)}
-⚡ Mejor racha: ${numero(u.mejorRacha)}`,
-
-                [target]
-            )
-        }
-
-        // Comprobar vencimiento de partida.
-
-        if (
-
-            g &&
-
-            g.messageId &&
-
-            Date.now() >= g.expira
-
-        ) {
-
-            await expirar(chat, g, conn)
-
-            g = partidas.get(chat)
-        }
-
-        if (!juegosActivos(chat)) return
-
-        // ====================================================
-        // 🛑 CANCELAR PARTIDA
-        // ====================================================
-
-        if (['cancelar', 'stop', 'terminar'].includes(accion)) {
-
-            if (!(
-
-                extra.isAdmin ||
-
-                extra.isOwner ||
-
-                extra.isROwner ||
-
-                m.fromMe
-
-            )) {
-
-                return responder(
-
-                    conn,
-
-                    m,
-
-                    '🚫 Solo admins y owners pueden cancelar.'
-                )
+async function responder(conn,m,text,mentions=[]){if(juegosActivos(m.chat))return enviar(conn,m.chat,text,mentions,m)}
+async function aviso(m,conn,p){
+    if(mem.avisos.has(m.chat))return
+    mem.avisos.set(m.chat,true)
+    try{await enviar(conn,m.chat,'🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *'+p+'juegos* para activarlos.',[],m)}catch{}
+}
+async function expirar(chat,g,conn){
+    if(!cerrar(chat,g)||!juegosActivos(chat))return
+    try{await enviar(conn,chat,'⏰ *Tiempo agotado*\n\nLa respuesta era *'+g.q.name+'* '+g.q.hint,[],g.message)}catch{}
+}
+function menu(p){
+    return ['🎲 *EMOJI QUEST*','144 desafíos · 6 categorías','','*Jugar*',p+'opcion — Al azar',p+'opcion comidas dificil','','*Categorías*',
+        'comidas · animales · objetos','personajes · peliculas · frases','','*Dificultades*','🟢 Fácil · 30s · 10 pts','🟡 Normal · 25s · 20 pts','🔴 Difícil · 20s · 30 pts','',
+        '*Durante el juego*',p+'opcion pista · estado',''+p+'opcion cancelar (admin/owner)','', '*Tu progreso*',p+'opcion ranking',p+'opcion perfil [@usuario]','',
+        '⚡ +5 pts en 5s · 🔥 Bonus de racha desde 3','💡 La pista elimina dos opciones y divide los puntos base.'].join('\n')
+}
+function textoPregunta(g){
+    const n=NIVELES[g.q.nivel],opts=g.options.map((v,i)=>String.fromCharCode(65+i)+' · '+v.name).join('\n')
+    return '🎲 *EMOJI QUEST*\n'+CATEGORIAS[g.q.categoria]+'  ·  '+n.nombre+'\n\n'+g.q.hint+'\n\n'+opts+
+        '\n\n⏳ '+n.tiempo/1000+'s  ·  ⭐ '+n.puntos+' pts\n\n_Respondé citando con A–D, 1–4 o el nombre._'
+}
+function reloj(g){return Math.max(0,Math.ceil((g.expira-Date.now())/1000))}
+function cita(m){
+    const q=m.quoted||{},c=contexto(m),chat=q.chat||q.key?.remoteJid||c.remoteJid
+    if(chat&&chat!==m.chat)return ''
+    return q.key?.id||q.id||q.stanzaId||c.stanzaId||''
+}
+function indice(g,raw){
+    const respuesta=normalizar(raw)
+    if(/^[1-4]$/.test(respuesta))return Number(respuesta)-1
+    if(/^[a-d]$/.test(respuesta))return 'abcd'.indexOf(respuesta)
+    return g.options.findIndex(v=>formas(v).includes(respuesta))
+}
+const handler=async(m,e={})=>{
+    const conn=e.conn
+    if(!conn||!esGrupo(m))return
+    const chat=m.chat,p=e.usedPrefix||'.'
+    if(!juegosActivos(chat)){cerrar(chat,partidas.get(chat));return aviso(m,conn,p)}
+    const tokens=normalizar(typeof e.text==='string'?e.text:(e.args||[]).join(' ')).split(' ').filter(Boolean),accion=tokens[0]||''
+    let g=partidas.get(chat)
+    try{
+        if(['menuopcion','menuopciones'].includes(String(e.command).toLowerCase())||['menu','ayuda','categorias','help'].includes(accion))return responder(conn,m,menu(p))
+        if(['ranking','top','tabla','perfil','stats','puntos'].includes(accion)){
+            const meta=await metadata(conn,chat,e)
+            if(!juegosActivos(chat))return
+            const r=registro(chat)
+            if(['ranking','top','tabla'].includes(accion)){
+                reconciliar(r,meta)
+                const lista=Object.entries(r.usuarios).filter(([k,u])=>storedJid(k)&&numero(u?.puntos)>0).sort((a,b)=>numero(b[1].puntos)-numero(a[1].puntos)||numero(b[1].victorias)-numero(a[1].victorias)||a[0].localeCompare(b[0])).slice(0,CONFIG.maxRanking)
+                const tags=lista.map(([k])=>resolver([storedJid(k)],meta).who)
+                const lines=lista.map(([k,u],i)=>(['🥇','🥈','🥉'][i]||String(i+1)+'.')+' @'+tags[i].split('@')[0]+'\n    '+numero(u.puntos)+' pts · '+numero(u.victorias)+' aciertos').join('\n')
+                return responder(conn,m,'🏆 *RANKING EMOJI QUEST*\n\n'+(lines||'Todavía no hay ganadores.')+'\n\n_Clasificación del grupo._',tags)
             }
-
-            return responder(
-
-                conn,
-
-                m,
-
-                cerrar(chat, g)
-
-                    ? '🛑 Partida cancelada.'
-
-                    : '🎲 No hay partida activa.'
-            )
+            const rtarget=resolver(objetivo(m),meta)
+            if(!rtarget.who)return
+            const {u}=estadistica(r,rtarget.ids,false)
+            const total=suma(u.victorias,u.errores),precision=total?Math.round(u.victorias/total*100):0
+            return responder(conn,m,'👤 *PERFIL EMOJI QUEST*\n@'+rtarget.who.split('@')[0]+' · '+rango(u.puntos)+'\n\n⭐ '+u.puntos+' puntos\n🏆 '+u.victorias+' aciertos · ❌ '+u.errores+' errores\n🎯 '+precision+'% de aciertos\n🔥 Racha: '+u.racha+' · Récord: '+u.mejorRacha,[rtarget.who])
         }
-
-        // ====================================================
-        // 📊 ESTADO DE PARTIDA
-        // ====================================================
-
-        if (['estado', 'partida'].includes(accion)) {
-
-            return responder(
-
-                conn,
-
-                m,
-
-                !g
-
-                    ? '🎲 No hay partida activa.'
-
-                    : !g.messageId
-
-                        ? '⏳ Preparando pregunta...'
-
-                        : `🎲 *PARTIDA ACTIVA*
-
-Categoría: ${g.q.categoria}
-Nivel: ${NIVELES[g.q.nivel].nombre}
-⏳ ${Math.ceil(Math.max(0, g.expira - Date.now()) / 1000)}s
-💡 Pista: ${g.pista ? 'Usada' : 'Disponible después de 8s'}`
-            )
+        if(g?.messageId&&Date.now()>=g.expira){await expirar(chat,g,conn);g=partidas.get(chat)}
+        if(!juegosActivos(chat))return
+        if(['cancelar','stop','terminar'].includes(accion)){
+            if(!(e.isAdmin||e.isOwner||e.isROwner||m.fromMe||m.key?.fromMe))return responder(conn,m,'🚫 Solo admins y owners pueden cancelar.')
+            return responder(conn,m,cerrar(chat,g)?'🛑 Partida cancelada.':'🎲 No hay partida activa.')
         }
-
-        // ====================================================
-        // 💡 SISTEMA DE PISTAS
-        // ====================================================
-
-        if (['pista', 'hint', 'ayudita'].includes(accion)) {
-
-            if (!g || !g.messageId) {
-
-                return responder(
-
-                    conn,
-
-                    m,
-
-                    '🎲 No hay pregunta activa.'
-                )
-            }
-
-            if (g.pista) return
-
-            if (Date.now() - g.inicio < CONFIG.esperaPista) {
-
-                return responder(
-
-                    conn,
-
-                    m,
-
-                    '⏳ Esperá 8 segundos desde el inicio.'
-                )
-            }
-
-            const incorrectas = mezclar(
-
-                g.options
-
-                    .map((v, i) => ({ v, i }))
-
-                    .filter(x => x.v.id !== g.q.id)
-            )
-
-            const restantes = [
-
-                g.correcta,
-
-                incorrectas[0].i
-
-            ].sort((a, b) => a - b)
-
-            g.pista = true
-
-            const opcionesPista = restantes.map(i =>
-
-                `${i + 1}. ${g.options[i].name} (${String.fromCharCode(65 + i)})`
-
-            ).join('\n')
-
-            const msg = await responder(
-
-                conn,
-
-                m,
-
-                `💡 *PISTA*
-
-${opcionesPista}
-
-⭐ Puntos base reducidos a la mitad.
-
-Citá esta pista o la pregunta.`
-            )
-
-            if (
-
-                partidas.get(chat) === g &&
-
-                juegosActivos(chat)
-
-            ) {
-
-                g.pistaId =
-
-                    msg &&
-
-                    msg.key &&
-
-                    msg.key.id
-            }
-
+        if(['estado','partida'].includes(accion)){
+            return responder(conn,m,!g?'🎲 No hay partida activa.':!g.messageId?'⏳ Preparando pregunta…':'🎲 *PARTIDA ACTIVA*\n'+CATEGORIAS[g.q.categoria]+' · '+NIVELES[g.q.nivel].nombre+'\n⏳ '+reloj(g)+'s · 💡 '+(g.pista?'Pista usada':g.pistaPending?'Enviando pista':'Pista disponible después de 8s'))
+        }
+        if(['pista','hint','ayudita'].includes(accion)){
+            if(!g?.messageId)return responder(conn,m,'🎲 No hay pregunta activa.')
+            if(g.pista||g.pistaPending)return
+            if(Date.now()-g.inicio<CONFIG.esperaPista)return responder(conn,m,'⏳ Esperá 8 segundos desde el inicio.')
+            const incorrectas=mezclar(g.options.map((_,i)=>i).filter(i=>i!==g.correcta))
+            const restantes=[g.correcta,incorrectas[0]].sort((a,b)=>a-b)
+            g.pistaPending=true
+            try{
+                const msg=await responder(conn,m,'💡 *PISTA 50/50*\n\n'+restantes.map(i=>String.fromCharCode(65+i)+' · '+g.options[i].name).join('\n')+'\n\n⭐ Mitad de los puntos base.\n_Citá la pista o la pregunta._')
+                if(msg&&partidas.get(chat)===g&&juegosActivos(chat)&&Date.now()<g.expira){g.pista=true;g.restantes=restantes;g.pistaId=msg.key?.id||''}
+            }catch{}finally{g.pistaPending=false}
             return
         }
-
-        // ====================================================
-        // 🌍 CATEGORÍA Y DIFICULTAD
-        // ====================================================
-
-        const filtros = tokens.filter(t =>
-
-            ![
-                'jugar',
-                'azar',
-                'random',
-                'mundial'
-            ].includes(t)
-        )
-
-        const categoria = filtros.find(t =>
-
-            own(BANCO, t)
-        )
-
-        const nivel = filtros.find(t =>
-
-            own(NIVELES, t)
-        )
-
-        if (
-
-            filtros.some(t =>
-
-                !own(BANCO, t) &&
-
-                !own(NIVELES, t)
-            ) ||
-
-            filtros.length > 2 ||
-
-            new Set(filtros).size !== filtros.length ||
-
-            filtros.filter(t => own(BANCO, t)).length > 1 ||
-
-            filtros.filter(t => own(NIVELES, t)).length > 1
-
-        ) {
-
-            return responder(conn, m, menu(p))
-        }
-
-        // ====================================================
-        // 🔒 EVITAR PARTIDAS SIMULTÁNEAS
-        // ====================================================
-
-        if (g) {
-
-            if (
-
-                Date.now() - g.ultimoAviso >=
-
-                CONFIG.avisoPartida
-
-            ) {
-
-                g.ultimoAviso = Date.now()
-
-                return responder(
-
-                    conn,
-
-                    m,
-
-                    '⚠️ Ya hay una partida en curso.'
-                )
-            }
-
-            return
-        }
-
-        // ====================================================
-        // 🎲 PREPARAR PREGUNTA
-        // ====================================================
-
+        const filtros=tokens.filter(t=>!['jugar','azar','random','mundial'].includes(t))
+        const categoria=filtros.find(t=>own(BANCO,t)),nivel=filtros.find(t=>own(NIVELES,t))
+        if(filtros.some(t=>!own(BANCO,t)&&!own(NIVELES,t))||filtros.length>2||new Set(filtros).size!==filtros.length||filtros.filter(t=>own(BANCO,t)).length>1||filtros.filter(t=>own(NIVELES,t)).length>1)return responder(conn,m,menu(p))
+        if(g){if(Date.now()-g.ultimoAviso>=CONFIG.avisoPartida){g.ultimoAviso=Date.now();return responder(conn,m,'⚠️ Ya hay una partida en curso.')}return}
+        if(partidas.size>=CONFIG.maxPartidas)return responder(conn,m,'⏳ Hay muchas partidas activas. Probá en unos segundos.')
         registro(chat)
-
-        const q = pregunta(chat, categoria, nivel)
-
-        const options = alternativas(q)
-
-        const nivelInfo = NIVELES[q.nivel]
-
-        g = {
-
-            q,
-
-            options,
-
-            correcta: options.findIndex(v =>
-
-                v.id === q.id
-            ),
-
-            pista: false,
-
-            errores: new Map(),
-
-            ultimoError: 0,
-
-            ultimoAviso: Date.now()
-        }
-
-        // Reservar la partida antes de enviar.
-
-        partidas.set(chat, g)
-
-        // Vigilar si los juegos se desactivan.
-
-        g.vigilancia = setInterval(() => {
-
-            if (!juegosActivos(chat)) {
-
-                cerrar(chat, g)
-            }
-
-        }, 500)
-
-        g.vigilancia.unref()
-
-        // Evitar partidas bloqueadas por envíos pendientes.
-
-        g.pendiente = setTimeout(
-
-            () => cerrar(chat, g),
-
-            CONFIG.esperaEnvio
-        )
-
-        g.pendiente.unref()
-
-        // ====================================================
-        // 📤 ENVIAR PREGUNTA
-        // ====================================================
-
-        try {
-
-            const lista = options.map((v, i) =>
-
-                `┃ *${i + 1}.* ${v.name} (${String.fromCharCode(65 + i)})`
-
-            ).join('\n')
-
-            const msg = await conn.sendMessage(
-
-                chat,
-
-                {
-                    text: `╭━━〔 🎲 *OPCIONES WORLD ULTRA* 〕━━╮
-┃ 📚 ${q.categoria}
-┃ ${nivelInfo.nombre}
-┃
-┃         ${q.hint}
-┃
-${lista}
-╰━━━━━━━━━━━━━━━━━━╯
-
-⏳ ${nivelInfo.tiempo / 1000}s | ⭐ ${nivelInfo.puntos} pts
-
-💡 Citá este mensaje con número, letra o nombre.
-
-> 🐾 Emoji Challenge Edition`
-                }
-            )
-
-            // Verificar después del envío.
-
-            if (
-
-                partidas.get(chat) !== g ||
-
-                !juegosActivos(chat)
-
-            ) {
-
-                cerrar(chat, g)
-
-                return
-            }
-
-            if (!msg || !msg.key || !msg.key.id) {
-
-                cerrar(chat, g)
-
-                return
-            }
-
-            clearTimeout(g.pendiente)
-
-            g.message = msg
-
-            g.messageId = msg.key.id
-
-            g.inicio = Date.now()
-
-            g.expira = g.inicio + nivelInfo.tiempo
-
-            const r = registro(chat)
-
-            r.partidas = numero(r.partidas) + 1
-
-            // =================================================
-            // ⏰ TEMPORIZADOR
-            // =================================================
-
-            g.timeout = setTimeout(() => {
-
-                expirar(chat, g, conn)
-
-                    .catch(() => {})
-
-            }, nivelInfo.tiempo)
-
-            g.timeout.unref()
-
-        } catch (err) {
-
-            cerrar(chat, g)
-
-            throw err
-        }
-
-    } catch (err) {
-
-        console.error('[OPCIONES]', err.message)
-
-        try {
-
-            await responder(
-
-                conn,
-
-                m,
-
-                '❌ No se pudo ejecutar el juego.'
-            )
-
-        } catch {}
+        const q=pregunta(chat,categoria,nivel),options=alternativas(q)
+        g={q,options,correcta:options.findIndex(v=>v.id===q.id),pista:false,pistaPending:false,restantes:null,
+            errores:cache(1000,CONFIG.error),ultimoError:0,ultimoAviso:Date.now(),meta:metaDisponible(conn,chat,e)}
+        partidas.set(chat,g);vigilar()
+        g.pendiente=setTimeout(()=>cerrar(chat,g),CONFIG.esperaEnvio);g.pendiente.unref?.()
+        // Precargar metadata sin retrasar la pregunta. Las respuestas nunca dependen de red.
+        if(!Array.isArray(g.meta?.participants))metadata(conn,chat,e).then(meta=>{if(partidas.get(chat)===g)g.meta=meta}).catch(()=>{})
+        try{
+            const msg=await enviar(conn,chat,textoPregunta(g))
+            if(partidas.get(chat)!==g||!juegosActivos(chat)||!msg?.key?.id){cerrar(chat,g);return}
+            clearTimeout(g.pendiente);g.message=msg;g.messageId=msg.key.id;g.inicio=Date.now();g.expira=g.inicio+NIVELES[q.nivel].tiempo
+            const r=registro(chat);r.partidas=suma(r.partidas,1)
+            g.timeout=setTimeout(()=>expirar(chat,g,conn).catch(()=>{}),NIVELES[q.nivel].tiempo);g.timeout.unref?.()
+        }catch(err){cerrar(chat,g);throw err}
+    }catch(err){
+        console.error('[OPCIONES V4]',err?.message||'Error')
+        try{await responder(conn,m,'❌ No pude ejecutar el juego. Probá otra vez.')}catch{}
     }
 }
-
-// ============================================================
-// 🎯 VERIFICACIÓN AUTOMÁTICA DE RESPUESTAS
-// ============================================================
-
-handler.before = async (m, extra = {}) => {
-
-    const conn = extra.conn
-
-    if (!conn || !esGrupo(m)) return
-
-    const chat = m.chat
-
-    const g = partidas.get(chat)
-
-    if (!g) return
-
-    // ========================================================
-    // 🎮 VERIFICAR ESTADO DE JUEGOS
-    // ========================================================
-
-    if (!juegosActivos(chat)) {
-
-        cerrar(chat, g)
-
-        // No avisar por mensajes normales.
-
-        return
-    }
-
-    if (
-
-        !g.messageId ||
-
-        m.fromMe ||
-
-        typeof m.text !== 'string' ||
-
-        !m.quoted
-
-    ) {
-
-        return
-    }
-
-    // ========================================================
-    // 💬 VALIDAR MENSAJE CITADO
-    // ========================================================
-
-    const citado =
-
-        (m.quoted.key && m.quoted.key.id) ||
-
-        m.quoted.id ||
-
-        m.quoted.stanzaId
-
-    if (
-
-        !citado ||
-
-        (
-            citado !== g.messageId &&
-
-            citado !== g.pistaId
-        )
-
-    ) {
-
-        return
-    }
-
-    const raw = m.text.trim()
-
-    // Ignorar comandos y mensajes demasiado largos.
-
-    if (
-
-        !raw ||
-
-        raw.length > 160 ||
-
-        /^[.!#/$]/.test(raw) ||
-
-        (
-            extra.usedPrefix &&
-
-            raw.startsWith(extra.usedPrefix)
-        )
-
-    ) {
-
-        return
-    }
-
-    // Verificar tiempo restante.
-
-    if (Date.now() >= g.expira) {
-
-        return expirar(chat, g, conn)
-    }
-
-    // ========================================================
-    // 🔤 INTERPRETAR RESPUESTA
-    // ========================================================
-
-    const respuesta = normalizar(raw)
-
-    const indice =
-
-        /^[1-4]$/.test(respuesta)
-
-            ? Number(respuesta) - 1
-
-            : /^[a-d]$/.test(respuesta)
-
-                ? 'abcd'.indexOf(respuesta)
-
-                : g.options.findIndex(v =>
-
-                    [
-
-                        v.name,
-
-                        ...v.nombres
-
-                    ].some(n =>
-
-                        normalizar(n) === respuesta
-                    )
-                )
-
-    // Ignorar mensajes que no sean alternativas válidas.
-
-    if (indice < 0) return
-
-    const ids = identidad(m, extra)
-
-    const sender = jid(m.sender)
-
-    if (!sender || !ids.length) return
-
-    try {
-
-        const r = registro(chat)
-
-        const u = estadistica(r, ids, true)
-
-        const ahora = Date.now()
-
-        // ====================================================
-        // 🏆 RESPUESTA CORRECTA
-        // ====================================================
-
-        if (indice === g.correcta) {
-
-            // Cerrar antes de asignar puntos.
-            // Evita dos ganadores simultáneos.
-
-            if (
-
-                !cerrar(chat, g) ||
-
-                !juegosActivos(chat)
-
-            ) {
-
-                return
-            }
-
-            const segundos = Math.max(
-
-                0,
-
-                ahora - g.inicio
-
-            ) / 1000
-
-            const base = NIVELES[g.q.nivel].puntos
-
-            // Actualizar rachas.
-
-            u.racha = numero(u.racha) + 1
-
-            u.mejorRacha = Math.max(
-
-                numero(u.mejorRacha),
-
-                u.racha
-            )
-
-            // ⚡ Bonificación de velocidad.
-
-            const bonus = segundos <= 5
-
-                ? 5
-
-                : 0
-
-            // 🔥 Bonificación por racha.
-
-            const racha = u.racha >= 3
-
-                ? Math.min(20, u.racha * 2)
-
-                : 0
-
-            // 💡 Reducir puntos si utilizó pista.
-
-            const puntos =
-
-                (
-                    g.pista
-
-                        ? Math.floor(base / 2)
-
-                        : base
-                ) +
-
-                bonus +
-
-                racha
-
-            // Guardar estadísticas.
-
-            u.puntos = numero(u.puntos) + puntos
-
-            u.victorias = numero(u.victorias) + 1
-
-            r.acertadas = numero(r.acertadas) + 1
-
-            // =================================================
-            // 🎉 MENSAJE DE GANADOR
-            // =================================================
-
-            return await responder(
-
-                conn,
-
-                m,
-
-                `╭━━〔 🏆 *¡CORRECTO!* 〕━━╮
-┃ 👑 @${sender.split('@')[0]}
-┃ 🎯 ${g.q.name} ${g.q.hint}
-┃ ⚡ ${segundos.toFixed(1)}s
-┃ ⭐ +${puntos} puntos
-┃ 🔥 Racha: ${u.racha}
-┃ 🏅 ${rango(u.puntos)}
-╰━━━━━━━━━━━━━━━━━━╯
-
-Total: *${u.puntos} pts*${bonus ? '\n⚡ Bonus velocidad: +5' : ''}${racha ? '\n🔥 Bonus racha: +' + racha : ''}`,
-
-                [sender]
-            )
+handler.before=async(m,e={})=>{
+    const conn=e.conn
+    if(!conn||!esGrupo(m))return
+    const chat=m.chat,g=partidas.get(chat)
+    if(!g)return
+    if(!juegosActivos(chat)){cerrar(chat,g);return}
+    if(!g.messageId||m.fromMe||m.key?.fromMe||typeof m.text!=='string')return
+    const citado=cita(m)
+    if(!citado||(citado!==g.messageId&&citado!==g.pistaId))return
+    const raw=m.text.trim()
+    if(!raw||raw.length>160||/^[.!#/$]/.test(raw)||(typeof e.usedPrefix==='string'&&e.usedPrefix&&raw.startsWith(e.usedPrefix)))return
+    if(Date.now()>=g.expira)return expirar(chat,g,conn)
+    const i=indice(g,raw)
+    if(i<0||i>=g.options.length||(g.pista&&g.restantes&&!g.restantes.includes(i)))return
+    const current=metaDisponible(conn,chat,e),meta=Array.isArray(current.participants)?current:g.meta
+    const person=resolver(autor(m),meta)
+    if(!person.who||!person.ids.length)return
+    const id=m.key?.id||m.id,key=id?chat+':'+id:''
+    if(key&&mem.mensajes.has(key))return
+    if(key)mem.mensajes.set(key,true)
+    try{
+        const r=registro(chat),ahora=Date.now()
+        if(i===g.correcta){
+            if(!cerrar(chat,g)||!juegosActivos(chat))return
+            const {u}=estadistica(r,person.ids,true)
+            const segundos=Math.max(0,ahora-g.inicio)/1000,base=NIVELES[g.q.nivel].puntos
+            u.racha=suma(u.racha,1);u.mejorRacha=Math.max(u.mejorRacha,u.racha)
+            const bonus=segundos<=5?5:0,racha=u.racha>=3?Math.min(20,u.racha*2):0
+            const puntos=(g.pista?Math.floor(base/2):base)+bonus+racha
+            u.puntos=suma(u.puntos,puntos);u.victorias=suma(u.victorias,1);r.acertadas=suma(r.acertadas,1)
+            return responder(conn,m,'🏆 *¡CORRECTO!*\n👑 @'+person.who.split('@')[0]+'\n\n'+g.q.hint+' *'+g.q.name+'*\n⚡ '+segundos.toFixed(1)+'s · ⭐ +'+puntos+' pts\n🔥 Racha: '+u.racha+(bonus?' · +5 velocidad':'')+(racha?' · +'+racha+' racha':'')+'\n\nTotal: *'+u.puntos+' pts* · '+rango(u.puntos),[person.who])
         }
-
-        // ====================================================
-        // ❌ RESPUESTA INCORRECTA
-        // ====================================================
-
-        const key = Object.keys(r.usuarios).find(k =>
-
-            r.usuarios[k] === u
-
-        ) || sender
-
-        // Antispam individual.
-
-        if (
-
-            ahora - (g.errores.get(key) || 0) <
-
-            CONFIG.error
-
-        ) {
-
-            return
-        }
-
-        g.errores.set(key, ahora)
-
-        u.errores = numero(u.errores) + 1
-
-        // Perder racha al equivocarse.
-
-        u.racha = 0
-
-        // Antispam general del grupo.
-
-        if (
-
-            ahora - g.ultimoError <
-
-            CONFIG.error
-
-        ) {
-
-            return
-        }
-
-        g.ultimoError = ahora
-
-        return await responder(
-
-            conn,
-
-            m,
-
-            `❌ ¡Incorrecto!
-
-⏳ Quedan *${Math.ceil((g.expira - ahora) / 1000)}s*.`
-        )
-
-    } catch (err) {
-
-        console.error(
-
-            '[OPCIONES] Respuesta:',
-
-            err.message
-        )
-    }
+        // Una respuesta errónea por usuario cada 3,5s, incluyendo alias PN/LID.
+        if(person.ids.some(x=>g.errores.has(x)))return
+        const {u,key:canonical}=estadistica(r,person.ids,true)
+        if(g.errores.has(canonical))return
+        for(const x of ids(person.ids,canonical))g.errores.set(x,true)
+        u.errores=suma(u.errores,1);u.racha=0
+        if(ahora-g.ultimoError<CONFIG.error)return
+        g.ultimoError=ahora
+        return responder(conn,m,'❌ Incorrecto. · ⏳ '+reloj(g)+'s restantes.')
+    }catch(err){console.error('[OPCIONES V4] Respuesta:',err?.message||'Error')}
 }
-
-// ============================================================
-// ⚙️ REGISTRO DEL PLUGIN
-// ============================================================
-
-handler.help = [
-
-    'opcion',
-
-    'varios',
-
-    'plato',
-
-    'menuopcion',
-
-    'menuopciones'
-]
-
-handler.command = handler.help
-
-handler.tags = ['juegos']
-
-handler.group = true
-
-handler.register = false
-
-handler.limit = false
-
-handler.admin = false
-
-handler.owner = false
-
-handler.rowner = false
-
-handler.botAdmin = false
-
+handler.help=['opcion','varios','plato','menuopcion','menuopciones']
+handler.command=handler.help
+handler.tags=['juegos']
+handler.group=true
 export default handler

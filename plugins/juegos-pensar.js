@@ -1,8 +1,8 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — BOLA MÁGICA V2.1
- * Mystic Edition
+ * WHATSAPP-BOT — BOLA MÁGICA V3.0
+ * Mystic Oracle Edition
  * ============================================================
  * 68 respuestas.
  * 8 categorías.
@@ -23,9 +23,12 @@ import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
 
-const usados = new Map()
-const procesando = new Set()
-const avisos = new Map()
+const claveMemoria = Symbol.for('whatsapp-bot.bola-magica.v3')
+if (!globalThis[claveMemoria]) globalThis[claveMemoria] = {
+    usados: new Map(), procesando: new Set(), avisos: new Map(), vistos: new Map()
+}
+const { usados, procesando, avisos, vistos } = globalThis[claveMemoria]
+const colores = { amor: '#F472B6', dinero: '#FBBF24', suerte: '#34D399', amistad: '#60A5FA', decision: '#22D3EE', persona: '#C084FC', picante: '#FB7185', general: '#A78BFA' }
 
 const COOLDOWN_AVISO = 15000
 
@@ -434,8 +437,8 @@ function obtenerRespuesta(chat, categoria) {
             randomInt(disponibles.length)
         ]
 
-    historial.push(respuesta)
-
+    return { respuesta, confirmar() {
+    historial = [...historial, respuesta]
     usados.delete(clave)
 
     usados.set(
@@ -452,7 +455,7 @@ function obtenerRespuesta(chat, categoria) {
         )
     }
 
-    return respuesta
+    } }
 }
 
 // ============================================================
@@ -537,8 +540,15 @@ function dividirTexto(
 
     ctx.font = `bold ${size}px ${FUENTE}`
 
-    const palabras =
-        String(contenido).split(/\s+/)
+    const palabras = String(contenido).split(/\s+/).flatMap(p => {
+        const partes = []; let trozo = '';
+        for (const c of p) {
+            if (trozo && ctx.measureText(trozo + c).width > ancho) { partes.push(trozo); trozo = ''; }
+            trozo += c;
+        }
+        if (trozo) partes.push(trozo);
+        return partes;
+    })
 
     const lineas = []
 
@@ -654,6 +664,7 @@ function crearImagen(
     emocion
 ) {
 
+    const acento = colores[categoria] || colores.general
     const W = 900
 
     const H = 1000
@@ -697,7 +708,7 @@ function crearImagen(
     // ✨ ESTRELLAS DECORATIVAS
     // ========================================================
 
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 64; i++) {
 
         ctx.globalAlpha =
             randomInt(15, 65) / 100
@@ -731,7 +742,7 @@ function crearImagen(
         35
     )
 
-    ctx.strokeStyle = '#A78BFA'
+    ctx.strokeStyle = acento
 
     ctx.lineWidth = 3
 
@@ -751,7 +762,7 @@ function crearImagen(
 
     texto(
         ctx,
-        'MYSTIC EDITION',
+        'MYSTIC ORACLE EDITION',
         450, 150,
         24,
         '#C4B5FD'
@@ -783,7 +794,7 @@ function crearImagen(
 
     esfera.addColorStop(
         0.3,
-        '#C084FC'
+        acento
     )
 
     esfera.addColorStop(
@@ -796,7 +807,7 @@ function crearImagen(
         '#251044'
     )
 
-    ctx.shadowColor = '#A855F7'
+    ctx.shadowColor = acento
 
     ctx.shadowBlur = 45
 
@@ -906,7 +917,7 @@ function crearImagen(
 
     ctx.fill()
 
-    ctx.strokeStyle = '#A78BFA'
+    ctx.strokeStyle = acento
 
     ctx.lineWidth = 2
 
@@ -965,7 +976,7 @@ function crearImagen(
 
     texto(
         ctx,
-        'WHATSAPP-BOT • MYSTIC EDITION',
+        'WHATSAPP-BOT • MYSTIC ORACLE EDITION',
         450, 930,
         20,
         '#C4B5FD'
@@ -1026,11 +1037,21 @@ const handler = async (
     // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
-    if (procesando.has(m.sender)) return
+    const bloqueo = m.chat
+    if (procesando.has(bloqueo)) return
+    const id = m.key?.id || m.id
+    const clave = id ? `${m.chat}:${id}` : null
+    const ahora = Date.now()
+    for (const [k, t] of vistos) {
+        if (ahora - t > 120000) vistos.delete(k)
+    }
+    if (clave && vistos.has(clave)) return
 
     if (procesando.size >= 3) return
 
-    procesando.add(m.sender)
+    procesando.add(bloqueo)
+    if (clave) vistos.set(clave, ahora)
+    while (vistos.size > 2000) vistos.delete(vistos.keys().next().value)
 
     try {
 
@@ -1049,6 +1070,7 @@ const handler = async (
             .slice(0, 240)
 
         let imagen
+        let seleccion
 
         // ====================================================
         // 📋 MENÚ TAMBIÉN EN IMAGEN
@@ -1058,7 +1080,7 @@ const handler = async (
 
             imagen = crearImagen(
                 '¿Cómo funciona la bola mágica?',
-                'Escribí .pensar seguido de tu pregunta.',
+                `Escribí ${prefijo}pensar seguido de tu pregunta.`,
                 'general',
                 'neutral'
             )
@@ -1083,7 +1105,7 @@ const handler = async (
             // 🎲 OBTENER RESPUESTA SIN REPETIR
             // =================================================
 
-            const respuesta =
+            seleccion =
                 obtenerRespuesta(
                     m.chat,
                     categoria
@@ -1095,7 +1117,7 @@ const handler = async (
 
             imagen = crearImagen(
                 pregunta,
-                respuesta,
+                seleccion.respuesta,
                 categoria,
                 emocion
             )
@@ -1106,6 +1128,7 @@ const handler = async (
         // Sin caption ni reacciones.
         // ====================================================
 
+        if (!juegosActivos(m.chat)) return
         await conn.sendMessage(
             m.chat,
             {
@@ -1116,7 +1139,10 @@ const handler = async (
             }
         )
 
+        if (seleccion) seleccion.confirmar()
+
     } catch {
+        if (clave) vistos.delete(clave)
 
         // Silencio total ante errores.
         // Sin registros de consola.
@@ -1124,7 +1150,7 @@ const handler = async (
 
     } finally {
 
-        procesando.delete(m.sender)
+        procesando.delete(bloqueo)
     }
 }
 
@@ -1144,9 +1170,5 @@ handler.tags = [
 ]
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

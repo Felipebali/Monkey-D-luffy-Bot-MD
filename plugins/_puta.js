@@ -1,8 +1,8 @@
 
 /**
  * ============================================================
- * WHATSAPP-BOT — PICARDÍA ULTRA V2.2
- * Fire & Pink Edition
+ * WHATSAPP-BOT — PICARDÍA ULTRA V3.0
+ * Fire & Pink Evolution
  * ============================================================
  * Imagen con mención real.
  * Compatible con PN y LID.
@@ -16,11 +16,21 @@
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
+import { LRUCache } from 'lru-cache'
 
 const require = createRequire(import.meta.url)
 
-const procesando = new Set()
-const avisos = new Map()
+const key = Symbol.for('whatsapp.picardia.v3')
+const estado = globalThis[key] || (globalThis[key] = {
+    procesando: new Set(), avisos: new Map(),
+    vistos: new LRUCache({ max: 5000, ttl: 120000 })
+})
+const { procesando, avisos, vistos } = estado
+async function conLimite(fn) {
+    let timer
+    try { return await Promise.race([Promise.resolve().then(fn), new Promise(resolve => { timer = setTimeout(() => resolve(null), 2500) })]) }
+    finally { clearTimeout(timer) }
+}
 
 let FUENTE = 'sans-serif'
 
@@ -55,7 +65,7 @@ const CONFIG = {
 const TEMAS = {
 
     puto: {
-        subtitulo: 'FIRE EDITION',
+        subtitulo: 'FIRE EVOLUTION',
         principal: '#FF4500',
         secundario: '#FFD166',
         fondo: '#450D08',
@@ -70,7 +80,7 @@ const TEMAS = {
     },
 
     puta: {
-        subtitulo: 'PINK EDITION',
+        subtitulo: 'PINK EVOLUTION',
         principal: '#FF1493',
         secundario: '#E9A8FF',
         fondo: '#450B39',
@@ -226,7 +236,7 @@ async function avisarDesactivados(m, conn, prefijo) {
                 text:
 `🎮 *Los minijuegos están desactivados.*
 
-💡 Usá *${prefijo}juegos* para activarlos.`
+💡 Usá *.juegos* para activarlos.`
             },
             {
                 quoted: m
@@ -460,7 +470,7 @@ function crearImagen(nombre, porcentaje, command) {
     // PARTÍCULAS DECORATIVAS
     // ========================================================
 
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 65; i++) {
 
         ctx.globalAlpha =
             randomInt(10, 55) / 100
@@ -792,18 +802,23 @@ const handler = async (
         )
     }
 
+    const id = m.key?.id || m.id
+    const mensaje = id ? `${m.chat}:${id}` : null
+    if (mensaje && vistos.has(mensaje)) return
+    if (mensaje) vistos.set(mensaje, true)
+
     // ========================================================
     // 🛡️ EVITAR EJECUCIONES SIMULTÁNEAS
     // ========================================================
 
-    if (procesando.has(m.sender)) return
+    if (procesando.has(m.chat)) return
 
     if (procesando.size >= CONFIG.maxConcurrent) {
 
         return
     }
 
-    procesando.add(m.sender)
+    procesando.add(m.chat)
 
     try {
 
@@ -812,10 +827,7 @@ const handler = async (
         // Prioridad: citado > mencionado > autor.
         // ====================================================
 
-        let who =
-            (m.quoted && m.quoted.sender) ||
-            (m.mentionedJid && m.mentionedJid[0]) ||
-            m.sender
+        let who = m.key?.participant || m.sender
 
         if (!who) return
 
@@ -828,7 +840,7 @@ const handler = async (
             try {
 
                 who =
-                    await conn.decodeJid(who) || who
+                    await conLimite(() => conn.decodeJid(who)) || who
 
             } catch (error) {}
         }
@@ -852,7 +864,7 @@ const handler = async (
             if (typeof conn.getName === 'function') {
 
                 const resultado =
-                    await conn.getName(who)
+                    await conLimite(() => conn.getName(who))
 
                 if (resultado) {
 
@@ -904,7 +916,7 @@ const handler = async (
 
         const porcentaje = randomInt(0, 101)
 
-        const tipo = String(command).toLowerCase()
+        const tipo = String(command).toLowerCase() === 'puta' ? 'puta' : 'puto'
 
         // ====================================================
         // 🎨 GENERAR IMAGEN PERSONALIZADA
@@ -937,7 +949,7 @@ const handler = async (
             {
                 image: imagen,
 
-                caption: `${emoji} ${mention}`,
+                caption: `${emoji} ${mention}\n✨ Picardía: *${porcentaje}%*\n> Resultado aleatorio • Solo diversión`,
 
                 mentions: [who]
             },
@@ -953,7 +965,7 @@ const handler = async (
 
     } finally {
 
-        procesando.delete(m.sender)
+        procesando.delete(m.chat)
     }
 }
 
@@ -961,21 +973,16 @@ const handler = async (
 // 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
-handler.command = /^(puto|puta)$/i
+handler.command = /^(puto|puta|picardia|picardía)$/i
 
 handler.help = [
     'puto',
     'puta',
-    'puto @usuario',
-    'puta @usuario'
+    'picardia'
 ]
 
 handler.tags = ['fun', 'juego']
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
 
 export default handler

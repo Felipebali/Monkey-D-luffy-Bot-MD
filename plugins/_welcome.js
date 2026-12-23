@@ -1,7 +1,7 @@
 /**
  * 📂 plugins/welcome.js
  *
- * WELCOME & LEAVE V3.1 — BUENA ONDA
+ * WELCOME & LEAVE V4.0 — SMART COMMUNITY
  * Diseño limpio · Sin APIs externas
  *
  * ✓ Imágenes generadas automáticamente
@@ -10,13 +10,22 @@
  * ✓ 40 frases diferentes
  * ✓ Sin utilizar fotos del grupo
  * ✓ Menciones reales PN/LID
- * ✓ Protección contra duplicados
+ * ✓ Eventos Baileys + stubs de respaldo
+ * ✓ Protección PN/LID contra duplicados y recargas
+ * ✓ Cola limitada y agrupación de ingresos
+ * ✓ Compatibilidad de lectura con blacklist.json
+ * ✓ Roboto y Noto Color Emoji si existen
  * ✓ Sin APIs externas
  * ✓ Sin archivos temporales
  * ✓ Sin mensajes privados
  */
 
-import { createCanvas } from '@napi-rs/canvas'
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { LRUCache } from 'lru-cache'
+import fs from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 
 // ============================================================
@@ -28,14 +37,91 @@ const CONFIG = {
     height: 540,
     calidad: 88,
     maxGrupos: 1000,
+    esperaWelcome: 4500,
+    esperaLeave: 1400,
+    ventanaDuplicado: 12000,
+    timeoutMetadata: 8000,
+    intervalo: 700,
+    concurrencia: 2,
+    maxPendientesGrupo: 500,
+    maxMenciones: 20,
     debug: false
 }
 
-const activos = new Set()
-const colas = new Map()
-const vistos = new Map()
-const ultimosDisenos = new Map()
-const ultimasFrases = new Map()
+// Un único estado por proceso para sobrevivir a recargas del plugin.
+const KEY = Symbol.for('whatsapp-bot.welcome.smart.v40')
+if (!globalThis[KEY]) {
+    globalThis[KEY] = {
+        activos: new Set(),
+        pendientes: new Map(),
+        enCurso: new Set(),
+        vistos: new LRUCache({ max: 10000, ttl: 120000 }),
+        senales: new LRUCache({ max: 15000, ttl: 300000 }),
+        entregados: new LRUCache({ max: 15000, ttl: 45000 }),
+        aliases: new LRUCache({ max: 15000, ttl: 1800000 }),
+        nombres: new LRUCache({ max: 1000, ttl: 300000 }),
+        ultimosDisenos: new Map(),
+        ultimasFrases: new Map(),
+        listeners: new WeakMap(),
+        timer: null,
+        conn: null,
+        seq: 0,
+        fuentes: null
+    }
+}
+const mem = globalThis[KEY]
+if (mem.timer) clearInterval(mem.timer)
+const INSTANCIA = Symbol('welcome.v40')
+mem.instancia = INSTANCIA
+const { activos, ultimosDisenos, ultimasFrases } = mem
+const require = createRequire(import.meta.url)
+
+function cargarFuentes() {
+    if (mem.fuentes) return mem.fuentes
+    const fuentes = { roboto: false, emoji: false }
+    try {
+        const base = path.dirname(require.resolve('@fontsource/roboto/package.json'))
+        const archivos = [
+            'roboto-latin-400-normal.woff2',
+            'roboto-latin-500-normal.woff2',
+            'roboto-latin-600-normal.woff2',
+            'roboto-latin-700-normal.woff2'
+        ]
+        for (const nombre of archivos) {
+            const archivo = path.join(base, 'files', nombre)
+            if (!fs.existsSync(archivo)) continue
+            try {
+                if (GlobalFonts.registerFromPath(archivo, 'Welcome Roboto')) fuentes.roboto = true
+            } catch {}
+        }
+    } catch {}
+    for (const archivo of [
+        path.resolve('fonts/NotoColorEmoji.ttf'),
+        path.resolve('assets/fonts/NotoColorEmoji.ttf'),
+        path.resolve('media/fonts/NotoColorEmoji.ttf'),
+        path.resolve('src/fonts/NotoColorEmoji.ttf'),
+        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+    ]) {
+        try {
+            if (fs.existsSync(archivo) && GlobalFonts.registerFromPath(archivo, 'Welcome Emoji')) {
+                fuentes.emoji = true
+                break
+            }
+        } catch {}
+    }
+    mem.fuentes = fuentes
+    return fuentes
+}
+
+function familiaFuente() {
+    const fuentes = cargarFuentes()
+    return [
+        fuentes.roboto ? '"Welcome Roboto"' : '',
+        '"DejaVu Sans"', 'Arial',
+        fuentes.emoji ? '"Welcome Emoji"' : '',
+        'sans-serif'
+    ].filter(Boolean).join(', ')
+}
 
 // ============================================================
 // DISEÑOS DE BIENVENIDA
@@ -180,26 +266,92 @@ function obtenerFrase(chat, tipo) {
 // NORMALIZACIÓN PN / LID
 // ============================================================
 
-function normalizarJid(value) {
-    const jid = String(value || '')
-        .trim()
-        .replace(/:\d+@/, '@')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
+function normalizarJid(value, dominio = '') {
+    let jid = String(value || '').trim().toLowerCase()
+        .replace(/:\d+(?=@)/, '').replace(/@c\.us$/, '@s.whatsapp.net')
+    if (dominio && /^\+?\d+$/.test(jid)) jid = jid.replace(/^\+/, '') + '@' + dominio
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid) ? jid : ''
+}
 
-    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
-        ? jid
-        : ''
+function ids(...valores) {
+    return [...new Set(valores.flat(Infinity).map(x => normalizarJid(x)).filter(Boolean))]
+}
+
+const iguales = (a, b) => a.some(jid => b.includes(jid))
+const compatibles = refs => refs.length > 0 &&
+    refs.filter(jid => jid.endsWith('@lid')).length <= 1 &&
+    refs.filter(jid => jid.endsWith('@s.whatsapp.net')).length <= 1
+const comparables = (a, b) => a.some(x => b.some(y => x.split('@')[1] === y.split('@')[1]))
+
+function idsParticipante(value) {
+    if (typeof value === 'string') {
+        const texto = value.trim()
+        if (texto.startsWith('{')) {
+            try { return idsParticipante(JSON.parse(texto)) } catch { return [] }
+        }
+        return ids(value)
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+    return ids(
+        value.id, value.jid, value.participant, value.participantAlt,
+        normalizarJid(value.lid, 'lid'), normalizarJid(value.participantLid, 'lid'),
+        normalizarJid(value.phoneNumber, 's.whatsapp.net'),
+        normalizarJid(value.pn, 's.whatsapp.net'),
+        normalizarJid(value.participantPn, 's.whatsapp.net')
+    )
+}
+
+function aprender(refs) {
+    if (!compatibles(refs) || refs.length !== 2) return
+    const conflicto = refs.some(jid => {
+        const anterior = mem.aliases.get(jid)
+        return anterior && (anterior.conflicto || !refs.includes(anterior.otro))
+    })
+    if (conflicto) {
+        for (const jid of refs) {
+            const otro = mem.aliases.get(jid)?.otro
+            if (otro) mem.aliases.set(otro, { conflicto: true })
+            mem.aliases.set(jid, { conflicto: true })
+        }
+        return
+    }
+    mem.aliases.set(refs[0], { otro: refs[1] })
+    mem.aliases.set(refs[1], { otro: refs[0] })
+}
+
+function ampliar(refs) {
+    if (refs.some(jid => mem.aliases.get(jid)?.conflicto)) return refs
+    const nuevos = ids(refs, refs.map(jid => mem.aliases.get(jid)?.otro))
+    return compatibles(nuevos) ? nuevos : refs
 }
 
 function obtenerBotIds(conn) {
-    const user = conn.user || {}
+    return ampliar(idsParticipante(conn?.user))
+}
 
-    return [
-        user.id,
-        user.jid,
-        user.lid,
-        user.phoneNumber
-    ].map(normalizarJid).filter(Boolean)
+function conTimeout(fn, ms) {
+    let timer
+    return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error('Tiempo de espera agotado')), ms)
+        })
+    ]).finally(() => clearTimeout(timer))
+}
+
+async function resolverAlias(conn, refs) {
+    const base = ampliar(refs)
+    if (base.length !== 1 || mem.aliases.get(base[0])?.conflicto) return base
+    const mapa = conn?.signalRepository?.lidMapping
+    const esLid = base[0].endsWith('@lid')
+    const metodo = esLid ? mapa?.getPNForLID : mapa?.getLIDForPN
+    if (typeof metodo !== 'function') return base
+    try {
+        const resultado = await conTimeout(() => metodo.call(mapa, base[0]), 1000)
+        const par = ids(base, normalizarJid(resultado, esLid ? 's.whatsapp.net' : 'lid'))
+        aprender(par)
+        return ampliar(base)
+    } catch { return base }
 }
 
 // ============================================================
@@ -229,7 +381,7 @@ function obtenerChat(id) {
 function ajustarTexto(ctx, texto, x, y, ancho, tamano, minimo = 20, peso = 600) {
     let size = tamano
     let contenido = String(texto || '')
-    const fuente = () => ctx.font = `${peso} ${size}px "DejaVu Sans", Arial, sans-serif`
+    const fuente = () => ctx.font = `${peso} ${size}px ${familiaFuente()}`
     fuente()
     while (ctx.measureText(contenido).width > ancho && size > minimo) {
         size--
@@ -249,17 +401,17 @@ function ajustarTexto(ctx, texto, x, y, ancho, tamano, minimo = 20, peso = 600) 
 }
 
 function nombreVisual(grupo) {
-    // Las letras ornamentales se vuelven legibles en Canvas.
-    // No altera el nombre real del grupo en WhatsApp.
-    return String(grupo || 'Grupo')
-        .normalize('NFKC')
+    let nombre = String(grupo || 'Grupo').slice(0, 400).normalize('NFKC')
         .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, ' ')
-        // Quita marcos Unicode y emojis del nombre dibujado: en servidores
-        // sin fuentes de color pueden aparecer como cuadrados. Conserva letras,
-        // acentos, números y puntuación habitual.
-        .replace(/[\uFE0E\uFE0F\u200D\u20E3]/g, '')
-        .replace(/[^\p{L}\p{M}\p{N} .,_&+!?¡¿'’()–—-]/gu, ' ')
-        .replace(/\s+/g, ' ').trim() || 'Nuestro grupo'
+    // Con fuente de color registrada se preservan emojis; sin ella se evita
+    // dibujar cuadrados. El nombre real en WhatsApp nunca se modifica.
+    if (!cargarFuentes().emoji) {
+        nombre = nombre.replace(/[\uFE0E\uFE0F\u200D\u20E3]/g, '')
+            .replace(/[^\p{L}\p{M}\p{N} .,_&+!?¡¿'’()–—-]/gu, ' ')
+    } else {
+        nombre = nombre.replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0F\u200D\u20E3 .,_&+!?¡¿'’()–—-]/gu, ' ')
+    }
+    return nombre.replace(/\s+/g, ' ').trim() || 'Nuestro grupo'
 }
 
 function dibujarIcono(ctx, x, y, tema, welcome) {
@@ -375,115 +527,38 @@ async function crearImagen(chat, grupo, tipo, cantidad) {
 // ============================================================
 
 function crearMensaje(chat, grupo, usuarios, tipo) {
-    const welcome = tipo === 'welcome'
     const multiple = usuarios.length > 1
-    const menciones = usuarios.map(user => `@${user.split('@')[0]}`).join(', ')
+    const menciones = usuarios.map(user => '@' + user.split('@')[0]).join(', ')
     const frase = obtenerFrase(chat, tipo)
-    if (welcome) {
-        const saludo = multiple
-            ? '✨ *¡Bienvenidos/as al grupo!*'
-            : '✨ *¡Bienvenido/a al grupo!*'
-
-        const invitacion = multiple
-            ? 'Si les pinta, cuenten algo de ustedes o manden un hola.'
-            : 'Si te pinta, contanos algo de vos o mandá un hola.'
-
+    if (tipo === 'welcome') {
+        const titulos = multiple
+            ? ['✨ *¡Qué lindo sumar gente nueva!*', '🫶 *¡Tenemos gente nueva!*', '🌿 *¡Bienvenidos/as al grupo!*']
+            : ['✨ *¡Qué lindo tenerte por acá!*', '🫶 *¡Una nueva cara en el grupo!*', '🌿 *¡Bienvenido/a al grupo!*']
+        const saludo = titulos[randomInt(titulos.length)]
         return [
-            saludo,
-            '',
-            `👋 ${menciones}`,
-            '',
-            frase,
-            '',
-            '💬 *¿Nos conocemos?*',
-            invitacion,
-            '_Presentarse es opcional._',
-            '',
-            '🤍 _Buena onda, respeto y muchas risas._'
+            saludo, '', '👋 ' + menciones, '', frase, '',
+            multiple ? '💬 Si les pinta, cuenten algo de ustedes o manden un hola.'
+                : '💬 Si te pinta, contanos algo de vos o mandá un hola.',
+            '*Presentarse no es obligatorio.*', '',
+            multiple ? '🤍 _Siéntanse a gusto y disfruten del grupo._' : '🤍 _Sentite a gusto y disfrutá del grupo._'
         ].join('\n')
     }
-    return `${menciones} ${multiple ? 'ya no están' : 'ya no está'} en el grupo.\n\n${frase} 👋`
+    return menciones + (multiple ? ' ya no están en el grupo.' : ' ya no está en el grupo.') +
+        '\n\n_' + frase + '_ 🤍'
 }
 
-// ============================================================
-// ENVIAR NOTIFICACIÓN
-// ============================================================
-
-async function enviarEvento(
-    conn,
-    chat,
-    grupo,
-    usuarios,
-    tipo
-) {
-    if (!usuarios.length) return
-
-    const caption = crearMensaje(
-        chat,
-        grupo,
-        usuarios,
-        tipo
-    )
-
-    let imagen = null
-
-    try {
-        imagen = await crearImagen(
-            chat,
-            grupo,
-            tipo,
-            usuarios.length
-        )
-
-    } catch (error) {
-        console.error(
-            '[WELCOME-ULTRA] Error generando imagen:',
-            error.message
-        )
-    }
-
-    if (imagen) {
-        await conn.sendMessage(
-            chat,
-            {
-                image: imagen,
-                mimetype: 'image/jpeg',
-                caption,
-                mentions: usuarios
-            }
-        )
-
-    } else {
-        // Respaldo si falla Canvas.
-
-        await conn.sendMessage(
-            chat,
-            {
-                text: caption,
-                mentions: usuarios
-            }
-        )
-    }
-}
-
-// ============================================================
-// PROCESAR ENTRADAS Y SALIDAS
-// ============================================================
-
-async function procesarUsuarios(
-    conn,
-    chat,
-    grupo,
-    usuarios,
-    tipo
-) {
-    if (!usuarios.length) return
-
-    // Una notificación por evento, con lotes de hasta 25 menciones
-    // para no exceder el límite de los captions de imagen.
-    for (let i = 0; i < usuarios.length; i += 25) {
-        await enviarEvento(conn, chat, grupo, usuarios.slice(i, i + 25), tipo)
-    }
+async function enviarEvento(conn, chat, grupo, usuarios, tipo, vigente) {
+    if (!usuarios.length || obtenerChatConfigurado(chat)?.[tipo] !== true) return false
+    const caption = crearMensaje(chat, grupo, usuarios, tipo)
+    let imagen
+    try { imagen = await crearImagen(chat, grupo, tipo, usuarios.length) }
+    catch (error) { console.warn('[WELCOME V4] Canvas:', error?.message || error) }
+    if (mem.instancia !== INSTANCIA || obtenerChatConfigurado(chat)?.[tipo] !== true || (vigente && !vigente())) return false
+    // No reintentar automáticamente un envío que WhatsApp pudo aceptar:
+    // hacerlo podría duplicar mensajes. Si falla la generación, usar texto.
+    if (imagen) await conn.sendMessage(chat, { image: imagen, mimetype: 'image/jpeg', caption, mentions: usuarios })
+    else await conn.sendMessage(chat, { text: caption, mentions: usuarios })
+    return true
 }
 
 // ============================================================
@@ -501,6 +576,7 @@ const handler = async (
     }
 ) => {
     if (!m.isGroup) return
+    activarEventos(conn)
 
     if (
         !isAdmin &&
@@ -577,50 +653,380 @@ const handler = async (
 // DETECTAR ENTRADAS Y SALIDAS
 // ============================================================
 
-handler.before = async function (m, { conn }) {
-    const jid = m.chat || m.key?.remoteJid
-    if (!conn || typeof jid !== 'string' || !jid.endsWith('@g.us')) return
-    const stub = Number(m.messageStubType !== undefined ? m.messageStubType : m.message?.messageStubType)
-    const tipo = stub === 27 ? 'welcome' : [28, 32].includes(stub) ? 'leave' : null
-    if (!tipo || obtenerChat(jid)?.[tipo] !== true) return
-    const params = m.messageStubParameters || m.message?.messageStubParameters
-    const botIds = obtenerBotIds(conn)
-    const usuarios = [...new Set((Array.isArray(params) ? params : [])
-        .map(normalizarJid).filter(id => id && !botIds.includes(id))) ]
-    if (!usuarios.length) {
-        console.warn('[WELCOME-ULTRA] Evento sin participantes válidos:', stub)
+// Aceptar únicamente grupos y configuración ya creada.
+function obtenerChatConfigurado(chat) {
+    return global.db?.data?.chats?.[chat] || null
+}
+
+function claveSignal(chat, jid) {
+    return chat + ':' + jid
+}
+
+function ultimaSenal(chat, refs) {
+    let anterior = null
+    for (const jid of refs) {
+        const dato = mem.senales.get(claveSignal(chat, jid))
+        if (dato && (!anterior || dato.seq > anterior.seq)) anterior = dato
+    }
+    return anterior
+}
+
+function marcarSenal(chat, refs, dato) {
+    for (const jid of refs) {
+        const key = claveSignal(chat, jid)
+        const anterior = mem.senales.get(key)
+        if (!anterior || anterior.seq <= dato.seq) mem.senales.set(key, dato)
+    }
+}
+
+function registrarUsuarios(conn, chat, participantes, tipo, idEvento = '', requierePresencia = false) {
+    if (!conn || typeof chat !== 'string' || !chat.endsWith('@g.us') || !obtenerChatConfigurado(chat)?.[tipo]) return
+    if (!Array.isArray(participantes)) return
+    if (idEvento) {
+        const key = chat + ':' + tipo + ':' + idEvento
+        if (mem.vistos.has(key)) return
+        mem.vistos.set(key, true)
+    }
+    let lote = mem.pendientes.get(chat)
+    const ahora = Date.now()
+    for (const value of participantes) {
+        const base = idsParticipante(value)
+        if (!compatibles(base)) continue
+        aprender(base)
+        const refs = ampliar(base)
+        if (iguales(refs, obtenerBotIds(conn))) continue
+        const anterior = ultimaSenal(chat, refs)
+        if (anterior && anterior.tipo === tipo && ahora - anterior.at < CONFIG.ventanaDuplicado) {
+            const pendiente = lote?.items.find(x => x.seq === anterior.seq && !x.done && !x.cancelado)
+            if (pendiente) {
+                const unidos = ids(pendiente.refs, refs)
+                if (compatibles(unidos)) pendiente.refs = unidos
+                pendiente.requierePresencia = pendiente.requierePresencia && requierePresencia
+            }
+            marcarSenal(chat, refs, anterior)
+            continue
+        }
+        if (!lote) {
+            if (mem.pendientes.size >= CONFIG.maxGrupos) {
+                console.warn('[WELCOME V4] Límite de grupos pendientes.')
+                return
+            }
+            lote = { chat, conn, items: [] }
+            mem.pendientes.set(chat, lote)
+        }
+        lote.conn = conn
+        const opuestos = lote.items.filter(x => !x.done && !x.cancelado &&
+            x.tipo !== tipo && iguales(ampliar(x.refs), refs))
+        for (const viejo of opuestos) viejo.cancelado = true
+        if (anterior && anterior.tipo !== tipo) {
+            for (const jid of refs) mem.entregados.delete(claveSignal(chat, jid))
+        }
+        const seq = ++mem.seq
+        const dato = { tipo, seq, at: ahora }
+        marcarSenal(chat, refs, dato)
+        // Si la persona entra y sale antes de recibir la bienvenida,
+        // no generar dos avisos por un ingreso que duró unos segundos.
+        if (tipo === 'leave' && opuestos.some(x => x.tipo === 'welcome' && !x.enviando)) {
+            debug('Ingreso fugaz omitido', chat)
+            continue
+        }
+        lote.items = lote.items.filter(x => !x.done && !x.cancelado)
+        if (lote.items.length >= CONFIG.maxPendientesGrupo) {
+            console.warn('[WELCOME V4] Límite de participantes pendientes:', chat)
+            break
+        }
+        lote.items.push({
+            refs, tipo, seq, at: ahora, intentos: 0, requierePresencia,
+            due: ahora + (tipo === 'welcome' ? CONFIG.esperaWelcome : CONFIG.esperaLeave),
+            cancelado: false, done: false, enviando: false
+        })
+    }
+    if (lote && !lote.items.length && !mem.enCurso.has(chat)) mem.pendientes.delete(chat)
+}
+
+function recibirEvento(conn, dato) {
+    if (mem.instancia !== INSTANCIA || !dato || typeof dato !== 'object') return
+    const accion = String(dato.action || '').toLowerCase()
+    if (!['add', 'remove'].includes(accion)) return
+    const chat = dato.id
+    if (typeof chat !== 'string' || !chat.endsWith('@g.us')) return
+    // author/authorPn es la persona que realizó la acción, no el integrante.
+    // Los parámetros ilegibles se descartan; el stub de respaldo puede recuperarlos.
+    registrarUsuarios(conn, chat, dato.participants, accion === 'add' ? 'welcome' : 'leave')
+}
+
+function activarEventos(conn) {
+    if (!conn?.ev || typeof conn.ev.on !== 'function') return
+    mem.conn = conn
+    const previo = mem.listeners.get(conn.ev)
+    if (previo) {
+        previo.conn = conn
         return
     }
-    const id = m.key?.id || m.id
-    const clave = id ? `${jid}:${stub}:${id}` : null
-    if (clave && vistos.has(clave)) return
-    if (clave) {
-        vistos.set(clave, Date.now())
-        while (vistos.size > 5000) vistos.delete(vistos.keys().next().value)
+    // El callback permanece único; dispatch se actualiza al recargar.
+    const registro = { conn, listener: null }
+    registro.listener = dato => {
+        try { mem.dispatch?.(registro.conn, dato) }
+        catch (error) { console.warn('[WELCOME V4] Evento:', error?.message || error) }
     }
-    const anterior = colas.get(jid) || Promise.resolve()
-    const tarea = anterior.catch(() => {}).then(async () => {
-        if (obtenerChat(jid)?.[tipo] !== true) return
-        let grupo = 'Grupo'
-        let timer
-        try {
-            const meta = await Promise.race([
-                conn.groupMetadata(jid),
-                new Promise((_, reject) => {
-                    timer = setTimeout(() => reject(new Error('Metadata timeout')), 8000)
-                })
-            ])
-            grupo = meta?.subject || grupo
-        } catch (error) {
-            console.warn('[WELCOME-ULTRA] Metadata:', error.message)
-        } finally { clearTimeout(timer) }
-        if (obtenerChat(jid)?.[tipo] !== true) return
-        await procesarUsuarios(conn, jid, grupo, usuarios, tipo)
-    }).catch(error => console.error('[WELCOME-ULTRA] Evento:', error.message))
-    colas.set(jid, tarea)
-    try { await tarea } finally {
-        if (colas.get(jid) === tarea) colas.delete(jid)
+    conn.ev.on('group-participants.update', registro.listener)
+    mem.listeners.set(conn.ev, registro)
+    debug('Eventos de grupo vinculados')
+}
+
+async function cargarMetadata(conn, chat) {
+    try {
+        const meta = await conTimeout(() => conn.groupMetadata(chat), CONFIG.timeoutMetadata)
+        if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
+        if (meta.subject) mem.nombres.set(chat, meta.subject)
+        const personas = meta.participants.map(p => {
+            const refs = idsParticipante(p)
+            aprender(refs)
+            return { p, refs }
+        }).filter(x => compatibles(x.refs))
+        return { meta, personas }
+    } catch (error) {
+        debug('Metadata:', error?.message || error)
+        return { meta: null, personas: [] }
     }
+}
+
+async function obtenerBloqueados() {
+    try {
+        const db = JSON.parse(await readFile(path.resolve('database/blacklist.json'), 'utf8'))
+        if (!db || typeof db !== 'object' || Array.isArray(db)) return []
+        const lista = []
+        for (const [key, r] of Object.entries(db)) {
+            if (!r || typeof r !== 'object' || r.banned !== true) continue
+            const refs = ids(
+                normalizarJid(key, 's.whatsapp.net'),
+                normalizarJid(r.lid, 'lid'),
+                normalizarJid(r.phoneNumber, 's.whatsapp.net'),
+                Array.isArray(r.aliases) ? r.aliases : []
+            )
+            if (compatibles(refs)) lista.push(refs)
+        }
+        return lista
+    } catch (error) {
+        if (error?.code !== 'ENOENT') debug('Lista negra no disponible:', error?.message || error)
+        return []
+    }
+}
+
+function esProtegido(conn, meta, persona, refs) {
+    if (iguales(refs, obtenerBotIds(conn))) return true
+    if (['admin', 'superadmin'].includes(persona?.admin) ||
+        persona?.admin === true || persona?.isAdmin === true || persona?.isSuperAdmin === true) return true
+    if (iguales(refs, ampliar(ids(meta?.owner, meta?.ownerPn)))) return true
+    const owners = Array.isArray(global.owner) ? global.owner : global.owner ? [global.owner] : []
+    return owners.some(entry => {
+        const v = Array.isArray(entry) ? entry[0] : entry
+        const r = typeof v === 'object' && v ? ids(
+            idsParticipante(v), normalizarJid(v.number, 's.whatsapp.net')
+        ) : ids(normalizarJid(v, 's.whatsapp.net'))
+        return iguales(refs, ampliar(r))
+    })
+}
+
+function matchPersona(personas, refs) {
+    const encontradas = personas.filter(x => iguales(ampliar(x.refs), refs))
+    if (encontradas.length > 1) return { conflicto: true }
+    if (!encontradas.length) return { persona: null, refs }
+    const actual = encontradas[0]
+    const unidos = ids(refs, ampliar(actual.refs))
+    if (!compatibles(unidos)) return { conflicto: true }
+    return { persona: actual.p, refs: unidos }
+}
+
+function jidPreferido(persona, refs, meta) {
+    const principal = normalizarJid(typeof persona === 'string' ? persona : persona?.id || persona?.jid)
+    if (principal && refs.includes(principal)) return principal
+    const dominio = meta?.addressingMode === 'lid' ? '@lid' :
+        ['pn', 'phone'].includes(meta?.addressingMode) ? '@s.whatsapp.net' : ''
+    return refs.find(jid => dominio && jid.endsWith(dominio)) || refs[0]
+}
+
+function sigueVigente(chat, item, refs) {
+    if (item.cancelado || item.done || obtenerChatConfigurado(chat)?.[item.tipo] !== true) return false
+    const ultima = ultimaSenal(chat, refs)
+    return !ultima || ultima.tipo === item.tipo || ultima.seq <= item.seq
+}
+
+function entregadoReciente(chat, item, refs) {
+    const ultimo = ultimaSenal(chat, refs)
+    for (const jid of refs) {
+        const previo = mem.entregados.get(claveSignal(chat, jid))
+        if (previo?.tipo === item.tipo && item.at - previo.at < CONFIG.ventanaDuplicado &&
+            // Si el último evento fue contrario al envío previo, se admite reingreso.
+            !(ultimo && ultimo.tipo !== item.tipo && ultimo.seq > previo.seq)) return true
+    }
+    return false
+}
+
+function registrarEntrega(chat, candidato) {
+    const dato = { tipo: candidato.item.tipo, seq: candidato.item.seq, at: candidato.item.at }
+    for (const jid of candidato.refs) mem.entregados.set(claveSignal(chat, jid), dato)
+}
+
+function conexionPara(lote) {
+    const actual = global.conn || mem.conn
+    if (actual && actual !== lote.conn && actual?.groupMetadata && actual?.sendMessage &&
+        iguales(obtenerBotIds(actual), obtenerBotIds(lote.conn))) return actual
+    return lote.conn
+}
+
+async function procesarLote(lote, items) {
+    const chat = lote.chat
+    const conn = conexionPara(lote)
+    if (!conn?.groupMetadata || !conn?.sendMessage || conn.ws?.isOpen === false) {
+        // Evitar consumir el mismo lote en cada cambio de conexión.
+        for (const item of items) item.due = Date.now() + 3000
+        return
+    }
+    const { meta, personas } = await cargarMetadata(conn, chat)
+    if (mem.instancia !== INSTANCIA) return
+    const nombre = meta?.subject || mem.nombres.get(chat) || 'Grupo'
+    const bloqueados = items.some(x => x.tipo === 'welcome') ? await obtenerBloqueados() : []
+    if (mem.instancia !== INSTANCIA) return
+    const candidatos = []
+    let consultasAlias = 0
+    for (const item of items) {
+        if (mem.instancia !== INSTANCIA) return
+        let refs = ampliar(item.refs)
+        if (!sigueVigente(chat, item, refs)) { item.done = true; continue }
+        let match = matchPersona(personas, refs)
+        if (match.conflicto) { item.done = true; continue }
+        // Si la metadata usa otro dominio, intentar el mapeo local de Baileys;
+        // se limita el número de consultas por lote.
+        if (!match.persona && refs.length === 1 && consultasAlias < 10) {
+            consultasAlias++
+            refs = await resolverAlias(conn, refs)
+            match = matchPersona(personas, refs)
+            if (match.conflicto) { item.done = true; continue }
+        }
+        refs = match.refs
+        if (!compatibles(refs) || !sigueVigente(chat, item, refs) ||
+            iguales(refs, obtenerBotIds(conn))) { item.done = true; continue }
+        aprender(refs)
+        item.refs = refs
+        marcarSenal(chat, refs, { tipo: item.tipo, seq: item.seq, at: item.at })
+        // Para altas, una lista comparable sin coincidencia puede estar
+        // desactualizada: comprobar otra vez antes de omitir.
+        if (item.tipo === 'welcome' && !match.persona) {
+            const ausenteVerificable = meta && personas.length === meta.participants.length &&
+                personas.every(p => comparables(refs, ampliar(p.refs)))
+            if (ausenteVerificable || item.requierePresencia) {
+                if (item.intentos < 2) {
+                    item.intentos++
+                    item.due = Date.now() + 2500 * item.intentos
+                } else item.done = true
+                continue
+            }
+        }
+        // No expulsamos ni modificamos la blacklist. Solo evitamos una
+        // bienvenida a un bloqueo activo reconocido por identidad exacta.
+        if (item.tipo === 'welcome' && bloqueados.some(r => iguales(refs, ampliar(r))) &&
+            !esProtegido(conn, meta, match.persona, refs)) {
+            item.done = true
+            debug('Bienvenida omitida por bloqueo activo:', chat)
+            continue
+        }
+        if (entregadoReciente(chat, item, refs)) { item.done = true; continue }
+        const jid = jidPreferido(match.persona, refs, meta)
+        if (!jid) { item.done = true; continue }
+        const duplicado = candidatos.find(c => c.item.tipo === item.tipo &&
+            iguales(c.refs, refs))
+        if (duplicado) {
+            duplicado.duplicados.push(item)
+            continue
+        }
+        candidatos.push({ item, refs, jid, duplicados: [] })
+    }
+    for (const tipo of ['welcome', 'leave']) {
+        const lista = candidatos.filter(c => c.item.tipo === tipo)
+        for (let i = 0; i < lista.length; i += CONFIG.maxMenciones) {
+            if (mem.instancia !== INSTANCIA) return
+            const porcion = lista.slice(i, i + CONFIG.maxMenciones)
+            const enviar = porcion.filter(c => sigueVigente(chat, c.item, c.refs))
+            for (const c of porcion) if (!enviar.includes(c)) {
+                c.item.done = true
+                for (const duplicado of c.duplicados) duplicado.done = true
+            }
+            if (!enviar.length) continue
+            const usuarios = [...new Set(enviar.map(c => c.jid))]
+            for (const c of enviar) c.item.enviando = true
+            try {
+                const ok = await enviarEvento(conn, chat, nombre, usuarios, tipo, () =>
+                    enviar.every(c => sigueVigente(chat, c.item, c.refs)))
+                if (ok) for (const c of enviar) registrarEntrega(chat, c)
+                else for (const c of enviar) {
+                    if (sigueVigente(chat, c.item, c.refs)) c.reprogramar = true
+                }
+            } catch (error) {
+                console.warn('[WELCOME V4] Envío no confirmado:', error?.message || error)
+                // Resultado incierto: no retransmitir a ciegas.
+                for (const c of enviar) registrarEntrega(chat, c)
+            } finally {
+                for (const c of enviar) {
+                    c.item.enviando = false
+                    // Si se recargó antes de enviar, conservar tareas no procesadas.
+                    if (!c.reprogramar && (mem.instancia === INSTANCIA || mem.entregados.has(claveSignal(chat, c.jid)))) {
+                        c.item.done = true
+                        for (const duplicado of c.duplicados) duplicado.done = true
+                    }
+                }
+            }
+        }
+    }
+}
+
+function despachar() {
+    if (mem.instancia !== INSTANCIA) return
+    for (const [chat, lote] of mem.pendientes) {
+        if (mem.enCurso.size >= CONFIG.concurrencia) break
+        if (mem.enCurso.has(chat)) continue
+        lote.items = lote.items.filter(x => !x.done && !x.cancelado &&
+            obtenerChatConfigurado(chat)?.[x.tipo] === true &&
+            Date.now() - x.at < 120000)
+        if (!lote.items.length) { mem.pendientes.delete(chat); continue }
+        const listos = lote.items.filter(x => x.due <= Date.now()).slice(0, 60)
+        if (!listos.length) continue
+        mem.enCurso.add(chat)
+        Promise.resolve().then(() => procesarLote(lote, listos))
+            .catch(error => {
+                console.warn('[WELCOME V4] Cola:', error?.message || error)
+                for (const item of listos) {
+                    if (item.done || item.cancelado) continue
+                    item.intentos++
+                    item.due = Date.now() + 5000
+                    if (item.intentos > 3) item.done = true
+                }
+            })
+            .finally(() => {
+                mem.enCurso.delete(chat)
+                const actual = mem.pendientes.get(chat)
+                if (actual) {
+                    actual.items = actual.items.filter(x => !x.done && !x.cancelado)
+                    if (!actual.items.length) mem.pendientes.delete(chat)
+                }
+            })
+    }
+}
+
+// Stubs: respaldo para versiones donde no se emite el evento de grupo.
+// 27: alta; 31: invitación/alta (se comprueba pertenencia antes de saludar).
+// 28 y 32: retirada/salida. No hay operaciones de red dentro del hook.
+handler.before = function (m, { conn } = {}) {
+    const conexion = conn || this
+    activarEventos(conexion)
+    const chat = m?.chat || m?.key?.remoteJid
+    const tipoStub = Number(m?.messageStubType ?? m?.message?.messageStubType)
+    const tipo = [27, 31].includes(tipoStub) ? 'welcome' : [28, 32].includes(tipoStub) ? 'leave' : null
+    if (tipo && typeof chat === 'string' && chat.endsWith('@g.us')) {
+        registrarUsuarios(conexion, chat, m.messageStubParameters || m.message?.messageStubParameters,
+            tipo, m.key?.id || m.id || '', tipoStub === 31)
+    }
+    return false
 }
 
 // ============================================================
@@ -644,4 +1050,31 @@ handler.command =
 
 handler.group = true
 
+// Registro temprano y mantenimiento durante conexión, sin llamadas de red
+// si no hay eventos pendientes. Un único intervalo por proceso.
+mem.dispatch = recibirEvento
+if (global.conn?.ev) activarEventos(global.conn)
+let vistoEnPlugins = false
+mem.timer = setInterval(() => {
+    if (mem.instancia !== INSTANCIA) return
+    try {
+        if (global.plugins && typeof global.plugins === 'object') {
+            const activo = Object.values(global.plugins).includes(handler)
+            if (activo) vistoEnPlugins = true
+            else if (vistoEnPlugins) {
+                clearInterval(mem.timer)
+                mem.timer = null
+                mem.instancia = null
+                mem.dispatch = null
+                mem.pendientes.clear()
+                return
+            }
+        }
+        if (global.conn?.ev) activarEventos(global.conn)
+        despachar()
+    } catch (error) {
+        console.warn('[WELCOME V4] Mantenimiento:', error?.message || error)
+    }
+}, CONFIG.intervalo)
+mem.timer.unref?.()
 export default handler

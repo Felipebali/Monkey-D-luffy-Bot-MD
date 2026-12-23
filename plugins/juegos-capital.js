@@ -1,7 +1,7 @@
 
 /**
  * ============================================================
- * 🌍 WHATSAPP-BOT — CAPITAL WORLD ULTRA V3.1
+ * 🌍 WHATSAPP-BOT — CAPITAL WORLD ULTRA V4.0 — GEOGRAPHY CHAMPIONS
  * 📂 plugins/juegos-capital.js
  * ============================================================
  * 187 países y capitales.
@@ -13,10 +13,18 @@
  * Aviso de juegos desactivados cada 15 segundos.
  * Protección antispam.
  * Exclusivamente grupos.
- * Sin dependencias externas.
+ * Canvas y Roboto opcionales; respaldo en texto.
  * Sin operadores ||= ni encadenamiento opcional.
  * ============================================================
  */
+
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+let canvasApi = null
+try {
+    canvasApi = require('@napi-rs/canvas')
+    try { canvasApi.GlobalFonts.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-400-normal.woff2'), 'Roboto') } catch {}
+} catch {}
 
 const CONFIG = {
     cooldownError: 3500,
@@ -283,6 +291,24 @@ if (!global.capitalWorld) {
 }
 
 const memoria = global.capitalWorld
+for (const k of ['partidas', 'recientes', 'iniciando', 'avisos']) {
+    if (!(memoria[k] instanceof Map)) memoria[k] = new Map()
+}
+function registrarError(error) {
+    if (/429|rate[-_ ]?overlimit|too many requests/i.test(String(error?.output?.statusCode || '') + ' ' + String(error?.message || error))) {
+        memoria.pausaHasta = Date.now() + 900000
+    }
+    if (Date.now() - (memoria.ultimoLog || 0) >= 60000) {
+        memoria.ultimoLog = Date.now()
+        console.warn('[CAPITAL WORLD V4.0]', String(error?.message || error).slice(0, 180))
+    }
+}
+async function enviarSeguro(conn, chat, contenido, opciones) {
+    if (!String(chat).endsWith('@g.us') || Date.now() < (memoria.pausaHasta || 0)) throw new Error('Envío pausado o destino inválido')
+    try { return await conn.sendMessage(chat, contenido, opciones) }
+    catch (error) { registrarError(error); throw error }
+}
+
 
 // Compatibilidad con versiones anteriores.
 
@@ -354,39 +380,23 @@ function juegosActivos(chat) {
 // 👤 OBTENER IDENTIDAD — PN Y LID
 // ============================================================
 
+function normalizarJid(valor) {
+    const jid = String(valor || '').trim().replace(/:\d+@/, '@').replace(/@c\.us$/, '@s.whatsapp.net')
+    return /^\d+@(s\.whatsapp\.net|lid)$/.test(jid) ? jid : ''
+}
 async function obtenerJid(m, conn) {
-
-    let jid =
-        m.sender ||
-        (m.key && m.key.participant) ||
-        ''
-
-    if (!jid) return ''
-
-    try {
-
-        if (typeof conn.decodeJid === 'function') {
-
-            jid =
-                await conn.decodeJid(jid) || jid
-        }
-
-    } catch (error) {}
-
-    jid = String(jid)
-
-        .trim()
-
-        .replace(/:\d+@/, '@')
-
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) {
-
-        return ''
+    const ids = [m.key?.participant, m.sender, m.key?.participantAlt, m.senderAlt, m.senderPn, m.senderLid, m.key?.participantPn, m.key?.participantLid].map(normalizarJid).filter(Boolean)
+    const actual = ids[0]
+    if (!actual) return ''
+    const grupo = obtenerGrupo(m.chat)
+    if (!grupo.identidades || typeof grupo.identidades !== 'object') grupo.identidades = {}
+    const canonico = ids.map(id => grupo.identidades[id]).find(id => normalizarJid(id) && grupo.usuarios[id]) || ids.find(id => grupo.usuarios[id]) || ids.find(id => id.endsWith('@s.whatsapp.net')) || actual
+    for (const id of ids) {
+        if (!grupo.usuarios[id] || id === canonico) grupo.identidades[id] = canonico
     }
-
-    return jid
+    if (!grupo.menciones || typeof grupo.menciones !== 'object') grupo.menciones = {}
+    grupo.menciones[canonico] = actual
+    return canonico
 }
 
 function mencionar(jid) {
@@ -398,23 +408,35 @@ function mencionar(jid) {
 // 📤 ENVIAR MENSAJES
 // ============================================================
 
-async function responder(
-    conn,
-    m,
-    text,
-    mentions = []
-) {
-
-    return conn.sendMessage(
-        m.chat,
-        {
-            text,
-            mentions
-        },
-        {
-            quoted: m
-        }
-    )
+function tarjeta(text) {
+    if (!canvasApi) return null
+    const pregunta = text.includes('¿Cuál es la capital de')
+    const victoria = text.includes('Ganaste:')
+    const ranking = text.includes('RANKING MUNDIAL')
+    if (!pregunta && !victoria && !ranking) return null
+    try {
+        const canvas = canvasApi.createCanvas(900, 300)
+        const ctx = canvas.getContext('2d')
+        const g = ctx.createLinearGradient(0, 0, 900, 300)
+        g.addColorStop(0, '#10243b'); g.addColorStop(1, '#126b70')
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 900, 300)
+        ctx.fillStyle = '#5eead4'; ctx.fillRect(42, 42, 8, 216)
+        ctx.font = '26px Roboto, sans-serif'; ctx.fillText('WHATSAPP-BOT / GEOGRAPHY', 75, 85)
+        ctx.fillStyle = '#ffffff'; ctx.font = '48px Roboto, sans-serif'
+        ctx.fillText(pregunta ? 'DESAFÍO DE CAPITALES' : victoria ? 'CAPITAL CONQUISTADA' : 'RANKING DEL GRUPO', 75, 160, 780)
+        ctx.font = '26px Roboto, sans-serif'; ctx.fillText('CAPITAL WORLD ULTRA • V4.0', 75, 230)
+        return canvas.toBuffer('image/png')
+    } catch { return null }
+}
+async function responder(conn, m, text, mentions = []) {
+    const mapa = global.db?.data?.capitalWorld?.[m.chat]?.menciones || {}
+    for (const id of mentions) {
+        const actual = normalizarJid(mapa[id]) || id
+        if (actual !== id) text = text.split(mencionar(id)).join(mencionar(actual))
+    }
+    mentions = [...new Set(mentions.map(id => normalizarJid(mapa[id]) || normalizarJid(id)).filter(Boolean))]
+    const image = tarjeta(text)
+    return enviarSeguro(conn, m.chat, image ? { image, caption: text, mentions } : { text, mentions }, { quoted: m })
 }
 
 // ============================================================
@@ -427,7 +449,7 @@ async function reaccionar(conn, m, emoji) {
 
         if (!m.key) return
 
-        await conn.sendMessage(
+        await enviarSeguro(conn,
             m.chat,
             {
                 react: {
@@ -548,7 +570,10 @@ function obtenerGrupo(chat) {
         }
     }
 
-    return global.db.data.capitalWorld[chat]
+    const grupo = global.db.data.capitalWorld[chat]
+    if (!grupo.usuarios || typeof grupo.usuarios !== 'object') grupo.usuarios = {}
+    for (const k of ['partidas', 'acertadas']) if (!Number.isFinite(grupo[k])) grupo[k] = 0
+    return grupo
 }
 
 function obtenerUsuario(chat, jid, nombre) {
@@ -568,6 +593,7 @@ function obtenerUsuario(chat, jid, nombre) {
     }
 
     const usuario = grupo.usuarios[jid]
+    for (const k of ['puntos', 'victorias', 'errores', 'racha', 'mejorRacha']) if (!Number.isFinite(usuario[k])) usuario[k] = 0
 
     if (nombre) {
 
@@ -645,6 +671,8 @@ function seleccionarPais(
     if (nuevos.length) {
 
         disponibles = nuevos
+    } else if (disponibles.length > 1) {
+        disponibles = disponibles.filter(p => p[0] !== recientes.at(-1))
     }
 
     const elegido = aleatorio(disponibles)
@@ -702,7 +730,7 @@ function crearMenu(prefijo = '.') {
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-> WHATSAPP-BOT • World Edition
+> WHATSAPP-BOT • Geography V4.0
 `.trim()
 }
 
@@ -850,7 +878,7 @@ async function mostrarPista(m, conn) {
 
     const game = memoria.partidas.get(m.chat)
 
-    if (!game) {
+    if (!game || Date.now() >= game.fin) {
 
         return responder(
             conn,
@@ -897,7 +925,8 @@ async function mostrarPista(m, conn) {
 
         .join('   ')
 
-    return responder(
+    try {
+    const mensaje = await responder(
         conn,
         m,
         `╭━━〔 💡 *PISTA DESBLOQUEADA* 〕━━╮
@@ -911,6 +940,11 @@ ${game.bandera} *${game.pais}*
 
 ╰━━━━━━━━━━━━━━━━━━━━╯`
     )
+    if (mensaje?.key?.id && memoria.partidas.get(m.chat) === game) game.messageIds.add(mensaje.key.id)
+    } catch (error) {
+        if (memoria.partidas.get(m.chat) === game) game.pistaUsada = false
+        registrarError(error)
+    }
 }
 
 // ============================================================
@@ -921,7 +955,7 @@ async function mostrarEstado(m, conn) {
 
     const game = memoria.partidas.get(m.chat)
 
-    if (!game) {
+    if (!game || Date.now() >= game.fin) {
 
         return responder(
             conn,
@@ -1090,6 +1124,9 @@ async function iniciarPartida(
             ].map(normalizar),
 
             messageId: pregunta.key.id,
+            messageIds: new Set([pregunta.key.id]),
+            vistos: new Set(),
+            ultimaReaccion: 0,
 
             mensaje: pregunta,
 
@@ -1138,7 +1175,7 @@ async function iniciarPartida(
 
             try {
 
-                await conn.sendMessage(
+                await enviarSeguro(conn,
                     m.chat,
                     {
                         text:
@@ -1231,7 +1268,7 @@ ${game.bandera} País: *${game.pais}*
 // ⚙️ HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (m, contexto = {}) => {
+const ejecutar = async (m, contexto = {}) => {
 
     const {
         conn,
@@ -1515,7 +1552,10 @@ const handler = async (m, contexto = {}) => {
 // 🧠 DETECTAR RESPUESTAS
 // ============================================================
 
-handler.before = async (m, contexto = {}) => {
+const handler = async (m, contexto = {}) => {
+    try { await ejecutar(m, contexto) } catch (error) { registrarError(error) }
+}
+const detectar = async (m, contexto = {}) => {
 
     const conn = contexto.conn
 
@@ -1570,7 +1610,7 @@ handler.before = async (m, contexto = {}) => {
 
         (contextInfo && contextInfo.stanzaId)
 
-    if (quotedId !== game.messageId) return
+    if (!quotedId || !(game.messageIds?.has(quotedId) || quotedId === game.messageId)) return
 
     // ========================================================
     // 🔎 VALIDAR TEXTO
@@ -1601,6 +1641,13 @@ handler.before = async (m, contexto = {}) => {
     // ✅ COMPROBAR RESPUESTA
     // ========================================================
 
+    if (!game.vistos) game.vistos = new Set()
+    const idMensaje = m.key?.id || m.id
+    if (idMensaje && game.vistos.has(idMensaje)) return
+    if (idMensaje) {
+        game.vistos.add(idMensaje)
+        if (game.vistos.size > 1000) game.vistos.delete(game.vistos.values().next().value)
+    }
     const respuesta =
         normalizar(texto)
 
@@ -1652,6 +1699,8 @@ handler.before = async (m, contexto = {}) => {
 
         usuario.racha = 0
 
+        if (ahora - (game.ultimaReaccion || 0) < 1000) return
+        game.ultimaReaccion = ahora
         await reaccionar(
             conn,
             m,
@@ -1793,7 +1842,7 @@ ${bonificaciones ? bonificaciones + '\n' : ''}┃
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━╯
 
-> WHATSAPP-BOT • World Edition
+> WHATSAPP-BOT • Geography V4.0
 `.trim()
 
     try {
@@ -1822,6 +1871,10 @@ ${bonificaciones ? bonificaciones + '\n' : ''}┃
 // 📚 CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
+handler.before = async (m, contexto = {}) => {
+    try { await detectar(m, contexto) } catch (error) { registrarError(error) }
+}
+
 handler.help = [
     'capital',
     'capital jugar',
@@ -1842,11 +1895,5 @@ handler.command =
     /^(capital|capitales|menucapital|mundialcapital)$/i
 
 handler.group = true
-handler.admin = false
-handler.botAdmin = false
-handler.owner = false
-handler.rowner = false
-handler.register = false
-handler.limit = false
 
 export default handler

@@ -1,7 +1,7 @@
 /**
- * WHATSAPP-BOT | RAINBOW ULTRA V4.0 — PRISM LAB
+ * WHATSAPP-BOT | RAINBOW ULTRA V4.1 — PRISM LAB
  * Node.js 24 · Baileys ESM
- * .gay | resultado de brillo personal, PN y LID
+ * .gay | autor, cita o mención; compatible con PN y LID
  * Resultado aleatorio de brillo; no mide orientación sexual. Solo grupos.
  * Requiere @napi-rs/canvas, @fontsource/roboto y lru-cache.
  */
@@ -247,7 +247,7 @@ function author(m) {
 function target(m) {
     const c = context(m), q = m.quoted || {}, k = q.key || {}
     const quotedChat = q.chat || k.remoteJid || c.remoteJid
-    const qrefs = ids(q.sender, q.participant, k.participant, k.participantAlt, q.senderAlt,
+    const qrefs = ids(k.participant, q.sender, q.participant, k.participantAlt, q.senderAlt,
         jid(q.senderPn, 's.whatsapp.net'), jid(q.senderLid, 'lid'),
         c.stanzaId && c.quotedMessage && c.participant)
     if ((!quotedChat || quotedChat === m.chat) && qrefs.length) {
@@ -499,22 +499,19 @@ const handler = async (m, e = {}) => {
     try {
         const accepted = await enqueue(async () => {
             if (!juegosActivos(m.chat)) return aviso(m, conn, s)
-            const t = author(m)
+            // Igual que Fealdad Ultra: citado > mencionado > autor.
+            // El marcador sigue siendo un número de brillo ficticio, no un dato personal.
+            const requested = target(m)
+            const t = requested || author(m)
             const meta = await metadata(conn, m.chat, s, e)
             const person = await identity(conn, m, t, meta)
             if (!person) return
-
-            // Se admite una cita/mención propia (también por su alias PN/LID).
-            // No se atribuye un resultado de orientación a otra persona.
-            const requested = target(m)
-            if (requested) {
-                const other = await identity(conn, m, requested, meta)
-                if (!other || !other.all.some(id => person.all.includes(id))) {
-                    if (!juegosActivos(m.chat)) return aviso(m, conn, s)
-                    return withTimeout(() => conn.sendMessage(m.chat, {
-                        text: '🌈 Cada participante puede usar *.gay* para sortear su propio nivel de brillo. No es un test de orientación sexual.'
-                    }, { quoted: m }), 30000)
-                }
+            if (requested && Array.isArray(meta.participants) &&
+                meta.participants.length && !person.member) {
+                if (!juegosActivos(m.chat)) return aviso(m, conn, s)
+                return withTimeout(() => conn.sendMessage(m.chat, {
+                    text: '🌈 No pude verificar a esa persona en el grupo. Probá citando su mensaje.'
+                }, { quoted: m }), 30000)
             }
 
             const name = await displayName(conn, m, s, person, t)
@@ -549,7 +546,7 @@ const handler = async (m, e = {}) => {
     }
 }
 
-handler.help = ['gay']
+handler.help = ['gay', 'gay @usuario']
 handler.tags = ['fun', 'juegos']
 handler.command = /^gay$/i
 handler.group = true

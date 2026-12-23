@@ -1,90 +1,29 @@
-
-// 📂 plugins/acciones.js
-// 🤖 WHATSAPP-BOT
-// ============================================================
-// 🎭 ACCIONES ULTRA V8.5
-// SOCIAL EXPANSION EDITION
-//
-// ✅ 12 acciones principales
-// ✅ 480 frases
-// ✅ 5 rarezas
-// ✅ Sistema de venganza
-// ✅ Menú: .menuacciones / .menua
-// ✅ Menciones PN / LID
-// ✅ Frases sin repetir
-// ✅ Protección antispam
-// ✅ Integración con .juegos
-// 🚫 Sin privados
-// 🚫 Sin menciones ocultas
-// 🚫 Sin spam en consola
-// ============================================================
-
-import { randomInt } from 'node:crypto'
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    usuario: 5000,
-    grupo: 2000,
-    objetivo: 10000,
-    aviso: 15000,
-    error: 60000,
-    duplicado: 120000,
-
-    venganza: 60000,
-    envio: 15000,
-
-    timeoutIdentidad: 1500,
-    timeoutMetadata: 5000,
-
-    maxMemoria: 3000,
-    maxHistorial: 1000,
-    maxConcurrent: 3,
-
-    menuCooldown: 10000,
-    ayudaCooldown: 15000
+/** plugins/acciones.js | WHATSAPP-BOT — ACCIONES V9.0 SOCIAL
+ * Node.js 24 · Baileys ESM · 12 acciones · 600 frases
+ * Grupo, .juegos, menciones visibles, cooldown y venganza.
+ */
+import {randomInt} from 'node:crypto'
+import {LRUCache} from 'lru-cache'
+const CONFIG={usuario:5000,grupo:2000,objetivo:10000,aviso:15000,error:60000,duplicado:120000,
+  venganza:60000,envio:15000,timeoutIdentidad:1500,timeoutMetadata:5000,
+  maxConcurrent:3,maxPendientes:30,maxPorGrupo:3,maxEspera:30000,
+  menuCooldown:10000,ayudaCooldown:15000}
+const REGISTRO=Symbol.for('whatsapp-bot.acciones.v90')
+const ttl=(max,ms)=>new LRUCache({max,ttl:ms})
+if(!globalThis[REGISTRO])globalThis[REGISTRO]={
+  usuarios:ttl(10000,CONFIG.usuario),grupos:ttl(5000,CONFIG.grupo),objetivos:ttl(10000,CONFIG.objetivo),
+  avisos:ttl(5000,CONFIG.aviso),mensajes:ttl(15000,CONFIG.duplicado),historial:ttl(1500,7*86400000),
+  errores:ttl(100,CONFIG.error),venganzas:ttl(6000,CONFIG.venganza),menus:ttl(5000,CONFIG.menuCooldown),
+  ayudas:ttl(5000,CONFIG.ayudaCooldown),metadata:ttl(250,15000),mapeo:ttl(5000,15*60000),
+  sinMapeo:ttl(5000,30000),consultas:new Map(),activos:new Set(),queue:[],timer:null
 }
-
-// ============================================================
-// 🧠 MEMORIA GLOBAL
-// ============================================================
-
-const REGISTRO = Symbol.for('whatsapp-bot.acciones.v70')
-
-if (!global[REGISTRO]) {
-    global[REGISTRO] = {
-        activos: new Set(),
-        usuarios: new Map(),
-        grupos: new Map(),
-        objetivos: new Map(),
-        avisos: new Map(),
-        mensajes: new Map(),
-        historial: new Map(),
-        errores: new Map(),
-        venganzas: new Map()
-    }
-}
-
-const memoria = global[REGISTRO]
-
-for (const nombre of ['menus', 'ayudas']) {
-    if (!(memoria[nombre] instanceof Map)) {
-        memoria[nombre] = new Map()
-    }
-}
-
-// ============================================================
-// 🎭 FRASES PRINCIPALES
-// ============================================================
-
+const mem=globalThis[REGISTRO]
 const acciones = {
 
     // 👊 PEGAR
 
     pegar: [
-        '👊 @USER le declaró la guerra a @TARGET. 💥',
+        '👊 @USER le declaró la guerra de almohadas a @TARGET. 💥',
         '🥊 @USER retó a @TARGET a un combate imaginario.',
         '💢 @USER sorprendió a @TARGET en una batalla de película.',
         '😂 @USER y @TARGET terminaron en una pelea de almohadas.',
@@ -592,1683 +531,407 @@ for (const cmd of Object.keys(titulos)) {
 
 // ============================================================
 // 💎 SISTEMA DE RAREZAS
-// ============================================================
 
-const RAREZAS = [
-    [60, '⚪ Común'],
-    [25, '🔵 Rara'],
-    [10, '🟣 Épica'],
-    [4, '🟡 Legendaria'],
-    [1, '🔴 Mítica']
-]
+// Frases nuevas con humor amistoso, temáticas distintas para cada acción.
+const nuevas={
+ pegar:[
+  '🥊 @USER entró al ring de almohadas con música épica; @TARGET pidió VAR.',
+  '😂 @TARGET esquivó el combo de espuma de @USER y saludó a la tribuna.',
+  '💥 @USER sacó su ataque especial de videojuego. @TARGET activó modo tanque.',
+  '🏆 @USER y @TARGET disputaron el cinturón mundial de almohadazos.',
+  '🎮 @TARGET se defendió con un escudo de cartón y dejó a @USER sin combo.',
+  '🍿 El duelo virtual entre @USER y @TARGET necesitó tres repeticiones.'
+ ],
+ cachetear:[
+  '🎭 @USER montó el cachetazo de utilería del año y @TARGET pidió un Óscar.',
+  '😂 @TARGET hizo una actuación tan dramática que @USER tuvo que pedir publicidad.',
+  '🎬 @USER y @TARGET improvisaron la novela de las ocho, con efectos de sonido.',
+  '🖐️ @USER ensayó un gesto de película; @TARGET se llevó todos los aplausos.',
+  '🍿 @TARGET pidió cámara lenta para la escena de comedia de @USER.',
+  '🤣 @USER convirtió una escena de novela con @TARGET en un meme.'
+ ],
+ nalgear:[
+  '😂 @USER preparó la travesura del día, pero @TARGET tenía el guion completo.',
+  '🎭 @TARGET se adelantó a la broma imaginaria de @USER y se robó el show.',
+  '🏃 @USER activó modo travesura de caricatura y @TARGET pidió revancha cómica.',
+  '😹 @USER y @TARGET protagonizaron la comedia más absurda del grupo.',
+  '🎬 @USER planeó una ocurrencia de película; @TARGET improvisó el mejor final.',
+  '🏆 @TARGET premió a @USER por una travesura de utilería digna de dibujos animados.'
+ ],
+ empujar:[
+  '🌀 @USER lanzó un empujón de videojuego; @TARGET tenía equilibrio nivel experto.',
+  '😂 @TARGET hizo una pirueta de caricatura para esquivar el movimiento de @USER.',
+  '🏆 @USER y @TARGET compitieron por el trofeo del equilibrio virtual.',
+  '🎮 @USER movió una caja de espuma; @TARGET se convirtió en el jefe final.',
+  '🍿 @USER y @TARGET grabaron una escena de comedia sin gravedad.',
+  '💨 @TARGET activó el modo imán imaginario y el intento de @USER quedó en nada.'
+ ],
+ morder:[
+  '🦖 @USER sacó su dinosaurio de juguete; @TARGET apareció con un escudo de galletas.',
+  '🧛 @USER interpretó al vampiro más despistado y @TARGET tuvo que recordarle el guion.',
+  '😂 @TARGET esquivó al monstruo de peluche que manejaba @USER.',
+  '🎮 @USER lanzó una mordida virtual y @TARGET activó el escudo de píxeles.',
+  '🍿 @USER y @TARGET estrenaron una película de dinosaurios de cartón.',
+  '🐉 @TARGET domesticó al dragón imaginario de @USER con una galletita.'
+ ],
+ patear:[
+  '⚽ @USER pidió el penal imaginario. @TARGET lo atajó con una almohada.',
+  '🎮 @TARGET bloqueó la patada de videojuego de @USER al último segundo.',
+  '🏆 @USER y @TARGET disputaron la copa del fútbol de caricatura.',
+  '😂 @USER pateó una pelota invisible y @TARGET pidió revisar el VAR.',
+  '🎬 @USER ensayó la patada de utilería; @TARGET hizo de comentarista.',
+  '🥅 @TARGET cerró el arco virtual y dejó a @USER con el festejo a medias.'
+ ],
+ asustar:[
+  '👻 @USER gritó «¡buuu!» en modo fantasma; @TARGET le pidió identificación.',
+  '😂 @TARGET vio el disfraz de @USER y pidió una segunda temporada.',
+  '🎃 @USER encendió el modo Halloween de caricatura; @TARGET trajo palomitas.',
+  '🦇 @USER y @TARGET protagonizaron una película de terror que terminó en comedia.',
+  '🎮 @TARGET desactivó el susto virtual de @USER con un botón de pausa.',
+  '😹 @USER improvisó el susto del siglo y @TARGET le puso nota de actuación.'
+ ],
+ cosquillas:[
+  '🤣 @USER activó el modo carcajadas virtuales y @TARGET pidió tiempo técnico.',
+  '🎮 @TARGET consiguió el escudo antirrisas justo cuando @USER inició el desafío.',
+  '😂 @USER y @TARGET organizaron el campeonato de caras serias.',
+  '🪶 @USER sacó una pluma de utilería; @TARGET se llevó la medalla imaginaria.',
+  '🏆 @TARGET ganó el desafío de carcajadas de @USER por un segundo.',
+  '🎭 @USER y @TARGET estrenaron un concurso de risas de caricatura.'
+ ],
+ perseguir:[
+  '🏁 @USER aceleró su avatar y @TARGET apareció primero en la tabla virtual.',
+  '💨 @TARGET tomó la curva de caricatura y @USER pidió repetición de la carrera.',
+  '🎮 @USER y @TARGET disputaron la final del circuito arcade.',
+  '😂 @USER confundió la meta virtual con el puesto de comida; @TARGET ganó.',
+  '🛼 @TARGET adelantó a @USER en la pista de patines imaginaria.',
+  '🏆 @USER y @TARGET compartieron el podio de la carrera más disparatada.'
+ ],
+ esquivar:[
+  '💨 @USER esquivó el combo de almohadas virtuales de @TARGET como si nada.',
+  '🎮 @TARGET preparó obstáculos de videojuego y @USER superó el nivel.',
+  '😂 @USER hizo una pirueta de caricatura y @TARGET pidió cámara lenta.',
+  '🏆 @USER y @TARGET disputaron el torneo imaginario de reflejos.',
+  '🌀 @USER activó modo ninja de cartón frente a la pelota de espuma de @TARGET.',
+  '🎬 @TARGET aplaudió el esquive de película que improvisó @USER.'
+ ],
+ aplaudir:[
+  '👏 @USER pidió una ovación del tamaño de un estadio para @TARGET.',
+  '🌟 @USER le otorgó a @TARGET la estrella imaginaria del día.',
+  '🏆 @TARGET subió al podio virtual y @USER hizo de presentador.',
+  '🎉 @USER celebró a @TARGET con confeti de caricatura.',
+  '✨ @USER encendió los reflectores de utilería para la entrada de @TARGET.',
+  '🥳 @USER y @TARGET armaron una celebración de película sin presupuesto.'
+ ],
+ trolear:[
+  '😜 @USER preparó una broma de videojuego y @TARGET leyó el manual primero.',
+  '😂 @TARGET se adelantó al chiste de @USER y ganó el torneo de ocurrencias.',
+  '🃏 @USER sacó una carta de comedia; @TARGET tenía el comodín imaginario.',
+  '🎬 @USER y @TARGET estrenaron una comedia de enredos sin guion.',
+  '🤣 @USER activó modo bromas y @TARGET respondió con una ocurrencia de película.',
+  '🏆 @TARGET y @USER empataron en el campeonato virtual de memes.'
+ ]
+}
+for(const cmd of Object.keys(titulos)){
+  acciones[cmd].push(...nuevas[cmd])
+  sinObjetivo[cmd].push('🎮 @USER abrió una partida de '+nombres[cmd]+' sin rival.',
+    '😂 La escena solitaria de '+nombres[cmd]+' de @USER terminó en bloopers.')
+  aSiMismo[cmd].push('🏆 @USER se dio una medalla por su propio desafío de '+nombres[cmd]+'.',
+    '🎬 @USER dirigió y protagonizó el estreno de '+nombres[cmd]+' en solitario.')
+}
+const RAREZAS=[[60,'⚪ Común'],[25,'🔵 Rara'],[10,'🟣 Épica'],[4,'🟡 Legendaria'],[1,'🔴 Mítica']]
+function rareza(){let n=randomInt(100);for(const [peso,nombre] of RAREZAS){if(n<peso)return nombre;n-=peso}return RAREZAS[0][1]}
+function guardar(mapa,clave,ms){mapa.set(clave,Date.now()+ms,{ttl:ms})}
+function restante(mapa,clave){return Math.max(0,(mapa.get(clave)||0)-Date.now())}
+function fraseAleatoria(chat,cmd,modo,lista){
+  const clave=chat+':'+cmd+':'+modo
+  const h=mem.historial.get(clave)
+  let disponibles=h?.disponibles?.filter(i=>Number.isInteger(i)&&i>=0&&i<lista.length)||[]
+  if(!disponibles.length)disponibles=lista.map((_,i)=>i)
+  const opciones=disponibles.length>1?disponibles.filter(i=>i!==h?.ultima):disponibles
+  const i=opciones[randomInt(opciones.length)]
+  mem.historial.set(clave,{disponibles:disponibles.filter(x=>x!==i),ultima:i})
+  return lista[i]
+}
+function juegosActivos(chat){
+  const c=global.db?.data?.chats?.[chat]
+  if(!c||c.games===false||c.juegos===false)return false
+  return Boolean(c.games||c.juegos===true)
+}
+async function limite(fn,ms){
+  let timer
+  try{return await Promise.race([Promise.resolve().then(fn),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('TIMEOUT')),ms)})])}
+  finally{clearTimeout(timer)}
+}
+async function avisoDesactivado(conn,m,p){
+  if(restante(mem.avisos,m.chat))return
+  guardar(mem.avisos,m.chat,CONFIG.aviso)
+  try{await limite(()=>conn.sendMessage(m.chat,{text:'🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *'+p+'juegos* para activarlos.'},{quoted:m}),CONFIG.envio)}catch{}
+}
+function logError(etapa,error){
+  if(restante(mem.errores,etapa))return
+  guardar(mem.errores,etapa,CONFIG.error)
+  console.error('[ACCIONES V9]',etapa, error?.code||error?.message||'Error')
+}
 
-function rareza() {
+// Cola por grupo con un máximo de tres grupos activos.
+function encolar(chat,fn){
+  if(mem.queue.length>=CONFIG.maxPendientes||mem.queue.filter(t=>t.chat===chat).length>=CONFIG.maxPorGrupo)return null
+  return new Promise(resolve=>{mem.queue.push({chat,fn,resolve,desde:Date.now()});despachar()})
+}
+function despachar(){
+  if(mem.timer){clearTimeout(mem.timer);mem.timer=null}
+  for(let i=mem.queue.length-1;i>=0;i--){
+    if(Date.now()-mem.queue[i].desde>CONFIG.maxEspera){mem.queue.splice(i,1)[0].resolve();continue}
+  }
+  while(mem.activos.size<CONFIG.maxConcurrent){
+    const i=mem.queue.findIndex(t=>!mem.activos.has(t.chat)&&!restante(mem.grupos,t.chat))
+    if(i<0)break
+    const t=mem.queue.splice(i,1)[0]
+    mem.activos.add(t.chat)
+    Promise.resolve().then(t.fn).catch(e=>logError('Cola',e)).finally(()=>{
+      mem.activos.delete(t.chat);t.resolve();despachar()
+    })
+  }
+  if(mem.queue.length&&mem.activos.size<CONFIG.maxConcurrent){
+    const valores=mem.queue.filter(t=>!mem.activos.has(t.chat)).map(t=>restante(mem.grupos,t.chat)).filter(n=>n>0)
+    if(valores.length){mem.timer=setTimeout(despachar,Math.min(...valores)+5)}
+  }
+}
 
-    let n = randomInt(100)
-
-    for (const [peso, nombre] of RAREZAS) {
-
-        if (n < peso) return nombre
-
-        n -= peso
+function normalizarJid(v,dominio){
+  let raw=String(v||'').trim().replace(/:\d+(?=@)/,'').replace(/@c\.us$/,'@s.whatsapp.net')
+  if(dominio&&/^\+?\d+$/.test(raw))raw=raw.replace(/^\+/,'')+'@'+dominio
+  return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw)?raw:''
+}
+const ids=(...v)=>[...new Set(v.flat(Infinity).map(x=>normalizarJid(x)).filter(Boolean))]
+const coincide=(a,b)=>a.some(x=>b.includes(x))
+function compatibles(refs){return refs.length>0&&refs.length<=2&&refs.filter(x=>x.endsWith('@lid')).length<=1&&refs.filter(x=>x.endsWith('@s.whatsapp.net')).length<=1}
+function pids(p){
+  if(typeof p==='string')return ids(p)
+  return ids(p?.id,p?.jid,normalizarJid(p?.lid,'lid'),normalizarJid(p?.phoneNumber,'s.whatsapp.net'),
+    normalizarJid(p?.pn,'s.whatsapp.net'),p?.participant,p?.participantAlt)
+}
+function indice(miembros){
+  const mapa=new Map()
+  for(const p of miembros)for(const id of pids(p)){
+    if(!mapa.has(id))mapa.set(id,new Set())
+    mapa.get(id).add(p)
+  }
+  return mapa
+}
+function localizar(refs,ix){
+  const encontrados=new Set(refs.flatMap(id=>[...(ix.get(id)||[])]))
+  if(encontrados.size>1)return {error:true,ids:refs,member:null}
+  if(!encontrados.size)return {error:false,ids:refs,member:null}
+  const member=[...encontrados][0],combinados=ids(refs,pids(member))
+  return compatibles(combinados)?{error:false,ids:combinados,member}:{error:true,ids:refs,member:null}
+}
+async function mapear(conn,ref){
+  const cached=mem.mapeo.get(ref)
+  if(cached)return cached
+  if(mem.sinMapeo.has(ref))return ''
+  const lid=ref.endsWith('@lid'),mapping=conn.signalRepository?.lidMapping
+  const fn=lid?mapping?.getPNForLID:mapping?.getLIDForPN
+  if(typeof fn!=='function')return ''
+  try{
+    const alt=normalizarJid(await limite(()=>fn.call(mapping,ref),CONFIG.timeoutIdentidad),lid?'s.whatsapp.net':'lid')
+    if(alt&&alt.endsWith('@lid')!==lid){mem.mapeo.set(ref,alt);mem.mapeo.set(alt,ref);return alt}
+  }catch{}
+  mem.sinMapeo.set(ref,true)
+  return ''
+}
+async function resolver(conn,raw,ix){
+  const refs=ids(raw)
+  if(!refs.length)return {ids:[],member:null,error:false}
+  if(!compatibles(refs))return {ids:refs,member:null,error:true}
+  let r=localizar(refs,ix)
+  if(r.error)return r
+  if(r.ids.length===1){
+    const otro=await mapear(conn,r.ids[0])
+    if(otro)r=localizar(ids(r.ids,otro),ix)
+  }
+  return r
+}
+function autorRaw(m){
+  const k=m.key||{},principal=normalizarJid(k.participant||m.sender)
+  if(!principal)return []
+  const refs=ids(principal,m.sender,m.senderAlt,k.participantAlt,normalizarJid(k.participantPn,'s.whatsapp.net'),
+    normalizarJid(k.participantLid,'lid'),normalizarJid(m.senderPn,'s.whatsapp.net'),normalizarJid(m.senderLid,'lid'))
+  return compatibles(refs)?refs:[principal]
+}
+function menciona(r,modo,preferido){
+  const lista=r.member?pids(r.member):[]
+  const sufijo=modo==='lid'?'@lid':'@s.whatsapp.net'
+  return lista.find(x=>x.endsWith(sufijo))||r.ids.find(x=>x.endsWith(sufijo))||
+    normalizarJid(typeof r.member==='string'?r.member:r.member?.id||r.member?.jid)||
+    r.ids.find(x=>x===preferido)||r.ids[0]||''
+}
+function contexto(m){
+  const ctx=m.msg?.contextInfo||m.contextInfo
+  if(ctx)return ctx
+  let raw=m.message||{}
+  for(let i=0;i<5;i++){
+    const inner=raw.ephemeralMessage?.message||raw.viewOnceMessage?.message||raw.viewOnceMessageV2?.message||
+      raw.viewOnceMessageV2Extension?.message||raw.documentWithCaptionMessage?.message
+    if(!inner)break
+    raw=inner
+  }
+  return Object.values(raw).find(x=>x&&typeof x==='object'&&x.contextInfo)?.contextInfo||{}
+}
+function citaInfo(m){
+  const q=m.quoted||{},k=q.key||{},ctx=contexto(m)
+  const chat=q.chat||k.remoteJid||ctx.remoteJid
+  if(chat&&chat!==m.chat)return {id:'',refs:[],ajeno:true}
+  return {id:q.id||k.id||ctx.stanzaId||'',refs:ids(q.sender,q.participant,
+    normalizarJid(q.senderPn,'s.whatsapp.net'),normalizarJid(q.senderLid,'lid'),q.senderAlt,
+    k.participant,k.participantAlt,ctx.stanzaId&&ctx.quotedMessage&&ctx.participant),ajeno:false}
+}
+function mencionExplicita(m){
+  return ids(Array.isArray(m.mentionedJid)?m.mentionedJid:[],Array.isArray(contexto(m).mentionedJid)?contexto(m).mentionedJid:[]).slice(0,1)
+}
+async function metadata(conn,chat,e,forzar=false){
+  if(!forzar){
+    if(Array.isArray(e.groupMetadata?.participants)&&e.groupMetadata.participants.length)return e.groupMetadata
+    if(Array.isArray(e.participants)&&e.participants.length)return {...e.groupMetadata,participants:e.participants}
+    const c=mem.metadata.get(chat);if(c)return c
+  }
+  if(mem.consultas.has(chat))return mem.consultas.get(chat)
+  if(typeof conn.groupMetadata!=='function')return {}
+  const prom=(async()=>{
+    try{
+      const data=await limite(()=>conn.groupMetadata(chat),CONFIG.timeoutMetadata)
+      if(Array.isArray(data?.participants)){mem.metadata.set(chat,data);return data}
+    }catch{}
+    return {}
+  })()
+  mem.consultas.set(chat,prom)
+  try{return await prom}finally{mem.consultas.delete(chat)}
+}
+function privilegiado(m,e,r){
+  if(e.isAdmin||e.isOwner||e.isROwner||m.fromMe||m.key?.fromMe)return true
+  if(['admin','superadmin',true].includes(r.member?.admin))return true
+  return (Array.isArray(global.owner)?global.owner:[]).some(x=>r.ids.includes(normalizarJid(Array.isArray(x)?x[0]:x,'s.whatsapp.net')))
+}
+function menu(p){
+  const total=Object.keys(titulos).reduce((n,k)=>n+acciones[k].length+sinObjetivo[k].length+aSiMismo[k].length,0)
+  return ['🎭 *ACCIONES SOCIALES*','',
+    '💥 *Desafíos*',p+'pegar · '+p+'cachetear · '+p+'empujar',p+'morder · '+p+'patear · '+p+'nalgear','',
+    '🎉 *Diversión*',p+'asustar · '+p+'cosquillas · '+p+'perseguir',p+'esquivar · '+p+'aplaudir · '+p+'trolear','',
+    '🔁 *Venganza*',p+'venganza — citá una acción recibida (60 s).','',
+    '💎 *Rarezas*',RAREZAS.map(([v,n])=>n+' '+v+'%').join(' · '),'',
+    '🎯 Mencioná o citá a un participante. Sin objetivo, jugás en solitario.',
+    '_'+total+' frases · '+Object.keys(titulos).length+' acciones amistosas._'].join('\n')
+}
+function titulo(cmd){return titulos[cmd].split(' ')[0]+' *'+(cmd==='nalgear'?'BROMA':cmd.toUpperCase())+'*'}
+function crearMensaje(cmd,frase,nivel,contra,objetivo,p){
+  return (contra?'🔥 *¡VENGANZA!*':titulo(cmd))+'\n\n'+frase+'\n\n'+nivel+
+    (nivel==='🔴 Mítica'?' · ¡Acción mítica!':nivel==='🟡 Legendaria'?' · ¡Acción legendaria!':'')+
+    (objetivo&&!contra?'\n_↩️ Citá con '+p+'venganza · 60 s_':'')
+}
+const tag=jid=>'@'+jid.split('@')[0]
+const handler=async(m,e={})=>{
+  const conn=e.conn||global.conn,chat=m.chat||m.key?.remoteJid
+  if(!chat?.endsWith('@g.us')||!conn?.sendMessage)return
+  const original=String(e.command||'').toLowerCase(),contra=original==='venganza',esMenu=['menuacciones','menua'].includes(original)
+  if(!contra&&!esMenu&&!Object.hasOwn(titulos,original))return
+  const p=e.usedPrefix||'.',messageKey=m.key?.id||m.id
+  const mid=messageKey?chat+':'+messageKey:''
+  if(mid&&restante(mem.mensajes,mid))return
+  if(!juegosActivos(chat)){if(mid)guardar(mem.mensajes,mid,CONFIG.duplicado);return avisoDesactivado(conn,m,p)}
+  const tarea=encolar(chat,async()=>{
+    // Revalidar permisos y juegos después de la espera.
+    if(!juegosActivos(chat))return avisoDesactivado(conn,m,p)
+    let etapa='Inicio',intento=false
+    const enviar=async(text,mentions=[])=>{
+      if(!juegosActivos(chat))return null
+      intento=true;etapa='Envío'
+      guardar(mem.grupos,chat,CONFIG.grupo)
+      return limite(()=>conn.sendMessage(chat,{text,...(mentions.length?{mentions}: {})},{quoted:m}),CONFIG.envio)
     }
-}
-
-// ============================================================
-// 💾 MEMORIA LIMITADA
-// ============================================================
-
-function guardar(
-    mapa,
-    clave,
-    valor,
-    max = CONFIG.maxMemoria
-) {
-
-    mapa.delete(clave)
-
-    mapa.set(clave, valor)
-
-    while (mapa.size > max) {
-
-        mapa.delete(
-            mapa.keys().next().value
-        )
+    const aviso=async(text)=>{
+      const k=chat+':'+text
+      if(restante(mem.ayudas,k))return
+      guardar(mem.ayudas,k,CONFIG.ayudaCooldown)
+      return enviar(text)
     }
-}
-
-function vigente(mapa, clave) {
-
-    return (
-        mapa.get(clave) || 0
-    ) > Date.now()
-}
-
-// ============================================================
-// 🧹 LIMPIEZA DE MEMORIA
-// ============================================================
-
-function limpiarMemoria() {
-
-    const ahora = Date.now()
-
-    const mapas = [
-        memoria.usuarios,
-        memoria.grupos,
-        memoria.objetivos,
-        memoria.avisos,
-        memoria.mensajes,
-        memoria.errores,
-        memoria.menus,
-        memoria.ayudas
-    ]
-
-    for (const mapa of mapas) {
-
-        for (const [id, vence] of mapa) {
-
-            if (vence <= ahora) {
-
-                mapa.delete(id)
-            }
-        }
+    try{
+      if(esMenu){
+        if(restante(mem.menus,chat))return
+        guardar(mem.menus,chat,CONFIG.menuCooldown);return enviar(menu(p))
+      }
+      let cmd=original,previo=null,ref=''
+      const cita=citaInfo(m),mencion=mencionExplicita(m),rawAutor=autorRaw(m)
+      if(!rawAutor.length)return
+      if(contra){
+        ref=chat+':'+cita.id
+        previo=cita.ajeno?null:mem.venganzas.get(ref)
+        if(!previo||previo.vence<=Date.now())return aviso('🔥 Citá una acción que recibiste en los últimos 60 segundos.')
+        cmd=previo.cmd
+      }
+      let rawObjetivo=contra?previo.autor:(!cita.ajeno&&cita.refs.length?cita.refs:mencion)
+      const needsMeta=rawObjetivo.length>0
+      etapa='Participantes'
+      let meta=needsMeta?await metadata(conn,chat,e):e.groupMetadata||{participants:e.participants||[]}
+      let ix=indice(Array.isArray(meta.participants)?meta.participants:[])
+      const u=conn.user||{}
+      const botRaw=ids(u.id,u.jid,normalizarJid(u.lid,'lid'),normalizarJid(u.phoneNumber,'s.whatsapp.net'))
+      etapa='Identidad'
+      let [autor,objetivo,bot]=await Promise.all([resolver(conn,rawAutor,ix),resolver(conn,rawObjetivo,ix),resolver(conn,botRaw,ix)])
+      if(!contra&&coincide(objetivo.ids,bot.ids)&&mencion.length){
+        rawObjetivo=mencion;objetivo=await resolver(conn,rawObjetivo,ix)
+      }
+      if(autor.error||objetivo.error)return aviso('⚠️ No pude verificar la identidad del participante.')
+      let propio=coincide(autor.ids,objetivo.ids)
+      if(rawObjetivo.length&&!propio&&!objetivo.member){
+        // Si la metadata estaba desactualizada, hacer una sola consulta nueva.
+        meta=await metadata(conn,chat,e,true);ix=indice(meta.participants||[])
+        ;[autor,objetivo,bot]=await Promise.all([resolver(conn,rawAutor,ix),resolver(conn,rawObjetivo,ix),resolver(conn,botRaw,ix)])
+        propio=coincide(autor.ids,objetivo.ids)
+        if(autor.error||objetivo.error||(!propio&&!objetivo.member))return aviso('🎯 No pude verificar al participante. Mencionalo o citá un mensaje suyo.')
+      }
+      const exento=privilegiado(m,e,autor)
+      if(!exento&&autor.ids.some(id=>restante(mem.usuarios,chat+':'+id)))return
+      if(contra){
+        if(mem.venganzas.get(ref)!==previo||previo.vence<=Date.now())return
+        const receptor=await resolver(conn,previo.objetivo,ix)
+        if(receptor.error||!coincide(autor.ids,receptor.ids))return aviso('🔥 Solo quien recibió la acción puede devolverla.')
+      }
+      if(!propio&&coincide(objetivo.ids,bot.ids))return aviso('🤖 Elegí a un participante del grupo.')
+      const modo=String(meta.addressingMode||m.key?.addressingMode||(rawAutor[0].endsWith('@lid')?'lid':'pn')).toLowerCase()
+      const a=menciona(autor,modo,rawAutor[0]),b=propio?'':menciona(objetivo,modo,rawObjetivo[0])
+      if(!a||contra&&!b)return
+      if(b&&tag(a)===tag(b))return aviso('⚠️ No pude diferenciar las menciones.')
+      const proteccion=b?Math.max(0,...objetivo.ids.map(id=>restante(mem.objetivos,chat+':'+id))):0
+      if(proteccion){
+        if(contra&&previo.vence>Date.now()+proteccion)return aviso('⏳ Esperá '+Math.ceil(proteccion/1000)+' segundos y volvé a citar.')
+        return
+      }
+      if(!juegosActivos(chat))return
+      if(contra&&(mem.venganzas.get(ref)!==previo||previo.vence<=Date.now()))return
+      const tipo=propio?'propio':b?'objetivo':'solo'
+      const lista=propio?aSiMismo[cmd]:b?acciones[cmd]:sinObjetivo[cmd]
+      const frase=fraseAleatoria(chat,cmd,tipo,lista).replace(/@USER/g,tag(a)).replace(/@TARGET/g,b?tag(b):'')
+      // Todas las menciones corresponden al texto realmente visible.
+      const menciones=ids(a,b).filter(j=>frase.includes(tag(j)))
+      if(!exento)autor.ids.forEach(id=>guardar(mem.usuarios,chat+':'+id,CONFIG.usuario))
+      if(b)objetivo.ids.forEach(id=>guardar(mem.objetivos,chat+':'+id,CONFIG.objetivo))
+      if(contra)mem.venganzas.delete(ref)
+      const res=await enviar(crearMensaje(cmd,frase,rareza(),contra,b,p),menciones)
+      if(res?.key?.id&&b&&!contra&&juegosActivos(chat)){
+        mem.venganzas.set(chat+':'+res.key.id,{cmd,autor:[...autor.ids],objetivo:[...objetivo.ids],vence:Date.now()+CONFIG.venganza},
+          {ttl:CONFIG.venganza})
+      }
+    }catch(error){
+      logError(etapa,error)
+      if(!intento&&juegosActivos(chat))try{await aviso('⚠️ No pude realizar la acción.')}catch{}
     }
-
-    for (const [id, dato] of memoria.venganzas) {
-
-        if (dato.vence <= ahora) {
-
-            memoria.venganzas.delete(id)
-        }
-    }
+  })
+  if(!tarea)return
+  if(mid)guardar(mem.mensajes,mid,CONFIG.duplicado)
+  return tarea
 }
-
-// ============================================================
-// 🎲 FRASES SIN REPETICIONES
-// ============================================================
-
-function fraseAleatoria(chat, cmd, modo, lista) {
-
-    const clave = `${chat}:${cmd}:${modo}`
-
-    const anterior = memoria.historial.get(clave)
-
-    const ultima = anterior
-        ? anterior.ultima
-        : -1
-
-    let disponibles = anterior
-
-        ? anterior.disponibles.filter(
-            i =>
-                Number.isInteger(i) &&
-                i >= 0 &&
-                i < lista.length
-        )
-
-        : []
-
-    if (!disponibles.length) {
-
-        disponibles = lista.map(
-            (_, i) => i
-        )
-    }
-
-    const opciones = disponibles.length > 1
-
-        ? disponibles.filter(i => i !== ultima)
-
-        : disponibles
-
-    const indice = opciones[
-        randomInt(opciones.length)
-    ]
-
-    disponibles = disponibles.filter(
-        i => i !== indice
-    )
-
-    guardar(
-        memoria.historial,
-        clave,
-        {
-            disponibles,
-            ultima: indice
-        },
-        CONFIG.maxHistorial
-    )
-
-    return lista[indice]
-}
-
-// ============================================================
-// 🎮 COMPROBAR MINIJUEGOS
-// ============================================================
-
-function juegosActivos(chat) {
-
-    const db =
-        global.db &&
-        global.db.data
-
-    const c =
-        db &&
-        db.chats &&
-        db.chats[chat]
-
-    return Boolean(
-        c &&
-        c.games &&
-        c.juegos !== false
-    )
-}
-
-// ============================================================
-// 🔔 AVISO DE JUEGOS DESACTIVADOS
-// Máximo un aviso cada 15 segundos por grupo.
-// ============================================================
-
-async function avisoDesactivado(conn, m, prefijo) {
-
-    if (
-        vigente(
-            memoria.avisos,
-            m.chat
-        )
-    ) return
-
-    guardar(
-        memoria.avisos,
-        m.chat,
-        Date.now() + CONFIG.aviso
-    )
-
-    try {
-
-        await conTimeout(
-
-            () => conn.sendMessage(
-                m.chat,
-                {
-                    text:
-                        '🎮 *Los minijuegos están desactivados.*\n\n' +
-                        `💡 Usá *${prefijo}juegos* para activarlos.`
-                },
-                {
-                    quoted: m
-                }
-            ),
-
-            CONFIG.envio
-        )
-
-    } catch {}
-}
-
-// ============================================================
-// ⏱️ CONTROL DE TIEMPO
-// ============================================================
-
-async function conTimeout(tarea, ms) {
-
-    let timer
-
-    try {
-
-        return await Promise.race([
-
-            Promise.resolve().then(tarea),
-
-            new Promise((_, reject) => {
-
-                timer = setTimeout(
-
-                    () => reject(
-                        new Error('Timeout')
-                    ),
-
-                    ms
-                )
-            })
-        ])
-
-    } finally {
-
-        clearTimeout(timer)
-    }
-}
-
-// ============================================================
-// 👤 NORMALIZAR JID
-// ============================================================
-
-function normalizarJid(value) {
-
-    if (typeof value !== 'string') return ''
-
-    let jid = value
-        .trim()
-        .replace(/:\d+@/, '@')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (/^\+?\d+$/.test(jid)) {
-
-        jid =
-            jid.replace(/^\+/, '') +
-            '@s.whatsapp.net'
-    }
-
-    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
-
-        ? jid
-
-        : ''
-}
-
-// ============================================================
-// 👥 ELIMINAR DUPLICADOS
-// ============================================================
-
-function unicos(lista) {
-
-    return [...new Set(
-
-        lista
-            .map(normalizarJid)
-            .filter(Boolean)
-    )]
-}
-
-function jidLid(value) {
-
-    const v = String(value || '').trim()
-
-    return /^\d+$/.test(v)
-
-        ? v + '@lid'
-
-        : v
-}
-
-// ============================================================
-// 📱 IDENTIDADES DE PARTICIPANTES
-// ============================================================
-
-function idsMiembro(p) {
-
-    if (!p || typeof p !== 'object') return []
-
-    return unicos([
-        p.id,
-        p.jid,
-        jidLid(p.lid),
-        p.phoneNumber,
-        p.pn,
-        p.participant,
-        p.participantAlt
-    ])
-}
-
-function coincide(a, b) {
-
-    return a.some(
-        id => b.includes(id)
-    )
-}
-
-// ============================================================
-// 🔄 RESOLVER IDENTIDADES PN / LID
-// ============================================================
-
-async function resolverIdentidad(
-    conn,
-    valores,
-    miembros
-) {
-
-    let ids = unicos(valores)
-
-    function ampliar() {
-
-        let cambio = true
-
-        while (cambio) {
-
-            const n = ids.length
-
-            for (const p of miembros) {
-
-                const otros = idsMiembro(p)
-
-                if (coincide(ids, otros)) {
-
-                    ids = unicos([
-                        ...ids,
-                        ...otros
-                    ])
-                }
-            }
-
-            cambio = ids.length !== n
-        }
-    }
-
-    ampliar()
-
-    const repo = conn.signalRepository
-
-    const mapping =
-        repo &&
-        repo.lidMapping
-
-    if (
-
-        mapping &&
-
-        ids.length &&
-
-        !(
-            ids.some(j => j.endsWith('@lid')) &&
-            ids.some(j => j.endsWith('@s.whatsapp.net'))
-        )
-
-    ) {
-
-        const jid = ids[0]
-
-        const lid = jid.endsWith('@lid')
-
-        const fn = lid
-
-            ? 'getPNForLID'
-
-            : 'getLIDForPN'
-
-        if (typeof mapping[fn] === 'function') {
-
-            try {
-
-                let alt = await conTimeout(
-
-                    () => mapping[fn](jid),
-
-                    CONFIG.timeoutIdentidad
-                )
-
-                if (
-                    !lid &&
-                    /^\d+$/.test(String(alt || ''))
-                ) {
-
-                    alt += '@lid'
-                }
-
-                ids = unicos([
-                    ...ids,
-                    alt
-                ])
-
-            } catch {}
-        }
-    }
-
-    ampliar()
-
-    return ids
-}
-
-// ============================================================
-// 📢 ELEGIR MENCIÓN REAL
-// ============================================================
-
-function elegirMencion(
-    ids,
-    miembros,
-    modo,
-    preferido
-) {
-
-    const sufijo = modo === 'lid'
-
-        ? '@lid'
-
-        : '@s.whatsapp.net'
-
-    const reales = unicos(
-
-        miembros
-
-            .filter(p =>
-                coincide(
-                    ids,
-                    idsMiembro(p)
-                )
-            )
-
-            .map(p =>
-                p && (p.id || p.jid)
-            )
-    )
-
-    const candidatos = unicos([
-        ...reales,
-        preferido,
-        ...ids
-    ]).filter(j => ids.includes(j))
-
-    return candidatos.find(
-
-        j => j.endsWith(sufijo)
-
-    ) || candidatos[0] || ''
-}
-
-// ============================================================
-// 📨 CONTEXTO DEL MENSAJE
-// ============================================================
-
-function contextoMensaje(m) {
-
-    const raw = m.message || {}
-
-    return (
-
-        (m.msg && m.msg.contextInfo) ||
-
-        m.contextInfo ||
-
-        (
-            raw.extendedTextMessage &&
-            raw.extendedTextMessage.contextInfo
-        ) ||
-
-        (
-            raw.imageMessage &&
-            raw.imageMessage.contextInfo
-        ) ||
-
-        (
-            raw.videoMessage &&
-            raw.videoMessage.contextInfo
-        ) ||
-
-        (
-            raw.documentMessage &&
-            raw.documentMessage.contextInfo
-        ) ||
-
-        {}
-    )
-}
-
-// ============================================================
-// 🎯 OBTENER OBJETIVO
-// Prioridad: citado > mencionado.
-// ============================================================
-
-function obtenerObjetivo(m, ignorarCita = false) {
-
-    const q = m.quoted || {}
-
-    const key = q.key || {}
-
-    const ctx = contextoMensaje(m)
-
-    const otroChat =
-        q.chat ||
-        key.remoteJid ||
-        ctx.remoteJid
-
-    const citado =
-
-        otroChat && otroChat !== m.chat
-
-            ? []
-
-            : unicos([
-                q.sender,
-                q.participant,
-                q.senderPn,
-                jidLid(q.senderLid),
-                key.participant,
-                key.participantAlt,
-
-                ctx.stanzaId &&
-                ctx.quotedMessage &&
-                ctx.participant
-            ])
-
-    if (!ignorarCita && citado.length) {
-
-        return citado
-    }
-
-    const menciones = unicos([
-
-        ...(
-            Array.isArray(m.mentionedJid)
-
-                ? m.mentionedJid
-
-                : []
-        ),
-
-        ...(
-            Array.isArray(ctx.mentionedJid)
-
-                ? ctx.mentionedJid
-
-                : []
-        )
-    ])
-
-    return menciones.slice(0, 1)
-}
-
-// ============================================================
-// 👑 OWNERS Y ADMINISTRADORES
-// ============================================================
-
-function privilegiado(
-    m,
-    e,
-    ids,
-    miembros
-) {
-
-    if (
-        e.isAdmin ||
-        e.isOwner ||
-        e.isROwner ||
-        m.fromMe ||
-        (m.key && m.key.fromMe)
-    ) {
-
-        return true
-    }
-
-    const admin = miembros.some(p =>
-
-        p &&
-
-        (
-            p.admin === 'admin' ||
-            p.admin === 'superadmin' ||
-            p.admin === true
-        ) &&
-
-        coincide(
-            ids,
-            idsMiembro(p)
-        )
-    )
-
-    if (admin) return true
-
-    const owners = Array.isArray(global.owner)
-
-        ? global.owner
-
-        : []
-
-    return owners.some(o =>
-
-        ids.includes(
-
-            normalizarJid(
-
-                Array.isArray(o)
-
-                    ? o[0]
-
-                    : o
-            )
-        )
-    )
-}
-
-// ============================================================
-// 📋 MENÚ PRINCIPAL DE ACCIONES
-// .menuacciones / .menua
-// ============================================================
-
-function menu(p) {
-
-    const segundos = CONFIG.venganza / 1000
-
-    const total = Object.keys(titulos).reduce(
-
-        (n, cmd) =>
-
-            n +
-            acciones[cmd].length +
-            sinObjetivo[cmd].length +
-            aSiMismo[cmd].length,
-
-        0
-    )
-
-    return `╭━━〔 🎭 𝐌𝐄𝐍𝐔́ 𝐀𝐂𝐂𝐈𝐎𝐍𝐄𝐒 〕━━⬣
-┃ 🤖 *WHATSAPP-BOT* • V8.5
-┃ 🎮 Juegos activados
-╰━━━━━━━━━━━━━━━━━━⬣
-
-╭━━〔 💥 𝐀𝐂𝐂𝐈𝐎𝐍𝐄𝐒 〕━━⬣
-┃
-┃ 👊 *${p}pegar*
-┃ 🖐️ *${p}cachetear*
-┃ 😂 *${p}nalgear*
-┃ 👉 *${p}empujar*
-┃ 🦷 *${p}morder*
-┃ 🦵 *${p}patear*
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-
-╭━━〔 🎉 𝐃𝐈𝐕𝐄𝐑𝐒𝐈𝐎́𝐍 〕━━⬣
-┃
-┃ 👻 *${p}asustar*
-┃ 🤣 *${p}cosquillas*
-┃ 🏃 *${p}perseguir*
-┃ 💨 *${p}esquivar*
-┃ 👏 *${p}aplaudir*
-┃ 😜 *${p}trolear*
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-
-╭━━〔 🔥 𝐕𝐄𝐍𝐆𝐀𝐍𝐙𝐀 〕━━⬣
-┃
-┃ 🔥 *${p}venganza*
-┃ Citá una acción que hayas recibido.
-┃ ⏳ ${segundos} segundos.
-┃ 🎯 Una sola respuesta por acción.
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-
-╭━━〔 💎 𝐑𝐀𝐑𝐄𝐙𝐀𝐒 〕━━⬣
-┃
-${RAREZAS.map(
-    ([peso, nombre]) => `┃ ${nombre}: ${peso}%`
-).join('\n')}
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-
-╭━━〔 📖 𝐂𝐎́𝐌𝐎 𝐉𝐔𝐆𝐀𝐑 〕━━⬣
-┃
-┃ 🎯 Mencioná o citá a un participante.
-┃ 💡 Ejemplo: *${p}pegar @usuario*
-┃ 👤 Sin objetivo: acción individual.
-┃ 🎲 ${total} frases disponibles.
-┃ 🎭 ${Object.keys(titulos).length} acciones.
-┃ 🛡️ Bromas ficticias y amistosas.
-┃
-┃ 📋 *${p}menuacciones* | *${p}menua*
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-
-🤖 *WHATSAPP-BOT*`
-}
-
-// ============================================================
-// 🎨 DISEÑO DE LAS ACCIONES
-// ============================================================
-
-function crearMensaje(
-    titulo,
-    usuario,
-    objetivo,
-    frase,
-    nivel,
-    pista
-) {
-
-    const especial = nivel === '🔴 Mítica'
-
-        ? '\n┃ 🔥 *¡Acción mítica!*'
-
-        : nivel === '🟡 Legendaria'
-
-            ? '\n┃ 🏆 *¡Acción legendaria!*'
-
-            : ''
-
-    return `╭━━〔 ${titulo} 〕━━⬣
-┃
-┃ 👤 *Usuario:* ${usuario}${objetivo ? `\n┃ 🎯 *Objetivo:* ${objetivo}` : ''}
-┃ ✨ *Rareza:* ${nivel}${especial}
-┃
-┃ ${frase}${pista ? `\n┃\n┃ ${pista}` : ''}
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-🤖 *WHATSAPP-BOT*`
-}
-
-// ============================================================
-// 🖥️ CONSOLA SIN SPAM
-// Un error por etapa cada 60 segundos.
-// ============================================================
-
-function logError(etapa) {
-
-    if (
-        vigente(
-            memoria.errores,
-            etapa
-        )
-    ) return
-
-    guardar(
-        memoria.errores,
-        etapa,
-        Date.now() + CONFIG.error
-    )
-
-    console.error(
-        `[ACCIONES-V8.5] ❌ ${etapa}`
-    )
-}
-
-// ============================================================
-// 🔥 IDENTIFICAR ACCIÓN CITADA
-// ============================================================
-
-function idCitado(m) {
-
-    const q = m.quoted || {}
-
-    const k = q.key || {}
-
-    const ctx = contextoMensaje(m)
-
-    const chat =
-        q.chat ||
-        k.remoteJid ||
-        ctx.remoteJid
-
-    if (chat && chat !== m.chat) return ''
-
-    return (
-        ctx.stanzaId ||
-        k.id ||
-        q.id ||
-        ''
-    )
-}
-
-// ============================================================
-// 🛡️ VERIFICAR PARTICIPANTES
-// ============================================================
-
-function pertenece(ids, miembros) {
-
-    return miembros.some(p =>
-
-        coincide(
-            ids,
-            idsMiembro(p)
-        )
-    )
-}
-
-// ============================================================
-// 🚀 HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (m, e = {}) => {
-
-    const conn = e.conn
-
-    const chat = m.chat
-
-    // ========================================================
-    // 👥 EXCLUSIVAMENTE GRUPOS
-    // ========================================================
-
-    if (
-        !conn ||
-        !m.isGroup ||
-        !String(chat || '').endsWith('@g.us')
-    ) return
-
-    let cmd = String(e.command || '')
-        .toLowerCase()
-        .replace(/^\./, '')
-
-    const contra = cmd === 'venganza'
-
-    const esMenu =
-        cmd === 'menuacciones' ||
-        cmd === 'menua'
-
-    if (
-        !contra &&
-        !esMenu &&
-        !Object.hasOwn(titulos, cmd)
-    ) return
-
-    const p = typeof e.usedPrefix === 'string'
-
-        ? e.usedPrefix
-
-        : '.'
-
-    limpiarMemoria()
-
-    // ========================================================
-    // 🎮 COMPROBAR MINIJUEGOS
-    // ========================================================
-
-    if (!juegosActivos(chat)) {
-
-        return avisoDesactivado(
-            conn,
-            m,
-            p
-        )
-    }
-
-    const key = m.key || {}
-
-    const id = key.id || m.id
-
-    const mensajeId = id
-
-        ? `${chat}:${id}`
-
-        : ''
-
-    // ========================================================
-    // 🚫 EVITAR COMANDOS DUPLICADOS
-    // ========================================================
-
-    if (
-        mensajeId &&
-        vigente(
-            memoria.mensajes,
-            mensajeId
-        )
-    ) return
-
-    // ========================================================
-    // 🛡️ CONTROL DE SPAM Y RECURSOS
-    // ========================================================
-
-    if (
-
-        memoria.activos.has(chat) ||
-
-        memoria.activos.size >= CONFIG.maxConcurrent ||
-
-        vigente(
-            memoria.grupos,
-            chat
-        )
-
-    ) return
-
-    memoria.activos.add(chat)
-
-    let etapa = 'Identidad'
-
-    let intento = false
-
-    let autorIds = []
-
-    let exento = false
-
-    // ========================================================
-    // 💾 REGISTRAR COOLDOWNS
-    // ========================================================
-
-    function registrar(objetivoIds = []) {
-
-        const ahora = Date.now()
-
-        guardar(
-            memoria.grupos,
-            chat,
-            ahora + CONFIG.grupo
-        )
-
-        if (mensajeId) {
-
-            guardar(
-                memoria.mensajes,
-                mensajeId,
-                ahora + CONFIG.duplicado
-            )
-        }
-
-        // Owners y admins sin cooldown personal.
-
-        if (!exento) {
-
-            for (const j of autorIds) {
-
-                guardar(
-                    memoria.usuarios,
-                    `${chat}:${j}`,
-                    ahora + CONFIG.usuario
-                )
-            }
-        }
-
-        // Protección del destinatario.
-        // También se aplica a owners y admins.
-
-        for (const j of objetivoIds) {
-
-            guardar(
-                memoria.objetivos,
-                `${chat}:${j}`,
-                ahora + CONFIG.objetivo
-            )
-        }
-    }
-
-    // ========================================================
-    // 📤 ENVÍO CONTROLADO
-    // ========================================================
-
-    async function enviar(text, mentions = []) {
-
-        intento = true
-
-        etapa = 'Envío no confirmado'
-
-        return conTimeout(
-
-            () => {
-
-                // Verificar nuevamente antes de enviar.
-
-                if (!juegosActivos(chat)) return null
-
-                return conn.sendMessage(
-
-                    chat,
-
-                    {
-                        text,
-                        mentions
-                    },
-
-                    {
-                        quoted: m
-                    }
-                )
-            },
-
-            CONFIG.envio
-        )
-    }
-
-    // ========================================================
-    // 🔔 AVISOS SIN SPAM
-    // ========================================================
-
-    async function aviso(text) {
-
-        if (!juegosActivos(chat)) return
-
-        if (!esMenu) {
-
-            const clave = `${chat}:${text}`
-
-            if (
-                vigente(
-                    memoria.ayudas,
-                    clave
-                )
-            ) return
-
-            guardar(
-                memoria.ayudas,
-                clave,
-                Date.now() + CONFIG.ayudaCooldown
-            )
-        }
-
-        registrar()
-
-        return enviar(text)
-    }
-
-    try {
-
-        // ====================================================
-        // 📋 MOSTRAR MENÚ
-        // Máximo un menú cada 10 segundos por grupo.
-        // ====================================================
-
-        if (esMenu) {
-
-            if (
-                vigente(
-                    memoria.menus,
-                    chat
-                )
-            ) return
-
-            guardar(
-                memoria.menus,
-                chat,
-                Date.now() + CONFIG.menuCooldown
-            )
-
-            return await aviso(
-                menu(p)
-            )
-        }
-
-        // ====================================================
-        // 🔥 BUSCAR VENGANZA
-        // ====================================================
-
-        const cita = contra
-
-            ? idCitado(m)
-
-            : ''
-
-        const ref = cita
-
-            ? `${chat}:${cita}`
-
-            : ''
-
-        const anterior = contra
-
-            ? memoria.venganzas.get(ref)
-
-            : null
-
-        if (
-
-            contra &&
-
-            (
-                !anterior ||
-                anterior.vence <= Date.now()
-            )
-
-        ) {
-
-            return await aviso(
-
-                '🔥 Esa acción no está disponible. ' +
-                'Citá una acción recibida en los últimos 60 segundos.'
-            )
-        }
-
-        // ====================================================
-        // 👥 OBTENER PARTICIPANTES
-        // ====================================================
-
-        let metadata =
-            e.groupMetadata || {}
-
-        let miembros =
-
-            Array.isArray(metadata.participants) &&
-            metadata.participants.length
-
-                ? metadata.participants
-
-                : (
-                    Array.isArray(e.participants)
-
-                        ? e.participants
-
-                        : []
-                )
-
-        let objetivoRaw = contra
-
-            ? anterior.autor
-
-            : obtenerObjetivo(m)
-
-        if (
-
-            objetivoRaw.length &&
-
-            !miembros.length &&
-
-            typeof conn.groupMetadata === 'function'
-
-        ) {
-
-            try {
-
-                metadata = await conTimeout(
-
-                    () => conn.groupMetadata(chat),
-
-                    CONFIG.timeoutMetadata
-
-                ) || {}
-
-                miembros = Array.isArray(
-                    metadata.participants
-                )
-
-                    ? metadata.participants
-
-                    : []
-
-            } catch {}
-        }
-
-        // ====================================================
-        // 👤 IDENTIFICAR AL AUTOR
-        // ====================================================
-
-        const autorRaw = unicos([
-            key.participant,
-            m.sender,
-            key.participantAlt,
-            m.senderPn,
-            jidLid(m.senderLid)
-        ])
-
-        if (!autorRaw.length) return
-
-        const bot = conn.user || {}
-
-        // ====================================================
-        // ⚡ RESOLVER PN / LID EN PARALELO
-        // ====================================================
-
-        let [a, objetivoIds, botIds] =
-
-            await Promise.all([
-
-                resolverIdentidad(
-                    conn,
-                    autorRaw,
-                    miembros
-                ),
-
-                resolverIdentidad(
-                    conn,
-                    objetivoRaw,
-                    miembros
-                ),
-
-                resolverIdentidad(
-                    conn,
-                    [
-                        bot.id,
-                        bot.jid,
-                        jidLid(bot.lid),
-                        bot.phoneNumber
-                    ],
-                    miembros
-                )
-            ])
-
-        autorIds = a
-
-        // ====================================================
-        // 🤖 SI SE CITA AL BOT, RESPETAR MENCIÓN EXPLÍCITA
-        // ====================================================
-
-        if (!contra && coincide(objetivoIds, botIds)) {
-
-            const mencion = obtenerObjetivo(m, true)
-
-            if (mencion.length) {
-
-                objetivoRaw = mencion
-
-                objetivoIds = await resolverIdentidad(
-                    conn,
-                    mencion,
-                    miembros
-                )
-            }
-        }
-
-        // ====================================================
-        // 👑 PERMISOS ESPECIALES
-        // ====================================================
-
-        exento = privilegiado(
-            m,
-            e,
-            autorIds,
-            miembros
-        )
-
-        // ====================================================
-        // ⏳ COOLDOWN PERSONAL
-        // ====================================================
-
-        if (
-
-            !exento &&
-
-            autorIds.some(j =>
-
-                vigente(
-                    memoria.usuarios,
-                    `${chat}:${j}`
-                )
-            )
-
-        ) return
-
-        if (!juegosActivos(chat)) return
-
-        // ====================================================
-        // 🔥 VALIDAR VENGANZA
-        // Solo el destinatario original.
-        // Una sola vez por acción.
-        // Máximo 60 segundos.
-        // ====================================================
-
-        if (contra) {
-
-            if (
-
-                memoria.venganzas.get(ref) !== anterior ||
-
-                anterior.vence <= Date.now()
-
-            ) return
-
-            const receptor = await resolverIdentidad(
-
-                conn,
-
-                anterior.objetivo,
-
-                miembros
-            )
-
-            if (!coincide(autorIds, receptor)) {
-
-                return await aviso(
-
-                    '🔥 Solo quien recibió la acción puede devolverla.'
-                )
-            }
-
-            if (
-
-                anterior.vence <= Date.now() ||
-
-                memoria.venganzas.get(ref) !== anterior
-
-            ) return
-
-            // Recuperar la acción original.
-
-            cmd = anterior.cmd
-        }
-
-        // ====================================================
-        // 😅 DETECTAR AUTOMENCIÓN
-        // ====================================================
-
-        const propio = coincide(
-            autorIds,
-            objetivoIds
-        )
-
-        // ====================================================
-        // 🛡️ EVITAR MENCIONAR USUARIOS AJENOS AL GRUPO
-        // ====================================================
-
-        if (
-
-            objetivoRaw.length &&
-
-            !propio &&
-
-            !pertenece(
-                objetivoIds,
-                miembros
-            )
-
-        ) {
-
-            return await aviso(
-
-                '🎯 No pude verificar al participante. ' +
-                'Mencionalo o citá un mensaje suyo.'
-            )
-        }
-
-        // ====================================================
-        // 🤖 EVITAR OBJETIVOS ACCIDENTALES AL BOT
-        // ====================================================
-
-        if (
-
-            !propio &&
-
-            coincide(
-                objetivoIds,
-                botIds
-            )
-
-        ) {
-
-            return await aviso(
-
-                '🤖 Para devolver una acción del bot, ' +
-                'citá el mensaje con ' +
-                p +
-                'venganza.'
-            )
-        }
-
-        // ====================================================
-        // 📢 ELEGIR FORMATO REAL DE MENCIÓN
-        // ====================================================
-
-        const modo = String(
-
-            metadata.addressingMode ||
-
-            key.addressingMode ||
-
-            (
-                autorRaw[0].endsWith('@lid')
-
-                    ? 'lid'
-
-                    : 'pn'
-            )
-
-        ).toLowerCase()
-
-        const autor = elegirMencion(
-            autorIds,
-            miembros,
-            modo,
-            autorRaw[0]
-        )
-
-        const objetivo = propio
-
-            ? ''
-
-            : elegirMencion(
-                objetivoIds,
-                miembros,
-                modo,
-                objetivoRaw[0]
-            )
-
-        if (
-            !autor ||
-            (contra && !objetivo)
-        ) return
-
-        // ====================================================
-        // 🚫 PROTEGER AL DESTINATARIO CONTRA SPAM
-        // También se aplica a owners y administradores.
-        // ====================================================
-
-        if (
-
-            objetivo &&
-
-            objetivoIds.some(j =>
-
-                vigente(
-                    memoria.objetivos,
-                    `${chat}:${j}`
-                )
-            )
-
-        ) return
-
-        // Comprobar nuevamente los minijuegos.
-
-        if (!juegosActivos(chat)) return
-
-        // ====================================================
-        // 🎭 SELECCIONAR TIPO DE ACCIÓN
-        // ====================================================
-
-        const tipo = propio
-
-            ? 'propio'
-
-            : objetivo
-
-                ? 'objetivo'
-
-                : 'solo'
-
-        const lista = propio
-
-            ? aSiMismo[cmd]
-
-            : objetivo
-
-                ? acciones[cmd]
-
-                : sinObjetivo[cmd]
-
-        // ====================================================
-        // 👥 PREPARAR MENCIONES
-        // ====================================================
-
-        const usuario =
-            '@' + autor.split('@')[0]
-
-        const destino = objetivo
-
-            ? '@' + objetivo.split('@')[0]
-
-            : ''
-
-        // ====================================================
-        // 🎲 ELEGIR FRASE SIN REPETIR
-        // ====================================================
-
-        const frase = fraseAleatoria(
-
-            chat,
-
-            cmd,
-
-            tipo,
-
-            lista
-
-        )
-            .replace(/@USER/g, usuario)
-            .replace(/@TARGET/g, destino)
-
-        // ====================================================
-        // 💎 ELEGIR RAREZA
-        // ====================================================
-
-        const nivel = rareza()
-
-        // ====================================================
-        // 🔥 AVISO DE VENGANZA
-        // No se incluye en contraataques.
-        // Evita cadenas infinitas.
-        // ====================================================
-
-        const pista = objetivo && !contra
-
-            ? `🔥 El destinatario puede citar con *${p}venganza* (${CONFIG.venganza / 1000} s).`
-
-            : ''
-
-        // ====================================================
-        // 💾 REGISTRAR ACCIÓN
-        // ====================================================
-
-        registrar(
-
-            objetivo
-
-                ? objetivoIds
-
-                : []
-        )
-
-        // Consumir la venganza antes del envío.
-
-        if (contra) {
-
-            memoria.venganzas.delete(ref)
-        }
-
-        // ====================================================
-        // 📤 ENVIAR ACCIÓN
-        // ====================================================
-
-        const resultado = await enviar(
-
-            crearMensaje(
-
-                contra
-
-                    ? '🔥 𝐕𝐄𝐍𝐆𝐀𝐍𝐙𝐀'
-
-                    : titulos[cmd],
-
-                usuario,
-
-                destino,
-
-                frase,
-
-                nivel,
-
-                pista
-            ),
-
-            unicos([
-                autor,
-                objetivo
-            ])
-        )
-
-        // ====================================================
-        // 💾 GUARDAR ACCIÓN PARA POSIBLE VENGANZA
-        // ====================================================
-
-        const enviadoId =
-
-            resultado &&
-
-            resultado.key &&
-
-            resultado.key.id
-
-        if (
-
-            enviadoId &&
-
-            objetivo &&
-
-            !contra &&
-
-            juegosActivos(chat)
-
-        ) {
-
-            guardar(
-
-                memoria.venganzas,
-
-                `${chat}:${enviadoId}`,
-
-                {
-                    cmd,
-
-                    autor: [...autorIds],
-
-                    objetivo: [...objetivoIds],
-
-                    vence:
-
-                        Date.now() +
-
-                        CONFIG.venganza
-                }
-            )
-        }
-
-    } catch {
-
-        // ====================================================
-        // ❌ CONTROL DE ERRORES SIN SPAM
-        // ====================================================
-
-        logError(etapa)
-
-        // No repetir un envío que no fue confirmado.
-
-        if (
-
-            !intento &&
-
-            juegosActivos(chat)
-
-        ) {
-
-            try {
-
-                await aviso(
-                    '❌ No pude realizar la acción.'
-                )
-
-            } catch {}
-        }
-
-    } finally {
-
-        // ====================================================
-        // 🧹 LIBERAR RECURSOS
-        // ====================================================
-
-        memoria.activos.delete(chat)
-    }
-}
-
-// ============================================================
-// ⚙️ REGISTRO DE COMANDOS
-// ============================================================
-
-handler.command = new RegExp(
-
-    '^(?:' +
-
-    [
-        ...Object.keys(titulos),
-        'venganza',
-        'menuacciones',
-        'menua'
-    ].join('|') +
-
-    ')$',
-
-    'i'
-)
-
-handler.help = [
-    ...Object.keys(titulos).map(
-        cmd => `${cmd} @usuario`
-    ),
-    'venganza',
-    'menuacciones',
-    'menua'
-]
-
-handler.tags = ['fun']
-
-handler.group = true
-
+handler.command=new RegExp('^(?:'+[...Object.keys(titulos),'venganza','menuacciones','menua'].join('|')+')$','i')
+handler.help=[...Object.keys(titulos).map(cmd=>cmd+' @usuario'),'venganza','menuacciones','menua']
+handler.tags=['fun']
+handler.group=true
 export default handler

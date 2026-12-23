@@ -1,7 +1,7 @@
 /**
  * ============================================================
- * WHATSAPP-BOT — FLAG WORLD ULTRA V3.2
- * ANTI ERROR EDITION
+ * WHATSAPP-BOT — FLAG WORLD ULTRA V4.0
+ * WORLD CHAMPIONS EDITION
  * plugins/juegos-bandera.js
  * ============================================================
  * 195 países.
@@ -21,6 +21,16 @@
  * Compatible con Node.js 24.
  * ============================================================
  */
+
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+let canvasApi = null
+try {
+    canvasApi = require('@napi-rs/canvas')
+    try {
+        canvasApi.GlobalFonts.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-400-normal.woff2'), 'Roboto')
+    } catch {}
+} catch {}
 
 const CONFIG = {
     cooldownError: 3500,
@@ -365,7 +375,8 @@ for (const clave of [
     'partidas',
     'recientes',
     'iniciando',
-    'avisos'
+    'avisos',
+    'vistos'
 ]) {
     if (!(memoria[clave] instanceof Map)) {
         memoria[clave] = new Map()
@@ -452,7 +463,7 @@ function registrarError(error, origen = 'GENERAL') {
         : String(error.message || error).slice(0, 200)
 
     console.warn(
-        `[FLAG WORLD V3.2] [${origen}] ${mensaje}`
+        `[FLAG WORLD V4.0] [${origen}] ${mensaje}`
     )
 }
 
@@ -571,10 +582,7 @@ function juegosActivos(chat) {
 
     const config = db.data.chats[chat] || {}
 
-    return Boolean(
-        config.games &&
-        config.juegos !== false
-    )
+    return Boolean(config.games ?? config.juegos ?? false) && config.juegos !== false
 }
 
 // ============================================================
@@ -604,36 +612,63 @@ async function obtenerJid(m, conn) {
         m.key?.participantLid
     ]
 
+    const ids = []
     for (const candidato of candidatos) {
         if (!candidato) continue
-
         let jid = candidato
-
         try {
-            if (typeof conn.decodeJid === 'function') {
-                jid = await conn.decodeJid(jid) || jid
-            }
-        } catch (error) {
-            registrarError(error, 'JID')
-        }
-
-        const valido =
-            normalizarJid(jid) ||
-            normalizarJid(candidato)
-
-        if (valido) return valido
+            if (typeof conn.decodeJid === 'function') jid = await conn.decodeJid(jid) || jid
+        } catch {}
+        const valido = normalizarJid(jid) || normalizarJid(candidato)
+        if (valido && !ids.includes(valido)) ids.push(valido)
     }
-
-    return ''
+    if (!ids.length) return ''
+    const grupo = obtenerGrupo(m.chat)
+    if (!grupo.identidades || typeof grupo.identidades !== 'object') grupo.identidades = {}
+    const conocidos = ids.map(id => grupo.identidades[id]).filter(id => normalizarJid(id))
+    const existentes = ids.filter(id => grupo.usuarios[id])
+    const canon = conocidos[0] || existentes[0] || ids.find(id => id.endsWith('@s.whatsapp.net')) || ids[0]
+    // No sumar perfiles históricos automáticamente: podrían contener puntos duplicados.
+    for (const id of ids) {
+        if (id !== canon && grupo.usuarios[id]) continue
+        grupo.identidades[id] = canon
+    }
+    // Mantener el identificador real del mensaje para las menciones.
+    if (!grupo.menciones || typeof grupo.menciones !== 'object') grupo.menciones = {}
+    grupo.menciones[canon] = ids[0]
+    return canon
 }
 
-function mencionar(jid) {
+function jidMencion(jid, chat) {
+    return normalizarJid(global.db?.data?.flagWorld?.[chat]?.menciones?.[jid]) || jid
+}
+
+function mencionar(jid, chat) {
+    jid = jidMencion(jid, chat)
     return '@' + String(jid).split('@')[0]
 }
 
 // ============================================================
 // 📤 MENSAJES Y REACCIONES
 // ============================================================
+
+function crearTarjeta(texto) {
+    if (!canvasApi) return null
+    const tipo = texto.includes('¿De qué país') ? 'DESAFÍO MUNDIAL' : texto.includes('RANKING DE BANDERAS') ? 'RANKING DEL GRUPO' : texto.includes('Ganaste:') ? 'VICTORIA MUNDIAL' : null
+    if (!tipo) return null
+    try {
+        const canvas = canvasApi.createCanvas(900, 300)
+        const ctx = canvas.getContext('2d')
+        const grad = ctx.createLinearGradient(0, 0, 900, 300)
+        grad.addColorStop(0, '#101b30'); grad.addColorStop(1, '#174c55')
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, 900, 300)
+        ctx.fillStyle = '#55e0bb'; ctx.fillRect(48, 45, 65, 6)
+        ctx.font = '26px Roboto, sans-serif'; ctx.fillText('WHATSAPP-BOT  /  WORLD EDITION', 48, 94)
+        ctx.fillStyle = '#ffffff'; ctx.font = '48px Roboto, sans-serif'; ctx.fillText(tipo, 48, 166)
+        ctx.fillStyle = '#b8d9dd'; ctx.font = '26px Roboto, sans-serif'; ctx.fillText('FLAG WORLD ULTRA  •  V4.0', 48, 231)
+        return canvas.toBuffer('image/png')
+    } catch { return null }
+}
 
 async function responder(
     conn,
@@ -642,16 +677,14 @@ async function responder(
     mentions = []
 ) {
     const menciones = [...new Set(
-        mentions.map(normalizarJid).filter(Boolean)
+        mentions.map(jid => normalizarJid(jidMencion(jid, m.chat))).filter(Boolean)
     )]
 
+    const imagen = crearTarjeta(text)
     return await enviarSeguro(
         conn,
         m.chat,
-        {
-            text,
-            mentions: menciones
-        },
+        imagen ? { image: imagen, caption: text, mentions: menciones } : { text, mentions: menciones },
         {
             quoted: m
         }
@@ -739,7 +772,7 @@ async function avisarDesactivados(
             m,
             `🎮 *Los minijuegos están desactivados.*
 
-💡 Usá *${prefijo}juegos* para activarlos.`
+💡 Usá *.juegos* para activarlos.`
         )
     } catch (error) {
         registrarError(error, 'AVISO')
@@ -1037,7 +1070,7 @@ async function mostrarRanking(m, conn) {
             const posicion =
                 medallas[i] || `${i + 1}.`
 
-            return `${posicion} *${mencionar(jid)}*
+            return `${posicion} *${mencionar(jid, m.chat)}*
    💎 Puntos: ${usuario.puntos}
    🎯 Victorias: ${usuario.victorias}
    🔥 Mejor racha: ${usuario.mejorRacha}`
@@ -1117,7 +1150,7 @@ async function mostrarPerfil(m, conn, prefijo) {
         m,
         `╭━━〔 👤 *PERFIL GEOGRÁFICO* 〕━━╮
 ┃
-┃ 👤 ${mencionar(jid)}
+┃ 👤 ${mencionar(jid, m.chat)}
 ┃
 ┃ ${obtenerRango(usuario.puntos)}
 ┃
@@ -1174,6 +1207,8 @@ async function mostrarPista(m, conn) {
         .slice(0, 2)
         .map(item => item.index)
 
+    game.eliminadas = new Set(eliminadas)
+
     const numeros = ['1️⃣', '2️⃣', '3️⃣', '4️⃣']
 
     const lista = game.opciones.map(
@@ -1217,6 +1252,7 @@ ${lista}
 
         if (memoria.partidas.get(m.chat) === game) {
             game.pistaUsada = false
+            game.eliminadas = null
         }
     }
 }
@@ -1744,7 +1780,7 @@ async function detectarRespuesta(
     const quoted = m.quoted
 
     const contextInfo =
-        m.message?.extendedTextMessage?.contextInfo
+        m.message?.extendedTextMessage?.contextInfo || m.msg?.contextInfo || m.message?.imageMessage?.contextInfo
 
     const quotedId =
         quoted?.key?.id ||
@@ -1793,6 +1829,8 @@ async function detectarRespuesta(
     // 🔢 RESPUESTA POR NÚMERO O NOMBRE
     // ========================================================
 
+    if (/^[1-4]$/.test(respuesta) && game.eliminadas?.has(Number(respuesta) - 1)) return
+
     const correctaPorNumero =
         /^[1-4]$/.test(respuesta) &&
         Number(respuesta) === game.correctIndex
@@ -1804,11 +1842,16 @@ async function detectarRespuesta(
         correctaPorNumero ||
         correctaPorNombre
 
-    const usuario = obtenerUsuario(
-        m.chat,
-        jid,
-        m.pushName
-    )
+    const idMensaje = m.key?.id || m.id
+    if (idMensaje) {
+        const clave = `${m.chat}:${idMensaje}`
+        const ahora = Date.now()
+        for (const [k, t] of memoria.vistos) if (ahora - t > 120000) memoria.vistos.delete(k)
+        if (memoria.vistos.has(clave)) return
+        memoria.vistos.set(clave, ahora)
+        if (memoria.vistos.size > 5000) memoria.vistos.delete(memoria.vistos.keys().next().value)
+    }
+    const usuario = obtenerUsuario(m.chat, jid, m.pushName)
 
     // ========================================================
     // ❌ RESPUESTA INCORRECTA — ANTISPAM
@@ -1939,7 +1982,7 @@ async function detectarRespuesta(
     const resultado = `
 ╭━━〔 ${titulo} 〕━━╮
 ┃
-┃ 👤 ${mencionar(jid)}
+┃ 👤 ${mencionar(jid, m.chat)}
 ┃
 ┃         ${game.correcto.emoji}
 ┃

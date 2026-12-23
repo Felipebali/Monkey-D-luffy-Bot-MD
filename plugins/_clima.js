@@ -1,6 +1,6 @@
 /**
  * 📂 plugins/clima.js
- * 🤖 WHATSAPP-BOT — CLIMA ULTRA
+ * 🤖 WHATSAPP-BOT — CLIMA V2.0 SMART WEATHER
  *
  * 🌦️ Open-Meteo + Wttr.in
  * 🎨 Tarjetas locales con Canvas
@@ -13,7 +13,11 @@
  */
 
 import axios from 'axios'
-import { createCanvas } from '@napi-rs/canvas'
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { LRUCache } from 'lru-cache'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createRequire } from 'node:module'
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -21,26 +25,60 @@ import { createCanvas } from '@napi-rs/canvas'
 
 const CONFIG = {
     botname: 'WhatsApp-Bot',
-
-    timeout: 15000,
-
+    timeout: 9500,
     cacheTTL: 5 * 60 * 1000,
-
-    maxCache: 150,
-
-    maxConcurrent: 2,
-
+    maxConcurrent: 3,
+    maxPendientes: 30,
     maxCityLength: 100,
-
     defaultCountry: 'UY',
-
     width: 1000,
-
-    height: 1080
+    height: 1120
 }
+const KEY = Symbol.for('whatsapp-bot.clima.v20')
+if (!globalThis[KEY]) {
+    globalThis[KEY] = {
+        geo: new LRUCache({ max: 600, ttl: 24 * 3600000 }),
+        clima: new LRUCache({ max: 180, ttl: CONFIG.cacheTTL }),
+        respaldo: new LRUCache({ max: 360, ttl: 35 * 60000 }),
+        imagenes: new LRUCache({ max: 50, maxSize: 16 * 1024 * 1024,
+            sizeCalculation: buffer => buffer.length, ttl: CONFIG.cacheTTL }),
+        inFlight: new Map(), processing: new Set(),
+        cola: [], enCurso: 0, fuentes: null
+    }
+}
+const mem = globalThis[KEY]
+const processing = mem.processing
+const require = createRequire(import.meta.url)
 
-const cache = new Map()
-const processing = new Set()
+function cargarFuentes() {
+    if (mem.fuentes) return mem.fuentes
+    const resultado = { roboto: false, emoji: false }
+    try {
+        const base = path.dirname(require.resolve('@fontsource/roboto/package.json'))
+        for (const peso of [400, 500, 700]) {
+            const archivo = path.join(base, 'files', 'roboto-latin-' + peso + '-normal.woff2')
+            if (fs.existsSync(archivo) && GlobalFonts.registerFromPath(archivo, 'Clima Roboto')) resultado.roboto = true
+        }
+    } catch {}
+    for (const archivo of [path.resolve('fonts/NotoColorEmoji.ttf'),
+        path.resolve('assets/fonts/NotoColorEmoji.ttf'),
+        path.resolve('media/fonts/NotoColorEmoji.ttf'),
+        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf']) {
+        try {
+            if (fs.existsSync(archivo) && GlobalFonts.registerFromPath(archivo, 'Clima Emoji')) {
+                resultado.emoji = true
+                break
+            }
+        } catch {}
+    }
+    mem.fuentes = resultado
+    return resultado
+}
+function familiaFuente() {
+    const fuente = cargarFuentes()
+    return [fuente.roboto ? '"Clima Roboto"' : '', '"DejaVu Sans"', 'Arial',
+        fuente.emoji ? '"Clima Emoji"' : '', 'sans-serif'].filter(Boolean).join(', ')
+}
 
 // ============================================================
 // 🌦️ CÓDIGOS METEOROLÓGICOS WMO
@@ -233,7 +271,7 @@ function estadoClima(codigo, dia = true) {
 
     let tipo = estado[1]
 
-    if (!dia && tipo === 'sun') {
+    if (!dia && (tipo === 'sun' || tipo === 'partly')) {
         tipo = 'moon'
     }
 
@@ -260,196 +298,116 @@ async function react(conn, m, emoji) {
 }
 
 // ============================================================
-// 💾 SISTEMA DE CACHÉ
+// CACHÉ, CONSULTAS COMPARTIDAS Y COLA
 // ============================================================
-
-function obtenerCache(key) {
-    const item = cache.get(key)
-
-    if (!item) return null
-
-    if (
-        Date.now() - item.fecha >
-        CONFIG.cacheTTL
-    ) {
-        cache.delete(key)
-        return null
-    }
-
-    return item.data
+function claveConsulta(texto) {
+    return normalizar(texto).toLowerCase().normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '').replace(/\s*,\s*/g, ',')
 }
-
-function guardarCache(key, data) {
-    const ahora = Date.now()
-
-    for (const [id, item] of cache) {
-        if (
-            ahora - item.fecha >
-            CONFIG.cacheTTL
-        ) {
-            cache.delete(id)
-        }
-    }
-
-    cache.delete(key)
-
-    cache.set(key, {
-        fecha: ahora,
-        data
+function compartir(key, fn) {
+    const existente = mem.inFlight.get(key)
+    if (existente) return existente
+    const tarea = Promise.resolve().then(fn).finally(() => {
+        if (mem.inFlight.get(key) === tarea) mem.inFlight.delete(key)
     })
-
-    while (cache.size > CONFIG.maxCache) {
-        const primero =
-            cache.keys().next().value
-
-        cache.delete(primero)
+    mem.inFlight.set(key, tarea)
+    return tarea
+}
+function encolar(fn) {
+    if (mem.cola.length >= CONFIG.maxPendientes) return Promise.reject(Error('QUEUE_FULL'))
+    return new Promise((resolve, reject) => {
+        mem.cola.push({ fn, resolve, reject })
+        avanzarCola()
+    })
+}
+function avanzarCola() {
+    while (mem.enCurso < CONFIG.maxConcurrent && mem.cola.length) {
+        const trabajo = mem.cola.shift()
+        mem.enCurso++
+        Promise.resolve().then(trabajo.fn).then(trabajo.resolve, trabajo.reject)
+            .finally(() => { mem.enCurso--; avanzarCola() })
     }
 }
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-// ============================================================
-// 🌐 PETICIONES HTTP
-// ============================================================
-
+// Reintentar únicamente fallos transitorios. 429 se deriva al proveedor
+// de respaldo, sin aumentar la presión sobre el proveedor limitado.
 async function getJSON(url, params = {}) {
-    const response = await axios.get(
-        url,
-        {
-            params,
-
-            timeout: CONFIG.timeout,
-
-            maxContentLength:
-                4 * 1024 * 1024,
-
-            maxRedirects: 0,
-
-            headers: {
-                'User-Agent': 'WhatsApp-Bot/11.0',
-                'Accept': 'application/json'
-            }
+    for (let intento = 0; intento < 2; intento++) {
+        try {
+            const response = await axios.get(url, {
+                params, timeout: CONFIG.timeout,
+                maxContentLength: 4 * 1024 * 1024, maxRedirects: 0,
+                headers: { 'User-Agent': 'WhatsApp-Bot/Weather-2.0', Accept: 'application/json' }
+            })
+            if (!response.data || typeof response.data !== 'object') throw Error('INVALID_RESPONSE')
+            return response.data
+        } catch (error) {
+            const status = Number(error?.response?.status || 0)
+            const transitorio = status === 408 || status >= 500 ||
+                ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EAI_AGAIN', 'ERR_NETWORK'].includes(error?.code)
+            if (!transitorio || intento === 1) throw error
+            await sleep(450 + Math.floor(Math.random() * 250))
         }
-    )
-
-    if (
-        !response.data ||
-        typeof response.data !== 'object'
-    ) {
-        throw new Error('INVALID_RESPONSE')
     }
-
-    return response.data
 }
 
-// ============================================================
-// 📍 BUSCAR CIUDAD — OPEN-METEO
-// ============================================================
+function desglosar(consulta) {
+    const partes = consulta.split(',').map(normalizar).filter(Boolean)
+    const ciudad = partes.shift() || consulta
+    const ultimo = partes.at(-1) || ''
+    const countryCode = COUNTRIES[claveTexto(ultimo)] ||
+        (/^[a-z]{2}$/i.test(ultimo) ? ultimo.toUpperCase() : '')
+    return { ciudad, countryCode, regiones: countryCode ? partes.slice(0, -1) : partes }
+}
+function coordenadasValidas(lat, lon) {
+    return lat !== null && lon !== null && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+function distanciaKm(a, b) {
+    const rad = n => n * Math.PI / 180
+    const dlat = rad(b.lat - a.lat), dlon = rad(b.lon - a.lon)
+    const q = Math.sin(dlat / 2) ** 2 +
+        Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dlon / 2) ** 2
+    return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, q))))
+}
 
 async function buscarCiudad(consulta) {
-    const partes = consulta
-        .split(',')
-        .map(p => p.trim())
-        .filter(Boolean)
-
-    const ciudad = partes[0] || consulta
-
-    const paisTexto = partes.length > 1
-        ? partes[partes.length - 1]
-        : ''
-
-    let countryCode = ''
-
-    if (paisTexto) {
-        const key = claveTexto(paisTexto)
-
-        countryCode =
-            COUNTRIES[key] || ''
-
-        if (
-            !countryCode &&
-            /^[a-z]{2}$/i.test(paisTexto)
-        ) {
-            countryCode =
-                paisTexto.toUpperCase()
+    const key = claveConsulta(consulta)
+    const guardado = mem.geo.get(key)
+    if (guardado) return guardado
+    return compartir('geo:' + key, async () => {
+        const { ciudad, countryCode, regiones } = desglosar(consulta)
+        const params = { name: ciudad, count: 30, language: 'es', format: 'json' }
+        if (countryCode) params.countryCode = countryCode
+        const data = await getJSON('https://geocoding-api.open-meteo.com/v1/search', params)
+        let resultados = Array.isArray(data.results) ? data.results.filter(r =>
+            coordenadasValidas(numero(r.latitude), numero(r.longitude))) : []
+        if (countryCode) resultados = resultados.filter(r => r.country_code === countryCode)
+        if (regiones.length) resultados = resultados.filter(r => regiones.every(region =>
+            [r.country, r.admin1, r.admin2, r.admin3].some(v => claveTexto(v).includes(claveTexto(region)))))
+        if (!resultados.length) throw Error('CITY_NOT_FOUND')
+        const exactas = resultados.filter(r => claveTexto(r.name) === claveTexto(ciudad))
+        const opciones = exactas.length ? exactas : resultados
+        // Prioridad a ciudades uruguayas con nombre exacto solo si no hay
+        // restricciones geográficas explícitas.
+        const local = !countryCode && !regiones.length && exactas.find(r => r.country_code === CONFIG.defaultCountry)
+        const elegido = local || opciones[0]
+        const lugar = {
+            nombre: elegido.name || ciudad, region: elegido.admin1 || '',
+            pais: elegido.country || '', paisCode: elegido.country_code || '',
+            lat: numero(elegido.latitude), lon: numero(elegido.longitude),
+            timezone: elegido.timezone || ''
         }
-    }
-
-    const params = {
-        name: ciudad,
-        count: 20,
-        language: 'es',
-        format: 'json'
-    }
-
-    if (countryCode) {
-        params.countryCode = countryCode
-    }
-
-    const data = await getJSON(
-        'https://geocoding-api.open-meteo.com/v1/search',
-        params
-    )
-
-    if (
-        !Array.isArray(data.results) ||
-        !data.results.length
-    ) {
-        throw new Error('CITY_NOT_FOUND')
-    }
-
-    let resultados = data.results
-
-    if (paisTexto && !countryCode) {
-        const buscado = claveTexto(paisTexto)
-
-        resultados = resultados.filter(r =>
-            claveTexto(r.country).includes(buscado) ||
-            claveTexto(r.admin1).includes(buscado) ||
-            claveTexto(r.admin2).includes(buscado)
-        )
-
-        if (!resultados.length) {
-            throw new Error('CITY_NOT_FOUND')
-        }
-    }
-
-    let lugar = resultados[0]
-
-    // Prioridad a Uruguay si no se indica país.
-
-    if (!paisTexto) {
-        const uruguay = resultados.find(r =>
-            r.country_code === CONFIG.defaultCountry &&
-            claveTexto(r.name) === claveTexto(ciudad)
-        )
-
-        if (uruguay) {
-            lugar = uruguay
-        }
-    }
-
-    const lat = numero(lugar.latitude)
-    const lon = numero(lugar.longitude)
-
-    if (lat === null || lon === null) {
-        throw new Error('INVALID_LOCATION')
-    }
-
-    return {
-        nombre: lugar.name || ciudad,
-        region: lugar.admin1 || '',
-        pais: lugar.country || '',
-        lat,
-        lon,
-        timezone: lugar.timezone || 'auto'
-    }
+        mem.geo.set(key, lugar)
+        return lugar
+    })
 }
 
 // ============================================================
 // 🌤️ OPEN-METEO — PROVEEDOR PRINCIPAL
 // ============================================================
 
-async function consultarOpenMeteo(ciudad) {
-    const lugar = await buscarCiudad(ciudad)
+async function consultarOpenMeteo(lugar) {
 
     const data = await getJSON(
         'https://api.open-meteo.com/v1/forecast',
@@ -489,6 +447,7 @@ async function consultarOpenMeteo(ciudad) {
                 'precipitation_probability',
                 'precipitation',
                 'weather_code',
+                'is_day',
                 'visibility',
                 'uv_index',
                 'wind_speed_10m'
@@ -514,7 +473,9 @@ async function consultarOpenMeteo(ciudad) {
         !data.daily ||
         !data.hourly ||
         !Array.isArray(data.daily.time) ||
-        !Array.isArray(data.hourly.time)
+        !Array.isArray(data.hourly.time) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(data.current.time)) ||
+        numero(data.current.temperature_2m) === null
     ) {
         throw new Error('INVALID_WEATHER')
     }
@@ -535,10 +496,10 @@ async function consultarOpenMeteo(ciudad) {
 
     const estado = estadoClima(
         c.weather_code,
-        Number(c.is_day) === 1
+        numero(c.is_day) !== 0
     )
 
-    const dias = d.time.map((fecha, i) => ({
+    const dias = d.time.slice(0, 7).map((fecha, i) => ({
         fecha,
 
         estado: estadoClima(
@@ -584,7 +545,7 @@ async function consultarOpenMeteo(ciudad) {
         )
     }))
 
-    const horas = h.time.map((fecha, i) => ({
+    const horas = h.time.slice(0, 192).map((fecha, i) => ({
         fecha,
 
         hora: horaCorta(fecha),
@@ -608,7 +569,8 @@ async function consultarOpenMeteo(ciudad) {
         ),
 
         estado: estadoClima(
-            valorArray(h, 'weather_code', i)
+            valorArray(h, 'weather_code', i),
+            numero(valorArray(h, 'is_day', i)) !== 0
         )
     }))
 
@@ -627,7 +589,7 @@ async function consultarOpenMeteo(ciudad) {
 
         hora: c.time,
 
-        dia: Number(c.is_day) === 1,
+        dia: numero(c.is_day) === null ? null : Number(c.is_day) === 1,
 
         estado,
 
@@ -737,41 +699,59 @@ function primerValor(obj, campo) {
     return ''
 }
 
-async function consultarWttr(ciudad) {
-    const consulta = ciudad.includes(',')
-        ? ciudad
-        : `${ciudad}, Uruguay`
+function hora24(texto) {
+    const s = String(texto || '').trim()
+    const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(s)
+    if (!m) return /^\d{2}:\d{2}$/.test(s) ? s : 'N/D'
+    const hh = Number(m[1]) % 12 + (m[3].toUpperCase() === 'PM' ? 12 : 0)
+    return String(hh).padStart(2, '0') + ':' + m[2]
+}
 
-    const url =
-        `https://wttr.in/${encodeURIComponent(consulta)}`
+function paisCompatible(country, code) {
+    if (!code) return true
+    const val = claveTexto(country)
+    if (COUNTRIES[val] === code) return true
+    try {
+        const posibles = ['es', 'en'].map(lang => claveTexto(new Intl.DisplayNames([lang], { type: 'region' }).of(code)))
+        return posibles.some(x => x && (val === x || val.startsWith(x)))
+    } catch { return false }
+}
 
-    const data = await getJSON(
-        url,
-        {
-            format: 'j1',
-            lang: 'es'
-        }
-    )
-
-    if (
-        !Array.isArray(data.current_condition) ||
-        !data.current_condition[0]
-    ) {
-        throw new Error('INVALID_WTTR_RESPONSE')
-    }
-
+async function consultarWttr(ciudad, lugar = null) {
+    const consulta = lugar ? [...new Set([lugar.nombre, lugar.region, lugar.pais].filter(Boolean))].join(', ') : ciudad
+    const raw = await getJSON('https://wttr.in/' + encodeURIComponent(consulta), { format: 'j1', lang: 'es' })
+    const data = raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : raw
+    if (!Array.isArray(data.current_condition) || !data.current_condition[0] ||
+        numero(data.current_condition[0].temp_C) === null) throw Error('INVALID_WTTR_RESPONSE')
     const c = data.current_condition[0]
-
-    const area =
-        Array.isArray(data.nearest_area)
-            ? data.nearest_area[0] || {}
-            : {}
+    const area = Array.isArray(data.nearest_area) ? data.nearest_area[0] || {} : {}
+    const alternativo = {
+        nombre: primerValor(area, 'areaName'), region: primerValor(area, 'region'),
+        pais: primerValor(area, 'country'), lat: numero(area.latitude), lon: numero(area.longitude)
+    }
+    if (!alternativo.nombre) throw Error('LOCATION_MISMATCH')
+    if (lugar) {
+        const tieneCoords = coordenadasValidas(alternativo.lat, alternativo.lon)
+        // Wttr puede informar una estación cercana. Rechazar ciudades
+        // incompatibles; conservar la ubicación canónica del geocodificador.
+        if (tieneCoords) {
+            if (distanciaKm(lugar, alternativo) > 60) throw Error('LOCATION_MISMATCH')
+            if (alternativo.pais && lugar.paisCode && !paisCompatible(alternativo.pais, lugar.paisCode)) throw Error('LOCATION_MISMATCH')
+        } else if (claveTexto(alternativo.nombre) !== claveTexto(lugar.nombre) ||
+            !paisCompatible(alternativo.pais, lugar.paisCode)) throw Error('LOCATION_MISMATCH')
+    } else {
+        const pedido = desglosar(ciudad)
+        if (claveTexto(alternativo.nombre) !== claveTexto(pedido.ciudad) ||
+            !paisCompatible(alternativo.pais, pedido.countryCode) ||
+            !pedido.regiones.every(region => [alternativo.region, alternativo.pais].some(x =>
+                claveTexto(x).includes(claveTexto(region))))) throw Error('LOCATION_MISMATCH')
+    }
 
     const weather = Array.isArray(data.weather)
         ? data.weather
         : []
 
-    const dias = weather.map(d => {
+    const dias = weather.slice(0, 7).map(d => {
         const horas = Array.isArray(d.hourly)
             ? d.hourly
             : []
@@ -807,15 +787,15 @@ async function consultarWttr(ciudad) {
 
             uv: d.uvIndex,
 
-            amanecer: astro.sunrise || 'N/D',
+            amanecer: hora24(astro.sunrise),
 
-            atardecer: astro.sunset || 'N/D'
+            atardecer: hora24(astro.sunset)
         }
     })
 
     const horas = []
 
-    for (const d of weather) {
+    for (const d of weather.slice(0, 7)) {
         const lista = Array.isArray(d.hourly)
             ? d.hourly
             : []
@@ -848,34 +828,27 @@ async function consultarWttr(ciudad) {
         fechaLocal.slice(0, 10) ||
         (dias[0] ? dias[0].fecha : '')
 
-    const estado = estadoWttr(c.weatherCode)
+    const hhmm = fechaLocal.match(/(?:T| )(\d{1,2}):(\d{2})/)
+    const hh = hhmm ? hora24(hhmm[1].padStart(2, '0') + ':' + hhmm[2] +
+        (/\b(?:AM|PM)\b/i.test(fechaLocal) ? ' ' + fechaLocal.match(/\b(?:AM|PM)\b/i)[0] : '')) : ''
+    const solar = dias.find(d => d.fecha === fechaActual) || dias[0]
+    const dia = hh && solar?.amanecer !== 'N/D' && solar?.atardecer !== 'N/D' && solar
+        ? hh >= solar.amanecer && hh < solar.atardecer : null
+    let estado = estadoWttr(c.weatherCode)
+    if (dia === false && ['sun', 'partly'].includes(estado.tipo)) estado = { ...estado, tipo: 'moon', emoji: '🌙' }
 
     return {
         proveedor: 'Wttr.in',
 
-        lugar: {
-            nombre:
-                primerValor(area, 'areaName') ||
-                ciudad,
+        lugar: lugar || alternativo,
 
-            region:
-                primerValor(area, 'region'),
-
-            pais:
-                primerValor(area, 'country'),
-
-            lat: numero(area.latitude),
-
-            lon: numero(area.longitude)
-        },
-
-        timezone: '',
+        timezone: lugar?.timezone || '',
 
         fechaActual,
 
-        hora: fechaLocal || 'N/D',
+        hora: hh ? fechaActual + 'T' + hh : (fechaLocal || 'N/D'),
 
-        dia: null,
+        dia,
 
         estado,
 
@@ -910,50 +883,58 @@ async function consultarWttr(ciudad) {
 }
 
 // ============================================================
-// 🌐 PROVEEDORES + CACHÉ
+// PROVEEDORES + CACHÉ DE PRONÓSTICOS
 // ============================================================
-
-async function obtenerClima(ciudad) {
-    const key = claveTexto(ciudad)
-
-    const guardado = obtenerCache(key)
-
-    if (guardado) {
-        console.log('[CLIMA] Respuesta desde caché.')
-        return guardado
-    }
-
-    let data
-
-    try {
-        console.log('[CLIMA] Consultando Open-Meteo.')
-
-        data = await consultarOpenMeteo(ciudad)
-
-    } catch (error) {
-        console.log(
-            '[CLIMA] Open-Meteo:',
-            error.response
-                ? `HTTP ${error.response.status}`
-                : error.code || error.message
-        )
-
-        if (error.message === 'CITY_NOT_FOUND') {
-            throw error
-        }
-
-        console.log('[CLIMA] Consultando Wttr.in.')
-
-        data = await consultarWttr(ciudad)
-    }
-
-    guardarCache(key, data)
-
-    console.log(
-        `[CLIMA] Proveedor: ${data.proveedor}`
-    )
-
+function claveLugar(lugar, consulta) {
+    return lugar ? lugar.lat.toFixed(4) + ',' + lugar.lon.toFixed(4) : 'consulta:' + claveConsulta(consulta)
+}
+function validarPronostico(data) {
+    if (!data?.lugar || numero(data.temperatura) === null ||
+        !Array.isArray(data.dias) || !Array.isArray(data.horas)) throw Error('INVALID_WEATHER')
     return data
+}
+async function obtenerClima(ciudad) {
+    let lugar = null
+    const q = claveConsulta(ciudad)
+    try { lugar = await buscarCiudad(ciudad) }
+    catch (error) {
+        if (error?.message === 'CITY_NOT_FOUND') throw error
+        console.warn('[CLIMA V2] Geocoding no disponible:', error?.response?.status || error?.code || error?.message)
+        // Un fallo de red no implica que la ciudad no exista. Wttr.in
+        // deberá corroborar el nombre y las restricciones indicadas.
+    }
+    const key = claveLugar(lugar, ciudad)
+    const guardado = mem.clima.get(key)
+    if (guardado) return { ...guardado, cache: true }
+    return compartir('clima:' + key, async () => {
+        const segundo = mem.clima.get(key)
+        if (segundo) return { ...segundo, cache: true }
+        let data, original
+        try {
+            if (!lugar) throw Error('GEO_UNAVAILABLE')
+            data = validarPronostico(await consultarOpenMeteo(lugar))
+        } catch (error) {
+            original = error
+            console.warn('[CLIMA V2] Open-Meteo:', error?.response?.status || error?.code || error?.message)
+            try { data = validarPronostico(await consultarWttr(ciudad, lugar)) }
+            catch (respaldo) {
+                console.warn('[CLIMA V2] Wttr.in:', respaldo?.response?.status || respaldo?.code || respaldo?.message)
+                // Datos anteriores solo para la misma consulta/ubicación,
+                // con un límite de antigüedad y aviso visible.
+                const anterior = mem.respaldo.get(key) || mem.respaldo.get('query:' + q)
+                if (anterior && (!lugar || distanciaKm(lugar, anterior.lugar) <= 1)) {
+                    return { ...anterior, cache: true, desactualizado: true }
+                }
+                if (respaldo?.message === 'LOCATION_MISMATCH') throw respaldo
+                throw original || respaldo
+            }
+        }
+        data = { ...data, consultado: Date.now(), cache: false, desactualizado: false }
+        mem.clima.set(key, data)
+        mem.respaldo.set(key, data)
+        mem.respaldo.set('query:' + q, data)
+        return data
+    })
 }
 
 // ============================================================
@@ -1044,39 +1025,26 @@ function panel(ctx, x, y, w, h) {
     ctx.stroke()
 }
 
-function escribir(
-    ctx,
-    texto,
-    x,
-    y,
-    size = 30,
-    color = '#FFFFFF',
-    bold = false,
-    align = 'left',
-    maxWidth = 0
-) {
+function escribir(ctx, texto, x, y, size = 30, color = '#FFFFFF', bold = false, align = 'left', maxWidth = 0) {
     ctx.save()
-
-    ctx.font =
-        `${bold ? 'bold' : 'normal'} ${size}px sans-serif`
-
-    ctx.fillStyle = color
-
-    ctx.textAlign = align
-
-    ctx.textBaseline = 'middle'
-
-    if (maxWidth > 0) {
-        ctx.fillText(
-            String(texto),
-            x,
-            y,
-            maxWidth
-        )
-    } else {
-        ctx.fillText(String(texto), x, y)
+    const contenido = String(texto ?? 'N/D').replace(/[\u0000-\u001F\u007F]/g, ' ')
+    let fontSize = size
+    const fuente = () => { ctx.font = (bold ? '700 ' : '400 ') + fontSize + 'px ' + familiaFuente() }
+    fuente()
+    while (maxWidth > 0 && ctx.measureText(contenido).width > maxWidth && fontSize > Math.max(14, size * 0.58)) {
+        fontSize--
+        fuente()
     }
-
+    let valor = contenido
+    if (maxWidth > 0 && ctx.measureText(valor).width > maxWidth) {
+        const grafemas = Array.from(new Intl.Segmenter('es', { granularity: 'grapheme' }).segment(valor), x => x.segment)
+        while (grafemas.length && ctx.measureText(grafemas.join('') + '…').width > maxWidth) grafemas.pop()
+        valor = grafemas.join('') + '…'
+    }
+    ctx.fillStyle = color
+    ctx.textAlign = align
+    ctx.textBaseline = 'middle'
+    ctx.fillText(valor, x, y)
     ctx.restore()
 }
 
@@ -1327,940 +1295,423 @@ function dibujarIcono(ctx, tipo, x, y, size) {
 }
 
 // ============================================================
-// 🕒 HORA LOCAL
+// FECHAS LOCALES Y PRONÓSTICOS
 // ============================================================
-
-function obtenerHoraLocal(data) {
-    if (data.timezone) {
+function localISO(data, fecha = new Date()) {
+    if (data.timezone && data.timezone !== 'auto') {
         try {
-            return new Intl.DateTimeFormat(
-                'es-UY',
-                {
-                    timeZone: data.timezone,
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                    hour12: false
-                }
-            ).format(new Date())
-
+            const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+                timeZone: data.timezone, year: 'numeric', month: '2-digit',
+                day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+            }).formatToParts(fecha).map(x => [x.type, x.value]))
+            return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute
         } catch {}
     }
-
-    return data.hora || 'N/D'
+    const h = String(data.hora || '')
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(h) ? h.slice(0, 16) : (data.fechaActual || '') + 'T00:00'
 }
-
+function diaLocal(data) { return localISO(data).slice(0, 10) }
+function diaSiguiente(fecha) {
+    const t = Date.parse(fecha + 'T12:00:00Z')
+    return Number.isFinite(t) ? new Date(t + 86400000).toISOString().slice(0, 10) : ''
+}
+function fechaCorta(fecha) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(fecha || ''))
+    return m ? m[3] + '/' + m[2] : 'N/D'
+}
+function observacion(data) {
+    const h = String(data.hora || '')
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(h)
+        ? fechaCorta(h) + ' ' + h.slice(11, 16) : 'N/D'
+}
 function ubicacion(data) {
-    return [...new Set([
-        data.lugar.nombre,
-        data.lugar.region,
-        data.lugar.pais
-    ].filter(Boolean))].join(', ')
+    return [...new Set([data.lugar.nombre, data.lugar.region, data.lugar.pais].filter(Boolean))].join(', ')
+}
+function regionTexto(data) {
+    return [...new Set([data.lugar.region, data.lugar.pais].filter(x => x && x !== data.lugar.nombre))].join(', ')
+}
+function obtenerDia(data, fecha = diaLocal(data)) {
+    return data.dias.find(d => d.fecha === fecha) || {}
+}
+function diasFuturos(data) {
+    const fecha = diaLocal(data)
+    return data.dias.filter(d => d.fecha >= fecha)
+}
+function proximasHoras(data, soloHoy = false, limite = 8, intervalo = 3) {
+    const ahora = localISO(data).slice(0, 13) + ':00'
+    const t = Date.parse(ahora + ':00Z')
+    const fecha = ahora.slice(0, 10)
+    let ultima = -Infinity
+    const lista = []
+    for (const h of data.horas) {
+        if (typeof h.fecha !== 'string' || h.fecha < ahora || (soloHoy && !h.fecha.startsWith(fecha))) continue
+        const hora = Date.parse(h.fecha.slice(0, 16) + ':00Z')
+        if (!Number.isFinite(hora) || (Number.isFinite(t) && hora - t >= 24 * 3600000)) continue
+        if (hora - ultima < intervalo * 3600000) continue
+        lista.push(h)
+        ultima = hora
+        if (lista.length >= limite) break
+    }
+    return lista
+}
+
+function fuenteTexto(data) {
+    return data.proveedor + (data.desactualizado ? ' · ÚLTIMO REGISTRO GUARDADO' : '')
+}
+function infoFuente(data) {
+    const edad = data.consultado ? Math.max(0, Math.floor((Date.now() - data.consultado) / 60000)) : null
+    const marca = data.desactualizado ? '⚠️ Datos guardados' :
+        '📡 ' + data.proveedor
+    return marca + (data.desactualizado ? ' · ' + data.proveedor : '') +
+        (edad !== null ? ' · consultado hace ' + edad + ' min' : '') +
+        '\n🕒 Hora de los datos: ' + observacion(data) +
+        (data.desactualizado ? '\n_No es una consulta en vivo._' : '')
+}
+
+function conUnidad(v, unidad = '', decimales = 0) { return formato(v, unidad, decimales) }
+function solTexto(hoy) {
+    return 'Amanecer ' + (hoy.amanecer || 'N/D') + '  ·  Atardecer ' + (hoy.atardecer || 'N/D')
+}
+function lluviaTexto(h) { return conUnidad(h.lluvia, '%') }
+
+// Indicadores de datos del pronóstico (no son avisos oficiales).
+function indicadores(data) {
+    const valores = []
+    if (numero(data.rafagas) >= 60) valores.push('Ráfagas intensas previstas')
+    if (numero(data.lluvia) >= 80) valores.push('Probabilidad alta de lluvia')
+    if (numero(data.uv) >= 8) valores.push('UV muy alto')
+    return valores
 }
 
 // ============================================================
-// 🎨 CREAR FONDO
+// TARJETAS LOCALES
 // ============================================================
-
+const BLANCO = '#FFFFFF'
+const SEC = '#DDEAF6'
 function crearFondo(data, height) {
-    const canvas = createCanvas(
-        CONFIG.width,
-        height
-    )
-
+    const canvas = createCanvas(CONFIG.width, height)
     const ctx = canvas.getContext('2d')
-
     const tema = obtenerTema(data)
-
-    const gradient = ctx.createLinearGradient(
-        0, 0, 1000, height
-    )
-
-    gradient.addColorStop(0, tema.top)
-    gradient.addColorStop(1, tema.bottom)
-
-    ctx.fillStyle = gradient
-
-    ctx.fillRect(
-        0, 0, CONFIG.width, height
-    )
-
-    ctx.fillStyle = 'rgba(255,255,255,0.045)'
-
-    ctx.beginPath()
-    ctx.arc(930, 50, 280, 0, Math.PI * 2)
-    ctx.fill()
-
-    ctx.beginPath()
-    ctx.arc(20, height - 60, 220, 0, Math.PI * 2)
-    ctx.fill()
-
-    return {
-        canvas,
-        ctx,
-        tema
-    }
+    const g = ctx.createLinearGradient(0, 0, 1000, height)
+    g.addColorStop(0, tema.top)
+    g.addColorStop(1, tema.bottom)
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, CONFIG.width, height)
+    // Luz atmosférica discreta.
+    const halo = ctx.createRadialGradient(830, 160, 0, 830, 160, 530)
+    halo.addColorStop(0, 'rgba(255,255,255,0.12)')
+    halo.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = halo
+    ctx.fillRect(0, 0, 1000, height)
+    return { canvas, ctx, tema }
 }
-
-// ============================================================
-// 📊 TARJETA DE DATOS
-// ============================================================
-
-function dibujarDato(
-    ctx,
-    x,
-    y,
-    w,
-    h,
-    titulo,
-    valor
-) {
+function linea(ctx, x1, y1, x2, y2, color = 'rgba(255,255,255,0.15)', w = 1) {
+    ctx.strokeStyle = color; ctx.lineWidth = w
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
+}
+function encabezado(ctx, data, tema, titulo = 'CLIMA ACTUAL') {
+    escribir(ctx, titulo, 48, 38, 23, tema.accent, true, 'left', 650)
+    escribir(ctx, data.desactualizado ? 'DATOS GUARDADOS' : data.proveedor, 952, 38, 20, SEC, false, 'right', 270)
+    escribir(ctx, data.lugar.nombre, 48, 100, 55, BLANCO, true, 'left', 904)
+    escribir(ctx, regionTexto(data) || 'Horario local', 50, 153, 24, SEC, false, 'left', 904)
+}
+function pie(ctx, data, height) {
+    linea(ctx, 48, height - 61, 952, height - 61)
+    escribir(ctx, 'Hora de los datos: ' + observacion(data), 48, height - 30, 19, SEC, false, 'left', 570)
+    escribir(ctx, fuenteTexto(data), 952, height - 30, 19, SEC, true, 'right', 330)
+}
+function dato(ctx, x, y, w, h, titulo, valor) {
     panel(ctx, x, y, w, h)
-
-    escribir(
-        ctx,
-        titulo,
-        x + 20,
-        y + 27,
-        22,
-        '#D5E5F5',
-        false,
-        'left',
-        w - 40
-    )
-
-    escribir(
-        ctx,
-        valor,
-        x + 20,
-        y + 65,
-        33,
-        '#FFFFFF',
-        true,
-        'left',
-        w - 40
-    )
+    escribir(ctx, titulo, x + 18, y + 23, 19, SEC, false, 'left', w - 36)
+    escribir(ctx, valor, x + 18, y + 57, 32, BLANCO, true, 'left', w - 36)
 }
-
-// ============================================================
-// 🖼️ TARJETA DEL CLIMA ACTUAL
-// ============================================================
-
-function tarjetaActual(data) {
-    const { canvas, ctx, tema } =
-        crearFondo(data, 1080)
-
-    const hoy = data.dias[0] || {}
-
-    escribir(
-        ctx,
-        'CLIMA ULTRA',
-        45, 42, 23,
-        tema.accent,
-        true
-    )
-
-    escribir(
-        ctx,
-        data.lugar.nombre,
-        45, 100, 55,
-        '#FFFFFF',
-        true,
-        'left',
-        900
-    )
-
-    escribir(
-        ctx,
-        [
-            data.lugar.region,
-            data.lugar.pais
-        ].filter(Boolean).join(', '),
-        45, 151, 25,
-        '#D5E5F5',
-        false,
-        'left',
-        900
-    )
-
-    escribir(
-        ctx,
-        obtenerHoraLocal(data),
-        45, 190, 22,
-        '#D5E5F5'
-    )
-
-    escribir(
-        ctx,
-        formato(data.temperatura, '°'),
-        45, 285, 125,
-        '#FFFFFF',
-        true
-    )
-
-    escribir(
-        ctx,
-        data.estado.texto,
-        48, 374, 34,
-        '#FFFFFF',
-        true,
-        'left',
-        600
-    )
-
-    escribir(
-        ctx,
-        `Sensación: ${formato(data.sensacion, '°C')}`,
-        48, 417, 27,
-        '#D5E5F5'
-    )
-
-    dibujarIcono(
-        ctx,
-        data.estado.tipo,
-        795, 285, 280
-    )
-
-    const datos = [
-        ['HUMEDAD', formato(data.humedad, '%')],
-        ['VIENTO', formato(data.viento, ' km/h')],
-        ['PROB. LLUVIA', formato(data.lluvia, '%')],
-
-        ['PRESIÓN', formato(data.presion, ' hPa')],
-        ['ÍNDICE UV', formato(data.uv, '', 1)],
-        ['VISIBILIDAD', formato(data.visibilidad, ' km', 1)]
-    ]
-
-    datos.forEach((d, i) => {
-        const col = i % 3
-        const row = Math.floor(i / 3)
-
-        dibujarDato(
-            ctx,
-            40 + col * 310,
-            460 + row * 112,
-            300,
-            100,
-            d[0],
-            d[1]
-        )
-    })
-
-    panel(ctx, 40, 695, 920, 82)
-
-    escribir(
-        ctx,
-        `Amanecer: ${hoy.amanecer || 'N/D'}`,
-        65, 735, 25
-    )
-
-    escribir(
-        ctx,
-        `Atardecer: ${hoy.atardecer || 'N/D'}`,
-        935, 735, 25,
-        '#FFFFFF',
-        false,
-        'right'
-    )
-
-    escribir(
-        ctx,
-        'PRÓXIMOS DÍAS',
-        45, 813, 25,
-        '#FFFFFF',
-        true
-    )
-
-    const proximos = data.dias.slice(1, 6)
-
-    proximos.forEach((d, i) => {
-        const x = 40 + i * 185
-
-        panel(ctx, x, 845, 175, 175)
-
-        escribir(
-            ctx,
-            nombreDia(d.fecha),
-            x + 87, 870, 23,
-            '#D5E5F5',
-            true,
-            'center'
-        )
-
-        dibujarIcono(
-            ctx,
-            d.estado.tipo,
-            x + 87, 925, 85
-        )
-
-        escribir(
-            ctx,
-            `${formato(d.max, '°')} / ${formato(d.min, '°')}`,
-            x + 87, 985, 25,
-            '#FFFFFF',
-            true,
-            'center',
-            155
-        )
-    })
-
-    escribir(
-        ctx,
-        CONFIG.botname,
-        45, 1052, 19,
-        '#D5E5F5',
-        true
-    )
-
-    escribir(
-        ctx,
-        data.proveedor,
-        955, 1052, 19,
-        '#D5E5F5',
-        false,
-        'right'
-    )
-
-    return canvas.toBuffer('image/png')
+function etiquetaHora(h, fecha) {
+    return h.fecha.slice(0, 10) === fecha ? h.hora : fechaCorta(h.fecha) + ' ' + h.hora
 }
-
-// ============================================================
-// 📅 TARJETA DE PRONÓSTICO
-// ============================================================
-
-function tarjetaPronostico(data, dias, titulo) {
-    const height = 240 + dias.length * 120
-
-    const { canvas, ctx, tema } =
-        crearFondo(data, height)
-
-    escribir(
-        ctx,
-        titulo,
-        45, 48, 30,
-        tema.accent,
-        true,
-        'left',
-        910
-    )
-
-    escribir(
-        ctx,
-        data.lugar.nombre,
-        45, 105, 50,
-        '#FFFFFF',
-        true,
-        'left',
-        910
-    )
-
-    escribir(
-        ctx,
-        ubicacion(data),
-        45, 153, 23,
-        '#D5E5F5',
-        false,
-        'left',
-        910
-    )
-
-    dias.forEach((d, i) => {
-        const y = 185 + i * 120
-
-        panel(ctx, 40, y, 920, 108)
-
-        escribir(
-            ctx,
-            nombreDia(d.fecha),
-            65, y + 32, 27,
-            '#FFFFFF',
-            true
-        )
-
-        escribir(
-            ctx,
-            d.fecha.slice(5),
-            65, y + 72, 21,
-            '#D5E5F5'
-        )
-
-        dibujarIcono(
-            ctx,
-            d.estado.tipo,
-            245, y + 50, 95
-        )
-
-        escribir(
-            ctx,
-            d.estado.texto,
-            320, y + 32, 25,
-            '#FFFFFF',
-            true,
-            'left',
-            330
-        )
-
-        escribir(
-            ctx,
-            `Lluvia: ${formato(d.lluvia, '%')}`,
-            320, y + 72, 22,
-            '#D5E5F5'
-        )
-
-        escribir(
-            ctx,
-            formato(d.max, '°'),
-            805, y + 50, 38,
-            '#FFFFFF',
-            true,
-            'right'
-        )
-
-        escribir(
-            ctx,
-            formato(d.min, '°'),
-            930, y + 50, 32,
-            '#BBD6F0',
-            false,
-            'right'
-        )
-    })
-
-    escribir(
-        ctx,
-        `${CONFIG.botname} | ${data.proveedor}`,
-        45, height - 24, 20,
-        '#D5E5F5'
-    )
-
-    return canvas.toBuffer('image/png')
-}
-
-// ============================================================
-// 🕒 TARJETA POR HORAS
-// ============================================================
-
-function tarjetaHoras(data, horas) {
-    const height = 240 + horas.length * 88
-
-    const { canvas, ctx, tema } =
-        crearFondo(data, height)
-
-    escribir(
-        ctx,
-        'PRONÓSTICO POR HORAS',
-        45, 48, 30,
-        tema.accent,
-        true
-    )
-
-    escribir(
-        ctx,
-        data.lugar.nombre,
-        45, 105, 50,
-        '#FFFFFF',
-        true,
-        'left',
-        910
-    )
-
-    escribir(
-        ctx,
-        data.fechaActual,
-        45, 153, 24,
-        '#D5E5F5'
-    )
-
-    horas.forEach((h, i) => {
-        const y = 185 + i * 88
-
-        panel(ctx, 40, y, 920, 78)
-
-        escribir(
-            ctx,
-            h.hora,
-            65, y + 39, 28,
-            '#FFFFFF',
-            true
-        )
-
-        dibujarIcono(
-            ctx,
-            h.estado.tipo,
-            240, y + 36, 72
-        )
-
-        escribir(
-            ctx,
-            h.estado.texto,
-            305, y + 39, 24,
-            '#FFFFFF',
-            false,
-            'left',
-            350
-        )
-
-        escribir(
-            ctx,
-            formato(h.temperatura, '°C'),
-            790, y + 39, 29,
-            '#FFFFFF',
-            true,
-            'right'
-        )
-
-        escribir(
-            ctx,
-            formato(h.lluvia, '%'),
-            930, y + 39, 25,
-            '#BBD6F0',
-            false,
-            'right'
-        )
-    })
-
-    escribir(
-        ctx,
-        `${CONFIG.botname} | ${data.proveedor}`,
-        45, height - 24, 20,
-        '#D5E5F5'
-    )
-
-    return canvas.toBuffer('image/png')
-}
-
-// ============================================================
-// 📝 MENSAJE DEL CLIMA ACTUAL
-// ============================================================
-
-function textoActual(data) {
-    const hoy = data.dias[0] || {}
-
-    return `
-╭━━━〔 ${data.estado.emoji} *CLIMA ULTRA* 〕━━━⬣
-┃
-┃ 📍 *${ubicacion(data)}*
-┃ 🕒 ${obtenerHoraLocal(data)}
-┃
-┣━━━〔 🌡️ TEMPERATURA 〕━━━⬣
-┃
-┃ 🌡️ Actual: ${formato(data.temperatura, '°C')}
-┃ 🥵 Sensación: ${formato(data.sensacion, '°C')}
-┃ 🔺 Máxima: ${formato(hoy.max, '°C')}
-┃ 🔻 Mínima: ${formato(hoy.min, '°C')}
-┃ ${data.estado.emoji} ${data.estado.texto}
-┃
-┣━━━〔 🌦️ CONDICIONES 〕━━━⬣
-┃
-┃ 💧 Humedad: ${formato(data.humedad, '%')}
-┃ 💨 Viento: ${formato(data.viento, ' km/h')}
-┃ 🌬️ Ráfagas: ${formato(data.rafagas, ' km/h')}
-┃ 🧭 Dirección: ${data.direccion}
-┃ 🌧️ Prob. lluvia: ${formato(data.lluvia, '%')}
-┃ ☔ Precipitación: ${formato(data.precipitacion, ' mm', 1)}
-┃ ☁️ Nubosidad: ${formato(data.nubosidad, '%')}
-┃ 👁️ Visibilidad: ${formato(data.visibilidad, ' km', 1)}
-┃ 🔆 Índice UV: ${formato(data.uv, '', 1)}
-┃ 📊 Presión: ${formato(data.presion, ' hPa')}
-┃
-┣━━━〔 🌅 SOL 〕━━━⬣
-┃
-┃ 🌅 Amanecer: ${hoy.amanecer || 'N/D'}
-┃ 🌇 Atardecer: ${hoy.atardecer || 'N/D'}
-┃
-┣━━━〔 🌎 INFORMACIÓN 〕━━━⬣
-┃
-┃ 📡 Fuente: ${data.proveedor}
-┃ 🌐 Lat: ${formato(data.lugar.lat, '', 4)}
-┃ 🌐 Lon: ${formato(data.lugar.lon, '', 4)}
-┃
-╰━━━〔 WHATSAPP-BOT 〕━━━⬣
-`.trim()
-}
-
-// ============================================================
-// 📅 MENSAJE DE PRONÓSTICO
-// ============================================================
-
-function textoPronostico(data, dias, titulo) {
-    const lista = dias.map(d => `
-${d.estado.emoji} *${nombreDia(d.fecha)} ${d.fecha}*
-🌡️ Máx: ${formato(d.max, '°C')}
-❄️ Mín: ${formato(d.min, '°C')}
-🌧️ Prob. lluvia: ${formato(d.lluvia, '%')}
-☔ Precipitación: ${formato(d.precipitacion, ' mm', 1)}
-💨 Viento máx: ${formato(d.viento, ' km/h')}
-🔆 UV máximo: ${formato(d.uv, '', 1)}
-🌤️ ${d.estado.texto}
-`.trim()).join('\n\n')
-
-    return `
-╭━━━〔 📅 *${titulo}* 〕━━━⬣
-┃ 📍 ${ubicacion(data)}
-┃ 📡 ${data.proveedor}
-╰━━━━━━━━━━━━━━━━━━⬣
-
-${lista}
-
-━━━━━━━━━━━━━━━━━━
-🤖 *${CONFIG.botname}*
-`.trim()
-}
-
-// ============================================================
-// 🕒 MENSAJE POR HORAS
-// ============================================================
-
-function textoHoras(data, horas) {
-    const lista = horas.map(h =>
-        `${h.estado.emoji} *${h.hora}* — ` +
-        `${formato(h.temperatura, '°C')} | ` +
-        `Lluvia: ${formato(h.lluvia, '%')}`
-    ).join('\n')
-
-    return `
-╭━━━〔 🕒 *CLIMA POR HORAS* 〕━━━⬣
-┃ 📍 ${ubicacion(data)}
-┃ 📅 ${data.fechaActual}
-┃ 📡 ${data.proveedor}
-╰━━━━━━━━━━━━━━━━━━⬣
-
-${lista}
-
-━━━━━━━━━━━━━━━━━━
-🤖 *${CONFIG.botname}*
-`.trim()
-}
-
-// ============================================================
-// 📤 ENVIAR TARJETA
-// ============================================================
-
-async function enviarTarjeta(
-    conn,
-    m,
-    generar,
-    texto
-) {
-    let imagen
-
-    try {
-        imagen = generar()
-
-        if (
-            !Buffer.isBuffer(imagen) ||
-            !imagen.length
-        ) {
-            throw new Error('INVALID_CANVAS')
-        }
-
-    } catch (error) {
-        console.log(
-            '[CLIMA] Canvas:',
-            error.message
-        )
-
-        return conn.reply(
-            m.chat,
-            texto,
-            m
-        )
-    }
-
-    await conn.sendMessage(
-        m.chat,
-        {
-            image: imagen,
-            caption: texto
-        },
-        {
-            quoted: m
-        }
-    )
-}
-
-// ============================================================
-// 📋 MENÚ
-// ============================================================
-
-function menu(prefix) {
-    return `
-╭━━━〔 🌦️ *CLIMA ULTRA* 〕━━━⬣
-┃
-┃ 🤖 ${CONFIG.botname}
-┃ 🌎 Información meteorológica
-┃
-┣━━━〔 COMANDOS 〕━━━⬣
-┃
-┃ 🌤️ ${prefix}clima Mercedes
-┃ ☀️ ${prefix}tiempo Montevideo
-┃ 📅 ${prefix}pronostico Mercedes
-┃ 🕒 ${prefix}climahoy Mercedes
-┃ 🌅 ${prefix}climamanana Mercedes
-┃
-┣━━━〔 OTROS PAÍSES 〕━━━⬣
-┃
-┃ 🇺🇾 ${prefix}clima Mercedes, Uruguay
-┃ 🇦🇷 ${prefix}clima Mercedes, Argentina
-┃ 🇧🇷 ${prefix}clima São Paulo, Brasil
-┃ 🇪🇸 ${prefix}clima Madrid, España
-┃ 🇲🇽 ${prefix}clima Cancún, México
-┃
-┣━━━〔 CARACTERÍSTICAS 〕━━━⬣
-┃
-┃ 🎨 Tarjetas personalizadas
-┃ 📅 Pronóstico de hasta 7 días
-┃ 🌐 Proveedores de respaldo
-┃ ♾️ Sin cooldown
-┃ 👥 Solo grupos
-┃
-╰━━━〔 WHATSAPP-BOT 〕━━━⬣
-`.trim()
-}
-
-// ============================================================
-// 🚀 HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (m, {
-    conn,
-    text = '',
-    args = [],
-    usedPrefix = '.',
-    command = 'clima'
-}) => {
-    if (!m.isGroup) return
-
-    const ciudad = normalizar(
-        text || args.join(' ')
-    )
-
-    const comando = String(
-        command
-    ).toLowerCase()
-
-    if (
-        !ciudad ||
-        /^(menu|menú|ayuda)$/i.test(ciudad)
-    ) {
-        return conn.reply(
-            m.chat,
-            menu(usedPrefix),
-            m
-        )
-    }
-
-    if (ciudad.length > CONFIG.maxCityLength) {
-        return conn.reply(
-            m.chat,
-            '⚠️ El nombre de la ciudad es demasiado largo.',
-            m
-        )
-    }
-
-    const sender = m.sender
-
-    if (processing.has(sender)) {
+function graficoHoras(ctx, data, horas, tema, x, y, w, h) {
+    panel(ctx, x, y, w, h)
+    escribir(ctx, 'EVOLUCIÓN DE TEMPERATURA', x + 22, y + 27, 21, SEC, true)
+    if (!horas.length || !horas.some(h => numero(h.temperatura) !== null)) {
+        escribir(ctx, 'Pronóstico horario no disponible', x + w / 2, y + h / 2, 25, SEC, false, 'center')
         return
     }
-
-    if (processing.size >= CONFIG.maxConcurrent) {
-        return react(conn, m, '⏳')
+    const valores = horas.map(h => numero(h.temperatura)).filter(n => n !== null)
+    const min = Math.min(...valores) - 1, max = Math.max(...valores) + 1
+    const rango = Math.max(3, max - min)
+    const izq = x + 60, der = x + w - 60, techo = y + 65, piso = y + h - 68
+    for (let i = 0; i < 3; i++) {
+        const ly = techo + (piso - techo) * i / 2
+        linea(ctx, izq - 12, ly, der + 12, ly, 'rgba(255,255,255,0.10)')
     }
-
-    processing.add(sender)
-
-    try {
-        await react(conn, m, '🌤️')
-
-        const data = await obtenerClima(ciudad)
-
-        // ====================================================
-        // 📅 PRONÓSTICO
-        // ====================================================
-
-        if (
-            /^(pronostico|pronóstico|forecast)$/i
-                .test(comando)
-        ) {
-            const dias = data.dias.slice(0, 7)
-
-            if (!dias.length) {
-                throw new Error('NO_FORECAST')
-            }
-
-            const titulo =
-                `PRONÓSTICO DE ${dias.length} DÍAS`
-
-            await enviarTarjeta(
-                conn,
-                m,
-
-                () => tarjetaPronostico(
-                    data,
-                    dias,
-                    titulo
-                ),
-
-                textoPronostico(
-                    data,
-                    dias,
-                    titulo
-                )
-            )
-
-        // ====================================================
-        // 🌅 CLIMA DE MAÑANA
-        // ====================================================
-
-        } else if (
-            /^(climamanana|climamañana)$/i
-                .test(comando)
-        ) {
-            const manana = data.dias[1]
-
-            if (!manana) {
-                throw new Error('NO_FORECAST')
-            }
-
-            const dias = [manana]
-
-            await enviarTarjeta(
-                conn,
-                m,
-
-                () => tarjetaPronostico(
-                    data,
-                    dias,
-                    'CLIMA DE MAÑANA'
-                ),
-
-                textoPronostico(
-                    data,
-                    dias,
-                    'CLIMA DE MAÑANA'
-                )
-            )
-
-        // ====================================================
-        // 🕒 CLIMA POR HORAS
-        // ====================================================
-
-        } else if (
-            /^(climahoy|climahoras)$/i
-                .test(comando)
-        ) {
-            let horas = data.horas.filter(h =>
-                String(h.fecha).startsWith(
-                    data.fechaActual
-                )
-            )
-
-            // Mostrar intervalos de 3 horas.
-
-            horas = horas.filter(h =>
-                Number(h.hora.split(':')[0]) % 3 === 0
-            ).slice(0, 8)
-
-            if (!horas.length) {
-                throw new Error('NO_FORECAST')
-            }
-
-            await enviarTarjeta(
-                conn,
-                m,
-
-                () => tarjetaHoras(
-                    data,
-                    horas
-                ),
-
-                textoHoras(
-                    data,
-                    horas
-                )
-            )
-
-        // ====================================================
-        // 🌦️ CLIMA ACTUAL
-        // ====================================================
-
-        } else {
-            await enviarTarjeta(
-                conn,
-                m,
-
-                () => tarjetaActual(data),
-
-                textoActual(data)
-            )
-        }
-
-        await react(conn, m, '✅')
-
-    } catch (error) {
-        console.error(
-            '[CLIMA] ERROR:',
-            error.response
-                ? `HTTP ${error.response.status}`
-                : error.code || error.message
-        )
-
-        if (
-            error.output &&
-            error.output.statusCode === 428
-        ) {
-            return
-        }
-
-        await react(conn, m, '❌')
-
-        let mensaje =
-            '❌ No se pudo consultar el clima.'
-
-        if (error.message === 'CITY_NOT_FOUND') {
-            mensaje =
-                '📍 No encontré esa ciudad.\n\n' +
-                `Probá: ${usedPrefix}clima Mercedes, Uruguay`
-
-        } else if (
-            error.message === 'NO_FORECAST'
-        ) {
-            mensaje =
-                '⚠️ El pronóstico solicitado no está disponible.'
-        }
-
-        await conn.reply(
-            m.chat,
-            mensaje,
-            m
-        )
-
-    } finally {
-        processing.delete(sender)
+    const puntos = horas.map((hr, i) => {
+        const n = numero(hr.temperatura)
+        return { x: horas.length === 1 ? (izq + der) / 2 : izq + (der - izq) * i / (horas.length - 1),
+            y: n === null ? null : piso - (n - min) / rango * (piso - techo),
+            hr, n }
+    })
+    ctx.strokeStyle = tema.accent
+    ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+    ctx.beginPath()
+    let previo = false
+    for (const p of puntos) {
+        if (p.y === null) { previo = false; continue }
+        if (previo) ctx.lineTo(p.x, p.y)
+        else ctx.moveTo(p.x, p.y)
+        previo = true
     }
+    ctx.stroke()
+    const fecha = diaLocal(data)
+    for (const p of puntos) {
+        if (p.y !== null) {
+            ctx.fillStyle = tema.accent; ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fill()
+            escribir(ctx, conUnidad(p.n, '°'), p.x, p.y - 18, 20, BLANCO, true, 'center', 74)
+        }
+        escribir(ctx, p.hr.hora, p.x, y + h - 38, 17, SEC, false, 'center', 90)
+        if (!p.hr.fecha.startsWith(fecha)) escribir(ctx, fechaCorta(p.hr.fecha), p.x, y + h - 17, 13, SEC, false, 'center', 90)
+    }
+}
+function miniDias(ctx, data, dias, x, y, w, h) {
+    escribir(ctx, 'PRÓXIMOS DÍAS', x, y - 20, 21, SEC, true)
+    if (!dias.length) {
+        panel(ctx, x, y, w, h)
+        escribir(ctx, 'No hay días adicionales disponibles', x + w / 2, y + h / 2, 24, SEC, false, 'center')
+        return
+    }
+    const gap = 10, ancho = (w - gap * (dias.length - 1)) / dias.length
+    dias.forEach((d, i) => {
+        const xx = x + i * (ancho + gap)
+        panel(ctx, xx, y, ancho, h)
+        escribir(ctx, nombreDia(d.fecha), xx + ancho / 2, y + 22, 21, SEC, true, 'center', ancho - 12)
+        dibujarIcono(ctx, d.estado.tipo, xx + ancho / 2, y + 62, 70)
+        escribir(ctx, conUnidad(d.max, '°') + ' / ' + conUnidad(d.min, '°'), xx + ancho / 2,
+            y + h - 22, 23, BLANCO, true, 'center', ancho - 14)
+    })
+}
+
+function tarjetaActual(data) {
+    const height = 1170
+    const { canvas, ctx, tema } = crearFondo(data, height)
+    encabezado(ctx, data, tema)
+    const hoy = obtenerDia(data)
+    escribir(ctx, conUnidad(data.temperatura, '°'), 48, 253, 126, BLANCO, true, 'left', 540)
+    escribir(ctx, data.estado.texto, 53, 337, 33, BLANCO, true, 'left', 620)
+    escribir(ctx, 'Sensación ' + conUnidad(data.sensacion, '°C') + '  ·  ' +
+        conUnidad(hoy.max, '°') + ' / ' + conUnidad(hoy.min, '°'), 53, 381, 26, SEC, false, 'left', 690)
+    dibujarIcono(ctx, data.estado.tipo, 804, 260, 252)
+    const campos = [
+        ['HUMEDAD', conUnidad(data.humedad, '%')],
+        ['VIENTO', conUnidad(data.viento, ' km/h')],
+        ['PROB. DE LLUVIA', lluviaTexto(data)],
+        ['RÁFAGAS', conUnidad(data.rafagas, ' km/h')],
+        ['ÍNDICE UV', conUnidad(data.uv, '', 1)],
+        ['VISIBILIDAD', conUnidad(data.visibilidad, ' km', 1)]
+    ]
+    campos.forEach((d, i) => dato(ctx, 48 + (i % 3) * 306, 420 + Math.floor(i / 3) * 89, 292, 80, d[0], d[1]))
+    escribir(ctx, solTexto(hoy), 50, 616, 24, SEC, false, 'left', 902)
+    graficoHoras(ctx, data, proximasHoras(data, false, 6, 2), tema, 48, 648, 904, 240)
+    miniDias(ctx, data, diasFuturos(data).filter(d => d.fecha > diaLocal(data)).slice(0, 5), 48, 931, 904, 151)
+    pie(ctx, data, height)
+    return canvas.toBuffer('image/jpeg', 90)
+}
+
+function tarjetaPronostico(data, dias, titulo) {
+    const height = 245 + dias.length * 110 + 45
+    const { canvas, ctx, tema } = crearFondo(data, height)
+    encabezado(ctx, data, tema, titulo)
+    escribir(ctx, 'DÍA', 72, 202, 18, SEC, true)
+    escribir(ctx, 'CONDICIONES', 244, 202, 18, SEC, true)
+    escribir(ctx, 'MÍN / MÁX', 730, 202, 18, SEC, true, 'center')
+    escribir(ctx, 'LLUVIA', 925, 202, 18, SEC, true, 'right')
+    const ns = dias.flatMap(d => [numero(d.min), numero(d.max)]).filter(n => n !== null)
+    const minimo = ns.length ? Math.min(...ns) : 0, maximo = ns.length ? Math.max(...ns) : 1
+    const rango = Math.max(1, maximo - minimo)
+    dias.forEach((d, i) => {
+        const y = 224 + i * 110
+        panel(ctx, 48, y, 904, 100)
+        escribir(ctx, nombreDia(d.fecha), 66, y + 29, 24, BLANCO, true)
+        escribir(ctx, fechaCorta(d.fecha), 66, y + 67, 21, SEC)
+        dibujarIcono(ctx, d.estado.tipo, 183, y + 50, 76)
+        escribir(ctx, d.estado.texto, 243, y + 32, 25, BLANCO, true, 'left', 250)
+        escribir(ctx, 'Viento ' + conUnidad(d.viento, ' km/h'), 243, y + 71, 19, SEC, false, 'left', 290)
+        escribir(ctx, conUnidad(d.min, '°'), 580, y + 49, 28, SEC, true, 'right', 78)
+        const lo = numero(d.min), hi = numero(d.max)
+        rounded(ctx, 600, y + 44, 185, 12, 6); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill()
+        if (lo !== null && hi !== null && hi >= lo) {
+            const left = 600 + (lo - minimo) / rango * 185
+            const length = Math.max(4, (hi - lo) / rango * 185)
+            const grad = ctx.createLinearGradient(left, 0, left + length, 0)
+            grad.addColorStop(0, '#96D8FF'); grad.addColorStop(1, '#FFD489')
+            rounded(ctx, left, y + 44, Math.min(length, 785 - left + 4), 12, 6)
+            ctx.fillStyle = grad; ctx.fill()
+        }
+        escribir(ctx, conUnidad(d.max, '°'), 845, y + 49, 30, BLANCO, true, 'right', 57)
+        escribir(ctx, lluviaTexto(d), 930, y + 49, 24, '#B9E9FF', true, 'right', 72)
+    })
+    pie(ctx, data, height)
+    return canvas.toBuffer('image/jpeg', 90)
+}
+function tarjetaHoras(data, horas, titulo) {
+    const height = 552 + horas.length * 85
+    const { canvas, ctx, tema } = crearFondo(data, height)
+    encabezado(ctx, data, tema, titulo)
+    graficoHoras(ctx, data, horas, tema, 48, 184, 904, 246)
+    escribir(ctx, 'HORA', 70, 465, 18, SEC, true)
+    escribir(ctx, 'CONDICIONES', 246, 465, 18, SEC, true)
+    escribir(ctx, 'TEMP.', 788, 465, 18, SEC, true, 'right')
+    escribir(ctx, 'LLUVIA', 930, 465, 18, SEC, true, 'right')
+    horas.forEach((h, i) => {
+        const y = 486 + i * 85
+        panel(ctx, 48, y, 904, 76)
+        escribir(ctx, h.hora, 65, y + (h.fecha.startsWith(diaLocal(data)) ? 38 : 27), 25, BLANCO, true)
+        if (!h.fecha.startsWith(diaLocal(data))) escribir(ctx, fechaCorta(h.fecha), 65, y + 56, 18, SEC)
+        dibujarIcono(ctx, h.estado.tipo, 186, y + 37, 66)
+        escribir(ctx, h.estado.texto, 246, y + 37, 24, BLANCO, false, 'left', 390)
+        escribir(ctx, conUnidad(h.temperatura, '°C'), 788, y + 38, 29, BLANCO, true, 'right')
+        escribir(ctx, lluviaTexto(h), 930, y + 38, 26, '#B9E9FF', true, 'right')
+    })
+    pie(ctx, data, height)
+    return canvas.toBuffer('image/jpeg', 90)
 }
 
 // ============================================================
-// ⚙️ REGISTRO DEL PLUGIN
+// TEXTO Y HANDLER
 // ============================================================
+function textoActual(data) {
+    const hoy = obtenerDia(data)
+    const avisos = indicadores(data)
+    return [
+        data.estado.emoji + ' *' + ubicacion(data) + '*',
+        '',
+        '*Clima actual: ' + conUnidad(data.temperatura, '°C') + '* · ' + data.estado.texto,
+        '🌡️ Sensación ' + conUnidad(data.sensacion, '°C') + ' · Máx. ' + conUnidad(hoy.max, '°') + ' / Mín. ' + conUnidad(hoy.min, '°'),
+        '💧 Humedad ' + conUnidad(data.humedad, '%') + ' · ☔ Lluvia ' + lluviaTexto(data),
+        '💨 Viento ' + conUnidad(data.viento, ' km/h') + ' ' + data.direccion + ' · Ráfagas ' + conUnidad(data.rafagas, ' km/h'),
+        '☁️ Nubosidad ' + conUnidad(data.nubosidad, '%') + ' · UV ' + conUnidad(data.uv, '', 1),
+        '📊 Presión ' + conUnidad(data.presion, ' hPa') + ' · Visibilidad ' + conUnidad(data.visibilidad, ' km', 1),
+        '🌅 ' + (hoy.amanecer || 'N/D') + ' · 🌇 ' + (hoy.atardecer || 'N/D'),
+        ...(avisos.length ? ['', '📍 Indicadores del pronóstico: ' + avisos.join(' · ') + ' (no son alertas oficiales).'] : []),
+        '', infoFuente(data)
+    ].join('\n')
+}
+function textoPronostico(data, dias, titulo) {
+    return '📅 *' + titulo + '*\n📍 ' + ubicacion(data) + '\n\n' +
+        dias.map(d => d.estado.emoji + ' *' + nombreDia(d.fecha) + ' ' + fechaCorta(d.fecha) + '*  ' +
+            conUnidad(d.max, '°') + ' / ' + conUnidad(d.min, '°') + ' · 💧 ' + lluviaTexto(d) +
+            '\n' + d.estado.texto + ' · 💨 ' + conUnidad(d.viento, ' km/h')).join('\n\n') +
+        '\n\n' + infoFuente(data) + '\n_Pronóstico sujeto a cambios._'
+}
+function textoHoras(data, horas, titulo) {
+    return '🕒 *' + titulo + '*\n📍 ' + ubicacion(data) + '\n\n' +
+        horas.map(h => h.estado.emoji + ' *' + etiquetaHora(h, diaLocal(data)) + '* · ' +
+            conUnidad(h.temperatura, '°C') + ' · 💧 ' + lluviaTexto(h)).join('\n') +
+        '\n\n' + infoFuente(data)
+}
+function menu(prefix) {
+    return [
+        '🌦️ *CLIMA SMART*', '',
+        prefix + 'clima Mercedes — estado actual',
+        prefix + 'tiempo Montevideo — estado actual',
+        prefix + 'pronostico Mercedes — hasta 7 días',
+        prefix + 'climahoy Mercedes — horas restantes de hoy',
+        prefix + 'climahoras Mercedes — próximas 24 horas',
+        prefix + 'climamanana Mercedes — mañana',
+        '', '🌎 Para distinguir ciudades: ' + prefix + 'clima Mercedes, Argentina',
+        '_Fuentes: Open-Meteo y Wttr.in._'
+    ].join('\n')
+}
+function responder(conn, m, texto) {
+    if (typeof conn.reply === 'function') return conn.reply(m.chat, texto, m)
+    return conn.sendMessage(m.chat, { text: texto }, { quoted: m })
+}
+function claveImagen(data, tipo, detalle) {
+    return [data.proveedor, claveLugar(coordenadasValidas(numero(data.lugar.lat), numero(data.lugar.lon)) ? data.lugar : null,
+        ubicacion(data)), data.consultado, data.desactualizado ? 'guardado' : 'normal',
+        localISO(data).slice(0,13), tipo, detalle].join('|')
+}
+async function enviarTarjeta(conn, m, key, generar, texto) {
+    let imagen = mem.imagenes.get(key)
+    if (!imagen) {
+        try {
+            imagen = generar()
+            if (!Buffer.isBuffer(imagen) || !imagen.length) throw Error('INVALID_CANVAS')
+            if (imagen.length < 16 * 1024 * 1024) mem.imagenes.set(key, imagen)
+        } catch (error) {
+            console.warn('[CLIMA V2] Canvas:', error?.message || error)
+            return responder(conn, m, texto)
+        }
+    }
+    return conn.sendMessage(m.chat, { image: imagen, mimetype: 'image/jpeg', caption: texto }, { quoted: m })
+}
 
-handler.help = [
-    'clima <ciudad>',
-    'tiempo <ciudad>',
-    'pronostico <ciudad>',
-    'climahoy <ciudad>',
-    'climamanana <ciudad>'
-]
+const handler = async (m, { conn, text = '', args = [], usedPrefix = '.', command = 'clima' }) => {
+    if (!m.isGroup && !m.chat?.endsWith('@g.us')) return
+    const ciudad = normalizar(text || args.join(' '))
+    const cmd = String(command).toLowerCase()
+    const prefix = usedPrefix || '.'
+    if (!ciudad || /^(menu|menú|ayuda)$/i.test(ciudad)) return responder(conn, m, menu(prefix))
+    if (ciudad.length > CONFIG.maxCityLength || /[\u0000-\u001f\u007f]/.test(ciudad)) {
+        return responder(conn, m, '⚠️ Escribí un nombre de ciudad válido.')
+    }
+    const usuario = m.chat + ':' + (m.sender || m.key?.participant || m.key?.id)
+    if (processing.has(usuario)) return react(conn, m, '⏳')
+    processing.add(usuario)
+    const recibida = Date.now()
+    try {
+        if (mem.enCurso >= CONFIG.maxConcurrent) void react(conn, m, '⏳')
+        await encolar(async () => {
+            if (Date.now() - recibida > 120000) throw Error('QUEUE_EXPIRED')
+            await react(conn, m, '🌤️')
+            const data = await obtenerClima(ciudad)
+            let key, generar, mensaje
+            if (/^(pronostico|pronóstico|forecast)$/.test(cmd)) {
+                const dias = diasFuturos(data).slice(0, 7)
+                if (!dias.length) throw Error('NO_FORECAST')
+                const titulo = 'PRONÓSTICO DE ' + dias.length + ' DÍAS'
+                key = claveImagen(data, 'dias', dias.map(x => x.fecha).join(','))
+                generar = () => tarjetaPronostico(data, dias, titulo)
+                mensaje = textoPronostico(data, dias, titulo)
+            } else if (/^(climamanana|climamañana)$/.test(cmd)) {
+                const manana = data.dias.find(d => d.fecha === diaSiguiente(diaLocal(data)))
+                if (!manana) throw Error('NO_FORECAST')
+                const dias = [manana], titulo = 'CLIMA DE MAÑANA'
+                key = claveImagen(data, 'manana', manana.fecha)
+                generar = () => tarjetaPronostico(data, dias, titulo)
+                mensaje = textoPronostico(data, dias, titulo)
+            } else if (/^(climahoy|climahoras)$/.test(cmd)) {
+                const soloHoy = cmd === 'climahoy'
+                const horas = proximasHoras(data, soloHoy, 8, 3)
+                if (!horas.length) throw Error('NO_FORECAST')
+                const titulo = soloHoy ? 'HORAS RESTANTES DE HOY' : 'PRÓXIMAS 24 HORAS'
+                key = claveImagen(data, cmd, horas.map(h => h.fecha).join(','))
+                generar = () => tarjetaHoras(data, horas, titulo)
+                mensaje = textoHoras(data, horas, titulo)
+            } else {
+                key = claveImagen(data, 'actual', '')
+                generar = () => tarjetaActual(data)
+                mensaje = textoActual(data)
+            }
+            await enviarTarjeta(conn, m, key, generar, mensaje)
+            await react(conn, m, '✅')
+        })
+    } catch (error) {
+        console.warn('[CLIMA V2] ERROR:', error?.response?.status || error?.code || error?.message)
+        if (error?.output?.statusCode === 428) return
+        await react(conn, m, '❌')
+        const mensajes = {
+            CITY_NOT_FOUND: '📍 No encontré esa ciudad. Probá con ciudad y país: ' + prefix + 'clima Mercedes, Uruguay',
+            NO_FORECAST: '⚠️ No hay datos disponibles para ese período. Probá ' + prefix + 'climahoras ' + ciudad,
+            LOCATION_MISMATCH: '📍 El proveedor de respaldo devolvió una ubicación diferente. No voy a mostrarte el clima de otra ciudad.',
+            QUEUE_FULL: '⏳ Hay muchas consultas esperando. Probá en unos segundos.',
+            QUEUE_EXPIRED: '⏳ La consulta demoró demasiado en la cola. Probá otra vez.'
+        }
+        await responder(conn, m, mensajes[error?.message] || '⚠️ Los proveedores del clima no están disponibles ahora. Probá más tarde.').catch(() => {})
+    } finally {
+        processing.delete(usuario)
+    }
+}
 
+handler.help = ['clima <ciudad>', 'tiempo <ciudad>', 'pronostico <ciudad>', 'climahoy <ciudad>', 'climahoras <ciudad>', 'climamanana <ciudad>']
 handler.tags = ['información']
-
-handler.command =
-    /^(clima|tiempo|pronostico|pronóstico|forecast|climahoy|climahoras|climamanana|climamañana)$/i
-
+handler.command = /^(clima|tiempo|pronostico|pronóstico|forecast|climahoy|climahoras|climamanana|climamañana)$/i
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.botAdmin = false
-
 export default handler

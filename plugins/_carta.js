@@ -1,7 +1,7 @@
 /**
- * CARTAS DEL FUTURO V1.3 · VISUAL
+ * CARTAS DEL FUTURO V1.4 · TEST VISUAL
  * WhatsApp-Bot · Baileys ESM · Node.js 24
- * .carta / .abrir
+ * .carta / .abrir / .testcarta
  * La fecha pertenece a America/Montevideo. Solo el destinatario abre.
  */
 import fs from 'node:fs/promises'
@@ -545,6 +545,9 @@ if(!globalThis[KEY])globalThis[KEY]={
     generation:0
 }
 const memory=globalThis[KEY]
+// Las pruebas son temporales y están separadas de database/cartas.json.
+if(!memory.testLetters)memory.testLetters=new LRUCache({max:300,ttl:10*60*1000})
+if(!memory.testCooldown)memory.testCooldown=new LRUCache({max:1000,ttl:3000})
 const generation=++memory.generation
 const active=()=>generation===memory.generation
 const bounded=(fn,milliseconds)=>pTimeout(Promise.resolve().then(fn),{milliseconds})
@@ -742,16 +745,17 @@ async function deleteCreation(conn,chat,key){
     }catch(e){log(e);return false}
 }
 async function notice(conn,l){
-    const destination=l.chat||l.recipientTag
+    const destination=l.testChat||l.chat||l.recipientTag
     const lines=['💌 *UNA CARTA PARA EL FUTURO*','',
         '👤 *Para:* '+tag(l.recipientTag),
         '✍️ *De:* '+tag(l.authorTag),'',
         '🔒 *Carta sellada*',
         '📅 *Podés abrirla:* '+when(l.unlockAt),
+        ...(l.testChat?['🧪 Carta de prueba · apertura inmediata']:[]),
         '🎟️ *Código:* '+l.id,'',
-        'Cuando llegue el momento, usá *.abrir '+l.id+'*.',
+        (l.testChat?'Para probar la apertura, usá *.abrir ':'Cuando llegue el momento, usá *.abrir ')+l.id+'*.',
         '_Solo la persona destinataria podrá abrirla._',
-        ...(l.chat?['Si la abrís en este grupo, se leerá acá. También podés abrirla por privado.']:[])]
+        ...(l.testChat?['La prueba vence en 10 minutos.']:l.chat?['Si la abrís en este grupo, se leerá acá. También podés abrirla por privado.']:[])]
     return send(conn,destination,lines.join('\n'),[l.recipientTag,l.authorTag],'sealed')
 }
 function usage(group){
@@ -864,6 +868,80 @@ async function create(m,ctx,conn,chat,db){
     }
     return seal(db,conn,chat,record,body)
 }
+async function deliverOpened(conn,chat,letter,actor,meta){
+    return send(conn,chat,['💌 *CARTA DEL FUTURO*','',
+        '✍️ *De:* '+tag(letter.authorTag),
+        '👤 *Para:* '+tag(selectTag(actor,meta)),
+        '📅 *Escrita:* '+when(letter.createdAt),...(letter.testChat?['🧪 Carta de prueba']:[]),'',
+        '━━━━━━━━━━━━━━━━━━━━','',bodyBlock(letter.body),'','━━━━━━━━━━━━━━━━━━━━','',
+        '_Hay palabras que merecen esperarse._'].join('\n'),
+        [letter.authorTag,selectTag(actor,meta)],'open')
+}
+
+async function testCarta(m,ctx,conn,chat){
+    const group=GROUP.test(chat)
+    const meta=group?await groupMetadata(conn,chat,{...ctx,chat}):null
+    const author=await resolve(conn,sender(m,chat),meta)
+    if(!author)return send(conn,chat,'⚠️ No pude verificar tu identidad.')
+    const mentions=mentionInput(m)
+    if(mentions.length>1)return send(conn,chat,'✉️ Elegí solamente un destinatario.')
+    const candidates=mentions.length?mentions:quotedInput(m)
+    const raw=clean(ctx.text||'')
+    const sep=raw.indexOf('|')
+    const header=(sep<0?raw:raw.slice(0,sep)).trim()
+    if(header&&!candidates.length)return send(conn,chat,'🧪 Usá *.testcarta*, *.testcarta @usuario* o *.testcarta @usuario | mensaje*.')
+    if(!group&&candidates.length)return send(conn,chat,'🧪 En privado, probá con *.testcarta* para enviarte una carta a vos mismo.')
+    const target=candidates.length?await resolve(conn,candidates,meta):author
+    if(!target)return send(conn,chat,'⚠️ No encontré al destinatario en este grupo.')
+    if(same(target.list,participant(conn.user)))return send(conn,chat,'💌 Elegí a otro destinatario.')
+    const body=sep<0?'Esta es una pequeña carta de prueba. Hay sorpresas que siempre vale la pena esperar. ❤️':clean(raw.slice(sep+1))
+    if(!body||Array.from(body).length>CFG.maxText)return send(conn,chat,'✍️ Escribí un mensaje de entre 1 y '+CFG.maxText+' caracteres.')
+    const cooldownKey=chat+':'+(author.list.find(x=>!isLid(x))||author.list[0])
+    if(memory.testCooldown.has(cooldownKey))return
+    // Igual que en el envío real, si se escribió un texto en el grupo,
+    // no se acepta la creación sin permisos para solicitar su borrado.
+    const key=group?await deletionKey(conn,m,chat,meta,author):null
+    if(group&&sep>=0&&!key)return send(conn,chat,'⚠️ Necesito ser administrador para borrar el comando con tu mensaje. Probá *.testcarta* sin texto.')
+    if(key){
+        const deleted=await deleteCreation(conn,chat,key)
+        if(!deleted&&sep>=0)return send(conn,chat,'⚠️ No pude borrar el comando de prueba. Borrálo manualmente y probá de nuevo.')
+    }
+    let id
+    do{id='T-'+randomBytes(4).toString('hex').toUpperCase()}
+    while(memory.testLetters.has(id))
+    const now=Date.now()
+    const letter={id,author:author.list,recipient:target.list,authorTag:selectTag(author,meta),
+        recipientTag:selectTag(target,meta),chat:group?chat:null,testChat:chat,
+        unlockAt:now,createdAt:now,body,openedAt:null}
+    memory.testCooldown.set(cooldownKey,true)
+    memory.testLetters.set(id,letter)
+    await notice(conn,letter)
+}
+async function openTest(m,ctx,conn,chat,requested,actor=null,meta=null){
+    if(!actor){
+        meta=GROUP.test(chat)?await groupMetadata(conn,chat,{...ctx,chat}):null
+        actor=await resolve(conn,sender(m,chat),meta)
+    }
+    if(!actor)return send(conn,chat,'⚠️ No pude verificar tu identidad.')
+    const allowed=l=>l&&l.testChat===chat&&same(l.recipient,actor.list)
+    let letter
+    if(requested){
+        letter=memory.testLetters.get(requested)
+        if(!allowed(letter))return send(conn,chat,'💌 No encontré esa carta de prueba para vos o ya venció.')
+        if(letter.openedAt)return send(conn,chat,'💌 Esa carta de prueba ya fue abierta.')
+    }else{
+        const pending=[...memory.testLetters.values()].filter(l=>allowed(l)&&!l.openedAt)
+        if(!pending.length)return send(conn,chat,'📭 No tenés cartas sin abrir.')
+        if(pending.length>1)return send(conn,chat,['💌 *Tus cartas de prueba*','',...pending.map(l=>'🔓 '+l.id),'','Usá *.abrir CÓDIGO* para elegir.'].join('\n'))
+        letter=pending[0]
+    }
+    const result=await deliverOpened(conn,chat,letter,actor,meta)
+    if(result?.key?.id){
+        letter.openedAt=Date.now()
+        letter.body=null
+    }
+}
+
 async function open(m,ctx,conn,chat,db){
     const group=GROUP.test(chat)
     const meta=group?await groupMetadata(conn,chat,{...ctx,chat}):null
@@ -879,7 +957,7 @@ async function open(m,ctx,conn,chat,db){
         if(!letter)return send(conn,chat,'💌 No encontré esa carta para vos.')
         if(letter.openedAt)return send(conn,chat,'💌 Esa carta ya fue abierta.')
     }else{
-        if(!pending.length)return send(conn,chat,'📭 No tenés cartas sin abrir.')
+        if(!pending.length)return openTest(m,ctx,conn,chat,'',actor,meta)
         if(due.length===1)letter=due[0]
         else if(pending.length===1)letter=pending[0]
         else{
@@ -895,13 +973,7 @@ async function open(m,ctx,conn,chat,db){
     const body=letter.body
     if(typeof body!=='string')return send(conn,chat,'⚠️ El contenido no está disponible.')
     // Solo se envía al chat desde el que el destinatario eligió abrirla.
-    const result=await send(conn,chat,['💌 *CARTA DEL FUTURO*','',
-        '✍️ *De:* '+tag(letter.authorTag),
-        '👤 *Para:* '+tag(selectTag(actor,meta)),
-        '📅 *Escrita:* '+when(letter.createdAt),'',
-        '━━━━━━━━━━━━━━━━━━━━','',bodyBlock(body),'','━━━━━━━━━━━━━━━━━━━━','',
-        '_Hay palabras que merecen esperarse._'].join('\n'),
-        [letter.authorTag,selectTag(actor,meta)],'open')
+    const result=await deliverOpened(conn,chat,letter,actor,meta)
     if(!result?.key?.id)return
     letter.openedAt=Date.now()
     letter.body=null // El receptor conserva el mensaje recibido; no se retiene el texto abierto.
@@ -919,6 +991,10 @@ const handler=async(m,ctx={})=>{
     return memory.queue.add(async()=>{
         if(!active()||Date.now()<memory.pauseUntil)return
         try{
+            const command=String(ctx.command||'').toLowerCase()
+            if(command==='testcarta')return await testCarta(m,ctx,conn,chat)
+            const requested=clean(ctx.text||'').toUpperCase()
+            if(command==='abrir'&&/^T-[A-F0-9]{8}$/.test(requested))return await openTest(m,ctx,conn,chat,requested)
             const db=await load()
             if(prune(db))await save(db)
             if(String(ctx.command||'').toLowerCase()==='abrir')await open(m,ctx,conn,chat,db)
@@ -929,7 +1005,7 @@ const handler=async(m,ctx={})=>{
         }
     })
 }
-handler.help=['carta','abrir']
+handler.help=['carta','abrir','testcarta']
 handler.tags=['fun']
-handler.command=/^(carta|abrir)$/i
+handler.command=/^(carta|abrir|testcarta)$/i
 export default handler

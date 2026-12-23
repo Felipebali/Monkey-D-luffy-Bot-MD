@@ -1,7 +1,7 @@
 
 /**
- * WHATSAPP-BOT — NÚMERO MÁGICO V2.1
- * Lucky Edition
+ * WHATSAPP-BOT — NÚMERO MÁGICO V3.0
+ * Golden Fortune Edition
  *
  * Solo imágenes cuando los juegos están activos.
  * Aviso de juegos desactivados cada 15 segundos por grupo.
@@ -16,9 +16,10 @@ import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
 
-const usados = new Map()
-const procesando = new Set()
-const avisos = new Map()
+const estado = globalThis.numeroMagicoV3 || (globalThis.numeroMagicoV3 = {
+    usados: new Map(), procesando: new Set(), avisos: new Map(), vistos: new Map()
+})
+const { usados, procesando, avisos, vistos } = estado
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -157,7 +158,10 @@ function generarNumero(chat) {
             randomInt(disponibles.length)
         ]
 
-    historial.push(numero)
+    return { numero, historial: [...historial, numero] }
+}
+
+function confirmarNumero(chat, historial) {
 
     usados.delete(chat)
 
@@ -174,7 +178,6 @@ function generarNumero(chat) {
         )
     }
 
-    return numero
 }
 
 // ============================================================
@@ -207,10 +210,10 @@ function texto(
 }
 
 // ============================================================
-// 🎨 GENERAR IMAGEN — LUCKY EDITION
+// 🎨 GENERAR IMAGEN — GOLDEN FORTUNE EDITION
 // ============================================================
 
-function crearImagen(numero) {
+function crearImagen(numero, turno) {
 
     const W = 800
     const H = 700
@@ -249,7 +252,7 @@ function crearImagen(numero) {
     // ✨ PARTÍCULAS DORADAS
     // ========================================================
 
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 42; i++) {
 
         ctx.globalAlpha =
             randomInt(10, 45) / 100
@@ -261,7 +264,7 @@ function crearImagen(numero) {
         ctx.arc(
             randomInt(W),
             randomInt(H),
-            randomInt(1, 5),
+            randomInt(1, 3),
             0,
             Math.PI * 2
         )
@@ -298,7 +301,7 @@ function crearImagen(numero) {
 
     texto(
         ctx,
-        'LUCKY EDITION',
+        'GOLDEN FORTUNE EDITION',
         400, 130, 23,
         '#D4AF37'
     )
@@ -398,20 +401,30 @@ function crearImagen(numero) {
     // 🍀 FRASE FINAL
     // ========================================================
 
+    const frase = numero === 100 ? '¡La cima de la fortuna!' : numero === 1 ? '¡Todo empieza con uno!' : numero % 11 === 0 ? '¡Doble suerte!' : '¡Que la suerte te acompañe!'
+
     texto(
         ctx,
-        '¡Que la suerte te acompañe!',
+        frase,
         400, 580, 32,
         '#FFF1A8'
     )
 
     texto(
         ctx,
-        'WHATSAPP-BOT • 1 — 100',
+        `WHATSAPP-BOT • CICLO ${turno}/100`,
         400, 650, 19,
         '#A89568'
     )
 
+    // Ornamentos y progreso del ciclo.
+    ctx.strokeStyle = '#D4AF3760'
+    ctx.lineWidth = 1
+    ctx.strokeRect(30, 30, W - 60, H - 60)
+    ctx.fillStyle = '#D4AF3730'
+    ctx.fillRect(250, 615, 300, 4)
+    ctx.fillStyle = '#D4AF37'
+    ctx.fillRect(250, 615, 300 * turno / 100, 4)
     return canvas.toBuffer('image/png')
 }
 
@@ -421,7 +434,7 @@ function crearImagen(numero) {
 
 const handler = async (
     m,
-    { conn, usedPrefix } = {}
+    { conn } = {}
 ) => {
 
     // ========================================================
@@ -435,7 +448,7 @@ const handler = async (
         return
     }
 
-    const prefijo = usedPrefix || '.'
+    const prefijo = '.'
 
     // ========================================================
     // 🎮 JUEGOS DESACTIVADOS — AVISO
@@ -464,6 +477,13 @@ const handler = async (
         return
     }
 
+    const id = m.key && m.key.id || m.id
+    const clave = id ? `${m.chat}:${id}` : null
+    const ahora = Date.now()
+    for (const [k, t] of vistos) if (ahora - t > 120000) vistos.delete(k)
+    if (clave && vistos.has(clave)) return
+    if (clave) vistos.set(clave, ahora)
+    while (vistos.size > 5000) vistos.delete(vistos.keys().next().value)
     procesando.add(m.chat)
 
     try {
@@ -472,20 +492,20 @@ const handler = async (
         // 🎲 GENERAR NÚMERO ALEATORIO
         // ====================================================
 
-        const numero =
-            generarNumero(m.chat)
+        const { numero, historial } = generarNumero(m.chat)
 
         // ====================================================
         // 🎨 GENERAR IMAGEN PERSONALIZADA
         // ====================================================
 
         const imagen =
-            crearImagen(numero)
+            crearImagen(numero, historial.length)
 
         // ====================================================
         // 📤 ENVIAR ÚNICAMENTE LA IMAGEN
         // ====================================================
 
+        if (!juegosActivos(m.chat)) return
         await conn.sendMessage(
             m.chat,
             {
@@ -495,6 +515,8 @@ const handler = async (
                 quoted: m
             }
         )
+
+        confirmarNumero(m.chat, historial)
 
     } catch {
 
@@ -525,10 +547,5 @@ handler.tags = [
 ]
 
 handler.group = true
-handler.register = false
-handler.limit = false
-handler.admin = false
-handler.rowner = false
-handler.botAdmin = false
 
 export default handler

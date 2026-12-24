@@ -1,5 +1,5 @@
 // 📂 plugins/_pareja.js
-// 💞 PAREJAS ULTRA V3.1 — SOCIAL SYNC
+// 💞 PAREJAS ULTRA V3.2 — MUTEX EDITION / SOCIAL SYNC
 // Node.js 24 · ESM · Baileys · Compatible con parejas.json y PERFIL ULTRA
 
 import fs from 'node:fs'
@@ -9,6 +9,7 @@ import { createRequire } from 'node:module'
 import writeFileAtomic from 'write-file-atomic'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
+import { Mutex } from 'async-mutex'
 import { z } from 'zod'
 import dayjs from 'dayjs'
 
@@ -49,7 +50,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const log = (ctx, e) => console.warn('[PAREJAS V3]', ctx, e?.message || e)
+const log = (ctx, e) => console.warn('[PAREJAS V3.2]', ctx, e?.message || e)
 
 fs.mkdirSync(path.dirname(FILE), { recursive: true })
 if (!fs.existsSync(FILE)) {
@@ -58,18 +59,41 @@ if (!fs.existsSync(FILE)) {
 }
 
 function leerDB(file = FILE) {
-  const v = JSON.parse(fs.readFileSync(file, 'utf8'))
+  return validarDB(fs.readFileSync(file, 'utf8'), file)
+}
+function validarDB(raw, file = FILE) {
+  const v = JSON.parse(raw)
   if (!schema.safeParse(v).success || !Object.entries(v).every(([k, u]) =>
     !['__proto__', 'constructor', 'prototype'].includes(k) && object(u))) {
     throw new Error('Base de datos inválida: ' + path.basename(file))
   }
   return v
 }
-function guardarDB(db) {
-  // Nunca pisar una base dañada. Conservar una copia del estado anterior.
-  leerDB()
-  writeFileAtomic.sync(FILE + '.bak', fs.readFileSync(FILE), { mode: 0o600 })
-  writeFileAtomic.sync(FILE, JSON.stringify(db, null, 2), { mode: 0o600 })
+// El snapshot se asocia únicamente a la lectura de la transacción actual.
+const snapshots = new WeakMap()
+async function leerParejas() {
+  const raw = await fs.promises.readFile(FILE, 'utf8')
+  const db = validarDB(raw)
+  snapshots.set(db, raw)
+  return db
+}
+async function guardarDB(db) {
+  const previo = snapshots.get(db)
+  if (typeof previo !== 'string') throw new Error('Transacción de parejas sin snapshot')
+  const nuevo = JSON.stringify(db, null, 2)
+  if (nuevo === previo) return
+  validarDB(nuevo)
+  // No sobrescribir ediciones externas detectadas ni una base dañada.
+  const actual = await fs.promises.readFile(FILE, 'utf8')
+  validarDB(actual)
+  if (actual !== previo) throw new Error('La base de parejas cambió durante la operación')
+  await writeFileAtomic(FILE + '.bak', actual, { mode: 0o600 })
+  // Revalidar después de la copia; este control no sustituye un lock entre procesos.
+  if (await fs.promises.readFile(FILE, 'utf8') !== previo) {
+    throw new Error('La base de parejas cambió antes del guardado')
+  }
+  await writeFileAtomic(FILE, nuevo, { mode: 0o600 })
+  snapshots.set(db, nuevo)
 }
 
 const KEY = Symbol.for('whatsapp-bot.parejas.v3.runtime')
@@ -81,6 +105,8 @@ const runtime = globalThis[KEY] || (globalThis[KEY] = {
   messages: new LRUCache({ max: 10000, ttl: 10 * 60 * 1000 }),
   conn: null, scheduler: null, busy: false, schedulerLoading: false, tick: null
 })
+// Compartido por comandos, recordatorios y recargas del plugin.
+if (!runtime.dbMutex) runtime.dbMutex = new Mutex()
 // Desactivar el temporizador de la V2 al recargar el plugin.
 const anterior = globalThis[Symbol.for('whatsapp-bot.parejas.notifier.v2')]
 if (anterior?.timer) {
@@ -1157,55 +1183,66 @@ async function revisarAvisos() {
   runtime.busy=true
   try{
     await runtime.queue.add(async()=>{
-      const db=leerDB(),now=Date.now(), hoy=calendario(now), seen=new Set(), groups=new Set()
-      if(limpiarCaducadas(db,now))guardarDB(db)
-      let enviados=0
-      for(const key of Object.keys(db)){
-        if(enviados>=3)break
-        let r
-        try {r=relacion(db,key)}catch(e){log('recordatorio identidad',e);continue}
-        if(!r)continue
-        const pair=[r.a,r.b].sort().join('|')
-        if(seen.has(pair))continue
-        seen.add(pair)
-        const group=r.u.grupoRelacion||r.v.grupoRelacion
-        if(!grupoValido(group)||groups.has(group)||parejaPrivada(db,r))continue
-        const turno=turnoDisponible(r,now)
-        const fecha=timestamp(r.u.relacionFecha)||timestamp(r.v.relacionFecha)
-        const aniv=CONFIG.aniversarios&&hoy.hora>=CONFIG.horaMediodia&&
-          r.u.aniversarioAvisado!==hoy.dia&&r.v.aniversarioAvisado!==hoy.dia?aniversario(fecha,now):null
-        if(!turno&&!aniv)continue
-        // Verificar que ambos sigan en el grupo antes de enviar menciones automáticas.
-        const members=await miembrosDe(conn,group,{},true)
-        if(!members.length)continue
-        let a,b
-        try{
-          const aa=clavesRegistro(db,[r.a]),bb=clavesRegistro(db,[r.b])
-          const pa=participante(members,aa.ids),pb=participante(members,bb.ids)
-          if(!pa||!pb||pa===pb)continue
-          a=jidParticipante(pa); b=jidParticipante(pb)
-          if(!a||!b)continue
-          recordar(r.u,idsUnicos(aa.ids,idsParticipante(pa)))
-          recordar(r.v,idsUnicos(bb.ids,idsParticipante(pb)))
-        }catch(e){log('recordatorio participantes',e);continue}
-        if(parejaPrivada(db,r))continue
-        let title,body
-        if(turno){
-          const h=escena(turno.inicial?HISTORIAS.aviso:RECORDATORIOS[turno.turno],group+':aviso:'+turno.turno,tagGlobal(a),tagGlobal(b))
-          title=h.titulo;body=h.cuerpo+'\n\n💐 *.casarse* — Proponer matrimonio'
-          turno.hechos.add(turno.turno)
-          for(const u of [r.u,r.v])Object.assign(u,{avisoCasarseEnviado:true,avisoCasarseEnviadoEn:now,avisosCasarseDia:turno.dia,avisosCasarseTurnos:[...turno.hechos]})
-        }else{
-          title='💞 ¡Feliz aniversario!'
-          body=tagGlobal(a)+' ❤️ '+tagGlobal(b)
+      const avisos = await runtime.dbMutex.runExclusive(async()=>{
+        const db=await leerParejas(),now=Date.now(), hoy=calendario(now), seen=new Set(), groups=new Set()
+        const limpiar=limpiarCaducadas(db,now)
+        const pendientes=[]
+        let enviados=0
+        for(const key of Object.keys(db)){
+          if(enviados>=3)break
+          let r
+          try {r=relacion(db,key)}catch(e){log('recordatorio identidad',e);continue}
+          if(!r)continue
+          const pair=[r.a,r.b].sort().join('|')
+          if(seen.has(pair))continue
+          seen.add(pair)
+          const group=r.u.grupoRelacion||r.v.grupoRelacion
+          if(!grupoValido(group)||groups.has(group)||parejaPrivada(db,r))continue
+          const turno=turnoDisponible(r,now)
+          const fecha=timestamp(r.u.relacionFecha)||timestamp(r.v.relacionFecha)
+          const aniv=CONFIG.aniversarios&&hoy.hora>=CONFIG.horaMediodia&&
+            r.u.aniversarioAvisado!==hoy.dia&&r.v.aniversarioAvisado!==hoy.dia?aniversario(fecha,now):null
+          if(!turno&&!aniv)continue
+          // Verificar que ambos sigan en el grupo antes de enviar menciones automáticas.
+          const members=await miembrosDe(conn,group,{},true)
+          if(!members.length)continue
+          let a,b
+          try{
+            const aa=clavesRegistro(db,[r.a]),bb=clavesRegistro(db,[r.b])
+            const pa=participante(members,aa.ids),pb=participante(members,bb.ids)
+            if(!pa||!pb||pa===pb)continue
+            a=jidParticipante(pa); b=jidParticipante(pb)
+            if(!a||!b)continue
+            recordar(r.u,idsUnicos(aa.ids,idsParticipante(pa)))
+            recordar(r.v,idsUnicos(bb.ids,idsParticipante(pb)))
+          }catch(e){log('recordatorio participantes',e);continue}
+          if(parejaPrivada(db,r))continue
+          let title,body
+          if(turno){
+            const h=escena(turno.inicial?HISTORIAS.aviso:RECORDATORIOS[turno.turno],group+':aviso:'+turno.turno,tagGlobal(a),tagGlobal(b))
+            title=h.titulo;body=h.cuerpo+'\n\n💐 *.casarse* — Proponer matrimonio'
+            turno.hechos.add(turno.turno)
+            for(const u of [r.u,r.v])Object.assign(u,{avisoCasarseEnviado:true,avisoCasarseEnviadoEn:now,avisosCasarseDia:turno.dia,avisosCasarseTurnos:[...turno.hechos]})
+          }else{
+            title='💞 ¡Feliz aniversario!'
+            body=tagGlobal(a)+' ❤️ '+tagGlobal(b)
+          }
+          const aniversarioYa=aniv? '\n\n🎉 Hoy cumplen '+aniv+' juntos. ¡Que sigan sumando buenos recuerdos!':''
+          if(aniv)for(const u of [r.u,r.v])u.aniversarioAvisado=hoy.dia
+          // Registrar el intento antes del envío: si WhatsApp confirma tarde o
+          // el bot se reinicia, no se repite el mismo aviso masivamente.
+          groups.add(group);enviados++
+          pendientes.push({group,title,body:body+aniversarioYa,ids:[a,b],refs:[clavesRegistro(db,[r.a]).ids,clavesRegistro(db,[r.b]).ids]})
         }
-        const aniversarioYa=aniv? '\n\n🎉 Hoy cumplen '+aniv+' juntos. ¡Que sigan sumando buenos recuerdos!':''
-        if(aniv)for(const u of [r.u,r.v])u.aniversarioAvisado=hoy.dia
-        // Registrar el intento antes del envío: si WhatsApp confirma tarde o
-        // el bot se reinicia, no se repite el mismo aviso masivamente.
-        guardarDB(db);groups.add(group);enviados++
-        try {await enviar(conn,group,title,body+aniversarioYa,[a,b])}
-        catch(e){log('envío de recordatorio',e)}
+        if(limpiar||pendientes.length)await guardarDB(db)
+        return pendientes
+      })
+      for(const aviso of avisos){
+        try {
+          // La privacidad puede cambiar desde otro plugin durante la operación.
+          if(privacidad(aviso.refs[0],'relaciones')||privacidad(aviso.refs[1],'relaciones'))continue
+          await enviar(conn,aviso.group,aviso.title,aviso.body,aviso.ids)
+        }catch(e){log('envío de recordatorio',e)}
       }
     })
   }catch(e){log('recordatorios',e)}finally{runtime.busy=false}
@@ -1247,7 +1284,7 @@ async function ejecutar(m,extra) {
   const command=String(extra.command||'').toLowerCase()
   const prefix=extra.usedPrefix||'.'
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
-  const reply=(txt)=>enviar(conn,m.chat,'💞 Cupido',txt)
+  const reply=(txt)=>()=>enviar(conn,m.chat,'💞 Cupido',txt)
   const members=await miembrosDe(conn,m.chat,extra,command==='casarlos')
   const s=await identidad(conn,members,refsAutor(m))
   if(!s.jid)return reply('No pude identificarte.')
@@ -1257,14 +1294,17 @@ async function ejecutar(m,extra) {
   if(['casarlos','listapareja','clearship'].includes(command)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
   if(command==='casarlos'&&!ownerDirecto)return reply('🔒 No pude verificar tu identidad con la configuración de dueños.')
 
-  const db=leerDB(), original=JSON.stringify(db), now=Date.now()
+  const db=await leerParejas(), original=JSON.stringify(db), now=Date.now()
   const result=registro(db,s,false)
   let sender=result.key
   // Para alias persistentes, sólo guardar correspondencias verificadas.
   if(sender)recordar(db[sender],idsUnicos(sender,result.ids,s.ids))
   const idOf=(key)=>jidVisible(db,key,members)
   const tag=(key)=>tagGlobal(idOf(key))
-  const responder=(title,body,keys=[])=>enviar(conn,m.chat,title,body,keys.map(idOf))
+  const responder=(title,body,keys=[])=>{
+    const ids=keys.map(idOf)
+    return ()=>enviar(conn,m.chat,title,body,ids)
+  }
   const historia=(type,a,b,detail='')=>{
     const h=escena(HISTORIAS[type],m.chat+':'+type,tag(a),tag(b))
     return responder(h.titulo,h.cuerpo+(detail?'\n\n'+detail:''),[a,b])
@@ -1279,7 +1319,7 @@ async function ejecutar(m,extra) {
     if(text.toLowerCase()!=='confirmar')return reply('⚠️ Reinicia todas las parejas. Para confirmar, usá *'+prefix+'clearship confirmar*.')
     const n=Object.values(db).filter(u=>u.pareja).length
     for(const u of Object.values(db))reset(u)
-    guardarDB(db)
+    await guardarDB(db)
     return reply('🧹 Relaciones reiniciadas.\nRegistros activos antes del reinicio: '+n+'\n💾 Copia anterior guardada.')
   }
   if(command==='listapareja'){
@@ -1298,8 +1338,8 @@ async function ejecutar(m,extra) {
     }
     const summary='💑 Novios: '+novios+'\n💍 Casados: '+casados+'\n🔒 Relaciones privadas: '+privadas+'\n⚠️ Registros por verificar: '+dudosas
     const body=summary+'\n\n'+(rows.join('\n\n')||'Sin parejas visibles.')
-    if(body.length>3800)return sendSafe(conn,m.chat,{document:Buffer.from('PAREJAS ULTRA\n\n'+body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'parejas.txt',caption:'💞 *PAREJAS REGISTRADAS*\n\n'+summary})
-    return enviar(conn,m.chat,'💞 PAREJAS REGISTRADAS',body,outIds)
+    if(body.length>3800)return ()=>sendSafe(conn,m.chat,{document:Buffer.from('PAREJAS ULTRA\n\n'+body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'parejas.txt',caption:'💞 *PAREJAS REGISTRADAS*\n\n'+summary})
+    return ()=>enviar(conn,m.chat,'💞 PAREJAS REGISTRADAS',body,outIds)
   }
 
   if(command==='casarlos'){
@@ -1320,7 +1360,7 @@ async function ejecutar(m,extra) {
     if(!r||r.b!==rb.key)return reply('Solo se puede casar a una pareja recíproca.')
     if(r.casados)return reply('💍 Ya están casados.')
     for(const u of [r.u,r.v]){u.estado='casados';u.matrimonioFecha=now;limpiarPropuestas(u)}
-    evento(r,'Matrimonio',now);guardarDB(db)
+    evento(r,'Matrimonio',now);await guardarDB(db)
     return historia('si',r.a,r.b)
   }
 
@@ -1347,17 +1387,17 @@ async function ejecutar(m,extra) {
     if(command==='terminar'){
       // Preparar respuesta antes de limpiar el vínculo. Conservar aliases.
       const a=actual.a,b=actual.b
-      retirarPropuestasSalientes(db,[a,b]);reset(actual.u);reset(actual.v);guardarDB(db)
+      retirarPropuestasSalientes(db,[a,b]);reset(actual.u);reset(actual.v);await guardarDB(db)
       return historia('terminar',a,b)
     }
     for(const u of [actual.u,actual.v]){u.estado='novios';u.matrimonioFecha=null;limpiarPropuestas(u)}
-    evento(actual,'Divorcio',now);guardarDB(db)
+    evento(actual,'Divorcio',now);await guardarDB(db)
     return historia('divorciar',actual.a,actual.b,'Para terminar el noviazgo, usá *'+prefix+'terminar*.')
   }
   if(command==='relacion'){
     if(!actual)return reply('💔 Todavía no tenés pareja.')
     // Guardar sólo las equivalencias comprobadas; los campos originales siguen intactos.
-    if(JSON.stringify(db)!==original)guardarDB(db)
+    if(JSON.stringify(db)!==original)await guardarDB(db)
     if(parejaPrivada(db,actual))return reply('🔒 Los datos de esta relación son privados.')
     const st=datosRelacion(actual),n=st.nivel.siguiente
     const a=idOf(actual.a),b=idOf(actual.b)
@@ -1379,19 +1419,21 @@ async function ejecutar(m,extra) {
       ...(st.historial.length?['\n📖 *Últimos momentos*',...st.historial.slice(-3).reverse().filter(e=>object(e)&&typeof e.tipo==='string').map(e=>'• '+fechaTexto(e.fecha)+' — '+e.tipo)]:[]),
       '\n_Interacciones y rachas registradas desde la V3.0._'
     ].join('\n')
-    if(CONFIG.tarjetas&&!/^texto(?:\s|$)/i.test(text)){
-      try{
-        const photoA=privado(db,actual.a,'foto'),photoB=privado(db,actual.b,'foto')
-        const image=await tarjeta(conn,db,actual,a,b,st,photoA,photoB)
-        if(image&&!parejaPrivada(db,actual)&&
-          // Una foto puede ocultarse durante el renderizado: en ese caso, sólo texto.
-          privado(db,actual.a,'foto')===photoA&&privado(db,actual.b,'foto')===photoB){
-          return sendSafe(conn,m.chat,{image,caption:'💞 *NUESTRA HISTORIA*\n\n'+body,mentions:visibleMentions(body,[a,b])})
-        }
-      }catch(e){log('tarjeta',e)}
+    return async()=>{
+      if(CONFIG.tarjetas&&!/^texto(?:\s|$)/i.test(text)){
+        try{
+          const photoA=privado(db,actual.a,'foto'),photoB=privado(db,actual.b,'foto')
+          const image=await tarjeta(conn,db,actual,a,b,st,photoA,photoB)
+          if(image&&!parejaPrivada(db,actual)&&
+            // Una foto puede ocultarse durante el renderizado: en ese caso, sólo texto.
+            privado(db,actual.a,'foto')===photoA&&privado(db,actual.b,'foto')===photoB){
+            return sendSafe(conn,m.chat,{image,caption:'💞 *NUESTRA HISTORIA*\n\n'+body,mentions:visibleMentions(body,[a,b])})
+          }
+        }catch(e){log('tarjeta',e)}
+      }
+      if(parejaPrivada(db,actual))return reply('🔒 Los datos de esta relación son privados.')
+      return enviar(conn,m.chat,'💞 NUESTRA HISTORIA',body,[a,b])
     }
-    if(parejaPrivada(db,actual))return reply('🔒 Los datos de esta relación son privados.')
-    return enviar(conn,m.chat,'💞 NUESTRA HISTORIA',body,[a,b])
   }
   if(command==='pareja'||ACTIONS.includes(command)){
     const refs=refsObjetivo(m)
@@ -1410,8 +1452,9 @@ async function ejecutar(m,extra) {
       if(runtime.alerts.has(lock))return
       runtime.alerts.set(lock,true)
       // Un aviso breve, sin etiquetar innecesariamente a terceros.
-      return enviar(conn,m.chat,variar((actual?.casados||other?.casados)?TITULOS_CASADOS:TITULOS_NOVIOS,lock),
-        '💌 '+tagGlobal(s.jid)+' y '+tagGlobal(who.jid)+': esa acción no está disponible porque alguno ya tiene pareja.\n\n_'+variar(FRASES_ALERTA,lock+':frase')+'_',[s.jid,who.jid])
+      const title=variar((actual?.casados||other?.casados)?TITULOS_CASADOS:TITULOS_NOVIOS,lock)
+      const body='💌 '+tagGlobal(s.jid)+' y '+tagGlobal(who.jid)+': esa acción no está disponible porque alguno ya tiene pareja.\n\n_'+variar(FRASES_ALERTA,lock+':frase')+'_'
+      return ()=>enviar(conn,m.chat,title,body,[s.jid,who.jid])
     }
     if(command==='pareja'){
       if(actual||other)return reply('💞 Ya están en una relación.')
@@ -1426,14 +1469,14 @@ async function ejecutar(m,extra) {
         return reply('Ya enviaste una propuesta. Esperá que la acepten, rechacen o venza.')
       }
       Object.assign(b.row,{propuesta:a.key,propuestaFecha:now,propuestaGrupo:m.chat})
-      guardarDB(db)
+      await guardarDB(db)
       return historia('propuesta',a.key,b.key,'💗 *'+prefix+'aceptar* — Sí, quiero\n🤍 *'+prefix+'rechazar* — No, gracias\n⏳ Válida durante 24 horas.')
     }
     if(!actual||actual.b!==targetKey)return reply('💞 Para usar '+prefix+command+' primero tienen que ser pareja.')
     const remaining=CONFIG.cooldownRomantico-(now-integer(actual.u.ultimoRomantico))
     if(!owner&&remaining>0)return reply('⏳ Esperá '+Math.ceil(remaining/1000)+' segundos antes de otro detalle.')
     const stats=sumarAccion(actual,command,ACCIONES[command].puntos,now)
-    guardarDB(db)
+    await guardarDB(db)
     const h=escena(ESCENAS[command],m.chat+':'+command,tag(actual.a),tag(actual.b))
     return responder(h.titulo,h.cuerpo+'\n\n❤️ Amor: +'+ACCIONES[command].puntos+
       ' · Total: '+stats.amor+'\n💬 Interacciones: '+stats.act+
@@ -1443,7 +1486,7 @@ async function ejecutar(m,extra) {
   if(command==='aceptar'||command==='rechazar'){
     if(!sender||!db[sender].propuesta)return reply('💌 No tenés propuestas pendientes.')
     const u=db[sender]
-    if(expirada(u,'propuestaFecha',now)){limpiarNoviazgo(u);guardarDB(db);return reply('⏳ Esa propuesta venció.')}
+    if(expirada(u,'propuestaFecha',now)){limpiarNoviazgo(u);await guardarDB(db);return reply('⏳ Esa propuesta venció.')}
     if(u.propuestaGrupo&&u.propuestaGrupo!==m.chat)return reply('Respondé en el grupo donde recibiste la propuesta.')
     const proposer=await identidadSocial(conn,members,db,[u.propuesta])
     const pr=registro(db,proposer,false)
@@ -1457,14 +1500,14 @@ async function ejecutar(m,extra) {
       const bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
       if(!intersecta(chosen.ids,pr.ids)&&!(menciones(m).length===0&&intersecta(chosen.ids,bot.ids)))return reply('Esa respuesta no corresponde a quien te propuso.')
     }
-    if(command==='rechazar'){limpiarNoviazgo(u);guardarDB(db);return historia('rechazar',sender,pr.key)}
-    if(u.pareja||pr.row.pareja){limpiarNoviazgo(u);guardarDB(db);return reply('Uno de los dos ya tiene pareja.')}
+    if(command==='rechazar'){limpiarNoviazgo(u);await guardarDB(db);return historia('rechazar',sender,pr.key)}
+    if(u.pareja||pr.row.pareja){limpiarNoviazgo(u);await guardarDB(db);return reply('Uno de los dos ya tiene pareja.')}
     // Crear relación nueva sin borrar aliases ni campos ajenos.
     retirarPropuestasSalientes(db,[sender,pr.key])
     for(const [row,ref] of [[u,pr.key],[pr.row,sender]]){
       reset(row);row.pareja=ref;row.estado='novios';row.relacionFecha=now;row.grupoRelacion=m.chat
     }
-    const r=relacion(db,sender);evento(r,'Inicio del noviazgo',now);guardarDB(db)
+    const r=relacion(db,sender);evento(r,'Inicio del noviazgo',now);await guardarDB(db)
     return historia('aceptar',sender,pr.key,'💍 En '+CONFIG.diasMatrimonio+' días podrán casarse.')
   }
   if(command==='casarse'){
@@ -1485,25 +1528,25 @@ async function ejecutar(m,extra) {
     const b=actual.v
     if(b.propuestaMatrimonio&&!expirada(b,'propuestaMatrimonioFecha',now))return reply('Ya existe una propuesta de matrimonio pendiente.')
     Object.assign(b,{propuestaMatrimonio:sender,propuestaMatrimonioFecha:now,propuestaMatrimonioGrupo:m.chat})
-    guardarDB(db)
+    await guardarDB(db)
     return historia('casarse',sender,actual.b,'❤️ *'+prefix+'si* — Sí, acepto\n🤍 *'+prefix+'no* — No, gracias\n⏳ Válida durante 24 horas.')
   }
   if(command==='si'||command==='no'){
     if(!sender||!db[sender].propuestaMatrimonio)return reply('💍 No tenés propuestas de matrimonio pendientes.')
     const u=db[sender]
-    if(expirada(u,'propuestaMatrimonioFecha',now)){limpiarMatrimonio(u);guardarDB(db);return reply('⏳ La propuesta venció.')}
+    if(expirada(u,'propuestaMatrimonioFecha',now)){limpiarMatrimonio(u);await guardarDB(db);return reply('⏳ La propuesta venció.')}
     if(u.propuestaMatrimonioGrupo&&u.propuestaMatrimonioGrupo!==m.chat)return reply('Respondé donde recibiste la propuesta.')
     if(!actual||actual.casados||!destinatarioCoincide(clavesRegistro(db,[actual.b]),u.propuestaMatrimonio)){
-      limpiarMatrimonio(u);guardarDB(db);return reply('Esa propuesta ya no es válida.')
+      limpiarMatrimonio(u);await guardarDB(db);return reply('Esa propuesta ya no es válida.')
     }
     const refs=refsObjetivo(m)
     if(refs.length){
       const chosen=await identidadSocial(conn,members,db,refs),bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
       if(!intersecta(chosen.ids,clavesRegistro(db,[actual.b]).ids)&&!(menciones(m).length===0&&intersecta(chosen.ids,bot.ids)))return reply('Esa respuesta no corresponde a tu pareja.')
     }
-    if(command==='no'){limpiarMatrimonio(u);guardarDB(db);return historia('no',sender,actual.b)}
+    if(command==='no'){limpiarMatrimonio(u);await guardarDB(db);return historia('no',sender,actual.b)}
     for(const row of [actual.u,actual.v]){row.estado='casados';row.matrimonioFecha=now;limpiarPropuestas(row)}
-    evento(actual,'Matrimonio',now);guardarDB(db)
+    evento(actual,'Matrimonio',now);await guardarDB(db)
     return historia('si',sender,actual.b)
   }
 }
@@ -1517,7 +1560,13 @@ const handler=async(m,extra={})=>{
   if(runtime.queue.size>=CONFIG.maxCola)return
   if(lock)runtime.messages.set(lock,true)
   try{
-    await runtime.queue.add(()=>ejecutar(m,extra))
+    await runtime.queue.add(async()=>{
+      // La cola conserva el orden de los comandos y limita la carga.
+      // El mutex protege la lectura, validación, cambios y guardado completos.
+      const responder=await runtime.dbMutex.runExclusive(()=>ejecutar(m,extra))
+      // Las respuestas y tarjetas se generan después de liberar el mutex.
+      if(typeof responder==='function')await responder()
+    })
   }catch(e){
     log(command,e)
     const identity=/identidad|duplicados|recíproca|contradictoria/i.test(e?.message||'')
@@ -1531,5 +1580,5 @@ handler.help=COMMANDS
 handler.tags=['fun']
 handler.command=/^(pareja|aceptar|rechazar|terminar|casarse|casarlos|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
 handler.group=true
-console.log('✅ [PAREJAS] V3.1 SOCIAL SYNC cargado.')
+console.log('✅ [PAREJAS] V3.2 MUTEX EDITION cargado.')
 export default handler

@@ -1,6 +1,6 @@
 /**
  * 📂 plugins/ttp2.js
- * 🤖 WHATSAPP-BOT — TTP2 V2.1 EMOJI ULTRA EDITION
+ * 🤖 WHATSAPP-BOT — TTP2 V2.2 EMOJI ULTRA EDITION
  *
  * 🎨 10 estilos originales
  * 🌈 Colores degradados
@@ -36,7 +36,9 @@ const CONFIG = {
 }
 
 const require = createRequire(import.meta.url)
-const processing = new Set()
+// Mantener trabajos activos al recargar el plugin.
+const PROCESS_KEY = Symbol.for('whatsapp-bot.ttp2.processing')
+const processing = globalThis[PROCESS_KEY] || (globalThis[PROCESS_KEY] = new Set())
 
 let pausaHasta = 0
 

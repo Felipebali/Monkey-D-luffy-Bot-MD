@@ -2,7 +2,7 @@
  * 📂 plugins/_antilink2.js
  * 🤖 WHATSAPP-BOT
  *
- * 🛡️ ANTILINK2 V2.1 — FIX
+ * 🛡️ ANTILINK2 V2.2 — DELETE FIX
  * SMART SOCIAL PROTECTION
  *
  * • Instagram, TikTok y YouTube.
@@ -45,14 +45,22 @@ const FILE = path.join(DIR, 'antilink2.json')
 
 // Extraer URLs completas antes de validar el dominio real.
 function extraerURLs(texto) {
-  const regex = /(?:https?:\/\/[^\s<>"'`]+|(?:^|[\s(\[\{])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s<>"'`]*)?)/gi
+  // Primero consume URLs completas: no confundir un dominio citado
+  // dentro de la ruta de otra web con el dominio real.
+  const regex = /https?:\/\/[^\s<>"'`]+|(?:^|[\s([{<"'\x60*_~:;!?])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s<>"'`]*)?)/gi
+
   return Array.from(texto.matchAll(regex), m => {
-    const valor = m[0].trim().replace(/^[([{]+/, '').replace(/[.,;!?)\]}]+$/, '')
-    return { url: /^https?:\/\//i.test(valor) ? valor : 'https://' + valor }
+    const valor = (m[1] || m[0])
+      .trim()
+      .replace(/[.,;!?)\]}*_~]+$/, '')
+
+    return {
+      url: /^https?:\/\//i.test(valor)
+        ? valor
+        : 'https://' + valor
+    }
   })
 }
-
-
 
 // ============================================================
 // 🌐 PLATAFORMAS BLOQUEADAS
@@ -221,7 +229,13 @@ function registrarError(etapa, error) {
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 180)
 
-  const clave = `${etapa}:${mensaje}`
+  const status = Number(
+    error?.output?.statusCode ||
+    error?.statusCode ||
+    error?.status
+  ) || 0
+
+  const clave = `${etapa}:${status}:${mensaje}`
 
   if (memoria.errores.has(clave)) {
     return
@@ -230,7 +244,7 @@ function registrarError(etapa, error) {
   memoria.errores.set(clave, true)
 
   console.error(
-    `[ANTILINK2] ${etapa}: ${mensaje}`
+    `[ANTILINK2 V2.2] ${etapa}: ${mensaje}${status ? ` | código: ${status}` : ''}`
   )
 }
 
@@ -365,6 +379,7 @@ function obtenerContenido(m) {
     m.msg?.text ||
     m.msg?.caption ||
     m.text ||
+    contenido.extendedTextMessage?.matchedText ||
     ''
   )
 
@@ -398,6 +413,48 @@ function normalizar(valor) {
     : ''
 }
 
+// Las propiedades LID sin sufijo conservan su dominio real.
+function normalizarLid(valor) {
+  if (typeof valor !== 'string' && typeof valor !== 'number') return ''
+  const limpio = String(valor).trim()
+  if (/^\d+$/.test(limpio)) return limpio + '@lid'
+  return normalizar(limpio)
+}
+
+function idsClave(key) {
+  return [
+    key?.participant,
+    key?.participantAlt,
+    key?.participantPn,
+    normalizarLid(key?.participantLid)
+  ]
+}
+
+// Preferir el identificador recibido del servidor, no uno convertido
+// a PN por el serializador. Solo si es el mismo mensaje y grupo.
+function claveCruda(m, chat) {
+  const raw = m.fakeObj?.key
+  const key = m.key
+
+  if (
+    raw?.id &&
+    (!key?.id || raw.id === key.id) &&
+    (!raw.remoteJid || raw.remoteJid === chat) &&
+    (!key?.remoteJid || key.remoteJid === chat) &&
+    raw.fromMe !== true &&
+    key?.fromMe !== true
+  ) {
+    return {
+      ...key,
+      ...raw,
+      participant: raw.participant || key?.participant,
+      participantAlt: raw.participantAlt || key?.participantAlt
+    }
+  }
+
+  return key
+}
+
 function unicos(valores) {
   return [
     ...new Set(
@@ -416,7 +473,7 @@ function idsParticipante(p) {
   return unicos([
     p?.id,
     p?.jid,
-    p?.lid,
+    normalizarLid(p?.lid),
     p?.pn,
     p?.phoneNumber
   ])
@@ -641,8 +698,11 @@ async function verificar(
       conn,
       miembros,
       m.sender,
-      m.key?.participant,
-      m.key?.participantAlt,
+      m.senderAlt,
+      m.senderPn,
+      normalizarLid(m.senderLid),
+      ...idsClave(m.key),
+      ...idsClave(claveCruda(m, chat)),
       m.participant
     ),
 
@@ -650,8 +710,9 @@ async function verificar(
       conn,
       miembros,
       conn.user?.id,
-      conn.user?.lid,
-      conn.user?.jid
+      normalizarLid(conn.user?.lid),
+      conn.user?.jid,
+      conn.user?.phoneNumber
     ),
 
     obtenerOwners(
@@ -678,7 +739,8 @@ async function verificar(
     autorIds,
     unicos([
       metadata.owner,
-      metadata.ownerPn
+      metadata.ownerPn,
+      normalizarLid(metadata.ownerLid)
     ])
   )
 
@@ -703,6 +765,8 @@ async function verificar(
     bot,
     autorIds,
     owner,
+    ownerIncierto,
+    modo: metadata.addressingMode,
 
     protegido:
       owner ||
@@ -801,6 +865,83 @@ const handler = async (
 // 🗑️ MODERAR ENLACE
 // ============================================================
 
+// Construir claves de revocación del MISMO mensaje.
+// Solo se admite un segundo intento con el alias PN/LID verificado
+// del mismo participante. Nunca se prueba con otros integrantes.
+function crearClavesBorrado(key, chat, permisos) {
+  if (!key?.id || key.fromMe || (key.remoteJid && key.remoteJid !== chat)) {
+    return []
+  }
+
+  const ids = permisos.autorIds
+  const original = normalizar(key.participant)
+
+  if (key.participant && (!original || !ids.includes(original))) {
+    return []
+  }
+
+  const modo = key.addressingMode || permisos.modo
+  const porModo = ids.find(id =>
+    modo === 'lid'
+      ? id.endsWith('@lid')
+      : modo === 'pn' && id.endsWith('@s.whatsapp.net')
+  )
+
+  const principal = original ||
+    porModo ||
+    normalizar(permisos.autor?.id || permisos.autor?.jid)
+
+  if (!principal || !ids.includes(principal)) return []
+
+  const alternativo = ids.find(id =>
+    id !== principal &&
+    id.split('@')[1] !== principal.split('@')[1]
+  )
+
+  function construir(id) {
+    const alt = ids.find(alias =>
+      alias.split('@')[1] !== id.split('@')[1]
+    )
+
+    return {
+      remoteJid: chat,
+      id: key.id,
+      fromMe: false,
+      participant: id === original ? key.participant : id,
+      ...(alt ? { participantAlt: alt } : {}),
+      addressingMode: id.endsWith('@lid') ? 'lid' : 'pn'
+    }
+  }
+
+  return alternativo
+    ? [construir(principal), construir(alternativo)]
+    : [construir(principal)]
+}
+
+function permiteReintento(error) {
+  if (detectar429(error)) return false
+
+  const status = Number(
+    error?.output?.statusCode ||
+    error?.statusCode ||
+    error?.status
+  )
+
+  const mensaje = String(error?.message || '')
+
+  // No reintentar ante falta de permisos, desconexiones,
+  // vencimiento, o errores de entrega incierta.
+  if (
+    [401, 403, 408, 429, 500, 502, 503, 504].includes(status) ||
+    /forbidden|not.authorized|not.admin|permission|expired|too.old|timed.out|timeout|connection|closed|network|econn/i.test(mensaje)
+  ) {
+    return false
+  }
+
+  return status === 400 || status === 404 ||
+    /bad.request|item.not.found|invalid.(?:participant|jid|recipient)/i.test(mensaje)
+}
+
 async function moderar(
   conn,
   chat,
@@ -827,9 +968,22 @@ async function moderar(
     m
   )
 
-  if (!permisos.autor) return
-  if (permisos.protegido) return
-  if (!esAdmin(permisos.bot)) return
+  if (!permisos.autor) {
+    registrarError('Verificación', new Error('Autor PN/LID sin confirmar.'))
+    return
+  }
+
+  if (permisos.protegido) {
+    if (permisos.ownerIncierto && !permisos.owner && !esAdmin(permisos.autor)) {
+      registrarError('Verificación', new Error('No se pudo descartar identidad protegida.'))
+    }
+    return
+  }
+
+  if (!esAdmin(permisos.bot)) {
+    registrarError('Verificación', new Error('Bot sin permisos de administrador confirmados.'))
+    return
+  }
 
   if (Date.now() < memoria.pausa) {
     return
@@ -854,48 +1008,50 @@ async function moderar(
   const claveAviso =
     `${chat}:${identidad}`
 
-  const participante =
-    key.participant || autor
+  const claves = crearClavesBorrado(key, chat, permisos)
 
-  if (
-    !permisos.autorIds.includes(
-      normalizar(participante)
-    )
-  ) {
+  if (!claves.length) {
+    registrarError('Verificación', new Error('Clave de borrado e identidad no coinciden.'))
     return
   }
 
-  // ========================================================
-  // 🗑️ ELIMINAR MENSAJE
-  // ========================================================
-
   let borrado = false
 
-  try {
-    await conn.sendMessage(chat, {
-      delete: {
-        ...key,
-        remoteJid: chat,
-        fromMe: false,
-        participant
+  for (let i = 0; i < claves.length; i++) {
+    if (!estaActivo(chat) || Date.now() < memoria.pausa) return
+
+    try {
+      await conn.sendMessage(chat, {
+        delete: claves[i]
+      })
+
+      borrado = true
+      memoria.procesados.set(clave, true)
+      break
+    } catch (error) {
+      registrarError(
+        `Eliminar mensaje (${claves[i].addressingMode.toUpperCase()})`,
+        error
+      )
+
+      if (detectar429(error)) return
+      if (i + 1 >= claves.length || !permiteReintento(error)) break
+
+      // Antes del segundo intento, confirmar otra vez los permisos
+      // y que el alias pertenece al mismo autor.
+      const actual = await verificar(conn, chat, m)
+
+      if (
+        !actual.autor ||
+        actual.protegido ||
+        !esAdmin(actual.bot) ||
+        !actual.autorIds.includes(normalizar(claves[i + 1].participant)) ||
+        !coincide(actual.autorIds, permisos.autorIds)
+      ) {
+        return
       }
-    })
 
-    borrado = true
-
-    memoria.procesados.set(
-      clave,
-      true
-    )
-
-  } catch (error) {
-    registrarError(
-      'Eliminar mensaje',
-      error
-    )
-
-    if (detectar429(error)) {
-      return
+      console.log('[ANTILINK2 V2.2] Reintento con alias verificado.')
     }
   }
 
@@ -927,7 +1083,7 @@ async function moderar(
 
     (
       borrado
-        ? '🗑️ Mensaje eliminado.'
+        ? '🗑️ Orden de eliminación enviada.'
         : '⚠️ No pude eliminar el mensaje.'
     )
 
@@ -946,7 +1102,7 @@ async function moderar(
 
   if (borrado) {
     console.log(
-      `[ANTILINK2] 🗑️ Enlace eliminado | ${plataformas.join(', ')}`
+      `[ANTILINK2] 🗑️ Orden de eliminación enviada | ${plataformas.join(', ')}`
     )
   }
 }
@@ -976,7 +1132,7 @@ handler.before = async function (
   if (
     m.fromMe ||
     m.key?.fromMe ||
-    m.isBaileys
+    m.fakeObj?.key?.fromMe
   ) {
     return
   }
@@ -1024,12 +1180,13 @@ handler.before = async function (
       contenido.editado &&
       !contenido.keyEditada
     ) {
+      registrarError('Detección', new Error('Edición sin clave original verificable.'))
       return
     }
 
     const key =
       contenido.keyEditada ||
-      m.key
+      claveCruda(m, chat)
 
     if (!key?.id) return
 
@@ -1063,6 +1220,7 @@ handler.before = async function (
     if (
       cantidad >= CONFIG.maxCola
     ) {
+      registrarError('Cola', new Error('Cola de moderación llena.'))
       return
     }
 

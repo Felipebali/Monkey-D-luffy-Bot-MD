@@ -1,14 +1,15 @@
 // 📂 plugins/hermanos.js
-// 🤝 HERMANDAD ULTRA V3.0 — SOCIAL SYNC
+// 🤝 HERMANDAD ULTRA V3.1 — MUTEX EDITION / SOCIAL SYNC
 // Node.js 24 · ESM · Baileys
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import writeFileAtomic from 'write-file-atomic'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
+import { Mutex } from 'async-mutex'
 import { z } from 'zod'
 import dayjs from 'dayjs'
 
@@ -34,7 +35,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const log = (ctx, e) => console.warn('[HERMANOS V3]', ctx, e?.message || e)
+const log = (ctx, e) => console.warn('[HERMANOS V3.1]', ctx, e?.message || e)
 
 fs.mkdirSync(path.dirname(FILE), { recursive: true })
 if (!fs.existsSync(FILE)) {
@@ -43,18 +44,39 @@ if (!fs.existsSync(FILE)) {
 }
 
 function leerDB(file = FILE) {
-  const v = JSON.parse(fs.readFileSync(file, 'utf8'))
+  return validarDB(fs.readFileSync(file, 'utf8'), file)
+}
+function validarDB(raw, file = FILE) {
+  const v = JSON.parse(raw)
   if (!schema.safeParse(v).success || !Object.entries(v).every(([k, u]) =>
     !['__proto__', 'constructor', 'prototype'].includes(k) && object(u))) {
     throw new Error('Base de datos inválida: ' + path.basename(file))
   }
   return v
 }
-function guardarDB(db) {
-  // Nunca pisar una base dañada. Conservar una copia del estado anterior.
-  leerDB()
-  writeFileAtomic.sync(FILE + '.bak', fs.readFileSync(FILE), { mode: 0o600 })
-  writeFileAtomic.sync(FILE, JSON.stringify(db, null, 2), { mode: 0o600 })
+// Snapshot de la lectura protegida: jamás guardar una versión obsoleta detectada.
+const snapshots = new WeakMap()
+async function leerHermanos() {
+  const raw = await fs.promises.readFile(FILE, 'utf8')
+  const db = validarDB(raw)
+  snapshots.set(db, raw)
+  return db
+}
+async function guardarDB(db) {
+  const previo = snapshots.get(db)
+  if (typeof previo !== 'string') throw new Error('Transacción de hermandad sin snapshot')
+  const nuevo = JSON.stringify(db, null, 2)
+  if (nuevo === previo) return
+  validarDB(nuevo)
+  const actual = await fs.promises.readFile(FILE, 'utf8')
+  validarDB(actual)
+  if (actual !== previo) throw new Error('La base de hermandades cambió durante la operación')
+  await writeFileAtomic(FILE + '.bak', actual, { mode: 0o600 })
+  if (await fs.promises.readFile(FILE, 'utf8') !== previo) {
+    throw new Error('La base de hermandades cambió antes del guardado')
+  }
+  await writeFileAtomic(FILE, nuevo, { mode: 0o600 })
+  snapshots.set(db, nuevo)
 }
 
 const KEY = Symbol.for('whatsapp-bot.hermanos.v3.runtime')
@@ -63,6 +85,8 @@ const runtime = globalThis[KEY] || (globalThis[KEY] = {
   phrases: new LRUCache({max:3000,ttl:86400000}),
   messages: new LRUCache({max:10000,ttl:600000})
 })
+// Misma exclusión mutua y cola para todas las recargas del plugin.
+if (!runtime.dbMutex) runtime.dbMutex = new Mutex()
 
 function normalizarId(v, dominio = 's.whatsapp.net') {
   const s = String(v || '').trim().toLowerCase().replace(/@c\.us$/, '@s.whatsapp.net')
@@ -899,27 +923,30 @@ async function tarjetaHermandad(conn,db,key,rows,miembros,photoHidden) {
 async function ejecutar(m,extra) {
   const conn=extra.conn,cmd=String(extra.command||'').toLowerCase(),p=extra.usedPrefix||'.'
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
-  const reply=body=>enviar(conn,m.chat,'🤝 Hermandad',body)
+  const reply=body=>()=>enviar(conn,m.chat,'🤝 Hermandad',body)
   const miembros=await miembrosDe(conn,m.chat,extra)
   const s=await identidad(conn,miembros,refsAutor(m))
   if(!s.jid)return reply('No pude identificarte.')
   const owner=extra.isOwner===true||extra.isROwner===true||s.ids.some(x=>propietarios().includes(x))
   if(ADMIN.includes(cmd)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
-  const db=leerDB(),initial=JSON.stringify(db),now=Date.now()
+  const db=await leerHermanos(),initial=JSON.stringify(db),now=Date.now()
   const userRecord=registro(db,s,false)
   let uid=userRecord.key
   if(uid)recordar(migrar(db[uid]),idsUnicos(uid,userRecord.ids,s.ids))
   const idOf=k=>jidVisible(db,k,miembros),tag=k=>tagGlobal(idOf(k))
-  const send=(title,body,keys=[])=>enviar(conn,m.chat,title,body,keys.map(idOf))
+  const send=(title,body,keys=[])=>{
+    const ids=keys.map(idOf)
+    return ()=>enviar(conn,m.chat,title,body,ids)
+  }
   const scene=(type,a,b,details='')=>{
     const [title,body]=variar(ESCENAS[type],m.chat+':'+type)
     return send(title,body.replace(/\{([ab])\}/g,(_,k)=>k==='a'?tag(a):tag(b))+(details?'\n\n'+details:''),[a,b])
   }
-  const commit=()=>{if(JSON.stringify(db)!==initial)guardarDB(db)}
+  const commit=async()=>{if(JSON.stringify(db)!==initial)await guardarDB(db)}
   if(cmd==='clearbro'){
     if(text.toLowerCase()!=='confirmar')return reply('⚠️ Esto reinicia hermandades, propuestas, niveles e interacciones.\nConfirmá con *'+p+'clearbro confirmar*.')
     for(const u of Object.values(db)){const aliases=Array.isArray(u.aliases)?u.aliases:[];Object.assign(u,nuevoUsuario(),{aliases});delete u.hermano;delete u.propuesta;delete u.propuestaFecha}
-    guardarDB(db);return reply('🧹 Hermandades reiniciadas. Se guardó la copia anterior.')
+    await guardarDB(db);return reply('🧹 Hermandades reiniciadas. Se guardó la copia anterior.')
   }
   if(cmd==='tophermanos'||cmd==='listahermanos'){
     const pairs=[],seen=new Set()
@@ -940,9 +967,9 @@ async function ejecutar(m,extra) {
     const summary='👥 Vínculos visibles: '+pairs.length+'\n🔒 Privados: '+privateCount+'\n⚠️ Sin verificar: '+unverified
     const body=summary+'\n\n'+(shown.map((r,i)=>
       '*'+(i+1)+'.* '+tag(r.a)+' 🤝 '+tag(r.b)+'\n'+(r.stats?'🎮 '+r.stats.interacciones+' interacciones del vínculo · '+r.stats.puntos+' pts conjuntos':'📊 Sin historial por vínculo desde V3.0')).join('\n\n')||'No hay vínculos para mostrar.')
-    if(body.length>3800)return sendSafe(conn,m.chat,{document:Buffer.from(body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'hermandades.txt',caption:'🤝 *HERMANDADES*\n\n'+summary})
+    if(body.length>3800)return ()=>sendSafe(conn,m.chat,{document:Buffer.from(body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'hermandades.txt',caption:'🤝 *HERMANDADES*\n\n'+summary})
     const ids=shown.flatMap(r=>[r.a,r.b]).filter(k=>participante(miembros,clavesRegistro(db,[k]).ids)).map(idOf)
-    return enviar(conn,m.chat,top?'🏆 TOP HERMANDADES':'🤝 HERMANDADES',body,ids)
+    return ()=>enviar(conn,m.chat,top?'🏆 TOP HERMANDADES':'🤝 HERMANDADES',body,ids)
   }
   const refs=['mishermanos','propuestashermano'].includes(cmd)?[]:refsObjetivo(m)
   const who=refs.length?await identidadSocial(conn,miembros,db,refs):null
@@ -977,16 +1004,18 @@ async function ejecutar(m,extra) {
       '\n_El nivel y las interacciones totales incluyen la actividad anterior. El historial de cada vínculo se registra desde la V3.0._'
     ]
     const body=lines.join('\n')
-    commit()
-    if(cmd==='relacionhermano'&&!/^texto(?:\s|$)/i.test(text)){
-      try{
-        const photoHidden=privado(db,key,'foto')
-        const image=await tarjetaHermandad(conn,db,key,visible,miembros,photoHidden)
-        if(image&&!privado(db,key,'relaciones')&&privado(db,key,'foto')===photoHidden&&visible.every(r=>!privado(db,r.key,'relaciones')))return sendSafe(conn,m.chat,{image,caption:'🤝 *HERMANDAD ULTRA*\n\n'+body,mentions:visibleMentions(body,[idOf(key),...visible.map(r=>idOf(r.key))])})
-      }catch(e){log('tarjeta',e)}
-      if(privado(db,key,'relaciones')||visible.some(r=>privado(db,r.key,'relaciones')))return reply('🔒 La privacidad cambió. Consultá nuevamente.')
+    await commit()
+    return async()=>{
+      if(cmd==='relacionhermano'&&!/^texto(?:\s|$)/i.test(text)){
+        try{
+          const photoHidden=privado(db,key,'foto')
+          const image=await tarjetaHermandad(conn,db,key,visible,miembros,photoHidden)
+          if(image&&!privado(db,key,'relaciones')&&privado(db,key,'foto')===photoHidden&&visible.every(r=>!privado(db,r.key,'relaciones')))return sendSafe(conn,m.chat,{image,caption:'🤝 *HERMANDAD ULTRA*\n\n'+body,mentions:visibleMentions(body,[idOf(key),...visible.map(r=>idOf(r.key))])})
+        }catch(e){log('tarjeta',e)}
+        if(privado(db,key,'relaciones')||visible.some(r=>privado(db,r.key,'relaciones')))return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+      }
+      return send('🤝 HERMANDAD ULTRA',body,[key,...visible.map(r=>r.key)])()
     }
-    return send('🤝 HERMANDAD ULTRA',body,[key,...visible.map(r=>r.key)])
   }
   if(cmd==='hermano'){
     if(!who?.miembro||quotedBot||intersecta(who.ids,botIds))return reply('Mencioná o citá a un miembro del grupo (no al bot).')
@@ -1000,20 +1029,37 @@ async function ejecutar(m,extra) {
     v.propuestas=propuestasVigentes(v,now)
     if(v.propuestas.some(x=>equivalentes(db,x.de,a.key)))return reply('⏳ Ya le enviaste una propuesta.')
     if(v.propuestas.length>=CONFIG.maxPropuestas)return reply('Esa persona tiene demasiadas propuestas pendientes.')
-    const proposal={de:a.key,fecha:now,grupo:m.chat}
-    v.propuestas.push(proposal);guardarDB(db)
+    const proposal={de:a.key,fecha:now,grupo:m.chat,idPropuesta:randomUUID()}
+    v.propuestas.push(proposal);await guardarDB(db)
     const [title,body]=variar(ESCENAS.hermano,m.chat+':hermano')
     const message='*'+title+'*\n\n'+body.replace(/\{([ab])\}/g,(_,k)=>k==='a'?tag(a.key):tag(b.key))+
       '\n\n✅ *'+p+'aceptarhermano*\n🤍 *'+p+'rechazarhermano*\n⏳ Vence en 3 días.'
-    const receipt=await limitado(()=>conn.sendMessage(m.chat,{text:message,mentions:visibleMentions(message,[idOf(a.key),idOf(b.key)])}),12000)
-    if(receipt?.key?.id){proposal.mensajeId=String(receipt.key.id);guardarDB(db)}
-    return
+    const mentions=visibleMentions(message,[idOf(a.key),idOf(b.key)])
+    const destinatario=b.key, idPropuesta=proposal.idPropuesta
+    return async()=>{
+      const receipt=await limitado(()=>conn.sendMessage(m.chat,{text:message,mentions}),12000)
+      if(!receipt?.key?.id)return
+      // El envío se hace fuera del mutex. Registrar el ID de mensaje en otra
+      // transacción fresca: nunca sobrescribir una propuesta nueva o retirada.
+      try{
+        await runtime.dbMutex.runExclusive(async()=>{
+          const actual=await leerHermanos()
+          const r=clavesRegistro(actual,[destinatario])
+          if(!r.key)return
+          const row=actual[r.key]
+          const found=Array.isArray(row.propuestas)?row.propuestas.find(x=>x?.idPropuesta===idPropuesta):null
+          if(!found||found.mensajeId)return
+          found.mensajeId=String(receipt.key.id)
+          await guardarDB(actual)
+        })
+      }catch(e){log('registro de mensaje de propuesta',e)}
+    }
   }
   if(!uid)return reply('Todavía no tenés hermanos ni propuestas.')
   const u=migrar(db[uid])
   const previous=u.propuestas.length
   u.propuestas=propuestasVigentes(u,now)
-  if(previous!==u.propuestas.length)guardarDB(db)
+  if(previous!==u.propuestas.length)await guardarDB(db)
   const available=u.propuestas.filter(x=>!x.grupo||x.grupo===m.chat)
   if(cmd==='propuestashermano'){
     if(!available.length)return reply('📭 No tenés propuestas vigentes en este grupo.')
@@ -1033,7 +1079,7 @@ async function ejecutar(m,extra) {
     const ir=await identidadSocial(conn,miembros,db,[proposal.de]),a=registro(db,ir,false)
     if(!ir.miembro||!a.key||a.key===uid)return reply('No pude verificar al autor de la propuesta en este grupo.')
     const v=migrar(a.row);recordar(v,idsUnicos(a.key,a.ids,ir.ids))
-    if(cmd==='rechazarhermano'){quitarPropuesta(db,u,a.key);guardarDB(db);return scene(cmd,uid,a.key)}
+    if(cmd==='rechazarhermano'){quitarPropuesta(db,u,a.key);await guardarDB(db);return scene(cmd,uid,a.key)}
     const rows=hermanos(db,uid),otherRows=hermanos(db,a.key)
     if(rows.some(r=>equivalentes(db,r.key,a.key))||otherRows.some(r=>equivalentes(db,r.key,uid)))return reply('Ya existe una hermandad registrada. No se duplicó.')
     if(rows.length>=CONFIG.maxHermanos||otherRows.length>=CONFIG.maxHermanos)return reply('Uno de los dos alcanzó el máximo de tres hermanos.')
@@ -1042,7 +1088,7 @@ async function ejecutar(m,extra) {
     if(!v.hermandadFecha)v.hermandadFecha=now
     quitarPropuesta(db,u,a.key);quitarPropuesta(db,v,uid)
     saveLink(db,uid,a.key,{desde:now,interacciones:0,puntos:0,racha:0,mejorRacha:0,ultimaActividadDia:null})
-    guardarDB(db)
+    await guardarDB(db)
     return scene(cmd,uid,a.key,'👥 '+tag(uid)+': '+hermanos(db,uid).length+'/3\n👥 '+tag(a.key)+': '+hermanos(db,a.key).length+'/3\n📅 Desde: '+fechaTexto(now))
   }
   if(cmd==='romperhermandad'||own(PUNTOS,cmd)){
@@ -1059,7 +1105,7 @@ async function ejecutar(m,extra) {
       if(!v.hermanos.length)v.hermandadFecha=null
       dropLink(db,uid,r.key);dropLink(db,r.key,uid)
       quitarPropuesta(db,u,r.key);quitarPropuesta(db,v,uid)
-      guardarDB(db);return scene(cmd,uid,r.key)
+      await guardarDB(db);return scene(cmd,uid,r.key)
     }
     if(!participante(miembros,r.ids))return reply('Tu hermano no está en este grupo.')
     // Mantener cooldown original de 60 segundos.
@@ -1073,7 +1119,7 @@ async function ejecutar(m,extra) {
     const stats=sumarVinculo(db,uid,r.key,points+half,now)
     const logros=actualizarLogros(u);actualizarLogros(v)
     const rank=rango(u.nivel).titulo
-    guardarDB(db)
+    await guardarDB(db)
     return scene(cmd,uid,r.key,'💪 '+tag(uid)+': +'+points+' puntos\n💙 '+tag(r.key)+': +'+half+' puntos\n\n'+
       '🏅 Nivel personal: '+u.nivel+' · '+rank+'\n🎮 Interacciones totales: '+u.interacciones+
       '\n🤝 Interacciones de este vínculo: '+stats.interacciones+' · 🔥 '+stats.racha+' día(s)'+
@@ -1087,7 +1133,14 @@ const handler=async(m,extra={})=>{
   if(lock&&runtime.messages.has(lock))return
   if(runtime.queue.size>=CONFIG.maxCola)return
   if(lock)runtime.messages.set(lock,true)
-  try{await runtime.queue.add(()=>ejecutar(m,extra))}
+  try{
+    await runtime.queue.add(async()=>{
+      // Protege lectura, comprobaciones, cambios y guardado en una transacción.
+      const responder=await runtime.dbMutex.runExclusive(()=>ejecutar(m,extra))
+      // Mantener el orden original, pero liberar el mutex antes de enviar o dibujar.
+      if(typeof responder==='function')await responder()
+    })
+  }
   catch(e){
     log(cmd,e)
     await enviar(conn,m.chat,'⚠️ Hermandad','No pude verificar los registros o completar la acción. No se fusionan identidades automáticamente. Revisá la consola.').catch(err=>log('respuesta',err))
@@ -1097,5 +1150,5 @@ handler.command=/^(hermano|aceptarhermano|rechazarhermano|romperhermandad|verher
 handler.help=COMANDOS
 handler.tags=['fun','juegos','owner']
 handler.group=true
-console.log('✅ [HERMANOS] V3.0 SOCIAL SYNC cargado.')
+console.log('✅ [HERMANOS] V3.1 MUTEX EDITION cargado.')
 export default handler

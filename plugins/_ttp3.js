@@ -1,6 +1,6 @@
 /**
  * 📂 plugins/ttp3.js
- * 🤖 WHATSAPP-BOT — TTP3 V2.0 ANIMATED EMOJI EDITION
+ * 🤖 WHATSAPP-BOT — TTP3 V2.1 ANIMATED EMOJI EDITION
  *
  * 🎨 Stickers animados estilo BRAT
  * 😂 Emojis a color
@@ -40,7 +40,9 @@ const CONFIG = {
     pausa429: 15 * 60 * 1000
 }
 
-const processing = new Set()
+// Mantener las operaciones activas durante las recargas del plugin.
+const PROCESS_KEY = Symbol.for('whatsapp-bot.ttp3.processing')
+const processing = globalThis[PROCESS_KEY] || (globalThis[PROCESS_KEY] = new Set())
 
 let pausaHasta = 0
 

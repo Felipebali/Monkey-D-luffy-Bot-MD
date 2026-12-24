@@ -1,251 +1,286 @@
-
 /**
- * 📂 plugins/admins.js
- * 👥 WHATSAPP-BOT — ADMINISTRACIÓN DEL GRUPO
- *
- * Comandos:
- * .admins
- * .admins aviso para los administradores
- *
- * Permisos:
- * • Owners del bot
- * • Administradores del grupo
- *
- * Orden:
- * 1. Aviso
- * 2. Máximo 2 owners de global.owner
- * 3. Administradores del grupo
- *
- * • Sin citar el mensaje original.
+ * ADMINS V2.0 — SMART GROUP IDENTITY
+ * WhatsApp-Bot | Baileys ESM | Node.js 24
+ * .admins / .admins <aviso>
+ * Muestra como máximo dos owners presentes en el grupo.
  */
 
-const handler = async (m, { conn, groupMetadata, isBotAdmin, isAdmin, text }) => {
-  try {
-    // ========================================================
-    // 🔐 VALIDACIONES
-    // ========================================================
+const MAX_OWNERS = 2
+const JID = /^\d+@(s\.whatsapp\.net|lid)$/
+const GROUP = /^\d+(?:-\d+)?@g\.us$/
 
-    if (!m.isGroup) {
-      return conn.sendMessage(m.chat, {
-        text: '❗ Este comando solo funciona en grupos.'
-      })
-    }
+function normalize(value, domain = 's.whatsapp.net') {
+  if (typeof value !== 'string' && typeof value !== 'number') return ''
+  let id = String(value).trim().toLowerCase()
+    .replace(/:\d+@/, '@')
+    .replace(/@c\.us$/, '@s.whatsapp.net')
 
-    if (!isBotAdmin) {
-      return conn.sendMessage(m.chat, {
-        text: '❗ Necesito ser administrador del grupo para consultar los participantes.'
-      })
-    }
+  if (/^\+?[\d\s().-]+$/.test(id)) {
+    id = id.replace(/\D/g, '') + '@' + domain
+  }
 
-    // ========================================================
-    // 🧰 NORMALIZACIÓN
-    // ========================================================
+  return JID.test(id) ? id : ''
+}
 
-    const normalizeJid = value => {
-      if (!value) return ''
+const unique = values => [...new Set(values.filter(Boolean))]
+const intersects = (a, b) => a.some(id => b.includes(id))
+const isLid = id => id.endsWith('@lid')
+const tag = id => '@' + id.split('@')[0]
 
-      try {
-        if (typeof conn.decodeJid === 'function') {
-          value = conn.decodeJid(value)
-        }
-      } catch {}
+function identities(p) {
+  return unique([
+    normalize(p?.id),
+    normalize(p?.jid),
+    normalize(p?.pn),
+    normalize(p?.phoneNumber),
+    normalize(p?.lid, 'lid')
+  ])
+}
 
-      return String(value || '').trim()
-    }
+function senderIds(m) {
+  return unique([
+    normalize(m.sender),
+    normalize(m.key?.participant),
+    normalize(m.senderAlt),
+    normalize(m.key?.participantAlt),
+    normalize(m.senderPn),
+    normalize(m.senderLid, 'lid')
+  ])
+}
 
-    const normalizeNumber = value => {
-      return normalizeJid(value)
-        .split('@')[0]
-        .split(':')[0]
-        .replace(/\D/g, '')
-    }
+function configuredOwners() {
+  const entries = Array.isArray(global.owner)
+    ? global.owner
+    : global.owner == null ? [] : [global.owner]
 
-    // ========================================================
-    // 👑 OWNERS: SOLO LOS PRIMEROS 2
-    // ========================================================
+  return unique(entries.map(entry =>
+    normalize(Array.isArray(entry) ? entry[0] : entry)
+  ))
+}
 
-    const rawOwners = Array.isArray(global.owner)
-      ? global.owner
-      : global.owner
-        ? [global.owner]
-        : []
+function adminRole(p) {
+  if (p?.admin === 'superadmin' || p?.admin === 'owner' || p?.isSuperAdmin === true) return 2
+  if (p?.admin === 'admin' || p?.admin === true || p?.isAdmin === true) return 1
+  return 0
+}
 
-    const owners = [
-      ...new Set(
-        rawOwners
-          .map(owner => {
-            if (Array.isArray(owner)) owner = owner[0]
+function deadline(task, ms = 4500) {
+  let timer
+  return Promise.race([
+    Promise.resolve().then(task),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Tiempo de espera agotado')), ms)
+    })
+  ]).finally(() => clearTimeout(timer))
+}
 
-            if (typeof owner !== 'string' && typeof owner !== 'number') {
-              return ''
-            }
+// Solo usa asociaciones PN/LID verificadas por Baileys.
+// Nunca equipara un LID a un teléfono por tener los mismos dígitos.
+async function aliases(conn, ids) {
+  const store = conn.signalRepository?.lidMapping || conn.lidMapping
+  const extra = await Promise.all(ids.map(async id => {
+    const method = isLid(id) ? 'getPNForLID' : 'getLIDForPN'
+    const source = typeof store?.[method] === 'function' ? store : conn
+    if (typeof source?.[method] !== 'function') return ''
 
-            return normalizeNumber(owner)
-          })
-          .filter(Boolean)
+    try {
+      const mapped = normalize(
+        await deadline(() => source[method](id), 1600),
+        isLid(id) ? 's.whatsapp.net' : 'lid'
       )
-    ].slice(0, 1)
+      return mapped && isLid(mapped) !== isLid(id) ? mapped : ''
+    } catch {
+      return ''
+    }
+  }))
+  return unique([...ids, ...extra])
+}
 
-    const sender = normalizeJid(m.sender)
-    const senderNumber = normalizeNumber(sender)
-    const senderIsOwner = owners.includes(senderNumber)
+// Unifica entradas únicamente si comparten un identificador verificado.
+function groupMembers(participants) {
+  const members = []
+  for (const p of participants) {
+    const ids = identities(p)
+    if (!ids.length) continue
 
-    // Solo owners o administradores del grupo
-    if (!senderIsOwner && !isAdmin) {
-      return conn.sendMessage(m.chat, {
-        text: '🚫 Solo los administradores del grupo o los dueños del bot pueden usar este comando.'
-      })
+    const primary = normalize(p.id || p.jid) || ids[0]
+    const matched = members.filter(member => intersects(member.ids, ids))
+    if (!matched.length) {
+      members.push({ ids, primary, role: adminRole(p) })
+      continue
     }
 
-    // ========================================================
-    // 👥 METADATOS Y PARTICIPANTES
-    // ========================================================
+    const first = matched[0]
+    first.ids = unique([...ids, ...matched.flatMap(member => member.ids)])
+    first.role = Math.max(adminRole(p), ...matched.map(member => member.role))
 
-    const metadata = groupMetadata || await conn.groupMetadata(m.chat)
-    const participants = metadata?.participants || []
+    for (const duplicate of matched.slice(1)) {
+      members.splice(members.indexOf(duplicate), 1)
+    }
+  }
+  return members
+}
 
-    const botJid = normalizeJid(
-      conn.user?.id || conn.user?.jid || ''
-    )
+function findMember(members, ids) {
+  const matches = members.filter(member => intersects(member.ids, ids))
+  return matches.length === 1 ? matches[0] : null
+}
 
-    const botNumber = normalizeNumber(botJid)
+function groupJid(member, metadata) {
+  const mode = String(metadata?.addressingMode || '').toLowerCase()
+  if (mode === 'lid') return member.ids.find(isLid) || member.primary
+  if (mode === 'pn') return member.ids.find(id => !isLid(id)) || member.primary
+  return member.primary
+}
 
-    const normalizedParticipants = participants.map(participant => {
-      const id = normalizeJid(participant.id || participant.jid)
+async function resolveMember(conn, members, ids) {
+  const direct = findMember(members, ids)
+  if (direct || !ids.length) return direct
+  return findMember(members, await aliases(conn, ids))
+}
 
-      return {
+const clean = value => String(value || '')
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+  .trim()
+
+function ownerTitle(index) {
+  if (index === 0) return 'Dueño principal'
+  if (index === 1) return 'Creador asociado'
+  return 'Propietario del bot'
+}
+
+const handler = async (m, ctx = {}) => {
+  const { conn, groupMetadata, isAdmin, isBotAdmin, isOwner, isROwner, text } = ctx
+  const chat = m.chat || m.key?.remoteJid
+  if (!conn?.sendMessage || !chat) return
+
+  const send = (message, mentions = []) => conn.sendMessage(chat, {
+    text: message,
+    ...(mentions.length ? { mentions: unique(mentions) } : {})
+  })
+
+  try {
+    if (!GROUP.test(chat)) {
+      return await send('❗ Este comando solo funciona en grupos.')
+    }
+
+    const owners = configuredOwners()
+    const sender = senderIds(m)
+
+    // Reutiliza la metadata del dispatcher si corresponde al grupo.
+    const metadata = Array.isArray(groupMetadata?.participants) &&
+      groupMetadata.participants.length &&
+      (!groupMetadata.id || groupMetadata.id === chat)
+      ? groupMetadata
+      : await deadline(() => conn.groupMetadata(chat))
+
+    if (!Array.isArray(metadata?.participants) || !metadata.participants.length ||
+        (metadata.id && metadata.id !== chat)) {
+      return await send('⚠️ No pude verificar los participantes del grupo.')
+    }
+
+    const members = groupMembers(metadata.participants)
+    if (!members.length) {
+      return await send('⚠️ No pude verificar los participantes del grupo.')
+    }
+
+    const botIds = identities(conn.user)
+    const [senderMember, botMember, ownerMatches] = await Promise.all([
+      resolveMember(conn, members, sender),
+      resolveMember(conn, members, botIds),
+      Promise.all(owners.map(async (id, index) => ({
+        index,
         id,
-        number: normalizeNumber(id),
-        admin: participant.admin || null
-      }
-    })
+        member: await resolveMember(conn, members, [id])
+      })))
+    ])
 
-    // ========================================================
-    // 🛡️ ADMINISTRADORES DEL GRUPO
-    // ========================================================
-
-    const admins = normalizedParticipants.filter(participant =>
-      participant.admin &&
-      !owners.includes(participant.number) &&
-      participant.number !== botNumber
+    const senderIsOwner = Boolean(
+      isOwner === true || isROwner === true || m.key?.fromMe || m.fromMe ||
+      intersects(owners, sender) ||
+      (senderMember && ownerMatches.some(owner => owner.member === senderMember))
     )
 
-    // ========================================================
-    // 🏷️ TÍTULOS DE OWNERS
-    // ========================================================
+    const senderIsAdmin = isAdmin === true || Boolean(senderMember?.role)
 
-    const ownerTitles = {}
-
-    if (owners[0]) {
-      ownerTitles[owners[0]] = 'Dueño principal 👑'
+    if (!senderIsOwner && !senderIsAdmin) {
+      return await send('🚫 Solo los administradores del grupo o los dueños del bot pueden usar este comando.')
     }
 
-    if (owners[1]) {
-      ownerTitles[owners[1]] = 'Creador asociado 👑'
+    // Conserva el requisito de administración del plugin original.
+    if (isBotAdmin !== true && !botMember?.role) {
+      return await send('❗ Necesito ser administrador del grupo para consultar los participantes.')
     }
 
-    // ========================================================
-    // 📢 AVISO
-    // ========================================================
+    // Primero se verifica presencia, después se limita a dos.
+    const presentOwners = []
+    const seenOwners = new Set()
 
-    const aviso = typeof text === 'string' ? text.trim() : ''
+    for (const owner of ownerMatches) {
+      if (!owner.member || seenOwners.has(owner.member)) continue
+      seenOwners.add(owner.member)
+      presentOwners.push(owner)
+    }
 
-    // ========================================================
-    // 📝 CONSTRUIR MENSAJE
-    // ========================================================
+    const visibleOwners = presentOwners.slice(0, MAX_OWNERS)
 
+    // No se repite a los owners reconocidos ni al propio bot.
+    const admins = members
+      .filter(member => member.role && member !== botMember &&
+        !intersects(member.ids, botIds) && !seenOwners.has(member))
+      .sort((a, b) => b.role - a.role)
+
+    const ownerJids = visibleOwners.map(owner => groupJid(owner.member, metadata))
+    const adminJids = admins.map(admin => groupJid(admin, metadata))
+    const requester = senderMember ? groupJid(senderMember, metadata) : sender[0]
+
+    const aviso = clean(text)
     const lines = [
-      '╭━━━〔 👥 *ADMINISTRACIÓN DEL GRUPO* 〕━━━⬣',
+      '╭━━━〔 🛡️ *ADMINISTRACIÓN* 〕━━━╮',
       '',
-      `📛 *Grupo:* ${metadata.subject || 'Sin nombre'}`,
-      `👥 *Miembros:* ${participants.length}`,
-      `👑 *Owners mostrados:* ${owners.length}`,
-      `🛡️ *Administradores del grupo:* ${admins.length}`,
-      ''
+      '👥 *Grupo:* ' + (clean(metadata.subject) || 'Sin nombre'),
+      '👤 *Integrantes:* ' + metadata.participants.length,
+      '👑 *Owners presentes:* ' + visibleOwners.length,
+      '🛡️ *Admins listados:* ' + admins.length,
+      '',
+      '╭─〔 📢 *AVISO* 〕',
+      aviso || 'Sin aviso adicional.',
+      '╰────────────────────',
+      '',
+      '╭─〔 👑 *OWNERS DEL BOT* 〕',
+      ...(visibleOwners.length
+        ? visibleOwners.map((owner, index) =>
+          '│ ▸ ' + tag(ownerJids[index]) + ' — ' + ownerTitle(owner.index))
+        : ['│ No hay owners identificados en el grupo.']),
+      '╰────────────────────',
+      '',
+      '╭─〔 🛡️ *ADMINISTRADORES* 〕',
+      ...(admins.length
+        ? admins.map((admin, index) => '│ ▸ ' + tag(adminJids[index]) + (admin.role === 2 ? ' • Creador del grupo' : ''))
+        : ['│ No hay otros administradores.']),
+      '╰────────────────────',
+      '',
+      '✦ *Solicitado por:* ' + (requester ? tag(requester) : 'Usuario autorizado'),
+      '✦ *Rol:* ' + (senderIsOwner ? '👑 Dueño del bot' : '🛡️ Administrador'),
+      '╰━━━━━━━━━━━━━━━━━━━━╯'
     ]
 
-    // 1️⃣ AVISO PRIMERO
-    lines.push('╭━━━〔 📢 *AVISO PARA LOS ADMINISTRADORES* 〕')
-    lines.push(aviso || 'No se escribió ningún aviso.')
-    lines.push('')
-
-    // 2️⃣ MÁXIMO 2 OWNERS
-    lines.push('╭━━━〔 👑 *OWNERS DEL BOT* 〕')
-
-    if (owners.length > 0) {
-      owners.forEach((number, index) => {
-        const title = ownerTitles[number] || `Owner ${index + 1} 👑`
-        lines.push(`▸ ${title}: @${number}`)
-      })
-    } else {
-      lines.push('▸ No hay owners configurados.')
-    }
-
-    lines.push('')
-
-    // 3️⃣ ADMINISTRADORES DEL GRUPO AL FINAL
-    lines.push('╭━━━〔 🛡️ *ADMINISTRADORES DEL GRUPO* 〕')
-
-    if (admins.length > 0) {
-      for (const admin of admins) {
-        lines.push(`▸ @${admin.number}`)
-      }
-    } else {
-      lines.push('▸ No hay otros administradores del grupo.')
-    }
-
-    lines.push('')
-    lines.push('╰━━━━━━━━━━━━━━━━━━━━⬣')
-
-    const role = senderIsOwner
-      ? '👑 Dueño del bot'
-      : '🛡️ Administrador del grupo'
-
-    lines.push(`⚡ *Solicitado por:* @${senderNumber}`)
-    lines.push(`🎖️ *Rol:* ${role}`)
-
-    const message = lines.join('\n')
-
-    // ========================================================
-    // 📣 MENCIONES SIN DUPLICADOS
-    // ========================================================
-
-    const mentions = [
-      ...new Set([
-        ...owners.map(number => `${number}@s.whatsapp.net`),
-        ...admins.map(admin => admin.id),
-        sender
-      ].filter(Boolean))
-    ]
-
-    // ========================================================
-    // 📤 ENVIAR SIN CITAR EL MENSAJE ORIGINAL
-    // ========================================================
-
-    return conn.sendMessage(m.chat, {
-      text: message,
-      mentions
-    })
-
+    // Todas las menciones son visibles y corresponden a IDs del grupo.
+    return await send(lines.join('\n'), [...ownerJids, ...adminJids, requester])
   } catch (error) {
-    console.error('[WHATSAPP-BOT ADMINS] Error:', error)
+    console.error('[ADMINS V2]', error?.message || error)
 
-    return conn.sendMessage(m.chat, {
-      text: '❌ Ocurrió un error al obtener la lista de administradores.'
-    }).catch(() => {})
+    if (/\b429\b|rate[-_ ]?overlimit|rate limit|too many requests/i.test(
+      String(error?.message || '') + ' ' + String(error?.output?.statusCode || '')
+    )) return
+
+    return await send('❌ No pude obtener la administración del grupo. Probá más tarde.').catch(() => {})
   }
 }
 
-// ============================================================
-// 📚 CONFIGURACIÓN DEL COMANDO
-// ============================================================
-
-handler.command = ['admins']
-handler.group = true
+handler.help = ['admins', 'admins <aviso>']
 handler.tags = ['group']
-handler.help = [
-  'admins',
-  'admins <aviso>'
-]
+handler.command = /^admins$/i
+handler.group = true
 
 export default handler

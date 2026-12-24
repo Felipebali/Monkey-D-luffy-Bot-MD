@@ -1,5 +1,5 @@
-// 📂 plugins/propietario-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.8 — JOIN FIX
+// 📂 plugins/owner-listanegra.js
+// 🤖 WHATSAPP-BOT — BLACKLIST V5.9 — MUTEX EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -18,6 +18,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max'
+import { Mutex } from 'async-mutex'
+import writeFileAtomic from 'write-file-atomic'
 
 // ============================================================
 // ⚙️ GRUPOS AUTORIZADOS
@@ -83,6 +85,51 @@ if (!globalThis[KEY]) {
 }
 
 const mem = globalThis[KEY]
+
+// Un mismo mutex sobrevive a la recarga del plugin. Las operaciones
+// de red nunca se esperan dentro del bloqueo de la base.
+if (!mem.mutexDB || typeof mem.mutexDB.runExclusive !== 'function') mem.mutexDB = new Mutex()
+if (!(mem.preparacionesLN instanceof Set)) mem.preparacionesLN = new Set()
+if (!(mem.liberacionesLN instanceof Map)) mem.liberacionesLN = new Map()
+if (!Number.isSafeInteger(mem.ordenLN)) mem.ordenLN = 0
+const transaccion = fn => mem.mutexDB.runExclusive(fn)
+
+// Una liberación invalida solamente las altas anteriores pendientes.
+// Se conserva el historial mientras exista alguna preparación antigua.
+function depurarLiberacionesLN() {
+    if (!mem.preparacionesLN.size) {
+        mem.liberacionesLN.clear()
+        return
+    }
+    const menor = Math.min(...[...mem.preparacionesLN].map(p => p.orden))
+    for (const [id, orden] of mem.liberacionesLN) {
+        if (orden <= menor) mem.liberacionesLN.delete(id)
+    }
+}
+
+function marcarLiberacionLN(refs, orden) {
+    if (!mem.preparacionesLN.size) return
+    for (const id of ids(refs)) {
+        mem.liberacionesLN.set(id, Math.max(orden, mem.liberacionesLN.get(id) || 0))
+    }
+    for (const prep of mem.preparacionesLN) {
+        if (prep.orden < orden && same(prep.refs, refs)) prep.cancelada = true
+    }
+    depurarLiberacionesLN()
+    if (mem.liberacionesLN.size > CONFIG.maxCache) {
+        // Priorizar seguridad: no reactivar altas antiguas si se satura el historial.
+        for (const prep of mem.preparacionesLN) prep.cancelada = true
+        mem.liberacionesLN.clear()
+    }
+}
+
+function altaCancelada(prep, refs) {
+    prep.refs = ids(refs)
+    return prep.cancelada || prep.refs.some(id =>
+        (mem.liberacionesLN.get(id) || 0) > prep.orden
+    )
+}
+
 // Pendientes de revisión: nunca modifican una entrada de blacklist por sí solos.
 if (!(mem.pendientesIdentidad instanceof Map)) mem.pendientesIdentidad = new Map()
 if (!(mem.pendientesAuto instanceof Map)) mem.pendientesAuto = new Map()
@@ -313,24 +360,37 @@ function recordarPar(a, b) {
     return true
 }
 
-function aprenderMetadata(meta, guardar = false) {
+async function aprenderMetadata(meta, guardar = false) {
     if (!Array.isArray(meta?.participants)) return
-    // Leer el índice una vez; escribir solamente si una pareja corresponde a un bloqueo.
-    let activos = []
-    if (guardar) {
-        try { activos = lista(readDB()).map(([jid, data]) => rids(jid, data)) }
-        catch (error) { console.warn('[BLACKLIST ALIAS]', error.message) }
-    }
+    const pares = []
     for (const p of meta.participants) {
         const par = pids(p)
         if (!valid(par) || par.length !== 2) continue
         try {
             recordarPar(par[0], par[1])
-            if (activos.some(refs => same(refs, par))) persistirBloqueoConfirmado(par)
-        }
-        catch (error) {
+            if (guardar) pares.push(par)
+        } catch (error) {
             console.warn('[BLACKLIST IDENTIDAD]', error.message)
         }
+    }
+    if (!pares.length) return
+    try {
+        await transaccion(async () => {
+            const db = readDB()
+            const activos = lista(db).map(([jid, data]) => rids(jid, data))
+            let cambio = false
+            for (const par of pares) {
+                if (!activos.some(refs => same(refs, par))) continue
+                try {
+                    if (combinarAliases(db, par)) cambio = true
+                } catch (error) {
+                    console.warn('[BLACKLIST ALIAS]', error.message)
+                }
+            }
+            if (cambio) await saveDB(db)
+        })
+    } catch (error) {
+        console.warn('[BLACKLIST ALIAS]', error.message)
     }
 }
 
@@ -556,28 +616,23 @@ function readDB() {
     }
 }
 
-function saveDB(data) {
-    fs.mkdirSync(path.dirname(FILE), {
-        recursive: true
-    })
+async function saveDB(data) {
+    await fs.promises.mkdir(path.dirname(FILE), { recursive: true })
 
     if (fs.existsSync(FILE)) {
         readDB()
-        fs.copyFileSync(FILE, FILE + '.bak.tmp')
-        fs.chmodSync(FILE + '.bak.tmp', 0o600)
-        fs.renameSync(FILE + '.bak.tmp', FILE + '.bak')
+        await fs.promises.copyFile(FILE, FILE + '.bak.tmp')
+        await fs.promises.chmod(FILE + '.bak.tmp', 0o600)
+        await fs.promises.rename(FILE + '.bak.tmp', FILE + '.bak')
     }
-    fs.writeFileSync(
-        FILE + '.tmp',
-        JSON.stringify(data, null, 2),
-        { mode: 0o600 }
-    )
 
-    fs.renameSync(
-        FILE + '.tmp',
-        FILE
-    )
+    await writeFileAtomic(FILE, JSON.stringify(data, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+        fsync: true
+    })
 }
+
 
 const lista = db =>
     Object.entries(db).filter(
@@ -637,48 +692,27 @@ function buscar(db, refs) {
 // 💾 GUARDAR ALIAS SIN REACTIVAR BLOQUEOS
 // ============================================================
 
-function guardarAliases(refs) {
-    const db = readDB()
-
+function combinarAliases(db, refs) {
     const found = buscar(db, refs)
-
-    if (!found.hits.length) return
-
+    if (!found.hits.length) return false
     const [key, registro] = found.hits[0]
-
     if (found.hits.length === 1 && Array.isArray(registro.aliases) &&
-        registro.aliases.length === found.a.length && found.a.every(j => registro.aliases.includes(j))) return
-    db[key] = {
-        ...registro,
-        aliases: found.a
-    }
+        registro.aliases.length === found.a.length && found.a.every(j => registro.aliases.includes(j))) return false
 
+    db[key] = { ...registro, aliases: found.a }
     for (const [other] of found.hits) {
-        if (other !== key) {
-            db[other].banned = false
-        }
+        if (other !== key) db[other].banned = false
     }
-
-    saveDB(db)
+    return true
 }
 
-// Solo se persiste una pareja autenticada cuando corresponde a un bloqueo activo.
-// No crea registros de usuarios comunes ni reactiva bloqueos liberados.
-function persistirBloqueoConfirmado(par) {
-    if (!valid(par) || par.length !== 2) return false
-    try {
+async function guardarAliases(refs) {
+    return transaccion(async () => {
         const db = readDB()
-        const found = buscar(db, par)
-        if (!found.hits.length) return false
-        const nuevo = found.hits.length > 1 || found.hits.some(([jid, data]) =>
-            par.some(id => !rids(jid, data).includes(id))
-        )
-        if (nuevo) guardarAliases(par)
-        return nuevo
-    } catch (error) {
-        console.warn('[BLACKLIST ALIAS]', error.message)
-        return false
-    }
+        if (!combinarAliases(db, refs)) return false
+        await saveDB(db)
+        return true
+    })
 }
 
 // ============================================================
@@ -771,7 +805,7 @@ async function metadata(conn, chat) {
             CONFIG.timeoutMetadata
         )
     )
-    aprenderMetadata(meta, autorizado(chat))
+    await aprenderMetadata(meta, autorizado(chat))
     return meta
 }
 
@@ -1195,22 +1229,32 @@ async function actualizarMotivo(conn, m, input) {
         return enviar(conn, m.chat, '⚠️ Uso: .motivo 21 nuevo motivo')
     }
 
-    const db = readDB()
-    const item = lista(db)[Number(match[1]) - 1]
+    // Capturar la identidad de la fila antes de esperar el mutex.
+    // Si otra liberación renumera la lista, no editar a otra persona.
+    const item = lista(readDB())[Number(match[1]) - 1]
     if (!item) return enviar(conn, m.chat, '⚠️ Registro inexistente. Consultá .vln.')
+    const objetivo = rids(...item)
+    const actualizado = await transaccion(async () => {
+        const db = readDB()
+        const found = buscar(db, objetivo)
+        if (!found.hits.length) return null
 
-    const [jid, registro] = item
-    const anterior = motivo(registro.reason)
-    const nuevo = motivo(match[2])
-    const found = buscar(db, rids(jid, registro))
-    for (const [key, data] of found.hits) {
-        db[key] = { ...data, reason: nuevo }
-    }
-    saveDB(db)
+        const [jid, registro] = found.hits[0]
+        const anterior = motivo(registro.reason)
+        const nuevo = motivo(match[2])
+        for (const [key, data] of found.hits) {
+            db[key] = { ...data, reason: nuevo }
+        }
+        await saveDB(db)
 
-    for (const tarea of mem.revisiones.values()) {
-        if (same(tarea.refs, found.a)) tarea.reason = nuevo
-    }
+        for (const tarea of mem.revisiones.values()) {
+            if (same(tarea.refs, found.a)) tarea.reason = nuevo
+        }
+
+        return { jid, anterior, nuevo }
+    })
+    if (!actualizado) return enviar(conn, m.chat, '⚠️ Registro inexistente. Consultá .vln.')
+    const { jid, anterior, nuevo } = actualizado
 
     await enviar(conn, m.chat, panel(
         '📝 *MOTIVO ACTUALIZADO*',
@@ -1223,6 +1267,7 @@ async function liberar(
     m,
     input
 ) {
+    const orden = ++mem.ordenLN
     let db = readDB()
 
     const selected = seleccionar(
@@ -1243,6 +1288,7 @@ async function liberar(
     }
 
     let refs = selected.refs
+    marcarLiberacionLN(refs, orden)
 
     // 🚀 Primera búsqueda:
     // exclusivamente en la base de datos.
@@ -1317,55 +1363,43 @@ async function liberar(
         }
     }
 
-    // Volver a leer antes de modificar.
-    // Evita sobrescribir cambios recientes.
+    // Ninguna consulta de red dentro de la transacción.
+    // Se comprueba de nuevo la lista y se cancelan las altas anteriores.
+    const liberado = await transaccion(async () => {
+        db = readDB()
+        found = buscar(db, refs)
+        marcarLiberacionLN(found.hits.length ? found.a : refs, orden)
+        if (!found.hits.length) return null
 
-    db = readDB()
+        const jid = found.hits[0][0]
+        for (const [key, data] of found.hits) {
+            db[key] = {
+                ...data,
+                banned: false,
+                removedAt: Date.now(),
+                removedBy: m.sender
+            }
+        }
 
-    found = buscar(db, refs)
+        await saveDB(db)
+        if (!lista(db).length) {
+            mem.pendientesIdentidad.clear()
+            mem.pendientesAuto.clear()
+            mem.pendientesSaturados = false
+            guardarPendientesDisco()
+        }
+        cancelarPendientes(found.a)
+        return { jid }
+    })
 
-    if (!found.hits.length) {
-        await enviar(
-            conn,
-            m.chat,
-            paused()
-                ? '⚠️ No encontré una coincidencia local. Usá .vln y liberá por el número de la lista.'
-                : 'ℹ️ No encontré al usuario en la lista negra. Si usa otro LID, probá con .vln y su número de registro.'
-        )
-
+    if (!liberado) {
+        await enviar(conn, m.chat, paused()
+            ? '⚠️ No encontré una coincidencia local. Usá .vln y liberá por el número de la lista.'
+            : 'ℹ️ No hay un bloqueo activo para esa identidad. Las altas anteriores que coincidan con esa identidad quedan canceladas.')
         return
     }
-
-    const jid = found.hits[0][0]
-
-    // No hay consultas a WhatsApp entre
-    // la lectura y el guardado.
-
-    for (const [key, data] of found.hits) {
-        db[key] = {
-            ...data,
-            banned: false,
-            removedAt: Date.now(),
-            removedBy: m.sender
-        }
-    }
-
-    saveDB(db)
-    if (!lista(db).length) {
-        mem.pendientesIdentidad.clear()
-        mem.pendientesAuto.clear()
-        mem.pendientesSaturados = false
-        guardarPendientesDisco()
-    }
-
-    // Cancelar expulsiones que todavía
-    // no se hayan ejecutado.
-
-    cancelarPendientes(found.a)
-
-    console.log(
-        '[BLACKLIST] Usuario liberado correctamente.'
-    )
+    const { jid } = liberado
+    console.log('[BLACKLIST] Usuario liberado correctamente.')
 
     const enviado = await enviar(
         conn,
@@ -1394,35 +1428,44 @@ async function liberar(
 // ============================================================
 
 async function limpiarLista(conn, m) {
-    const db = readDB()
-    const list = lista(db)
-
-    for (const [, data] of list) {
-        data.banned = false
-        data.removedAt = Date.now()
-        data.removedBy = m.sender
+    const orden = ++mem.ordenLN
+    // Cancelar altas que comenzaron antes de este vaciado.
+    for (const prep of mem.preparacionesLN) {
+        if (prep.orden < orden) prep.cancelada = true
     }
+    const list = await transaccion(async () => {
+        const db = readDB()
+        const list = lista(db)
 
-    saveDB(db)
+        for (const [, data] of list) {
+            data.banned = false
+            data.removedAt = Date.now()
+            data.removedBy = m.sender
+        }
 
-    mem.cola.clear()
-    mem.ingresos.clear()
-    programarIngresos()
-    mem.pendientesIdentidad.clear()
-    mem.pendientesAuto.clear()
-    mem.pendientesSaturados = false
-    guardarPendientesDisco()
+        await saveDB(db)
 
-    for (const item of mem.revisiones.values()) {
-        item.cancelado = true
-    }
+        mem.cola.clear()
+        mem.ingresos.clear()
+        programarIngresos()
+        mem.pendientesIdentidad.clear()
+        mem.pendientesAuto.clear()
+        mem.pendientesSaturados = false
+        guardarPendientesDisco()
 
-    mem.revisiones.clear()
-    mem.intentos.clear()
+        for (const item of mem.revisiones.values()) {
+            item.cancelado = true
+        }
 
-    console.log(
-        `[BLACKLIST] ${list.length} registros liberados.`
-    )
+        mem.revisiones.clear()
+        mem.intentos.clear()
+
+        console.log(
+            `[BLACKLIST] ${list.length} registros liberados.`
+        )
+
+        return list
+    })
 
     const enviado = await enviar(
         conn,
@@ -1534,26 +1577,27 @@ async function kickUser(
             return 'fallo'
         }
 
-        guardarAliases(a)
+        await guardarAliases(a)
 
         // Verificación final justo antes
         // de solicitar la expulsión.
 
         let motivoConfirmado = motivo(registro[1].reason)
-        const result = await api(() => {
-            const actual = buscar(readDB(), a).hits[0]
-            if (!autorizado(chat) || !actual) {
-                return {
-                    liberado: true
-                }
-            }
+        const result = await api(async () => {
+            const decision = await transaccion(() => {
+                const actual = buscar(readDB(), a).hits[0]
+                if (!autorizado(chat) || !actual) return { liberado: true }
+                motivoConfirmado = motivo(actual[1].reason)
 
-            motivoConfirmado = motivo(actual[1].reason)
-            return conn.groupParticipantsUpdate(
-                chat,
-                [user],
-                'remove'
-            )
+                // Iniciar la solicitud mientras se verifica el registro.
+                // Devolver un objeto, no la promesa directamente: el mutex
+                // se libera antes de esperar la respuesta de WhatsApp.
+                const operacion = Promise.resolve(conn.groupParticipantsUpdate(chat, [user], 'remove'))
+                operacion.catch(() => {})
+                return { operacion }
+            })
+            if (decision.liberado) return decision
+            return decision.operacion
         })
 
         if (result?.liberado) {
@@ -1744,7 +1788,7 @@ async function revisarGrupos(
         return resultado
     }
 
-    guardarAliases(identidad)
+    await guardarAliases(identidad)
 
     // Segunda revisión:
     // aplicar expulsiones verificadas.
@@ -1973,188 +2017,207 @@ async function bloquear(
         return
     }
 
-    let refs = await resolver(
-        conn,
-        selected.refs
-    )
-
-    const meta = await metadata(
-        conn,
-        m.chat
-    )
-
-    const p = persona(meta, refs)
-
-    if (p) {
-        refs = await resolver(
+    if (mem.preparacionesLN.size >= CONFIG.maxCola) {
+        return enviar(conn, m.chat, '⏳ Hay demasiadas altas en preparación. Probá más tarde.')
+    }
+    const prep = { orden: ++mem.ordenLN, refs: selected.refs, cancelada: false }
+    mem.preparacionesLN.add(prep)
+    try {
+        let refs = await resolver(
             conn,
-            ids(refs, pids(p))
-        )
-    }
-
-    const actor = await resolver(
-        conn,
-        senderIds(m)
-    )
-
-    const actorP = persona(
-        meta,
-        actor
-    )
-
-    if (
-        !actorP ||
-        same(
-            refs,
-            ids(actor, pids(actorP))
-        ) ||
-        await protegido(
-            conn,
-            meta,
-            p,
-            refs
-        )
-    ) {
-        await enviar(
-            conn,
-            m.chat,
-            '⛔ Usuario protegido.'
+            selected.refs
         )
 
-        return
-    }
-
-    // Lectura actualizada después de
-    // todas las operaciones asíncronas.
-
-    const db = readDB()
-
-    const found = buscar(
-        db,
-        refs
-    )
-
-    const jid =
-        found.hits[0]?.[0] ||
-        found.a.find(
-            j => j.endsWith('@s.whatsapp.net')
-        ) ||
-        found.a[0]
-
-    const reason = found.hits.length
-        ? motivo(found.hits[0][1].reason)
-        : motivo(selected.reason)
-
-    // Comprobar nuevamente los alias
-    // incorporados desde la base local.
-
-    if (!same(refs, found.a)) {
-        throw Error(
-            'No se pudo verificar la identidad'
-        )
-    }
-
-    if (
-        found.a.some(id => !refs.includes(id))
-    ) {
-        throw Error(
-            'Existen alias adicionales sin verificar'
-        )
-    }
-
-    db[jid] = {
-        ...db[jid],
-        banned: true,
-        reason,
-        addedBy:
-            found.hits[0]?.[1]?.addedBy ||
-            m.sender,
-        addedAt:
-            found.hits[0]?.[1]?.addedAt ||
-            Date.now(),
-        aliases: found.a
-    }
-
-    for (const [key] of found.hits) {
-        if (key !== jid) {
-            db[key].banned = false
+        if (altaCancelada(prep, refs)) {
+            return enviar(conn, m.chat, '🕊️ Alta cancelada: se solicitó una liberación posterior.')
         }
-    }
 
-    saveDB(db)
-
-    console.log(
-        '[BLACKLIST] Bloqueo guardado correctamente.'
-    )
-
-    const existente =
-        mem.revisiones.get(jid)
-
-    if (existente) {
-        await enviar(
+        const meta = await metadata(
             conn,
-            m.chat,
-            'ℹ️ El usuario ya está bloqueado y tiene una revisión en curso.'
+            m.chat
         )
 
-        return
-    }
+        const p = persona(meta, refs)
 
-    if (
-        mem.revisiones.size >=
-        CONFIG.maxCola
-    ) {
-        await enviar(
-            conn,
-            m.chat,
-            '⚠️ Bloqueo guardado. Cola de revisión llena; la autoexpulsión seguirá activa.'
-        )
-
-        return
-    }
-
-    const tarea = {
-        conn,
-        chat: m.chat,
-        refs: found.a,
-        jid,
-        reason,
-        tipo: selected.tipo,
-        cancelado: false
-    }
-
-    mem.revisiones.set(
-        jid,
-        tarea
-    )
-
-    await enviar(
-        conn,
-        m.chat,
-        selected.tipo === 'mencion'
-            ? panel(
-                '🚫 *LISTA NEGRA*',
-                `👤 Usuario: ${tag(jid)}
-📝 Motivo: ${reason}
-
-🔒 Usuario agregado a la lista negra.`
+        if (p) {
+            refs = await resolver(
+                conn,
+                ids(refs, pids(p))
             )
-            : panel(
-            '🚫 *BLOQUEO REGISTRADO*',
-            `👤 Usuario: ${tag(jid)}
-${detalleTelefono(found.a)}
-📝 Motivo: ${reason}
+        }
 
-🔒 Usuario agregado a la lista negra.
-🔎 Revisando grupos autorizados...`
-        ),
-        [jid]
-    )
+        if (altaCancelada(prep, refs)) {
+            return enviar(conn, m.chat, '🕊️ Alta cancelada: se solicitó una liberación posterior.')
+        }
 
-    reaccionar(m, '🚫')
+        const actor = await resolver(
+            conn,
+            senderIds(m)
+        )
 
-    iniciarProcesador()
+        const actorP = persona(
+            meta,
+            actor
+        )
+
+        if (
+            !actorP ||
+            same(
+                refs,
+                ids(actor, pids(actorP))
+            ) ||
+            await protegido(
+                conn,
+                meta,
+                p,
+                refs
+            )
+        ) {
+            await enviar(
+                conn,
+                m.chat,
+                '⛔ Usuario protegido.'
+            )
+
+            return
+        }
+
+        // Lectura actualizada después de
+        // todas las operaciones asíncronas.
+
+        const resultado = await transaccion(async () => {
+            const db = readDB()
+
+            const found = buscar(
+                db,
+                refs
+            )
+
+            const jid =
+                found.hits[0]?.[0] ||
+                found.a.find(
+                    j => j.endsWith('@s.whatsapp.net')
+                ) ||
+                found.a[0]
+
+            const reason = found.hits.length
+                ? motivo(found.hits[0][1].reason)
+                : motivo(selected.reason)
+
+            // Comprobar nuevamente los alias
+            // incorporados desde la base local.
+
+            if (!same(refs, found.a)) {
+                throw Error(
+                    'No se pudo verificar la identidad'
+                )
+            }
+
+            if (
+                found.a.some(id => !refs.includes(id))
+            ) {
+                throw Error(
+                    'Existen alias adicionales sin verificar'
+                )
+            }
+
+            if (altaCancelada(prep, found.a)) return { estado: 'cancelada' }
+
+            db[jid] = {
+                ...db[jid],
+                banned: true,
+                reason,
+                addedBy:
+                    found.hits[0]?.[1]?.addedBy ||
+                    m.sender,
+                addedAt:
+                    found.hits[0]?.[1]?.addedAt ||
+                    Date.now(),
+                aliases: found.a
+            }
+
+            for (const [key] of found.hits) {
+                if (key !== jid) {
+                    db[key].banned = false
+                }
+            }
+
+            await saveDB(db)
+
+            console.log(
+                '[BLACKLIST] Bloqueo guardado correctamente.'
+            )
+
+            const existente = mem.revisiones.get(jid)
+            if (existente) return { estado: 'existente' }
+            if (mem.revisiones.size >= CONFIG.maxCola) return { estado: 'llena' }
+
+            const tarea = {
+                conn,
+                chat: m.chat,
+                refs: found.a,
+                jid,
+                reason,
+                tipo: selected.tipo,
+                cancelado: false
+            }
+
+            mem.revisiones.set(
+                jid,
+                tarea
+            )
+
+            return { estado: 'guardado', jid, reason, found, tarea }
+        })
+
+        if (resultado.estado === 'cancelada') {
+            return enviar(conn, m.chat, '🕊️ Alta cancelada: se solicitó una liberación posterior.')
+        }
+        if (resultado.estado === 'existente') {
+            return enviar(conn, m.chat, 'ℹ️ El usuario ya está bloqueado y tiene una revisión en curso.')
+        }
+        if (resultado.estado === 'llena') {
+            return enviar(conn, m.chat, '⚠️ Bloqueo guardado. Cola de revisión llena; la autoexpulsión seguirá activa.')
+        }
+        const { jid, reason, found, tarea } = resultado
+        if (tarea.cancelado || altaCancelada(prep, found.a) || !buscar(readDB(), found.a).hits.length) {
+            iniciarProcesador()
+            return
+        }
+
+        await enviar(
+            conn,
+            m.chat,
+            selected.tipo === 'mencion'
+                ? panel(
+                    '🚫 *LISTA NEGRA*',
+                    `👤 Usuario: ${tag(jid)}
+    📝 Motivo: ${reason}
+
+    🔒 Usuario agregado a la lista negra.`
+                )
+                : panel(
+                '🚫 *BLOQUEO REGISTRADO*',
+                `👤 Usuario: ${tag(jid)}
+    ${detalleTelefono(found.a)}
+    📝 Motivo: ${reason}
+
+    🔒 Usuario agregado a la lista negra.
+    🔎 Revisando grupos autorizados...`
+            ),
+            [jid]
+        )
+
+        if (!tarea.cancelado) {
+            reaccionar(m, '🚫')
+            iniciarProcesador()
+        }
+    } finally {
+        mem.preparacionesLN.delete(prep)
+        depurarLiberacionesLN()
+    }
 }
+
 
 // ============================================================
 // 🆔 DIAGNÓSTICO DE IDENTIDADES PENDIENTES

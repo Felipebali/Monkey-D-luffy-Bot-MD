@@ -1,6 +1,6 @@
 // 📂 plugins/ttp.js
 // ============================================================
-// 🤖 WHATSAPP-BOT — TTP V2.4 EMOJI EDITION
+// 🤖 WHATSAPP-BOT — TTP V2.5 EMOJI EDITION
 // ============================================================
 // ✅ 12 estilos personalizados
 // ✅ Emojis a color con fuente compatible
@@ -38,7 +38,9 @@ const CONFIG = {
     bajaDesenfoque: 1.2
 }
 
-const processing = new Set()
+// Mantener las operaciones activas durante las recargas del plugin.
+const PROCESS_KEY = Symbol.for('whatsapp-bot.ttp.processing')
+const processing = globalThis[PROCESS_KEY] || (globalThis[PROCESS_KEY] = new Set())
 
 // ============================================================
 // 🔤 FUENTE PRINCIPAL

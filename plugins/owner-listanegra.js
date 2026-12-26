@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V5.9 — MUTEX EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.0 — GLOBAL REPORT EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -13,6 +13,7 @@
 // 💾 Pendientes persistentes y mapeos confirmados de la lista negra
 // 🔔 Eventos de ingreso y mapeo PN/LID
 // 🔄 Reintentos de ingreso sin esperar a que el usuario hable
+// 📋 Informe de todos los grupos con JID y LID pendientes
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -54,6 +55,7 @@ const CONFIG = {
     retencionPendientes: 7 * 24 * 60 * 60 * 1000,
     cooldownPendiente: 60000,
     maxDetallePendientes: 15,
+    maxLidsInformeGrupo: 12,
     intentosAviso: 5,
     esperaInformeAvisos: 12000,
     timeoutMetadata: 10000,
@@ -2543,20 +2545,51 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
     }
 }
 
+// Texto de grupo apto para el informe: no altera sus datos en disco.
+function nombreInforme(nombre) {
+    return String(nombre || 'Grupo sin identificar')
+        .replace(/[\r\n\x00-\x1f\u202A-\u202E\u2066-\u2069]/g, ' ')
+        .replace(/[*_~`]/g, '')
+        .trim()
+        .slice(0, 80) || 'Grupo sin identificar'
+}
+
+function lidsInforme(refs) {
+    return ids(refs).filter(id => id.endsWith('@lid'))
+}
+
 function detallePendientes() {
     const items = [...mem.pendientesIdentidad.values()]
     const visibles = items.slice(0, CONFIG.maxDetallePendientes)
-    const listado = visibles.map((item, i) => {
-        const lids = item.refs.filter(ref => ref.endsWith('@lid'))
-        // No publicar números telefónicos ni producir menciones.
-        const ident = lids.length ? lids.map(id => '`' + id + '`').join(' / ') :
-            item.refs.length ? 'PN disponible; LID no proporcionado.' : 'Sin JID válido.'
-        const nombre = String(item.nombre || 'Grupo').replace(/[*_~`@]/g, '').slice(0, 80)
-        return (i+1) + '. *' + nombre + '*\n🆔 ' + ident + '\n⚠️ ' + item.motivo
+    const grupos = new Map()
+
+    for (const item of visibles) {
+        if (!grupos.has(item.chat)) grupos.set(item.chat, [])
+        grupos.get(item.chat).push(item)
+    }
+
+    const listado = [...grupos].map(([chat, registros]) => {
+        const nombre = nombreInforme(registros[0].nombre)
+        const total = items.filter(item => item.chat === chat).length
+        const lineas = [
+            `📍 *${nombre}*`,
+            `🆔 Grupo: \`${chat}\``,
+            `⏳ Pendientes: ${total}`
+        ]
+        for (const [i, item] of registros.entries()) {
+            const lids = lidsInforme(item.refs)
+            const ident = lids.length
+                ? lids.map(id => '`' + id + '`').join(' / ')
+                : item.refs.length ? 'PN disponible; LID no proporcionado.' : 'Sin JID válido.'
+            lineas.push(`${i + 1}. ${ident}\n⚠️ ${item.motivo}`)
+        }
+        if (total > registros.length) lineas.push(`… ${total - registros.length} registros adicionales de este grupo.`)
+        return lineas.join('\n')
     }).join('\n\n')
+
     const extra = items.length - visibles.length
     return (listado || '✅ No quedan identidades pendientes registradas.') +
-        (extra ? '\n\n… y ' + extra + ' registros adicionales.' : '') +
+        (extra ? '\n\n… ' + extra + ' registros no mostrados en este informe.' : '') +
         (mem.pendientesSaturados ? '\n⚠️ Límite de registro alcanzado. Repetí .analizar cuando reduzcas los pendientes.' : '')
 }
 
@@ -3239,20 +3272,67 @@ function activarEventos(conn) {
 // 🔎 .ANALIZAR — REVISIÓN GLOBAL DE GRUPOS
 // ============================================================
 
+// Un único bloque por cada grupo autorizado, también si la consulta
+// no llegó a ejecutarse. Solo mostrar LID de identidades pendientes;
+// no publicar números telefónicos ni generar menciones en el informe.
+function detalleGrupoAnalisis(d, i) {
+    const correcto = d.completo && !d.fallos && !d.pendientes && d.admin === 'sí'
+    const estado = !d.intentado ? '⚪' : !d.consultado ? '🔴' : correcto ? '🟢' : '🟡'
+    const lineas = [
+        `${estado} *${i + 1}. ${nombreInforme(d.nombre)}*`,
+        `🆔 Grupo: \`${d.chat}\``
+    ]
+
+    if (!d.consultado) {
+        lineas.push(d.intentado ? '⚠️ No se pudieron consultar los participantes.' : '⏸️ Sin revisar en este análisis.')
+        if (d.fallos) lineas.push(`❌ Fallos: ${d.fallos}`)
+        return lineas.join('\n')
+    }
+
+    lineas.push(
+        `👥 Verificadas: ${d.verificados}/${d.total} | Pendientes: ${d.pendientes}`,
+        `🛡️ Bot admin: ${d.admin} | Fallos: ${d.fallos}`,
+        `🔍 Coincidencias: ${d.coincidencias} | Expulsiones: ${d.expulsados}`
+    )
+
+    if (d.pendientes) {
+        const visibles = d.lidsPendientes.slice(0, CONFIG.maxLidsInformeGrupo)
+        if (visibles.length) {
+            lineas.push('🆔 *LID pendientes (sin confirmar):*')
+            for (const id of visibles) lineas.push('  • \`' + id + '\`')
+            const extra = d.lidsPendientes.length - visibles.length
+            if (extra) lineas.push(`  … ${extra} LID adicionales.`)
+        }
+        if (d.pendientesSinLid) {
+            lineas.push(`❔ Sin LID disponible: ${d.pendientesSinLid}`)
+        }
+    }
+
+    // Pendientes de identidad no es lo mismo que una revisión interrumpida.
+    const faltantes = Math.max(0, d.total - d.verificados - d.pendientes)
+    if (faltantes) lineas.push(`⏳ Otros sin verificar: ${faltantes}`)
+
+    return lineas.join('\n')
+}
+
 async function analizarGrupos(conn, origen) {
     const r = { grupos: 0, coincidencias: 0, expulsados: 0,
         sinAdmin: 0, protegidos: 0, fallos: 0, sinResolver: 0,
         liberados: 0, reintentos: 0, incompleto: false }
 
-    const detalles = []
+    const detalles = [...GRUPOS_AUTORIZADOS].map(chat => ({
+        chat, nombre: 'Grupo sin identificar', admin: 'sin verificar',
+        intentado: false, consultado: false, total: 0,
+        verificados: 0, pendientes: 0, fallos: 0, completo: false,
+        coincidencias: 0, expulsados: 0, lidsPendientes: [], pendientesSinLid: 0
+    }))
     const avisos = []
     mem.pendientesSaturados = false
 
-    for (const chat of GRUPOS_AUTORIZADOS) {
+    for (const d of detalles) {
         if (paused()) { r.incompleto = true; break }
-        const d = { chat, nombre: 'Grupo sin identificar', admin: 'sin verificar',
-            verificados: 0, pendientes: 0, fallos: 0, completo: false }
-        detalles.push(d)
+        const chat = d.chat
+        d.intentado = true
         const antes = { ...r }
         const confirmados = []
 
@@ -3260,6 +3340,8 @@ async function analizarGrupos(conn, origen) {
             let meta = await metadata(conn, chat)
             if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
             const originales = meta.participants.slice()
+            d.consultado = true
+            d.total = originales.length
             r.grupos++
             d.nombre = String(meta.subject || 'Grupo').replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 80)
 
@@ -3413,6 +3495,13 @@ async function analizarGrupos(conn, origen) {
                 pendientes = restantes
             }
             r.sinResolver += pendientes.length
+            // Capturar el resultado de esta ronda, no registros viejos del disco.
+            // Aún si el mapeo es ambiguo, estos LID son únicamente diagnósticos.
+            const porParticipante = pendientes.map(p =>
+                lidsInforme(razones.get(p)?.refs || pids(p))
+            )
+            d.lidsPendientes = [...new Set(porParticipante.flat())]
+            d.pendientesSinLid = porParticipante.filter(lids => !lids.length).length
             registrarPendientes(chat, d.nombre, pendientes, razones, primeraCompleta && !paused())
             d.completo = !paused() && d.verificados === originales.length
         } catch (error) {
@@ -3423,6 +3512,8 @@ async function analizarGrupos(conn, origen) {
         } finally {
             d.pendientes = r.sinResolver - antes.sinResolver
             d.fallos = r.fallos - antes.fallos
+            d.coincidencias = r.coincidencias - antes.coincidencias
+            d.expulsados = r.expulsados - antes.expulsados
             if (confirmados.length) {
                 const unicos = [...new Map(confirmados.map(u => [u.jid, u])).values()]
                 const varios = unicos.length > 1
@@ -3438,9 +3529,8 @@ async function analizarGrupos(conn, origen) {
     const gruposSinAdmin = detalles.filter(d => d.admin === 'no').length
     const permisosPendientes = detalles.filter(d => d.admin === 'sin verificar').length
     const verificados = detalles.filter(d => d.completo && !d.fallos && !d.pendientes && d.admin === 'sí').length
-    // Mostrar detalle solo si requiere atención; no repetir IDs de los grupos.
-    const detalle = detalles.filter(d => !d.completo || d.fallos || d.pendientes || d.admin !== 'sí')
-        .map(d => `🟡 *${d.nombre}*\nVerificadas: ${d.verificados} | Pendientes: ${d.pendientes}\nBot admin: ${d.admin} | Fallos: ${d.fallos}`).join('\n\n')
+    // Mostrar los ocho grupos, incluso los verificados y los no consultados.
+    const detalle = detalles.map(detalleGrupoAnalisis).join('\n\n')
 
     if (gruposSinAdmin || permisosPendientes || verificados !== GRUPOS_AUTORIZADOS.size) r.incompleto = true
     if (paused() || r.grupos < GRUPOS_AUTORIZADOS.size || r.fallos || r.sinResolver || r.sinAdmin) r.incompleto = true
@@ -3470,7 +3560,12 @@ async function analizarGrupos(conn, origen) {
 ⏳ Pendientes: ${estado.pendientes}
 ❌ No enviados: ${estado.fallidos}${pieAvisos}
 
-${detalle ? '📋 *GRUPOS QUE REQUIEREN REVISIÓN*\n' + detalle + '\n\n' : ''}${cierre}${pieDiagnostico}`))
+📋 *DETALLE DE LOS GRUPOS* (${detalles.length})
+🟢 Verificado · 🟡 Revisar · 🔴 No consultado · ⚪ Sin revisar
+
+${detalle}
+
+${cierre}${pieDiagnostico}`))
 }
 
 async function solicitarAnalisis(conn, m) {

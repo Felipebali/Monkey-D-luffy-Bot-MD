@@ -1,7 +1,7 @@
 // 📂 plugins/id-lid-owner.js
-// 🧠 ID / LID V2.1 — VERIFIED MEMORY
+// 🧠 ID / LID V2.2 — GROUP DIRECTORY
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
-// .id [@usuario | número | JID | LID] | .lid [usuario]
+// .id [@usuario | número | JID | LID] | .lid [usuario] | .ids <ID de grupo>
 // Solo owners configurados. Sin cambios en la lista negra.
 // Memoria limitada a identidades consultadas y relaciones comprobadas.
 
@@ -849,6 +849,160 @@ async function listarGrupo(conn, m, meta) {
 }
 
 // ============================================================
+// 📋 .IDS — LISTA DEL GRUPO ELEGIDO (SOLO METADATOS DISPONIBLES)
+// ============================================================
+
+function objetivoGrupo(m, text, args) {
+    const entrada = String(
+        text || (Array.isArray(args) ? args.join(' ') : '') ||
+        String(m.text || '').replace(/^[.!/#]?\s*ids(?=\s|$)/i, '')
+    ).trim().toLowerCase()
+
+    // El JID de grupo no es un LID. Permitir el número exacto del
+    // grupo por comodidad, sin convertir un identificador @lid.
+    const chat = !entrada
+        ? m.chat
+        : /^\d+(?:-\d+)?$/.test(entrada)
+            ? entrada + '@g.us'
+            : entrada
+
+    return grupo(chat) && GRUPOS.includes(chat) ? chat : ''
+}
+
+function autorPrivado(m, conn) {
+    const key = m.key || {}
+    const refs = key.fromMe === true
+        ? idsPersona(conn.user)
+        : ids(key.participant, key.participantAlt)
+
+    if (!coherentes(refs)) return ''
+
+    // Elegir solo una dirección del remitente real autenticado.
+    // Nunca usar un número escrito, mencionado o citado en el comando.
+    return refs.find(esPN) || refs.find(esLID) || ''
+}
+
+function generarDirectorio(meta, chat) {
+    const miembros = meta.participants
+    const entradas = miembros.map(p => ({ p, refs: idsPersona(p) }))
+    const apariciones = new Map()
+
+    for (const { refs } of entradas) {
+        for (const ref of refs) {
+            apariciones.set(ref, (apariciones.get(ref) || 0) + 1)
+        }
+    }
+
+    const totales = { pn: 0, lid: 0, ambos: 0, ambiguos: 0 }
+
+    const filas = entradas.map(({ p, refs }, i) => {
+        // No atribuir pares contradictorios a un participante.
+        const conflicto = !coherentes(refs) ||
+            refs.some(id => apariciones.get(id) > 1)
+
+        const pn = conflicto ? '' : refs.find(esPN)
+        const lid = conflicto ? '' : refs.find(esLID)
+
+        if (conflicto) totales.ambiguos++
+        if (pn) totales.pn++
+        if (lid) totales.lid++
+        if (pn && lid) totales.ambos++
+
+        return [
+            `${i + 1}. ${rol(p)}`,
+            'Número: ' + numeroVisible(pn),
+            'PN: ' + (pn || 'No disponible'),
+            'LID: ' + (lid || 'No disponible'),
+            ...(conflicto ? ['Estado: Identidad insuficiente o contradictoria.'] : [])
+        ].join('\n')
+    })
+
+    const fecha = new Date().toLocaleString('es-UY', {
+        timeZone: 'America/Montevideo',
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: false
+    })
+
+    const resumen = [
+        'WHATSAPP-BOT | IDENTIDADES DEL GRUPO',
+        '==================================',
+        'Grupo: ' + limpio(meta.subject),
+        'ID: ' + chat,
+        'Fecha: ' + fecha + ' (Uruguay)',
+        '',
+        'Participantes: ' + miembros.length,
+        'PN disponibles: ' + totales.pn,
+        'LID disponibles: ' + totales.lid,
+        'PN y LID disponibles: ' + totales.ambos,
+        'Registros insuficientes o contradictorios: ' + totales.ambiguos,
+        '',
+        'Fuente: metadatos actuales del grupo.',
+        'No se consultaron mapeos individuales ni se usaron registros privados de otras consultas.',
+        '----------------------------------'
+    ].join('\n')
+
+    return {
+        buffer: Buffer.from(resumen + '\n\n' + filas.join('\n\n'), 'utf8'),
+        totales,
+        total: miembros.length
+    }
+}
+
+async function exportarGrupo(conn, m, chat, estado, groupMetadata) {
+    // El listado se envía únicamente al owner que ejecutó el comando.
+    // No se publica una nómina de miembros en un chat diferente.
+    const destino = autorPrivado(m, conn)
+    if (!destino) return enviar(conn, m, '🔒 No pude confirmar el destinatario privado del informe.')
+
+    const meta = await metadata(conn, chat, estado)
+
+    if (!meta || (meta.id && meta.id !== chat)) {
+        return enviar(conn, m, '⚠️ No se pudieron verificar los participantes del grupo solicitado.')
+    }
+
+    // Volver a comprobar la autorización antes de enviar los datos.
+    if (!(await esOwner(m, conn, groupMetadata, estado))) {
+        return enviar(conn, m, '🔒 Acceso denegado.')
+    }
+
+    const informe = generarDirectorio(meta, chat)
+    const caption = [
+        '📋 *IDENTIDADES DEL GRUPO*',
+        '👥 ' + limpio(meta.subject),
+        '🆔 ' + '`' + chat + '`',
+        '',
+        'Participantes: ' + informe.total,
+        'PN disponibles: ' + informe.totales.pn,
+        'LID disponibles: ' + informe.totales.lid,
+        'PN + LID: ' + informe.totales.ambos,
+        '',
+        '🔒 Informe privado. Solo datos disponibles en el grupo.'
+    ].join('\n')
+
+    try {
+        await conn.sendMessage(destino, {
+            document: informe.buffer,
+            mimetype: 'text/plain',
+            fileName: 'identidades-' + chat.split('@')[0] + '.txt',
+            caption
+        })
+    } catch (error) {
+        if (rate(error)) marcarPausa(estado)
+        console.warn('[ID/LID V2.2] Informe privado no enviado.')
+        return enviar(conn, m, '⚠️ No pude enviarte el informe por privado. No se publicó ningún dato en el grupo.')
+    }
+
+    // Nunca repetir la entrega si solamente falla la confirmación.
+    if (destino !== m.chat) {
+        try {
+            await enviar(conn, m, '✅ Lista de participantes enviada por privado.')
+        } catch (error) {
+            if (rate(error)) marcarPausa(estado)
+        }
+    }
+}
+
+// ============================================================
 // ⚙️ ÚNICO HANDLER: ambos comandos se cargan correctamente.
 // ============================================================
 
@@ -856,7 +1010,7 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
     if (!conn || !m.chat) return
     activarEventos(conn)
     const cmd = String(command || '').toLowerCase()
-    if (!['id', 'lid'].includes(cmd)) return
+    if (!['id', 'lid', 'ids'].includes(cmd)) return
 
     const estado = memoria(conn)
 
@@ -865,11 +1019,20 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
     }
 
     const esGrupo = grupo(m.chat)
-    if (cmd === 'lid' && !esGrupo) {
-        return enviar(conn, m, '⚠️ El comando .lid funciona en grupos.')
+    if (['lid', 'ids'].includes(cmd) && !esGrupo) {
+        return enviar(conn, m, '⚠️ Este comando funciona en grupos.')
     }
 
-    const target = objetivo(m, conn, text, args, cmd)
+    const chatIds = cmd === 'ids' ? objetivoGrupo(m, text, args) : ''
+
+    if (cmd === 'ids' && !chatIds) {
+        return enviar(conn, m,
+            '⚠️ El ID debe corresponder a uno de los seis grupos autorizados.\n' +
+            'Ejemplo: .ids ' + GRUPOS[0] + '\n' +
+            'Los grupos usan @g.us, no @lid.')
+    }
+
+    const target = cmd === 'ids' ? null : objetivo(m, conn, text, args, cmd)
 
     if (target && !target.id) {
         return enviar(conn, m, '⚠️ Número o identificador inválido.\nEjemplo: .id +59899123456')
@@ -879,7 +1042,9 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
         return enviar(conn, m, '⏳ WhatsApp limitó las consultas. Probá más tarde.')
     }
 
-    const clave = target?.id ? 'buscar:' + target.id : cmd + ':' + m.chat
+    const clave = cmd === 'ids'
+        ? 'ids:' + chatIds + ':' + autorPrivado(m, conn)
+        : target?.id ? 'buscar:' + target.id : cmd + ':' + m.chat
     if (estado.pendientes.has(clave)) return enviar(conn, m, '⏳ Esa consulta ya está en curso.')
     if (estado.cola.size + estado.cola.pending >= CONFIG.maxCola) {
         return enviar(conn, m, '⏳ Hay varias consultas en espera. Probá más tarde.')
@@ -893,6 +1058,10 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
             }
             if (estado.pausa > Date.now()) {
                 return enviar(conn, m, '⏳ WhatsApp limitó las consultas. Probá más tarde.')
+            }
+
+            if (cmd === 'ids') {
+                return exportarGrupo(conn, m, chatIds, estado, groupMetadata)
             }
 
             if (target?.id) {
@@ -933,7 +1102,7 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
         })
     } catch (error) {
         if (rate(error)) marcarPausa(estado)
-        console.warn('[ID/LID V2.1] Consulta no completada.')
+        console.warn('[ID/LID V2.2] Consulta no completada.')
         await enviar(conn, m, '⚠️ No se pudo completar la consulta.')
     } finally {
         estado.pendientes.delete(clave)
@@ -948,8 +1117,8 @@ handler.before = function (m, { conn } = {}) {
     return false
 }
 
-handler.command = /^(id|lid)$/i
-handler.help = ['id', 'id @usuario', 'id +número', 'lid']
+handler.command = /^(id|lid|ids)$/i
+handler.help = ['id', 'id @usuario', 'id +número', 'lid', 'ids ID del grupo']
 handler.tags = ['owner', 'info']
 // Validación de owners exactos dentro del handler para admitir LID sin
 // depender de coincidencias parciales del dispatcher.

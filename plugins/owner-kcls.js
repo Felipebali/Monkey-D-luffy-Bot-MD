@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V2.1 — PN/LID FIX
+// 🤖 WHATSAPP-BOT — KICKLID V2.2 — OWNER PN/LID FIX
 // .kc = grupo actual | .ls = siete grupos
 // Basado en BLACKLIST V3.7 — sin bloqueo permanente
 
@@ -139,7 +139,9 @@ function persona(meta, refs) {
 
 // Solo completar con equivalencias confirmadas, si fuera necesario.
 const ALIAS_PROTEGIDOS = [
-  // ['NUMERO@s.whatsapp.net', 'LID@lid']
+  // Equivalencias PN/LID confirmadas por el responsable del bot.
+  ['59892771455@s.whatsapp.net', '226122126069983@lid'],
+  ['59893473187@s.whatsapp.net', '175626212348097@lid']
 ]
 
 function ownersConfigurados() {
@@ -149,12 +151,50 @@ function ownersConfigurados() {
 
   if (!raw.length) throw Error('Configuración de owners no disponible')
 
-  return raw.map(o => {
+  const pares = ALIAS_PROTEGIDOS.map(par => checked(ids(par)))
+  const pnConocidos = new Set(
+    pares.flat().filter(j => j.endsWith('@s.whatsapp.net'))
+  )
+  const lidConocidos = new Set(
+    pares.flat().filter(j => j.endsWith('@lid'))
+  )
+
+  const unicos = new Map()
+
+  for (const o of raw) {
     const v = Array.isArray(o) ? o[0] : o
-    return checked(typeof v === 'object' && v
-      ? ids(pids(v), v.number, v.numero)
-      : ids(v))
-  })
+    let refs
+
+    if (typeof v === 'object' && v) {
+      refs = checked(ids(pids(v), v.number, v.numero))
+
+    } else if (typeof v === 'string' && /^\d+$/.test(v.trim())) {
+      const pn = normalize(v)
+      const lid = normalize(v, 'lid')
+
+      // Un LID sin sufijo NO debe convertirse en PN si
+      // corresponde a una equivalencia confirmada.
+      if (pnConocidos.has(pn) && lidConocidos.has(lid)) {
+        throw Error('Owner ambiguo: configurá el sufijo del identificador')
+      }
+
+      refs = checked([lidConocidos.has(lid) ? lid : pn])
+
+    } else {
+      refs = checked(ids(v))
+    }
+
+    // Unificar las entradas PN y LID de una misma persona.
+    refs = checked(ids(
+      refs,
+      pares.filter(par => same(par, refs))
+    ))
+
+    const clave = [...refs].sort().join('|')
+    unicos.set(clave, refs)
+  }
+
+  return [...unicos.values()]
 }
 
 // Buscar equivalencias en grupos compartidos, como BLACKLIST.

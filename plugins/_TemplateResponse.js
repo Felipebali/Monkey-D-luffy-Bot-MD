@@ -1,11 +1,12 @@
-// WHATSAPP-BOT — BOTONES V1.0
-// Baileys 7.2.4 / Node.js 24 / ESM
+// WHATSAPP-BOT — BOTONES V1.1
+// Baileys MD / Node.js 24 / ESM
 // Plugin único: transforma m.text en handler.all y conserva la clave real.
 // No emite messages.upsert, no llama plugins directamente.
 
 import { randomBytes } from 'node:crypto'
 import { LRUCache } from 'lru-cache'
 import { z } from 'zod'
+import * as baileys from '@whiskeysockets/baileys'
 
 const TTL = 3 * 60 * 1000
 const MAX_ACTIVE = 500
@@ -153,15 +154,84 @@ function validCommand(value, prefix) {
     /^[.!/#]{1,4}$/.test(prefix)
 }
 
+// Envío nativo: no utiliza replyButtons ni el preparador de archivos.
+// Resuelve exports de forks ESM y CommonJS compatibles.
+const api = name => baileys[name] ?? baileys.default?.[name]
+
+export async function crearMensajeInteractivo(conn, chat, { body, footer, buttons, mode = 'native' }) {
+  const generate = api('generateWAMessageFromContent')
+  const proto = api('proto')
+  if (typeof generate !== 'function' || !proto?.Message || !conn?.user?.id) {
+    throw Error('BOTONES_API_NATIVA_NO_DISPONIBLE')
+  }
+  if (typeof conn.relayMessage !== 'function') throw Error('BOTONES_RELAY_NO_DISPONIBLE')
+
+  const interactive = {
+    body: { text: body },
+    ...(footer ? { footer: { text: footer } } : {}),
+    nativeFlowMessage: {
+      messageVersion: 1,
+      buttons: buttons.map(({ id, text }) => ({
+        name: 'quick_reply',
+        buttonParamsJson: JSON.stringify({ display_text: text, id })
+      }))
+    }
+  }
+  const content = {
+    interactiveMessage: interactive,
+    messageContextInfo: {
+      messageSecret: randomBytes(32),
+      ...(mode === 'compat' ? { deviceListMetadata: {}, deviceListMetadataVersion: 2 } : {})
+    }
+  }
+  // Algunos forks antiguos esperan un contenedor viewOnce para mostrar
+  // tarjetas interactivas. Solo envía texto y botones, no media efímera.
+  const message = mode === 'compat'
+    ? { viewOnceMessage: { message: content } }
+    : content
+  const sent = await generate(chat, proto.Message.fromObject(message), {
+    userJid: conn.user.id
+  })
+
+  if (!sent?.key?.id || sent.key.remoteJid !== chat || !sent.message) {
+    throw Error('BOTONES_GENERACION_INVALIDA')
+  }
+  const actual = mode === 'compat'
+    ? sent.message.viewOnceMessage?.message?.interactiveMessage
+    : sent.message.interactiveMessage
+  const nativeButtons = actual?.nativeFlowMessage?.buttons
+  if (!Array.isArray(nativeButtons) || nativeButtons.length !== buttons.length ||
+      !nativeButtons.every((button, i) => {
+        try {
+          return button.name === 'quick_reply' &&
+            JSON.parse(button.buttonParamsJson).id === buttons[i].id
+        } catch { return false }
+      })) throw Error('BOTONES_PROTO_NO_COMPATIBLE')
+
+  // Es la etiqueta de mensaje interactivo usada por el propio Baileys.
+  // Preferir el constructor del fork cuando esté disponible.
+  const getBizNode = api('getBizNodeForMessage')
+  const biz = (typeof getBizNode === 'function' ? getBizNode(sent.message) : undefined) || {
+    tag: 'biz', attrs: {},
+    content: [{
+      tag: 'interactive', attrs: { type: 'native_flow', v: '1' },
+      content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
+    }]
+  }
+
+  return { sent, additionalNodes: [biz] }
+}
+
 // Los comandos se registran en código del bot. Nunca pasar aquí texto
 // arbitrario aportado por un usuario como nombre de comando.
 export async function enviarBotones(conn, m, {
-  body, footer = '', prefix = '.', choices, minDelayMs = 0
+  body, footer = '', prefix = '.', choices, minDelayMs = 0, mode = 'native'
 }) {
   const chat = String(m?.key?.remoteJid || '')
   const refs = author(m, conn)
   if (!refs.length || !GROUP.test(chat)) throw Error('REMITENTE_NO_VERIFICADO')
-  if (!Array.isArray(choices) || choices.length < 1 || choices.length > 3 ||
+  if (!['native', 'compat'].includes(mode) ||
+      !Array.isArray(choices) || choices.length < 1 || choices.length > 3 ||
       typeof body !== 'string' || !body.trim() || body.length > 1200 ||
       typeof footer !== 'string' || footer.length > 100 ||
       !Number.isInteger(minDelayMs) || minDelayMs < 0 || minDelayMs > 10000 ||
@@ -191,13 +261,17 @@ export async function enviarBotones(conn, m, {
   })
 
   try {
-    // La API nativa local de Baileys 7.2.4 convierte replyButtons a quick_reply.
-    const sent = await conn.sendMessage(chat, {
-      replyButtons: { body, footer, buttons }
+    const { sent, additionalNodes } = await crearMensajeInteractivo(conn, chat, {
+      body, footer, buttons, mode
     })
-    if (!sent?.key?.id) throw Error('BOTONES_NO_CONFIRMADOS')
     if (mem.sessions.get(session.key) !== session) throw Error('BOTONES_REEMPLAZADOS')
+    // No vuelve a enviar si falla el transporte: se desconoce si llegó.
     session.sentId = sent.key.id
+    await conn.relayMessage(chat, sent.message, {
+      messageId: sent.key.id,
+      additionalNodes
+    })
+    if (mem.sessions.get(session.key) !== session) throw Error('BOTONES_REEMPLAZADOS')
     session.ready = true
     return sent
   } catch (error) {
@@ -223,7 +297,7 @@ export async function manejarRespuestasBotones(conn, m) {
   // Un botón desconocido no puede convertirse en comando por el texto visible.
   m.text = ''
   const refuse = (reason = 'NO_VALIDADA') => {
-    console.log('[BOTONES V1.0] Respuesta no utilizada | tipo:', response.tipo, '| causa:', reason)
+    console.log('[BOTONES V1.1] Respuesta no utilizada | tipo:', response.tipo, '| causa:', reason)
     return remember(m, { stop: true }).stop
   }
   if (!response.id || m.isBaileys || !m.key?.id) return refuse('FORMATO_O_ID_NO_VALIDO')
@@ -259,7 +333,7 @@ export async function manejarRespuestasBotones(conn, m) {
   // El dispatcher decide permisos, ban, modo admin, cooldown y comando.
   m.text = action.command
   remember(m, { stop: false, command: action.command, tipo: response.tipo })
-  console.log('[BOTONES V1.0] Respuesta validada:', response.tipo)
+  console.log('[BOTONES V1.1] Respuesta validada:', response.tipo)
   return false
 }
 
@@ -288,7 +362,7 @@ const handler = async (m, { conn, command, usedPrefix = '.', args = [], isROwner
     if (!action || !choice || action.command !== usedPrefix + 'testbotonresultado ' + args[0]) {
       return // El comando interno no se ejecuta manualmente.
     }
-    console.log('[TESTBOTONES V1.0] Éxito | tipo:', action.tipo)
+    console.log('[TESTBOTONES V1.1] Éxito | tipo:', action.tipo)
     return conn.sendMessage(m.chat, {
       text: '╭─〔 ✅ *PRUEBA SUPERADA* 〕\n' +
         '│ Elegiste: ' + choice + '\n' +
@@ -297,6 +371,7 @@ const handler = async (m, { conn, command, usedPrefix = '.', args = [], isROwner
     })
   }
 
+  const mode = String(args[0] || '').toLowerCase() === 'compat' ? 'compat' : 'native'
   try {
     await enviarBotones(conn, m, {
       body: '╭─〔 🧪 *PRUEBA DE BOTONES* 〕\n' +
@@ -306,9 +381,10 @@ const handler = async (m, { conn, command, usedPrefix = '.', args = [], isROwner
       footer: 'WHATSAPP-BOT · Prueba interactiva',
       prefix: usedPrefix,
       choices,
-      minDelayMs: 3500
+      minDelayMs: 3500,
+      mode
     })
-    console.log('[TESTBOTONES V1.0] Menú enviado; esperando respuesta real.')
+    console.log('[TESTBOTONES V1.1] Relay completado | modo:', mode, '| esperando respuesta real.')
   } catch (error) {
     const status = Number(error?.output?.statusCode || error?.statusCode) || 0
     const detail = String(error?.message || error?.name || 'Error')
@@ -318,7 +394,7 @@ const handler = async (m, { conn, command, usedPrefix = '.', args = [], isROwner
       .replace(/[\r\n\x00-\x1f]/g, ' ')
       .replace(/[a-z0-9_+/=-]{40,}/gi, '[VALOR]')
       .slice(0, 140)
-    console.warn('[TESTBOTONES V1.0] No se pudo enviar | estado:', status || 'sin código',
+    console.warn('[TESTBOTONES V1.1] No se pudo enviar | estado:', status || 'sin código',
       '| error:', detail)
     await conn.sendMessage(m.chat, {
       text: '⚠️ No pude confirmar el envío de los botones. Revisá la consola.'

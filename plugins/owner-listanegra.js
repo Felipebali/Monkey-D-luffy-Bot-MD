@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.0 — GLOBAL REPORT EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.1 — AVISOS VERIFICADOS
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -14,6 +14,7 @@
 // 🔔 Eventos de ingreso y mapeo PN/LID
 // 🔄 Reintentos de ingreso sin esperar a que el usuario hable
 // 📋 Informe de todos los grupos con JID y LID pendientes
+// 📨 Confirmación real de avisos por ACK/recibos, sin envíos duplicados
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -21,6 +22,8 @@ import path from 'node:path'
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max'
 import { Mutex } from 'async-mutex'
 import writeFileAtomic from 'write-file-atomic'
+import * as baileys from '@whiskeysockets/baileys'
+import { randomBytes } from 'node:crypto'
 
 // ============================================================
 // ⚙️ GRUPOS AUTORIZADOS
@@ -56,7 +59,11 @@ const CONFIG = {
     maxDetallePendientes: 15,
     maxLidsInformeGrupo: 12,
     intentosAviso: 5,
-    esperaInformeAvisos: 12000,
+    esperaInformeAvisos: 16000,
+    esperaAvisoPostExpulsion: 1800,
+    timeoutAvisoEnvio: 15000,
+    timeoutAvisoAck: 12000,
+    timeoutAvisoRecibo: 22000,
     timeoutMetadata: 10000,
     cooldownIntento: 60000,
     maxCola: 500,
@@ -814,8 +821,10 @@ async function metadata(conn, chat) {
 // 🎨 MENSAJES
 // ============================================================
 
-const tag = jid =>
-    '@' + String(jid).split('@')[0]
+const tag = jid => {
+    const id = normalize(jid)
+    return id ? '@' + id.split('@')[0] : 'Identidad no disponible'
+}
 
 const motivo = text =>
     String(text || '')
@@ -871,14 +880,237 @@ async function enviar(
     }
 }
 
+// ============================================================
+// 📡 AVISOS DE EXPULSIÓN: CONFIRMACIÓN REAL DE TRANSPORTE
+// ============================================================
+// sendMessage puede crear una copia local aunque el servidor no acepte
+// el mensaje. Solo se confirma el aviso por eventos del ID real de envío.
+// No se reintenta un envío cuyo resultado sigue siendo desconocido.
+
+function idAviso(conn) {
+    const generar = baileys.generateMessageIDV2 || baileys.default?.generateMessageIDV2 ||
+        baileys.generateMessageID || baileys.default?.generateMessageID
+    try {
+        if (typeof generar === 'function') {
+            const id = generar(conn.user?.id)
+            if (typeof id === 'string' && id) return id
+        }
+    } catch {}
+    return randomBytes(16).toString('hex').toUpperCase()
+}
+
+function escucharAviso(emitter, event, listener) {
+    const off = emitter?.off || emitter?.removeListener
+    if (typeof emitter?.on !== 'function' || typeof off !== 'function') return null
+    try {
+        emitter.on(event, listener)
+        return () => { try { off.call(emitter, event, listener) } catch {} }
+    } catch { return null }
+}
+
+function codigoAviso(error) {
+    return Number(error?.output?.statusCode || error?.response?.status ||
+        error?.statusCode || error?.status || error?.code) || 0
+}
+
+function detalleErrorAviso(error) {
+    return String(error?.message || error?.name || 'Error')
+        .replace(/https?:\/\/[^\s]+/gi, '[URL]')
+        .replace(/\d{7,}/g, '[ID]')
+        .replace(/[\x00-\x1f]/g, ' ')
+        .replace(/[a-z0-9_+=/-]{40,}/gi, '[VALOR]')
+        .slice(0, 150)
+}
+
+function observarAviso(conn, chat, messageId, item) {
+    let target = messageId
+    let cerrado = false
+    let resuelto = false
+    let aceptado = false
+    let entregado = false
+    let rechazado = false
+    let timerAck, timerRecibo
+    const removers = []
+    let resolver
+    const resultado = new Promise(resolve => { resolver = resolve })
+    const log = detail => console.log('[BLACKLIST AVISOS V6.1]', detail, '| grupo:', chat)
+    const resolverUnaVez = value => {
+        if (resuelto) return
+        resuelto = true
+        clearTimeout(timerAck)
+        resolver(value)
+    }
+    const cerrar = () => {
+        if (cerrado) return
+        cerrado = true
+        clearTimeout(timerAck)
+        clearTimeout(timerRecibo)
+        for (const off of removers) off()
+    }
+    const coincide = key => key?.id === target &&
+        (!key.remoteJid || key.remoteJid === chat) && key.fromMe !== false
+    const aceptar = () => {
+        if (cerrado || rechazado || aceptado) return
+        aceptado = true
+        item.ack = true
+        if (item.estado === 'sin_confirmar') item.estado = 'enviado'
+        log('ACK del servidor observado')
+        resolverUnaVez({ estado: 'enviado' })
+    }
+    const recibir = () => {
+        if (cerrado || rechazado || entregado) return
+        entregado = true
+        item.entregado = true
+        if (item.estado === 'sin_confirmar') item.estado = 'enviado'
+        log('Recibo de entrega o lectura observado')
+        resolverUnaVez({ estado: 'enviado' })
+        cerrar()
+    }
+    const rechazar = code => {
+        if (cerrado || rechazado || entregado) return
+        rechazado = true
+        const codigo = /^\d{1,4}$/.test(String(code || '')) ? Number(code) : 0
+        log('Rechazo del servidor | código: ' + (codigo || 'no especificado'))
+        if (codigo === 429 && !paused()) pause()
+        resolverUnaVez({ estado: 'rechazado', codigo })
+        // Un rechazo tardío no debe generar una retransmisión automática.
+        if (item.estado === 'enviado' || item.estado === 'sin_confirmar') item.estado = 'fallido'
+        cerrar()
+    }
+    const wire = escucharAviso(conn.ws, 'CB:ack,class:message', node => {
+        const a = node?.attrs
+        if (cerrado || !a || a.id !== target || (a.from && a.from !== chat)) return
+        if (a.error) rechazar(a.error)
+        else if (Array.isArray(node.content) && node.content.some(n => n?.tag === 'error')) {
+            rechazar(node.content.find(n => n?.tag === 'error')?.attrs?.code)
+        } else aceptar()
+    })
+    if (wire) removers.push(wire)
+    const updates = escucharAviso(conn.ev, 'messages.update', updates => {
+        if (cerrado || !Array.isArray(updates)) return
+        for (const e of updates) {
+            if (!coincide(e?.key)) continue
+            const u = e.update || {}
+            if (u.status === 0 || u.status === 'ERROR') rechazar(u.messageStubParameters?.[0])
+            else if (u.status === 2 || u.status === 'SERVER_ACK') aceptar()
+            else if ([3, 4, 5, 'DELIVERY_ACK', 'READ', 'PLAYED'].includes(u.status)) recibir()
+        }
+    })
+    if (updates) removers.push(updates)
+    const receipts = escucharAviso(conn.ev, 'message-receipt.update', receipts => {
+        if (cerrado || !Array.isArray(receipts)) return
+        for (const e of receipts) {
+            if (coincide(e?.key) && (e.receipt?.receiptTimestamp ||
+                e.receipt?.readTimestamp || e.receipt?.playedTimestamp)) recibir()
+        }
+    })
+    if (receipts) removers.push(receipts)
+    if (!removers.length) {
+        log('Esta conexión no expone eventos de confirmación')
+        resolverUnaVez({ estado: 'sin_confirmar' })
+        cerrar()
+    } else {
+        timerAck = setTimeout(() => {
+            log('Sin ACK o recibo en el plazo de espera; no se reenviará a ciegas')
+            resolverUnaVez({ estado: 'sin_confirmar' })
+        }, CONFIG.timeoutAvisoAck)
+        timerRecibo = setTimeout(() => {
+            if (!entregado && aceptado) log('Aceptado por servidor; sin recibo de entrega observado')
+            resolverUnaVez({ estado: 'sin_confirmar' })
+            cerrar()
+        }, Math.max(CONFIG.timeoutAvisoAck, CONFIG.timeoutAvisoRecibo))
+        timerAck.unref?.()
+        timerRecibo.unref?.()
+    }
+    return {
+        resultado,
+        cerrar,
+        actualizarId(id) {
+            if (typeof id === 'string' && id && id !== target && !aceptado && !entregado && !rechazado) target = id
+        },
+        get positivo() { return aceptado || entregado },
+        get rechazado() { return rechazado }
+    }
+}
+
+async function intentoAviso(item, mentions) {
+    if (!autorizado(item.chat)) return { estado: 'cancelado' }
+    if (paused()) return { estado: 'pausa' }
+    const conn = item.conn
+    const chat = item.chat
+    const id = idAviso(conn)
+    const tracker = observarAviso(conn, chat, id, item)
+    try {
+        // Después de expulsar, pedir a Baileys metadatos actualizados.
+        // No modifica sesiones, no borra sender keys y no altera la expulsión.
+        const payload = mentions.length
+            ? { text: item.text, mentions }
+            : { text: item.text }
+        const message = await timeout(
+            () => conn.sendMessage(chat, payload, {
+                messageId: id,
+                useCachedGroupMetadata: false
+            }),
+            CONFIG.timeoutAvisoEnvio
+        )
+        if (message?.key?.id && (!message.key.remoteJid || message.key.remoteJid === chat)) {
+            tracker.actualizarId(message.key.id)
+        }
+        // Una copia local o una clave producida por sendMessage NO es ACK.
+        const resultado = await tracker.resultado
+        if (tracker.positivo && !tracker.rechazado) return { estado: 'enviado' }
+        if (tracker.positivo && tracker.rechazado) return { estado: 'fallido' }
+        return resultado
+    } catch (error) {
+        if (tracker.positivo) {
+            tracker.cerrar()
+            return { estado: 'enviado' }
+        }
+        if (tracker.rechazado) return await tracker.resultado
+        tracker.cerrar()
+        const codigo = codigoAviso(error)
+        console.warn('[BLACKLIST AVISOS V6.1] Fallo de envío | estado:', codigo || 'sin código',
+            '| error:', detalleErrorAviso(error))
+        if (rate(error)) { pause(); return { estado: 'pausa' } }
+        // Rechazos explícitos, no cortes ni timeouts de resultado incierto.
+        const incierto = /timeout|tiempo.*agotado|connection.closed|network|econnreset|socket.hang.up/i
+            .test(String(error?.message || '') + ' ' + String(error?.code || ''))
+        const denegado = /privacy|forbidden|not.authorized|permission|blocked/i.test(String(error?.message || ''))
+        if (incierto || (!codigo && !denegado)) return { estado: 'sin_confirmar' }
+        if ([400, 401, 403, 404, 406].includes(codigo) || denegado) {
+            return { estado: 'rechazado', codigo: denegado ? 403 : codigo }
+        }
+        return { estado: 'sin_confirmar' }
+    }
+}
+
+async function enviarAvisoVerificado(item) {
+    let mentions = item.sinMencion ? [] : ids(item.mentions || [])
+    let resultado = await intentoAviso(item, mentions)
+    if (resultado.estado === 'rechazado') {
+        if (resultado.codigo === 429) return { estado: 'pausa' }
+        // Si el servidor rechaza la mención, el mismo aviso puede enviarse
+        // una sola vez como texto visible; nunca se hace ante falta de ACK.
+        if ([400, 404, 406].includes(resultado.codigo) && mentions.length &&
+            !item.sinMencion && !paused() && autorizado(item.chat)) {
+            item.sinMencion = true
+            console.warn('[BLACKLIST AVISOS V6.1] Rechazo explícito; un único intento sin mención activa.')
+            resultado = await intentoAviso(item, [])
+        }
+        if (resultado.estado === 'rechazado' && resultado.codigo === 429) return { estado: 'pausa' }
+        if (resultado.estado === 'rechazado') return { estado: 'fallido' }
+    }
+    return resultado
+}
+
 // Cola independiente de avisos confirmados; nunca repite expulsiones.
 if (!mem.avisosPendientes) mem.avisosPendientes = []
 
 function avisoExpulsion(conn, chat, text, mentions) {
     if (!autorizado(chat)) return { estado: 'cancelado' }
     const item = {
-        conn, chat, text, mentions,
-        intentos: 0, proximo: Date.now(), estado: 'pendiente'
+        conn, chat, text, mentions: ids(mentions || []),
+        intentos: 0, proximo: Date.now() + CONFIG.esperaAvisoPostExpulsion, estado: 'pendiente'
     }
     mem.avisosPendientes.push(item)
     // Recalcular el turno: un chat en cooldown no bloquea a los demás.
@@ -928,28 +1160,28 @@ function procesarAvisos() {
         if (!autorizado(item.chat)) { finalizar(item, 'cancelado'); return }
         if (paused()) return
 
-        const ok = await enviar(item.conn, item.chat, item.text, item.mentions)
-        if (ok) {
-            limpiarCache(mem.avisos)
-            mem.avisos.set(item.chat, Date.now() + CONFIG.antispam)
-            finalizar(item, 'enviado')
-        } else if (!paused()) {
+        const resultado = await enviarAvisoVerificado(item)
+        if (resultado.estado === 'pausa') {
+            // Solo un 429 explícito permite retomar el aviso después de la pausa.
+            if (!paused()) pause()
             item.intentos = (item.intentos || 0) + 1
-            if (item.intentos >= CONFIG.intentosAviso) {
-                finalizar(item, 'fallido')
-                console.warn('[BLACKLIST] Aviso no enviado tras ' + item.intentos + ' intentos:', item.chat)
-            } else {
-                item.proximo = Date.now() + CONFIG.antispam * Math.min(4, 2 ** (item.intentos - 1))
-                // Conservar el antispam incluso cuando falla un envío.
-                limpiarCache(mem.avisos)
-                mem.avisos.set(item.chat, Date.now() + CONFIG.antispam)
-            }
+            if (item.intentos >= CONFIG.intentosAviso) finalizar(item, 'fallido')
+            else item.proximo = mem.pausa + 1000
+            return
+        }
+        limpiarCache(mem.avisos)
+        mem.avisos.set(item.chat, Date.now() + CONFIG.antispam)
+        finalizar(item, resultado.estado === 'enviado'
+            ? 'enviado'
+            : resultado.estado === 'sin_confirmar' ? 'sin_confirmar'
+            : resultado.estado === 'cancelado' ? 'cancelado' : 'fallido')
+        if (resultado.estado === 'sin_confirmar') {
+            console.warn('[BLACKLIST AVISOS V6.1] Aviso sin confirmación; no se duplica:', item.chat)
         }
     }).catch(error => {
-        item.intentos = (item.intentos || 0) + 1
-        if (item.intentos >= CONFIG.intentosAviso) finalizar(item, 'fallido')
-        else item.proximo = Date.now() + CONFIG.antispam
-        console.warn('[BLACKLIST AVISOS]', error.message)
+        // Un error inesperado no demuestra que el aviso no haya llegado.
+        finalizar(item, 'sin_confirmar')
+        console.warn('[BLACKLIST AVISOS V6.1]', detalleErrorAviso(error))
     }).finally(() => {
         mem.enviandoAvisos = false
         if (mem.avisosPendientes.length) esperar(1000)
@@ -963,6 +1195,8 @@ async function estadoAvisos(avisos) {
     }
     return {
         enviados: avisos.filter(a => a.estado === 'enviado').length,
+        recibidos: avisos.filter(a => a.entregado).length,
+        sinConfirmar: avisos.filter(a => a.estado === 'sin_confirmar').length,
         pendientes: avisos.filter(a => a.estado === 'pendiente').length,
         fallidos: avisos.filter(a => ['fallido', 'cancelado'].includes(a.estado)).length
     }
@@ -3540,7 +3774,7 @@ async function analizarGrupos(conn, origen) {
         ? '⚠️ Análisis incompleto. Las identidades dudosas no fueron expulsadas.'
         : '✅ Análisis finalizado.'
     const pieDiagnostico = r.sinResolver ? '\n💡 Usá .pendientes para ver los identificadores y revisar solo esos casos.' : ''
-    const pieAvisos = estado.pendientes ? '\n⏳ Los avisos pendientes se reintentan automáticamente.' : ''
+    const pieAvisos = estado.pendientes ? '\n⏳ Los avisos pendientes se procesan respetando las pausas.' : ''
     await enviar(conn, origen, panel('🔎 *ANÁLISIS GLOBAL*',
         `👥 Grupos revisados: ${r.grupos}/${GRUPOS_AUTORIZADOS.size}
 🟢 Grupos verificados: ${verificados}/${GRUPOS_AUTORIZADOS.size}
@@ -3555,7 +3789,9 @@ async function analizarGrupos(conn, origen) {
 ❌ Fallos: ${r.fallos}
 
 📨 *Avisos de este análisis*
-✅ Enviados: ${estado.enviados}
+✅ Aceptados por servidor o recibidos: ${estado.enviados}
+📬 Con recibo observado: ${estado.recibidos}
+❔ Sin confirmación: ${estado.sinConfirmar}
 ⏳ Pendientes: ${estado.pendientes}
 ❌ No enviados: ${estado.fallidos}${pieAvisos}
 

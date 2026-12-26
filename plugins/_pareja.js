@@ -1,5 +1,5 @@
 // 📂 plugins/_pareja.js
-// 💞 PAREJAS ULTRA V3.3 — SOCIAL PERFORMANCE / CUPIDO
+// 💞 PAREJAS ULTRA V3.4 — MENTION FIX / CUPIDO
 // Node.js 24 · ESM · Baileys · Compatible con parejas.json y PERFIL ULTRA
 
 import fs from 'node:fs'
@@ -52,7 +52,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const logger = pino({ name: 'PAREJAS V3.3', level: 'info' })
+const logger = pino({ name: 'PAREJAS V3.4', level: 'info' })
 const log = (ctx, e) => logger.warn({
   operacion: ctx, tipo: e?.name || 'Error',
   detalle: String(e?.message || e || '').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').replace(/https?:\/\/\S+/gi,'[URL]').slice(0,220)
@@ -1472,8 +1472,23 @@ async function ejecutar(m,extra,preflight) {
     return reply('🧹 Relaciones reiniciadas.\nRegistros activos antes del reinicio: '+n+'\n💾 Copia anterior guardada.')
   }
   if(command==='listapareja'){
-    const pairs=new Set(),rows=[],outIds=[],visibles=[]
+    const pairs=new Set(),rows=[]
     let novios=0,casados=0,privadas=0,dudosas=0
+    // Si está en el grupo, usar exactamente su JID de participante.
+    // Si no está, recuperar el PN verificado de los aliases sociales;
+    // conservar el LID si es el único identificador disponible.
+    // Nunca transformar los dígitos de un LID en un número de teléfono.
+    const jidLista = key => {
+      const refs=clavesRegistro(db,[key]).ids
+      const member=participante(members,refs)
+      if(member){
+        const verified=comprobar(idsUnicos(refs,idsParticipante(member)))
+        const jid=jidParticipante(member)
+        if(jid&&verified.includes(jid))return jid
+      }
+      return refs.find(id=>id.endsWith('@s.whatsapp.net')) ||
+        refs.find(id=>id.endsWith('@lid')) || null
+    }
     for(const key of Object.keys(db)){
       let r
       try{r=relacionGrupo(db,key,members)}catch{dudosas++;continue}
@@ -1481,19 +1496,46 @@ async function ejecutar(m,extra,preflight) {
       const k=[r.a,r.b].sort().join('|');if(pairs.has(k))continue;pairs.add(k)
       if(r.casados)casados++;else novios++
       if(parejaPrivada(db,r)){privadas++;continue}
-      let st
-      try{st=datosRelacion(r)}catch(e){dudosas++;log('estadísticas',e);continue}
-      visibles.push(r)
-      rows.push('*'+(rows.length+1)+'.* '+tag(r.a)+' ❤️ '+tag(r.b)+'\n'+(r.casados?'💍 Casados':'💑 Novios')+' · '+st.amor+' puntos · '+(st.dias===null?'Fecha no registrada':st.dias+' días')+'\n'+st.nivel.titulo)
-      for(const id of [r.a,r.b])if(participante(members,clavesRegistro(db,[id]).ids))outIds.push(idOf(id))
+      try{
+        const st=datosRelacion(r)
+        const a=jidLista(r.a),b=jidLista(r.b)
+        if(!a||!b||a===b)throw new Error('Identidades de la pareja sin verificar')
+        rows.push({
+          relacion:r, ids:[a,b],
+          text:'*'+(rows.length+1)+'.* '+tagGlobal(a)+' ❤️ '+tagGlobal(b)+'\n'+
+            (r.casados?'💍 Casados':'💑 Novios')+' · '+st.amor+' puntos · '+
+            (st.dias===null?'Fecha no registrada':st.dias+' días')+'\n'+st.nivel.titulo
+        })
+      }catch(e){dudosas++;log('lista de parejas',e)}
     }
     const summary='💑 Novios: '+novios+'\n💍 Casados: '+casados+'\n🔒 Relaciones privadas: '+privadas+'\n⚠️ Registros por verificar: '+dudosas
-    const body=summary+'\n\n'+(rows.join('\n\n')||'Sin parejas visibles.')
+    // Un documento TXT no admite menciones individuales en su contenido.
+    // Mantener el listado en texto y dividir solo si supera el tamaño previsto.
+    const pages=[]
+    let page={body:summary,ids:[],rows:[]}
+    for(const row of rows){
+      if(page.body.length+row.text.length+2>3500&&page.rows.length){
+        pages.push(page)
+        page={body:'',ids:[],rows:[]}
+      }
+      page.body+=(page.body?'\n\n':'')+row.text
+      page.ids.push(...row.ids)
+      page.rows.push(row.relacion)
+    }
+    if(!rows.length)page.body+='\n\nSin parejas visibles.'
+    pages.push(page)
     return async()=>{
-      const perfil=await perfilFresco()
-      if(!perfil.valido||visibles.some(r=>parejaPrivada(db,r,perfil)))return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
-      if(body.length>3800)return sendSafe(conn,m.chat,{document:Buffer.from('PAREJAS ULTRA\n\n'+body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'parejas.txt',caption:'💞 *PAREJAS REGISTRADAS*\n\n'+summary})
-      return enviar(conn,m.chat,'💞 PAREJAS REGISTRADAS',body,outIds)
+      for(let i=0;i<pages.length;i++){
+        const part=pages[i]
+        const perfil=await perfilFresco()
+        if(!perfil.valido||part.rows.some(r=>parejaPrivada(db,r,perfil))){
+          return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+        }
+        const title='💞 PAREJAS REGISTRADAS'+(pages.length>1?' · '+(i+1)+'/'+pages.length:'')
+        // Los dos JID van en mentions aunque no sean participantes.
+        // visibleMentions verifica que cada JID corresponda al @ visible.
+        if(!await enviar(conn,m.chat,title,part.body,idsUnicos(part.ids)))return
+      }
     }
   }
 
@@ -1738,6 +1780,6 @@ handler.help=COMMANDS
 handler.tags=['fun']
 handler.command=/^(pareja|aceptar|rechazar|terminar|casarse|casarlos|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
 handler.group=true
-logger.info('PAREJAS ULTRA V3.3 cargado')
+logger.info('PAREJAS ULTRA V3.4 cargado')
 if(global.conn?.sendMessage)activarReloj(global.conn)
 export default handler

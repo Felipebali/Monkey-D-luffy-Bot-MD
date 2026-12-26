@@ -1,5 +1,5 @@
 // 📂 plugins/hermanos.js
-// 🤝 HERMANDAD ULTRA V3.1 — MUTEX EDITION / SOCIAL SYNC
+// 🤝 HERMANDAD ULTRA V3.2 — SOCIAL PERFORMANCE / IDENTITY SAFE
 // Node.js 24 · ESM · Baileys
 
 import fs from 'node:fs'
@@ -12,6 +12,8 @@ import PQueue from 'p-queue'
 import { Mutex } from 'async-mutex'
 import { z } from 'zod'
 import dayjs from 'dayjs'
+import pino from 'pino'
+import emojiRegex from 'emoji-regex'
 
 const CONFIG = {
   maxHermanos: 3, duracionPropuesta: 3*86400000, cooldown: 60000,
@@ -35,7 +37,11 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const log = (ctx, e) => console.warn('[HERMANOS V3.1]', ctx, e?.message || e)
+const logger = pino({ name: 'HERMANOS V3.2', level: 'info' })
+const log = (ctx, e) => logger.warn({
+  operacion: ctx, tipo: e?.name || 'Error',
+  detalle: String(e?.message || e || '').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').replace(/https?:\/\/\S+/gi,'[URL]').slice(0,220)
+}, 'Incidencia')
 
 fs.mkdirSync(path.dirname(FILE), { recursive: true })
 if (!fs.existsSync(FILE)) {
@@ -43,9 +49,6 @@ if (!fs.existsSync(FILE)) {
   catch (e) { if (e.code !== 'EEXIST') throw e }
 }
 
-function leerDB(file = FILE) {
-  return validarDB(fs.readFileSync(file, 'utf8'), file)
-}
 function validarDB(raw, file = FILE) {
   const v = JSON.parse(raw)
   if (!schema.safeParse(v).success || !Object.entries(v).every(([k, u]) =>
@@ -60,6 +63,7 @@ async function leerHermanos() {
   const raw = await fs.promises.readFile(FILE, 'utf8')
   const db = validarDB(raw)
   snapshots.set(db, raw)
+  await prepararContextoSocial(db)
   return db
 }
 async function guardarDB(db) {
@@ -81,12 +85,16 @@ async function guardarDB(db) {
 
 const KEY = Symbol.for('whatsapp-bot.hermanos.v3.runtime')
 const runtime = globalThis[KEY] || (globalThis[KEY] = {
-  queue: new PQueue({ concurrency: 1 }), mapping: new WeakMap(),
+  queue: new PQueue({ concurrency: 3 }), mapping: new WeakMap(),
   phrases: new LRUCache({max:3000,ttl:86400000}),
   messages: new LRUCache({max:10000,ttl:600000})
 })
 // Misma exclusión mutua y cola para todas las recargas del plugin.
 if (!runtime.dbMutex) runtime.dbMutex = new Mutex()
+// La cola exterior permite paralelismo entre grupos; el mutex de la BD sigue siendo único.
+runtime.queue.concurrency = 3
+if (!runtime.chatJobs) runtime.chatJobs = new Map()
+if (!Number.isSafeInteger(runtime.pendingJobs)) runtime.pendingJobs = 0
 
 function normalizarId(v, dominio = 's.whatsapp.net') {
   const s = String(v || '').trim().toLowerCase().replace(/@c\.us$/, '@s.whatsapp.net')
@@ -231,50 +239,85 @@ async function identidad(conn, miembros, refs) {
 // Cada plugin conserva su JSON y sólo escribe sus propios datos.
 // Jamás se vinculan dos dominios por coincidencia de dígitos.
 // ============================================================
-function socialIndex() {
-  const graph = new Map()
-  const normalize = value => {
-    const s = String(value || '').trim().toLowerCase()
-      .replace(/@c\.us$/, '@s.whatsapp.net')
-    if (/^\+?\d+$/.test(s)) return s.replace(/^\+/, '') + '@s.whatsapp.net'
-    if (!/^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(s)) return ''
-    return s.replace(/:\d+@/, '@')
-  }
-  const unique = values => [...new Set(values.flat(Infinity).map(normalize).filter(Boolean))]
-  for (const [file, field] of [['parejas.json','aliases'],['hermanos.json','aliases'],['perfiles.json','privacyAliases']]) {
-    try {
-      const data = JSON.parse(fs.readFileSync(path.join('./database',file),'utf8'))
-      if (!data || typeof data !== 'object' || Array.isArray(data)) continue
-      for (const [key,row] of Object.entries(data)) {
-        if (!row || !Array.isArray(row[field])) continue
-        const ids = unique([key,row[field]])
-        if (!normalize(key) || ids.length<2) continue
-        for (const id of ids) {
-          if(!graph.has(id))graph.set(id,new Set())
-          for(const alias of ids)graph.get(id).add(alias)
-        }
-      }
-    } catch(e) {
-      if(e.code !== 'ENOENT') console.warn('[SOCIAL SYNC] No pude leer aliases de '+file+': '+(e?.message||e))
-    }
-  }
-  return refs => {
-    const all = new Set(unique([refs]))
-    for (const id of all) {
-      for (const alias of graph.get(id)||[]) all.add(alias)
-      if ([...all].filter(x=>x.endsWith('@lid')).length>1 ||
-          [...all].filter(x=>x.endsWith('@s.whatsapp.net')).length>1) {
-        throw new Error('Identidades PN/LID contradictorias entre sistemas sociales')
-      }
-    }
-    return [...all]
+// Cada transacción lee los ficheros sociales una sola vez, sin E/S síncrona.
+// Los perfiles se vuelven a verificar antes de publicar un informe o una imagen.
+const socialIndexes = new WeakMap()
+const perfilSnapshots = new WeakMap()
+const registroIndexes = new WeakMap()
+
+async function leerSocial(file, failClosed = false) {
+  try {
+    return { data: validarDB(await fs.promises.readFile(file,'utf8'),file), valido:true }
+  } catch(e) {
+    if(e.code === 'ENOENT') return {data:{},valido:true}
+    log('lectura social '+path.basename(file),e)
+    return {data:{},valido:!failClosed}
   }
 }
-
-const socialIndexes = new WeakMap()
+function construirGrafo(fuentes) {
+  const graph = new Map()
+  for(const [data,field] of fuentes) {
+    for(const [key,row] of Object.entries(data)) {
+      if(!normalizarId(key)||!Array.isArray(row[field]))continue
+      const ids=idsUnicos(key,row[field])
+      for(const id of ids) {
+        if(!graph.has(id))graph.set(id,new Set())
+        for(const alias of ids)graph.get(id).add(alias)
+      }
+    }
+  }
+  return graph
+}
+function expandir(graph, refs) {
+  const all = new Set(idsUnicos(refs))
+  for (const id of all) {
+    for(const alias of graph.get(id)||[]) all.add(alias)
+    comprobar([...all])
+  }
+  return comprobar([...all])
+}
+function crearSnapshotPerfil(data, valido) {
+  const aliasRows=new Map()
+  for(const [key,row] of Object.entries(data)) {
+    for(const id of idsUnicos(key,Array.isArray(row.privacyAliases)?row.privacyAliases:[])) {
+      if(!aliasRows.has(id))aliasRows.set(id,new Set())
+      aliasRows.get(id).add(key)
+    }
+  }
+  return {data,valido,aliasRows,graph:construirGrafo([[data,'privacyAliases']])}
+}
+async function perfilFresco() {
+  const {data,valido}=await leerSocial(PERFIL_FILE,true)
+  return crearSnapshotPerfil(data,valido)
+}
+async function prepararContextoSocial(db) {
+  const [parejas,perfil] = await Promise.all([
+    leerSocial(path.join('./database','parejas.json')),
+    perfilFresco()
+  ])
+  perfilSnapshots.set(db,perfil)
+  socialIndexes.set(db,construirGrafo([
+    [parejas.data,'aliases'],[db,'aliases'],[perfil.data,'privacyAliases']
+  ]))
+}
 function socialRefs(db, refs) {
-  if (!socialIndexes.has(db)) socialIndexes.set(db, socialIndex())
-  return socialIndexes.get(db)(refs)
+  return expandir(socialIndexes.get(db)||new Map(),refs)
+}
+
+function indexRegistros(db) {
+  if(registroIndexes.has(db))return registroIndexes.get(db)
+  const aliases=new Map(),porClave=new Map()
+  for(const [key,row] of Object.entries(db)) {
+    const all=idsUnicos(key,Array.isArray(row.aliases)?row.aliases:[])
+    porClave.set(key,all)
+    for(const id of all){
+      if(!aliases.has(id))aliases.set(id,new Set())
+      aliases.get(id).add(key)
+    }
+  }
+  const index={aliases,porClave}
+  registroIndexes.set(db,index)
+  return index
 }
 async function identidadSocial(conn, miembros, db, refs) {
   const initial = await identidad(conn, miembros, refs)
@@ -284,36 +327,35 @@ async function identidadSocial(conn, miembros, db, refs) {
 }
 
 function clavesRegistro(db, refs) {
-  let ids = comprobar(socialRefs(db,refs))
-  if (!ids.length) return { key: null, ids: [] }
-  const found = []
-  for (const [key, row] of Object.entries(db)) {
-    const all = idsUnicos(key, Array.isArray(row.aliases) ? row.aliases : [])
-    if (!intersecta(ids, all)) continue
-    ids = comprobar(idsUnicos(ids, all))
-    found.push(key)
-  }
-  // Segunda pasada para encontrar una clave que sólo apareció por un alias guardado.
-  for (const [key, row] of Object.entries(db)) {
-    if (found.includes(key)) continue
-    const all = idsUnicos(key, Array.isArray(row.aliases) ? row.aliases : [])
-    if (intersecta(ids, all)) {
-      ids = comprobar(idsUnicos(ids, all))
-      found.push(key)
+  const ids = new Set(comprobar(socialRefs(db,refs)))
+  if(!ids.size)return {key:null,ids:[]}
+  const index=indexRegistros(db),found=new Set()
+  for(const id of ids){
+    for(const key of index.aliases.get(id)||[]){
+      found.add(key)
+      for(const alias of index.porClave.get(key)||[])ids.add(alias)
+      comprobar([...ids])
+      if(found.size>1)throw new Error('Registros PN/LID duplicados; no se modificaron')
     }
   }
-  if (found.length > 1) throw new Error('Registros PN/LID duplicados; no se modificaron')
-  return { key: found[0] || null, ids }
+  return {key:[...found][0]||null,ids:[...ids]}
 }
 function registro(db, who, crear = false) {
   const result = clavesRegistro(db, who.ids)
   const key = result.key || (crear ? (result.ids.find(j => j.endsWith('@s.whatsapp.net')) || who.jid) : null)
-  if (key && crear && !own(db, key)) db[key] = nuevoUsuario()
+  if (key && crear && !own(db, key)) {
+    db[key] = nuevoUsuario()
+    registroIndexes.delete(db)
+  }
   return { key, ids: result.ids, row: key ? db[key] : null }
 }
-function recordar(row, refs) {
+function recordar(db,row, refs) {
   if (!row) return
-  row.aliases = comprobar(idsUnicos(row.aliases || [], refs))
+  const next = comprobar(idsUnicos(row.aliases || [], refs))
+  if(JSON.stringify(row.aliases)!==JSON.stringify(next)){
+    row.aliases=next
+    registroIndexes.delete(db)
+  }
 }
 function propietarios() {
   return idsUnicos((Array.isArray(global.owner) ? global.owner : [global.owner]).map(o => {
@@ -654,42 +696,61 @@ async function enviar(conn, chat, title, body, ids = []) {
   const text = '*' + title + '*\n\n' + body
   return sendSafe(conn,chat,{text,mentions:visibleMentions(text,ids)})
 }
-function privacidad(ids, field) {
+function privacidad(ids, field, perfil) {
+  if(!perfil?.valido)return true
   try {
-    const db = leerDB(PERFIL_FILE)
-    const known = new Set(idsUnicos(ids))
-    let changed = true
-    const rows = []
-    while (changed) {
-      changed = false
-      for (const [k,row] of Object.entries(db)) {
-        const refs = idsUnicos(k,Array.isArray(row.privacyAliases)?row.privacyAliases:[])
-        if (!refs.some(x=>known.has(x))) continue
-        comprobar(idsUnicos([...known],refs))
-        if (!rows.includes(row)) rows.push(row)
-        for(const x of refs) if(!known.has(x)){known.add(x);changed=true}
-      }
-    }
-    return rows.some(row => row.privacidad?.[field] === true)
-  } catch (e) {
-    if(e.code === 'ENOENT') return false
+    const refs=expandir(perfil.graph,ids)
+    const rows=new Set()
+    for(const id of refs)for(const key of perfil.aliasRows.get(id)||[])rows.add(key)
+    return [...rows].some(key=>perfil.data[key]?.privacidad?.[field]===true)
+  }catch(e){
     log('privacidad',e)
-    return true // Ante una base dañada, no exponer datos protegidos.
+    return true
   }
 }
-function privado(db,key,field) {
-  return privacidad(clavesRegistro(db,[key]).ids,field)
+function privado(db,key,field,perfil=perfilSnapshots.get(db)) {
+  return privacidad(clavesRegistro(db,[key]).ids,field,perfil)
 }
 const require = createRequire(import.meta.url)
 let fuentes = false
+let emojiDisponible = false
+function registrarFuentes(canvas) {
+  if(fuentes)return
+  fuentes=true
+  for(const peso of ['400','700']){
+    try{canvas.GlobalFonts?.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-'+peso+'-normal.woff2'),'Love Roboto')}catch{}
+  }
+  const posibles=[
+    'NotoColorEmoji.ttf','NotoColorEmoji9.ttf','notocoloremoji9.ttf',
+    'fonts/NotoColorEmoji.ttf','fonts/NotoColorEmoji9.ttf',
+    'src/fonts/NotoColorEmoji.ttf','src/NotoColorEmoji.ttf','lib/NotoColorEmoji.ttf',
+    '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+  ]
+  for(const file of posibles){
+    try{
+      if(fs.existsSync(file)&&canvas.GlobalFonts?.registerFromPath(path.resolve(file),'Hermandad Emoji')){
+        emojiDisponible=true;break
+      }
+    }catch{}
+  }
+  if(!emojiDisponible){
+    try{emojiDisponible=/Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(canvas.GlobalFonts?.families||''))}catch{}
+  }
+}
+function textoCanvas(value) {
+  const str=String(value??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim()
+  // El texto de WhatsApp conserva todos los emojis. En imágenes sin una
+  // fuente emoji instalada, evitamos los cuadrados de reemplazo.
+  return emojiDisponible?str:(str.replace(emojiRegex(),'').trim()||'Usuario')
+}
 function textfit(ctx,value,x,y,max,size,color,weight='400',align='left') {
-  const str = String(value ?? '').replace(/[\u0000-\u001F\u007F]/g,' ').trim()
+  const str = textoCanvas(value)
   ctx.textAlign=align
   ctx.textBaseline='middle'
   ctx.fillStyle=color
   let n=size
-  ctx.font=weight+' '+n+'px "Love Roboto", sans-serif'
-  while(n>15 && ctx.measureText(str).width>max){n--;ctx.font=weight+' '+n+'px "Love Roboto", sans-serif'}
+  ctx.font=weight+' '+n+'px "Love Roboto", "Hermandad Emoji", "Noto Color Emoji", sans-serif'
+  while(n>15 && ctx.measureText(str).width>max){n--;ctx.font=weight+' '+n+'px "Love Roboto", "Hermandad Emoji", "Noto Color Emoji", sans-serif'}
   let text=str
   if(ctx.measureText(text).width>max){
     const chars=[...new Intl.Segmenter('es',{granularity:'grapheme'}).segment(text)].map(s=>s.segment)
@@ -710,12 +771,12 @@ async function nombre(conn,jid) {
     ? name.trim().slice(0,80) : 'Usuario'
 }
 async function foto(conn,id,ids,canvas) {
-  if(privacidad(ids,'foto')||typeof conn.profilePictureUrl!=='function')return null
+  if(typeof conn.profilePictureUrl!=='function')return null
   try {
     const raw=await limitado(()=>conn.profilePictureUrl(id,'image'),2000)
     if(!raw)return null
     const url=new URL(raw)
-    if(url.protocol!=='https:' || !/(^|\.)(whatsapp\.net|whatsapp\.com|fbcdn\.net)$/i.test(url.hostname))return null
+    if(url.protocol!=='https:'||url.username||url.password||url.port||!/(^|\.)(whatsapp\.net|whatsapp\.com|fbcdn\.net)$/i.test(url.hostname))return null
     const signal=AbortSignal.timeout(3500)
     const res=await fetch(url,{signal,redirect:'error'})
     if(!res.ok || !/^image\//i.test(res.headers.get('content-type')||''))return null
@@ -731,10 +792,14 @@ async function foto(conn,id,ids,canvas) {
         chunks.push(Buffer.from(value))
       }
     } finally {reader.releaseLock()}
+    const archivos=await modulo('file-type')
+    const contenido=Buffer.concat(chunks)
+    const tipo=typeof archivos?.fileTypeFromBuffer==='function'?await archivos.fileTypeFromBuffer(contenido):null
+    if(!tipo||!['image/jpeg','image/png','image/webp','image/gif'].includes(tipo.mime))return null
     const sharpMod=await modulo('sharp')
     const sharp=sharpMod?.default
     if(typeof sharp!=='function')return null
-    const buffer=await sharp(Buffer.concat(chunks),{limitInputPixels:16000000})
+    const buffer=await sharp(contenido,{limitInputPixels:16000000})
       .rotate().resize(360,360,{fit:'cover'}).png().toBuffer()
     return await canvas.loadImage(buffer)
   }catch{return null}
@@ -762,7 +827,7 @@ const RANGOS = [[0,'👶 Hermanos Nuevos'],[30,'🙂 Hermanos Cercanos'],[60,'�
   [120,'💪 Hermanos Fuertes'],[200,'🔥 Hermanos Legendarios'],[300,'👑 Hermanos Supremos']]
 function rango(n) {
   const i=RANGOS.findLastIndex(([v])=>n>=v)
-  return {titulo:RANGOS[Math.max(0,i)][1],next:RANGOS[i+1]||null}
+  return {titulo:RANGOS[Math.max(0,i)][1],min:RANGOS[Math.max(0,i)][0],next:RANGOS[i+1]||null}
 }
 function refBro(v) {
   return normalizarId(object(v)?v.jid||v.id||v.hermano||v.usuario:v)
@@ -824,13 +889,22 @@ function linkStats(db,a,b) {
   const x=ka?u.vinculos[ka]:null,y=kb?v.vinculos[kb]:null
   if(!object(x)&&!object(y))return null
   const rows=[x,y].filter(object)
+  for(const row of rows)for(const campo of ['interacciones','puntos','racha','mejorRacha']){
+    const valor=row[campo]
+    if(valor!==undefined&&valor!==null&&(
+      (typeof valor!=='number'&&typeof valor!=='string')||String(valor).trim()===''||
+      !Number.isSafeInteger(Number(valor))||Number(valor)<0
+    ))throw new Error('Contador del vínculo inválido: '+campo)
+  }
+  // Son dos copias del mismo vínculo: jamás sumar ambos registros.
   const max=k=>Math.max(0,...rows.map(r=>integer(r[k])))
   const dates=rows.map(r=>timestamp(r.desde)).filter(n=>n!==null)
   const last=rows.map(r=>r.ultimaActividadDia).filter(d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)).sort().at(-1)||null
   const diff=last?diferenciaDias(last,calendario().dia):null
+  const streak=last?Math.max(0,...rows.filter(r=>r.ultimaActividadDia===last).map(r=>integer(r.racha))):0
   return {desde:dates.length?Math.min(...dates):null,interacciones:max('interacciones'),puntos:max('puntos'),
-    ultimaActividadDia:last,racha:diff!==null&&diff>=0&&diff<=1?max('racha'):0,
-    mejorRacha:max('mejorRacha')}
+    ultimaActividadDia:last,racha:diff!==null&&diff>=0&&diff<=1?streak:0,
+    mejorRacha:Math.max(max('mejorRacha'),max('racha'))}
 }
 function saveLink(db,a,b,stats) {
   for(const [key,other] of [[a,b],[b,a]]){
@@ -877,10 +951,7 @@ const ADMIN=['tophermanos','listahermanos','clearbro']
 async function tarjetaHermandad(conn,db,key,rows,miembros,photoHidden) {
   const canvas=await modulo('@napi-rs/canvas')
   if(!canvas?.createCanvas)return null
-  if(!fuentes){
-    fuentes=true
-    try{canvas.GlobalFonts?.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-400-normal.woff2'),'Love Roboto')}catch{}
-  }
+  registrarFuentes(canvas)
   const u=migrar(db[key]),jid=jidVisible(db,key,miembros)
   const [na,photo,...names]=await Promise.all([nombre(conn,jid),photoHidden?null:foto(conn,jid,clavesRegistro(db,[key]).ids,canvas),
     ...rows.map(r=>nombre(conn,jidVisible(db,r.key,miembros)))])
@@ -895,7 +966,7 @@ async function tarjetaHermandad(conn,db,key,rows,miembros,photoHidden) {
   textfit(ctx,na,500,357,870,36,'#FFFFFF','700','center')
   const rank=rango(u.nivel)
   textfit(ctx,rank.titulo.replace(/^\S+\s+/,''),500,403,870,29,accent,'700','center')
-  for(const [i,[label,value]] of [['NIVEL PERSONAL',u.nivel],['INTERACCIONES',u.interacciones],['VÍNCULOS',hermanos(db,key).length+'/'+CONFIG.maxHermanos]].entries()){
+  for(const [i,[label,value]] of [['PUNTOS PERSONALES',u.nivel],['INTERACCIONES',u.interacciones],['VÍNCULOS',hermanos(db,key).length+'/'+CONFIG.maxHermanos]].entries()){
     const x=48+i*305
     rounded(ctx,x,447,294,110,18,'#203653')
     textfit(ctx,label,x+17,474,260,20,accent,'700')
@@ -905,7 +976,7 @@ async function tarjetaHermandad(conn,db,key,rows,miembros,photoHidden) {
   rounded(ctx,48,579,904,96,18,'#203653')
   textfit(ctx,next?'PRÓXIMO RANGO: '+next[1].replace(/^\S+\s+/,''):'RANGO MÁXIMO ALCANZADO',71,606,860,22,accent,'700')
   rounded(ctx,71,632,856,14,7,'#122238')
-  const prog=next?u.nivel/next[0]:1,w=Math.max(0,Math.min(1,prog))*856
+  const prog=next?(u.nivel-rank.min)/(next[0]-rank.min):1,w=Math.max(0,Math.min(1,prog))*856
   if(w>0)rounded(ctx,71,632,w,14,Math.min(7,w/2),accent)
   textfit(ctx,'HERMANOS REGISTRADOS',64,706,850,21,accent,'700')
   if(!rows.length)textfit(ctx,'Sin hermanos registrados',64,766,860,28,'#E5F5FF')
@@ -914,25 +985,24 @@ async function tarjetaHermandad(conn,db,key,rows,miembros,photoHidden) {
     rounded(ctx,55,y,890,66,14,'#203653')
     textfit(ctx,names[i],75,y+22,560,25,'#FFFFFF','700')
     const st=r.reciprocal?linkStats(db,key,r.key):null
-    textfit(ctx,r.reciprocal?(st?st.interacciones+(st.interacciones===1?' interacción':' interacciones')+' de este vínculo':'Sin historial por vínculo'):'Vínculo sin verificar',75,y+47,850,19,'#AADFFF')
+    textfit(ctx,r.reciprocal?(st?st.interacciones+(st.interacciones===1?' interacción':' interacciones')+' · '+st.puntos+' pts · racha '+st.racha+'d':'Sin historial por vínculo'):'Vínculo sin verificar',75,y+47,850,19,'#AADFFF')
   })
   textfit(ctx,'Desde '+fechaTexto(u.hermandadFecha)+' · '+u.logrosHermandad.length+(u.logrosHermandad.length===1?' logro':' logros'),500,1004,850,22,'#BBDDFF','400','center')
   return surface.toBuffer('image/png')
 }
 
-async function ejecutar(m,extra) {
+async function ejecutar(m,extra,preflight) {
   const conn=extra.conn,cmd=String(extra.command||'').toLowerCase(),p=extra.usedPrefix||'.'
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
   const reply=body=>()=>enviar(conn,m.chat,'🤝 Hermandad',body)
-  const miembros=await miembrosDe(conn,m.chat,extra)
-  const s=await identidad(conn,miembros,refsAutor(m))
+  const {miembros,s}=preflight
   if(!s.jid)return reply('No pude identificarte.')
   const owner=extra.isOwner===true||extra.isROwner===true||s.ids.some(x=>propietarios().includes(x))
   if(ADMIN.includes(cmd)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
   const db=await leerHermanos(),initial=JSON.stringify(db),now=Date.now()
   const userRecord=registro(db,s,false)
   let uid=userRecord.key
-  if(uid)recordar(migrar(db[uid]),idsUnicos(uid,userRecord.ids,s.ids))
+  if(uid)recordar(db,migrar(db[uid]),idsUnicos(uid,userRecord.ids,s.ids))
   const idOf=k=>jidVisible(db,k,miembros),tag=k=>tagGlobal(idOf(k))
   const send=(title,body,keys=[])=>{
     const ids=keys.map(idOf)
@@ -967,19 +1037,27 @@ async function ejecutar(m,extra) {
     const summary='👥 Vínculos visibles: '+pairs.length+'\n🔒 Privados: '+privateCount+'\n⚠️ Sin verificar: '+unverified
     const body=summary+'\n\n'+(shown.map((r,i)=>
       '*'+(i+1)+'.* '+tag(r.a)+' 🤝 '+tag(r.b)+'\n'+(r.stats?'🎮 '+r.stats.interacciones+' interacciones del vínculo · '+r.stats.puntos+' pts conjuntos':'📊 Sin historial por vínculo desde V3.0')).join('\n\n')||'No hay vínculos para mostrar.')
-    if(body.length>3800)return ()=>sendSafe(conn,m.chat,{document:Buffer.from(body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'hermandades.txt',caption:'🤝 *HERMANDADES*\n\n'+summary})
     const ids=shown.flatMap(r=>[r.a,r.b]).filter(k=>participante(miembros,clavesRegistro(db,[k]).ids)).map(idOf)
-    return ()=>enviar(conn,m.chat,top?'🏆 TOP HERMANDADES':'🤝 HERMANDADES',body,ids)
+    return async()=>{
+      const perfil=await perfilFresco()
+      if(!perfil.valido||shown.some(r=>privado(db,r.a,'relaciones',perfil)||privado(db,r.b,'relaciones',perfil)))return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+      if(body.length>3800)return sendSafe(conn,m.chat,{document:Buffer.from(body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'hermandades.txt',caption:'🤝 *HERMANDADES*\n\n'+summary})
+      return enviar(conn,m.chat,top?'🏆 TOP HERMANDADES':'🤝 HERMANDADES',body,ids)
+    }
   }
   const refs=['mishermanos','propuestashermano'].includes(cmd)?[]:refsObjetivo(m)
   const who=refs.length?await identidadSocial(conn,miembros,db,refs):null
   const botIds=idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid'))
-  const quotedBot=Boolean(who&&menciones(m).length===0&&intersecta(who.ids,botIds))
+  const qid=m.quoted?.key?.id||m.quoted?.id||ctxs(m).find(c=>c.stanzaId)?.stanzaId
+  const quotedBot=Boolean(qid&&menciones(m).length===0&&(
+    m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||
+    (who&&intersecta(who.ids,botIds))
+  ))
   const tr=who&&!quotedBot?registro(db,who,false):{key:null,row:null,ids:[]}
-  if(tr.row)recordar(migrar(tr.row),idsUnicos(tr.key,tr.ids,who.ids))
+  if(tr.row)recordar(db,migrar(tr.row),idsUnicos(tr.key,tr.ids,who.ids))
   const target=tr.key
   if(cmd==='mishermanos'||cmd==='verhermano'||cmd==='relacionhermano'){
-    if(cmd!=='mishermanos'&&refs.length&&!target)return reply('Esa persona no tiene registro de hermandad.')
+    if(cmd!=='mishermanos'&&refs.length&&!quotedBot&&!target)return reply('Esa persona no tiene registro de hermandad.')
     const key=cmd==='mishermanos'?uid:target||uid
     if(!key)return reply('Todavía no hay hermanos registrados.')
     const u=migrar(db[key]),rows=hermanos(db,key)
@@ -987,7 +1065,7 @@ async function ejecutar(m,extra) {
     const visible=rows.filter(r=>!privado(db,r.key,'relaciones'))
     const rank=rango(u.nivel)
     const lines=[
-      '👤 '+tag(key),'💪 *Nivel personal:* '+u.nivel,'🏅 '+rank.titulo,
+      '👤 '+tag(key),'💪 *Nivel personal:* '+u.nivel+' pts','🏅 '+rank.titulo,
       '🎮 *Interacciones totales:* '+u.interacciones,
       '📅 Desde: '+fechaTexto(u.hermandadFecha),
       '👥 Hermanos registrados: '+rows.length+'/'+CONFIG.maxHermanos,
@@ -995,7 +1073,7 @@ async function ejecutar(m,extra) {
       '\n*Hermanos*',
       ...visible.map((r,i)=>{
         const st=r.reciprocal?linkStats(db,key,r.key):null
-        return (i+1)+'. '+tag(r.key)+'\n'+(r.reciprocal?(st?'   🎮 '+st.interacciones+' interacciones del vínculo · 🔥 '+st.racha+' días de racha':'   Sin historial por vínculo'):'   ⚠️ Vínculo sin verificar')
+        return (i+1)+'. '+tag(r.key)+'\n'+(r.reciprocal?(st?'   🎮 '+st.interacciones+' interacciones · '+st.puntos+' pts del vínculo\n   🔥 Racha: '+st.racha+'d · Récord: '+st.mejorRacha+'d':'   Sin historial por vínculo'):'   ⚠️ Vínculo sin verificar')
       }),
       ...(rows.length&&!visible.length?['🔒 Vínculos privados.']:[]),
       ...(rows.length===0?['Todavía no tiene hermanos.']:[]),
@@ -1006,13 +1084,21 @@ async function ejecutar(m,extra) {
     const body=lines.join('\n')
     await commit()
     return async()=>{
+      const verifica=async()=>{
+        const perfil=await perfilFresco()
+        return {perfil,ok:!privado(db,key,'relaciones',perfil)&&visible.every(r=>!privado(db,r.key,'relaciones',perfil))}
+      }
+      const antes=await verifica()
+      if(!antes.ok)return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
       if(cmd==='relacionhermano'&&!/^texto(?:\s|$)/i.test(text)){
         try{
-          const photoHidden=privado(db,key,'foto')
+          const photoHidden=privado(db,key,'foto',antes.perfil)
           const image=await tarjetaHermandad(conn,db,key,visible,miembros,photoHidden)
-          if(image&&!privado(db,key,'relaciones')&&privado(db,key,'foto')===photoHidden&&visible.every(r=>!privado(db,r.key,'relaciones')))return sendSafe(conn,m.chat,{image,caption:'🤝 *HERMANDAD ULTRA*\n\n'+body,mentions:visibleMentions(body,[idOf(key),...visible.map(r=>idOf(r.key))])})
+          const despues=await verifica()
+          if(!despues.ok)return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+          if(image&&privado(db,key,'foto',despues.perfil)===photoHidden)return sendSafe(conn,m.chat,{image,caption:'🤝 *HERMANDAD ULTRA*\n\n'+body,mentions:visibleMentions(body,[idOf(key),...visible.map(r=>idOf(r.key))])})
         }catch(e){log('tarjeta',e)}
-        if(privado(db,key,'relaciones')||visible.some(r=>privado(db,r.key,'relaciones')))return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+        if(!(await verifica()).ok)return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
       }
       return send('🤝 HERMANDAD ULTRA',body,[key,...visible.map(r=>r.key)])()
     }
@@ -1023,7 +1109,7 @@ async function ejecutar(m,extra) {
     const a=registro(db,s,true),b=registro(db,who,true)
     if(a.key===b.key)return reply('No podés ser tu propio hermano.')
     const u=migrar(a.row),v=migrar(b.row)
-    recordar(u,idsUnicos(a.key,a.ids,s.ids));recordar(v,idsUnicos(b.key,b.ids,who.ids))
+    recordar(db,u,idsUnicos(a.key,a.ids,s.ids));recordar(db,v,idsUnicos(b.key,b.ids,who.ids))
     if(hermanos(db,a.key).some(r=>equivalentes(db,r.key,b.key))||hermanos(db,b.key).some(r=>equivalentes(db,r.key,a.key)))return reply('Ya existe un vínculo registrado entre ustedes.')
     if(hermanos(db,a.key).length>=CONFIG.maxHermanos||hermanos(db,b.key).length>=CONFIG.maxHermanos)return reply('Uno de los dos ya tiene tres hermanos.')
     v.propuestas=propuestasVigentes(v,now)
@@ -1068,17 +1154,15 @@ async function ejecutar(m,extra) {
   }
   if(cmd==='aceptarhermano'||cmd==='rechazarhermano'){
     if(!available.length)return reply('📭 No tenés propuestas vigentes en este grupo.')
-    const qid=m.quoted?.key?.id||m.quoted?.id||ctxs(m).find(c=>c.stanzaId)?.stanzaId
     let proposal
     if(quotedBot&&qid)proposal=available.find(x=>x.mensajeId===qid)
-    if(!proposal&&quotedBot&&available.length===1&&!available[0].mensajeId)proposal=available[0]
     if(!proposal&&!quotedBot&&who)proposal=available.find(x=>intersecta(clavesRegistro(db,[x.de]).ids,who.ids))
-    if(!proposal&&!who&&available.length===1)proposal=available[0]
+    if(!proposal&&!refs.length&&!qid&&available.length===1)proposal=available[0]
     if(!proposal)return send('💌 ELEGÍ UNA PROPUESTA',
       available.map((x,i)=>(i+1)+'. '+tag(x.de)).join('\n')+'\n\nMencioná o citá a la persona correcta.',available.map(x=>x.de))
     const ir=await identidadSocial(conn,miembros,db,[proposal.de]),a=registro(db,ir,false)
     if(!ir.miembro||!a.key||a.key===uid)return reply('No pude verificar al autor de la propuesta en este grupo.')
-    const v=migrar(a.row);recordar(v,idsUnicos(a.key,a.ids,ir.ids))
+    const v=migrar(a.row);recordar(db,v,idsUnicos(a.key,a.ids,ir.ids))
     if(cmd==='rechazarhermano'){quitarPropuesta(db,u,a.key);await guardarDB(db);return scene(cmd,uid,a.key)}
     const rows=hermanos(db,uid),otherRows=hermanos(db,a.key)
     if(rows.some(r=>equivalentes(db,r.key,a.key))||otherRows.some(r=>equivalentes(db,r.key,uid)))return reply('Ya existe una hermandad registrada. No se duplicó.')
@@ -1094,7 +1178,7 @@ async function ejecutar(m,extra) {
   if(cmd==='romperhermandad'||own(PUNTOS,cmd)){
     const rows=hermanos(db,uid)
     if(!rows.length)return reply('Todavía no tenés hermanos. Usá '+p+'hermano @usuario.')
-    const r=who&&!quotedBot?rows.find(r=>intersecta(r.ids,who.ids)):rows.length===1?rows[0]:null
+    const r=who&&!quotedBot?rows.find(r=>intersecta(r.ids,who.ids)):!refs.length&&!qid&&rows.length===1?rows[0]:null
     if(!r)return send('🤝 ELEGÍ A TU HERMANO',rows.map((r,i)=>(i+1)+'. '+tag(r.key)).join('\n')+'\n\nMencioná o citá a uno de ellos.',rows.map(r=>r.key))
     if(!r.reciprocal)return reply('⚠️ El vínculo no es recíproco. Los registros no fueron modificados.')
     const v=migrar(db[r.key])
@@ -1112,18 +1196,22 @@ async function ejecutar(m,extra) {
     const remaining=CONFIG.cooldown-(now-u.cooldown)
     if(remaining>0)return reply('⏳ Esperá '+Math.ceil(remaining/1000)+' segundos.')
     const points=PUNTOS[cmd],half=Math.floor(points/2)
-    const oldRank=rango(u.nivel).titulo
+    const oldRank=rango(u.nivel).titulo,oldRankOther=rango(v.nivel).titulo
     u.cooldown=now;u.nivel=add(u.nivel,points);v.nivel=add(v.nivel,half)
     u.interacciones=add(u.interacciones,1);v.interacciones=add(v.interacciones,1)
     u.iniciadas=add(u.iniciadas,1);v.recibidas=add(v.recibidas,1)
     const stats=sumarVinculo(db,uid,r.key,points+half,now)
-    const logros=actualizarLogros(u);actualizarLogros(v)
-    const rank=rango(u.nivel).titulo
+    const logros=actualizarLogros(u),logrosOther=actualizarLogros(v)
+    const rank=rango(u.nivel).titulo,rankOther=rango(v.nivel).titulo
     await guardarDB(db)
     return scene(cmd,uid,r.key,'💪 '+tag(uid)+': +'+points+' puntos\n💙 '+tag(r.key)+': +'+half+' puntos\n\n'+
-      '🏅 Nivel personal: '+u.nivel+' · '+rank+'\n🎮 Interacciones totales: '+u.interacciones+
-      '\n🤝 Interacciones de este vínculo: '+stats.interacciones+' · 🔥 '+stats.racha+' día(s)'+
-      (rank!==oldRank?'\n🎉 ¡Nuevo rango!':'')+(logros.length?'\n🏆 '+logros.join(' · '):''))
+      '🏅 Nivel personal: '+u.nivel+' pts · '+rank+'\n🎮 Interacciones totales: '+u.interacciones+
+      '\n🤝 Este vínculo: '+stats.interacciones+' interacciones · '+stats.puntos+' pts'+
+      '\n🔥 Racha: '+stats.racha+'d · Récord: '+stats.mejorRacha+'d'+
+      (rank!==oldRank?'\n🎉 '+tag(uid)+' alcanzó '+rank:'')+
+      (rankOther!==oldRankOther?'\n🎉 '+tag(r.key)+' alcanzó '+rankOther:'')+
+      (logros.length?'\n🏆 '+tag(uid)+': '+logros.join(' · '):'')+
+      (logrosOther.length?'\n🏆 '+tag(r.key)+': '+logrosOther.join(' · '):''))
   }
 }
 const handler=async(m,extra={})=>{
@@ -1131,24 +1219,31 @@ const handler=async(m,extra={})=>{
   if(!conn?.sendMessage||!grupoValido(m.chat)||!COMANDOS.includes(cmd))return
   const lock=m.key?.id?m.chat+'|'+m.key.id+'|'+cmd:null
   if(lock&&runtime.messages.has(lock))return
-  if(runtime.queue.size>=CONFIG.maxCola)return
+  if(runtime.pendingJobs>=CONFIG.maxCola+3)return
   if(lock)runtime.messages.set(lock,true)
+  runtime.pendingJobs++
+  const anterior=runtime.chatJobs.get(m.chat)||Promise.resolve()
+  const tarea=anterior.catch(()=>{}).then(()=>runtime.queue.add(async()=>{
+    // Red y metadatos fuera del mutex; los cambios de BD siguen siendo atómicos.
+    const miembros=await miembrosDe(conn,m.chat,extra)
+    const s=await identidad(conn,miembros,refsAutor(m))
+    const responder=await runtime.dbMutex.runExclusive(()=>ejecutar(m,extra,{miembros,s}))
+    if(typeof responder==='function')await responder()
+  }))
+  runtime.chatJobs.set(m.chat,tarea)
   try{
-    await runtime.queue.add(async()=>{
-      // Protege lectura, comprobaciones, cambios y guardado en una transacción.
-      const responder=await runtime.dbMutex.runExclusive(()=>ejecutar(m,extra))
-      // Mantener el orden original, pero liberar el mutex antes de enviar o dibujar.
-      if(typeof responder==='function')await responder()
-    })
-  }
-  catch(e){
+    await tarea
+  }catch(e){
     log(cmd,e)
     await enviar(conn,m.chat,'⚠️ Hermandad','No pude verificar los registros o completar la acción. No se fusionan identidades automáticamente. Revisá la consola.').catch(err=>log('respuesta',err))
+  }finally{
+    runtime.pendingJobs=Math.max(0,runtime.pendingJobs-1)
+    if(runtime.chatJobs.get(m.chat)===tarea)runtime.chatJobs.delete(m.chat)
   }
 }
 handler.command=/^(hermano|aceptarhermano|rechazarhermano|romperhermandad|verhermano|relacionhermano|mishermanos|propuestashermano|abrazohermano|proteger|chocarhermano|entrenarhermano|tophermanos|listahermanos|clearbro)$/i
 handler.help=COMANDOS
 handler.tags=['fun','juegos','owner']
 handler.group=true
-console.log('✅ [HERMANOS] V3.1 MUTEX EDITION cargado.')
+logger.info('HERMANDAD ULTRA V3.2 cargado')
 export default handler

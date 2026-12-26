@@ -1,11 +1,11 @@
 /**
  * 📂 plugins/topparejas.js
  *
- * 🏆 TOP PAREJAS ULTRA V2
+ * 🏆 TOP PAREJAS ULTRA V3.0
  * 👑 Royal Love Edition
  *
  * 💞 WHATSAPP-BOT
- * Compatible con PAREJAS ULTRA V2
+ * Compatible con PAREJAS ULTRA V3.4 y PERFIL ULTRA V3.6
  */
 
 import fs from 'fs'
@@ -13,6 +13,18 @@ import path from 'path'
 import { randomInt } from 'crypto'
 import { createRequire } from 'module'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { z } from 'zod'
+import PQueue from 'p-queue'
+import { LRUCache } from 'lru-cache'
+import pino from 'pino'
+import emojiRegex from 'emoji-regex'
+import pTimeout from 'p-timeout'
+import dayjs from 'dayjs'
+
+const logger = pino({ name:'TOP PAREJAS V3.0' })
+const recordSchema = z.record(z.string(), z.record(z.string(), z.unknown()))
+const PERFIL = './database/perfiles.json'
+const HERMANOS = './database/hermanos.json'
 
 const require = createRequire(import.meta.url)
 
@@ -42,243 +54,121 @@ const STATE_KEY = Symbol.for(
 
 if (!globalThis[STATE_KEY]) {
   globalThis[STATE_KEY] = {
-    activos: new Set()
+    activos: new Set(),
+    queue: new PQueue({ concurrency: 3 }),
+    names: new PQueue({ concurrency: 4 }),
+    mappings: new WeakMap()
   }
 }
 
 const STATE = globalThis[STATE_KEY]
+if (!STATE.queue) STATE.queue = new PQueue({concurrency:3})
+if (!STATE.names) STATE.names = new PQueue({concurrency:4})
+if (!STATE.mappings) STATE.mappings = new WeakMap()
+const seg = new Intl.Segmenter('es', {granularity:'grapheme'})
+const graphemes = s => [...seg.segment(String(s ?? ''))].map(v=>v.segment)
 
 // ============================================================
 // 🔤 FUENTES
 // ============================================================
 
-let FONT = 'sans-serif'
-
-try {
-  GlobalFonts.registerFromPath(
-    require.resolve(
-      '@fontsource/roboto/files/roboto-latin-400-normal.woff2'
-    ),
-    'RankingRoboto'
-  )
-
-  GlobalFonts.registerFromPath(
-    require.resolve(
-      '@fontsource/roboto/files/roboto-latin-700-normal.woff2'
-    ),
-    'RankingRoboto'
-  )
-
-  FONT = 'RankingRoboto'
-} catch {
-  // Utilizar la fuente disponible en el servidor.
-}
-
-// ============================================================
-// 💾 BASE DE DATOS
-// ============================================================
-
-function loadDB() {
-  if (!fs.existsSync(FILE)) {
-    return {}
+let FONT = '"RankingRoboto"'
+let textReady = false, emojiReady = false
+function registrarFuentes() {
+  if (textReady) return
+  for (const weight of ['400','700']) {
+    try { textReady = Boolean(GlobalFonts.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-'+weight+'-normal.woff2'),'RankingRoboto')) || textReady } catch {}
   }
-
-  const data = JSON.parse(
-    fs.readFileSync(FILE, 'utf8')
-  )
-
-  if (
-    !data ||
-    typeof data !== 'object' ||
-    Array.isArray(data)
-  ) {
-    throw new Error(
-      'Base de datos de parejas inválida'
-    )
-  }
-
-  return data
-}
-
-// ============================================================
-// 🔧 IDENTIFICACIÓN PN Y LID
-// ============================================================
-
-const normalizarJid = jid =>
-  String(jid || '')
-    .trim()
-    .toLowerCase()
-    .replace(/:\d+@/, '@')
-    .replace(/@c\.us$/, '@s.whatsapp.net')
-
-const jidValido = jid =>
-  /^\d+@(s\.whatsapp\.net|lid)$/.test(
-    normalizarJid(jid)
-  )
-
-const tag = jid =>
-  '@' + normalizarJid(jid).split('@')[0]
-
-const mismoJid = (a, b) =>
-  Boolean(
-    a &&
-    b &&
-    normalizarJid(a) === normalizarJid(b)
-  )
-
-const elegir = lista =>
-  lista[randomInt(lista.length)]
-
-async function conTimeout(promesa, ms = 1500) {
-  let timer
-
-  try {
-    return await Promise.race([
-      promesa,
-
-      new Promise(resolve => {
-        timer = setTimeout(
-          () => resolve(null),
-          ms
-        )
-      })
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function obtenerIdentidades(conn, jid) {
-  const id = normalizarJid(jid)
-
-  if (!jidValido(id)) return []
-
-  const ids = new Set([id])
-
-  try {
-    const mapping =
-      conn.signalRepository &&
-      conn.signalRepository.lidMapping
-
-    if (!mapping) return [...ids]
-
-    if (
-      id.endsWith('@lid') &&
-      typeof mapping.getPNForLID === 'function'
-    ) {
-      let pn = await conTimeout(
-        Promise.resolve(
-          mapping.getPNForLID(id)
-        )
-      )
-
-      if (pn) {
-        pn = String(pn)
-
-        if (!pn.includes('@')) {
-          pn += '@s.whatsapp.net'
+  if (!textReady) {
+    for (const [regular,bold] of [
+      ['fonts/Roboto-Regular.ttf','fonts/Roboto-Bold.ttf'],
+      ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'],
+      ['/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf','/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf'],
+      ['/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf','/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf']
+    ]) {
+      try {
+        if (fs.existsSync(regular) && GlobalFonts.registerFromPath(path.resolve(regular),'RankingRoboto')) {
+          if (fs.existsSync(bold)) GlobalFonts.registerFromPath(path.resolve(bold),'RankingRoboto')
+          textReady = true; break
         }
-
-        if (jidValido(pn)) {
-          ids.add(normalizarJid(pn))
-        }
-      }
+      } catch {}
     }
-
-    if (
-      id.endsWith('@s.whatsapp.net') &&
-      typeof mapping.getLIDForPN === 'function'
-    ) {
-      let lid = await conTimeout(
-        Promise.resolve(
-          mapping.getLIDForPN(id)
-        )
-      )
-
-      if (lid) {
-        lid = String(lid)
-
-        if (!lid.includes('@')) {
-          lid += '@lid'
-        }
-
-        if (jidValido(lid)) {
-          ids.add(normalizarJid(lid))
-        }
-      }
-    }
-  } catch {
-    // Mantener la identidad original.
   }
+  if (!textReady) throw Error('Fuente de texto no disponible')
+  for (const file of ['NotoColorEmoji.ttf','NotoColorEmoji9.ttf','notocoloremoji9.ttf',
+    'fonts/NotoColorEmoji.ttf','fonts/NotoColorEmoji9.ttf','fonts/notocoloremoji9.ttf',
+    'src/fonts/NotoColorEmoji.ttf','src/NotoColorEmoji.ttf','lib/NotoColorEmoji.ttf',
+    '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf']) {
+    try {
+      if (fs.existsSync(file)&&GlobalFonts.registerFromPath(path.resolve(file),'RankingEmoji')) {
+        emojiReady = true; break
+      }
+    } catch {}
+  }
+  if (!emojiReady) {
+    try { emojiReady = /Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(GlobalFonts.families||'')) } catch {}
+  }
+}
+async function loadDB(file=FILE) {
+  try {
+    const data=JSON.parse(await fs.promises.readFile(file,'utf8'))
+    if(!recordSchema.safeParse(data).success || Object.keys(data).some(k=>['__proto__','constructor','prototype'].includes(k))) {
+      throw Error('Base social inválida')
+    }
+    return data
+  } catch(e) { if(e.code==='ENOENT')return {}; throw e }
+}
 
-  return [...ids]
+const normalizarJid=(value,domain='s.whatsapp.net')=>{
+  const s=String(value||'').trim().toLowerCase().replace(/@c\.us$/,'@s.whatsapp.net')
+  if(/^\+?\d+$/.test(s))return s.replace(/^\+/,'')+'@'+domain
+  return /^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(s)?s.replace(/:\d+@/,'@'):''
+}
+const jidValido=id=>Boolean(normalizarJid(id))
+const tag=jid=>'@'+normalizarJid(jid).split('@')[0]
+const idsUnicos=(...values)=>[...new Set(values.flat(Infinity).map(v=>normalizarJid(v)).filter(Boolean))]
+const compatible=ids=>ids.filter(id=>id.endsWith('@lid')).length<=1&&ids.filter(id=>id.endsWith('@s.whatsapp.net')).length<=1
+const elegir=lista=>lista[randomInt(lista.length)]
+const participantIds=p=>idsUnicos(p?.id,p?.jid,normalizarJid(p?.lid,'lid'),p?.phoneNumber,p?.pn)
+const primary=p=>normalizarJid(p?.id||p?.jid)
+async function conTimeout(p,ms=1500) {
+  try{return await pTimeout(Promise.resolve(p),{milliseconds:ms,fallback:()=>null})}catch{return null}
+}
+async function obtenerIdentidades(conn,jid) {
+  const id=normalizarJid(jid)
+  if(!id)return []
+  if(!STATE.mappings.has(conn))STATE.mappings.set(conn,new LRUCache({max:5000,ttl:60000}))
+  const cache=STATE.mappings.get(conn)
+  if(cache.has(id))return idsUnicos(id,cache.get(id))
+  const isLid=id.endsWith('@lid'),domain=isLid?'s.whatsapp.net':'lid'
+  const mapping=conn.signalRepository?.lidMapping,method=isLid?'getPNForLID':'getLIDForPN'
+  if(typeof mapping?.[method]!=='function')return [id]
+  const alt=normalizarJid(await conTimeout(Promise.resolve().then(()=>mapping[method](id))),domain)
+  if(alt.endsWith('@'+domain)){cache.set(id,alt);return idsUnicos(id,alt)}
+  return [id]
+}
+async function getMembers(conn,m,extra) {
+  if(Array.isArray(extra.participants))return extra.participants
+  if(Array.isArray(extra.groupMetadata?.participants))return extra.groupMetadata.participants
+  if(typeof conn.groupMetadata!=='function')return []
+  const meta=await conTimeout(Promise.resolve().then(()=>conn.groupMetadata(m.chat)),3500)
+  return Array.isArray(meta?.participants)?meta.participants:[]
 }
 
 // ============================================================
 // 👑 VERIFICACIÓN DE OWNERS
 // ============================================================
 
-async function verificarOwner(
-  m,
-  conn,
-  isOwner,
-  isROwner
-) {
-  if (isOwner || isROwner) return true
-
-  const originales = [
-    m.sender,
-
-    m.key
-      ? m.key.participant
-      : null,
-
-    m.key
-      ? m.key.participantAlt
-      : null
-  ]
-    .filter(jidValido)
-    .map(normalizarJid)
-
-  const identidades = new Set(originales)
-
-  const resultados = await Promise.all(
-    originales.map(
-      id => obtenerIdentidades(conn, id)
-    )
-  )
-
-  for (const resultado of resultados) {
-    for (const id of resultado) {
-      identidades.add(id)
-    }
-  }
-
-  const owners = (global.owner || [])
-    .map(owner => {
-      if (Array.isArray(owner)) {
-        owner = owner[0]
-      }
-
-      if (typeof owner !== 'string') {
-        return null
-      }
-
-      if (jidValido(owner)) {
-        return normalizarJid(owner)
-      }
-
-      const numero = owner.replace(/\D/g, '')
-
-      return numero
-        ? `${numero}@s.whatsapp.net`
-        : null
-    })
-    .filter(Boolean)
-
-  return owners.some(
-    owner => identidades.has(owner)
-  )
+async function verificarOwner(m,conn,isOwner,isROwner) {
+  if(isOwner||isROwner||m.key?.fromMe||m.fromMe)return true
+  const author=normalizarJid(m.key?.participant||m.sender)
+  if(!author)return false
+  const refs=idsUnicos(author,m.key?.participantAlt,normalizarJid(m.sender)===author?m.senderAlt:null,
+    await obtenerIdentidades(conn,author))
+  if(!compatible(refs))return false
+  const owners=idsUnicos((Array.isArray(global.owner)?global.owner:[global.owner])
+    .map(v=>Array.isArray(v)?v[0]:v))
+  return refs.some(id=>owners.includes(id))
 }
 
 // ============================================================
@@ -382,104 +272,51 @@ const FRASES_FINALES = [
 // 💗 NIVELES DE AMOR
 // ============================================================
 
+const RANGOS = [
+  [0,'Recién enamorados','💌','#cbd5e1'],
+  [100,'Corazones unidos','💕','#f472b6'],
+  [250,'Amor verdadero','❤️','#fb7185'],
+  [500,'Amor inquebrantable','💎','#67e8f9'],
+  [1000,'Almas gemelas','🔥','#fb923c'],
+  [2500,'Pareja legendaria','👑','#fbbf24'],
+  [5000,'Amor eterno','♾️','#c084fc'],
+  [10000,'Unión trascendental','🌌','#a5b4fc']
+]
 function nivelAmor(puntos) {
-  if (puntos >= 10000) {
-    return {
-      nombre: 'AMOR ETERNO',
-      emoji: '♾️',
-      color: '#fbbf24'
-    }
-  }
-
-  if (puntos >= 5000) {
-    return {
-      nombre: 'AMOR LEGENDARIO',
-      emoji: '👑',
-      color: '#f59e0b'
-    }
-  }
-
-  if (puntos >= 2500) {
-    return {
-      nombre: 'ALMAS GEMELAS',
-      emoji: '💎',
-      color: '#67e8f9'
-    }
-  }
-
-  if (puntos >= 1000) {
-    return {
-      nombre: 'AMOR INQUEBRANTABLE',
-      emoji: '💍',
-      color: '#c084fc'
-    }
-  }
-
-  if (puntos >= 500) {
-    return {
-      nombre: 'AMOR VERDADERO',
-      emoji: '❤️',
-      color: '#fb7185'
-    }
-  }
-
-  if (puntos >= 250) {
-    return {
-      nombre: 'ROMANCE INTENSO',
-      emoji: '🔥',
-      color: '#fb923c'
-    }
-  }
-
-  if (puntos >= 100) {
-    return {
-      nombre: 'CORAZONES UNIDOS',
-      emoji: '💞',
-      color: '#f472b6'
-    }
-  }
-
-  if (puntos >= 50) {
-    return {
-      nombre: 'ENAMORADOS',
-      emoji: '🥰',
-      color: '#f9a8d4'
-    }
-  }
-
-  if (puntos >= 10) {
-    return {
-      nombre: 'AMOR CRECIENTE',
-      emoji: '🌹',
-      color: '#fda4af'
-    }
-  }
-
-  return {
-    nombre: 'PRIMEROS LATIDOS',
-    emoji: '💌',
-    color: '#cbd5e1'
-  }
+  const [,nombre,emoji,color]=RANGOS.findLast(v=>puntos>=v[0])||RANGOS[0]
+  return {nombre,emoji,color}
 }
-
-// ============================================================
-// ⏳ TIEMPO Y PUNTOS
-// ============================================================
-
-function puntosValidos(valor) {
-  const puntos = Number(valor)
-
-  return Number.isFinite(puntos)
-    ? Math.max(0, Math.floor(puntos))
-    : 0
+function counter(value) {
+  if(value===undefined||value===null)return null
+  if((typeof value!=='number'&&typeof value!=='string')||String(value).trim()===''||
+    !Number.isSafeInteger(Number(value))||Number(value)<0)throw Error('Contador inválido')
+  return Number(value)
 }
-
-function fechaValida(valor) {
-  const fecha = Number(valor)
-
-  return Number.isFinite(fecha) && fecha > 0
-    ? fecha
-    : 0
+function shared(rows,field) {
+  const values=rows.map(row=>counter(row[field])).filter(v=>v!==null)
+  return values.length?Math.max(...values):null
+}
+function fechaValida(value) {
+  if(value===null||value===undefined||value==='')return 0
+  const input=typeof value==='string'&&/^\d+$/.test(value)?Number(value):value
+  if(typeof input!=='number'&&typeof input!=='string')return 0
+  const date=new Date(input).getTime()
+  return Number.isFinite(date)&&date>0&&date<=Date.now()?date:0
+}
+const clock=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Montevideo',year:'numeric',month:'2-digit',day:'2-digit'})
+const todayUY=()=>clock.format(new Date())
+function diasFecha(value) {
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null
+  const n=Date.parse(value+'T00:00:00Z')
+  return Number.isFinite(n)&&new Date(n).toISOString().slice(0,10)===value?n/86400000:null
+}
+function racha(rows) {
+  const record=shared(rows,'rachaPareja')
+  if(record===null)return null
+  const last=rows.map(r=>r.ultimaActividadDia).filter(d=>diasFecha(d)!==null).sort().at(-1)
+  const diff=last?diasFecha(todayUY())-diasFecha(last):Infinity
+  if(diff<0||diff>1)return 0
+  return shared(rows.filter(r=>r.ultimaActividadDia===last),'rachaPareja')
 }
 
 function tiempoRelacion(fecha) {
@@ -489,7 +326,7 @@ function tiempoRelacion(fecha) {
 
   const ms = Math.max(
     0,
-    Date.now() - fecha
+    dayjs().diff(dayjs(fecha),'millisecond')
   )
 
   const dias = Math.floor(ms / 86400000)
@@ -520,174 +357,141 @@ const formatoPuntos = puntos =>
 // 💑 RECOPILAR RELACIONES VÁLIDAS
 // ============================================================
 
-async function recopilarParejas(db, conn) {
-  const parejas = []
-  const procesadas = new Set()
-  const identidades = new Map()
-  const indice = new Map()
-
-  const registros = Object.keys(db)
-    .filter(jidValido)
-
-  for (const id of registros) {
-    const normalizado = normalizarJid(id)
-
-    if (!indice.has(normalizado)) {
-      indice.set(normalizado, id)
+// Índice de identidades propio, no vincula LID y PN por sus dígitos.
+// Los datos se usan exclusivamente en lectura.
+function makeIdentityGraph(db,hermanos,perfil,members) {
+  const graph=new Map()
+  const link=raw=>{
+    const ids=idsUnicos(raw)
+    for(const id of ids){
+      if(!graph.has(id))graph.set(id,new Set())
+      for(const alias of ids)graph.get(id).add(alias)
     }
   }
-
-  async function aliases(jid) {
-    const id = normalizarJid(jid)
-
-    if (!identidades.has(id)) {
-      identidades.set(
-        id,
-        obtenerIdentidades(conn, id)
-      )
+  for(const [data,field] of [[db,'aliases'],[hermanos,'aliases'],[perfil,'privacyAliases']]){
+    for(const [key,row] of Object.entries(data))if(jidValido(key)){
+      link([key,Array.isArray(row[field])?row[field]:[]])
     }
-
-    return identidades.get(id)
   }
-
-  async function resolver(jid) {
-    if (!jidValido(jid)) return null
-
-    const id = normalizarJid(jid)
-
-    if (indice.has(id)) {
-      return indice.get(id)
+  for(const p of members)link(participantIds(p))
+  const expand=refs=>{
+    const all=new Set(idsUnicos(refs))
+    for(const id of all){
+      for(const alias of graph.get(id)||[])all.add(alias)
+      if(!compatible([...all]))throw Error('Identidad contradictoria')
     }
-
-    const ids = await aliases(id)
-
-    for (const alias of ids) {
-      if (indice.has(alias)) {
-        return indice.get(alias)
-      }
-    }
-
-    return null
+    return [...all]
   }
-
-  async function identidadCanonica(jid) {
-    const ids = await aliases(jid)
-
-    return ids.find(
-      id => id.endsWith('@s.whatsapp.net')
-    ) || ids[0] || normalizarJid(jid)
+  return {link,expand}
+}
+function recordIndex(db) {
+  const map=new Map()
+  for(const key of Object.keys(db)){
+    const id=normalizarJid(key)
+    if(!id)continue
+    if(!map.has(id))map.set(id,[])
+    map.get(id).push(key)
   }
-
-  for (const id of registros) {
-    const user = db[id]
-
-    if (
-      !user ||
-      typeof user !== 'object' ||
-      !user.pareja
-    ) continue
-
-    const parejaId = await resolver(
-      user.pareja
-    )
-
-    if (!parejaId) continue
-
-    const parejaData = db[parejaId]
-
-    if (
-      !parejaData ||
-      !parejaData.pareja
-    ) continue
-
-    const reciproca = await resolver(
-      parejaData.pareja
-    )
-
-    if (!reciproca) continue
-
-    const [canonA, canonB, canonReciproca] =
-      await Promise.all([
-        identidadCanonica(id),
-        identidadCanonica(parejaId),
-        identidadCanonica(reciproca)
-      ])
-
-    if (canonA === canonB) continue
-
-    if (canonReciproca !== canonA) {
-      continue
-    }
-
-    const clave = [
-      canonA,
-      canonB
-    ].sort().join('|')
-
-    if (procesadas.has(clave)) {
-      continue
-    }
-
-    procesadas.add(clave)
-
-    // No duplicar los puntos de amor.
-    // Ambos integrantes reciben los mismos puntos.
-    // Si existe una diferencia antigua, usar el mayor.
-
-    const amor = Math.max(
-      puntosValidos(user.amor),
-      puntosValidos(parejaData.amor)
-    )
-
-    const casados = Boolean(
-      user.matrimonioFecha ||
-      parejaData.matrimonioFecha ||
-      user.estado === 'casados' ||
-      parejaData.estado === 'casados'
-    )
-
-    const relacionFecha =
-      fechaValida(user.relacionFecha) ||
-      fechaValida(parejaData.relacionFecha)
-
-    const matrimonioFecha =
-      fechaValida(user.matrimonioFecha) ||
-      fechaValida(parejaData.matrimonioFecha)
-
-    parejas.push({
-      clave,
-      u1: normalizarJid(id),
-      u2: normalizarJid(parejaId),
-      amor,
-      casados,
-      relacionFecha,
-      matrimonioFecha,
-      nivel: nivelAmor(amor)
-    })
+  return map
+}
+function resolve(index,ids){
+  const keys=[...new Set(ids.flatMap(id=>index.get(id)||[]))]
+  if(keys.length>1)throw Error('Registros de identidad duplicados')
+  return keys[0]||null
+}
+function privacyIndex(perfil,graph){
+  const hidden=new Set(),ambiguous=new Set()
+  for(const [key,row] of Object.entries(perfil)){
+    if(row?.privacidad?.relaciones!==true)continue
+    const raw=idsUnicos(key,Array.isArray(row.privacyAliases)?row.privacyAliases:[])
+    if(!raw.length)throw Error('Privacidad sin identidad verificable')
+    try{for(const id of graph.expand(raw))hidden.add(id)}
+    catch{for(const id of raw)ambiguous.add(id)}
   }
-
-  // Ordenar por amor.
-  // En empate, priorizar la relación más antigua.
-
-  parejas.sort((a, b) => {
-    if (b.amor !== a.amor) {
-      return b.amor - a.amor
+  return refs=>{
+    const ids=graph.expand(refs)
+    return ids.some(id=>hidden.has(id)||ambiguous.has(id))
+  }
+}
+async function snapshot(conn,members,learn=true) {
+  const [db,hermanos,perfil]=await Promise.all([loadDB(),loadDB(HERMANOS),loadDB(PERFIL)])
+  const graph=makeIdentityGraph(db,hermanos,perfil,members)
+  const index=recordIndex(db)
+  if(learn&&typeof conn.signalRepository?.lidMapping==='object'){
+    // Resolver las referencias antiguas que no existen por su dominio original.
+    // También intenta vincular los registros con privacidad activada.
+    const pending=new Set()
+    for(const [key,row] of Object.entries(perfil)){
+      if(!row?.privacidad?.relaciones)continue
+      try{const refs=graph.expand([key]);if(refs.length===1)pending.add(refs[0])}catch{}
     }
-
-    const fechaA =
-      a.relacionFecha || Number.MAX_SAFE_INTEGER
-
-    const fechaB =
-      b.relacionFecha || Number.MAX_SAFE_INTEGER
-
-    if (fechaA !== fechaB) {
-      return fechaA - fechaB
+    for(const [key,row] of Object.entries(db)){
+      if(!row.pareja)continue
+      try {
+        const refs=graph.expand([row.pareja])
+        if(!resolve(index,refs)&&refs.length===1)pending.add(refs[0])
+        const self=graph.expand([key])
+        if(self.length===1&&self[0].endsWith('@lid'))pending.add(self[0])
+      } catch{}
     }
-
-    return a.clave.localeCompare(b.clave)
-  })
-
-  return parejas
+    const queue=new PQueue({concurrency:6})
+    const deadline=Date.now()+3500
+    await Promise.allSettled([...pending].slice(0,48).map(id=>queue.add(async()=>{
+      if(Date.now()>=deadline)return
+      const ids=await obtenerIdentidades(conn,id)
+      if(ids.length>1)graph.link(ids)
+    })))
+  }
+  return {db,graph,index,private:privacyIndex(perfil,graph)}
+}
+function mentionFor(ids,members) {
+  const found=members.filter(p=>participantIds(p).some(j=>ids.includes(j)))
+  if(found.length>1)throw Error('Participante ambiguo')
+  const jid=primary(found[0])
+  if(jid&&ids.includes(jid))return jid
+  return ids.find(id=>id.endsWith('@s.whatsapp.net'))||ids.find(id=>id.endsWith('@lid'))
+}
+function recopilarParejas(snap,members) {
+  const {db,graph,index}=snap
+  const parejas=[],seen=new Set()
+  for(const [id,row] of Object.entries(db)){
+    if(!row.pareja||row.estado==='soltero')continue
+    try{
+      const a=graph.expand([id])
+      if(resolve(index,a)!==id)continue
+      const bKey=resolve(index,graph.expand([row.pareja]))
+      if(!bKey||bKey===id)continue
+      const b=graph.expand([bKey]),other=db[bKey]
+      if(!other?.pareja||other.estado==='soltero'||resolve(index,graph.expand([other.pareja]))!==id)continue
+      const clave=[id,bKey].sort().join('|')
+      if(seen.has(clave))continue
+      seen.add(clave)
+      if(snap.private(a)||snap.private(b))continue
+      const rows=[row,other]
+      for(const field of ['amor','interaccionesPareja','interaccionesPersonales','rachaPareja','mejorRachaPareja'])shared(rows,field)
+      const amor=shared(rows,'amor')??0
+      const casados=rows.some(r=>r.estado==='casados'||fechaValida(r.matrimonioFecha))
+      const dates=rows.map(r=>fechaValida(r.relacionFecha)).filter(Boolean)
+      const married=rows.map(r=>fechaValida(r.matrimonioFecha)).filter(Boolean)
+      const best=[shared(rows,'rachaPareja'),shared(rows,'mejorRachaPareja')].filter(v=>v!==null)
+      const u1=mentionFor(a,members),u2=mentionFor(b,members)
+      if(!u1||!u2||u1===u2)continue
+      parejas.push({clave,u1,u2,refs:[a,b],amor,casados,
+        relacionFecha:dates.length?Math.min(...dates):0,
+        matrimonioFecha:married.length?Math.min(...married):0,nivel:nivelAmor(amor),
+        interacciones:shared(rows,'interaccionesPareja'),racha:racha(rows),
+        mejorRacha:best.length?Math.max(...best):null})
+    }catch(error){logger.warn({type:error?.name},'Relación omitida por datos contradictorios o inválidos')}
+  }
+  return parejas.sort((a,b)=>b.amor-a.amor||
+    (a.relacionFecha||Number.MAX_SAFE_INTEGER)-(b.relacionFecha||Number.MAX_SAFE_INTEGER)||a.clave.localeCompare(b.clave))
+}
+async function privacidadVigente(conn,members,parejas) {
+  const fresh=await snapshot(conn,members,false)
+  return parejas.every(p=>p.refs.every(ids=>!fresh.private(ids)))
+}
+function mentionList(text,ids){
+  return idsUnicos(ids).filter(id=>new RegExp('@'+id.split('@')[0]+'(?!\\d)').test(text))
 }
 
 // ============================================================
@@ -702,7 +506,7 @@ function obtenerEstadisticas(parejas) {
   const novios = parejas.length - casados
 
   const puntos = parejas.reduce(
-    (total, p) => total + p.amor,
+    (total, p) => Math.min(Number.MAX_SAFE_INTEGER,total + p.amor),
     0
   )
 
@@ -719,11 +523,10 @@ function obtenerEstadisticas(parejas) {
 // ============================================================
 
 function limpiarNombre(nombre) {
-  return String(nombre || '')
-    .replace(/[\u0000-\u001f\u007f]/g, '')
+  return graphemes(String(nombre || '')
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 35)
+    .trim()).slice(0,35).join('')
 }
 
 async function obtenerNombre(conn, jid) {
@@ -739,17 +542,14 @@ async function obtenerNombre(conn, jid) {
       if (nombre) {
         const limpio = limpiarNombre(nombre)
 
-        if (limpio) return limpio
+        if (limpio && !/^\+?[\d -]+$/.test(limpio) && !/@(?:lid|s\.whatsapp\.net)/i.test(limpio)) return limpio
       }
     }
   } catch {
     // Utilizar nombre alternativo.
   }
 
-  const numero = normalizarJid(jid)
-    .split('@')[0]
-
-  return `Usuario ${numero.slice(-4)}`
+  return 'Usuario'
 }
 
 // ============================================================
@@ -876,58 +676,30 @@ function rect(
   }
 }
 
-function texto(
-  ctx,
-  contenido,
-  x,
-  y,
-  size,
-  color = '#ffffff',
-  negrita = false,
-  alineacion = 'left'
-) {
-  ctx.font =
-    `${negrita ? 'bold ' : ''}${size}px ${FONT}`
-
-  ctx.fillStyle = color
-  ctx.textAlign = alineacion
-  ctx.textBaseline = 'middle'
-
-  ctx.fillText(
-    String(contenido),
-    x,
-    y
-  )
+function runs(ctx,value,size,bold=false){
+  const content=emojiReady?String(value??''):String(value??'').replace(emojiRegex(),'')
+  const list=[]
+  for(const part of graphemes(content)){
+    const font=emojiReady&&emojiRegex().test(part)?size+'px "RankingEmoji", "Noto Color Emoji"':
+      (bold?'bold ':'')+size+'px '+FONT
+    if(list.at(-1)?.font===font)list.at(-1).text+=part
+    else list.push({font,text:part})
+  }
+  for(const run of list){ctx.font=run.font;run.width=ctx.measureText(run.text).width}
+  return list
 }
-
-function ajustarTexto(
-  ctx,
-  contenido,
-  maxAncho,
-  size,
-  negrita = false
-) {
-  let resultado = String(contenido)
-
-  ctx.font =
-    `${negrita ? 'bold ' : ''}${size}px ${FONT}`
-
-  if (
-    ctx.measureText(resultado).width <= maxAncho
-  ) {
-    return resultado
-  }
-
-  while (
-    resultado.length > 1 &&
-    ctx.measureText(
-      resultado + '…'
-    ).width > maxAncho
-  ) {
-    resultado = resultado.slice(0, -1)
-  }
-
-  return resultado + '…'
+function measure(ctx,value,size,bold){return runs(ctx,value,size,bold).reduce((n,r)=>n+r.width,0)}
+function texto(ctx,contenido,x,y,size,color='#ffffff',negrita=false,alineacion='left'){
+  ctx.fillStyle=color;ctx.textAlign='left';ctx.textBaseline='middle'
+  const parts=runs(ctx,contenido,size,negrita),width=parts.reduce((n,r)=>n+r.width,0)
+  let pos=alineacion==='center'?x-width/2:alineacion==='right'?x-width:x
+  for(const run of parts){ctx.font=run.font;ctx.fillText(run.text,pos,y);pos+=run.width}
+}
+function ajustarTexto(ctx,contenido,maxAncho,size,negrita=false){
+  const parts=graphemes(contenido)
+  if(measure(ctx,parts.join(''),size,negrita)<=maxAncho)return parts.join('')
+  while(parts.length&&measure(ctx,parts.join('')+'…',size,negrita)>maxAncho)parts.pop()
+  return parts.join('')+'…'
 }
 
 // ============================================================
@@ -1075,15 +847,16 @@ function dibujarAnillos(
 // 🏆 GENERAR IMAGEN PREMIUM
 // ============================================================
 
-async function crearImagen(top, stats, conn) {
+async function crearImagen(top, stats, conn, filtro = 'todos') {
+  registrarFuentes()
   const tema = elegir(TEMAS)
 
   const nombres = await Promise.all(
     top.map(async pareja => {
       const [nombre1, nombre2] =
         await Promise.all([
-          obtenerNombre(conn, pareja.u1),
-          obtenerNombre(conn, pareja.u2)
+          STATE.names.add(()=>obtenerNombre(conn,pareja.u1)),
+          STATE.names.add(()=>obtenerNombre(conn,pareja.u2))
         ])
 
       return {
@@ -1188,10 +961,10 @@ async function crearImagen(top, stats, conn) {
 
   texto(
     ctx,
-    'TOP PAREJAS',
+    filtro==='casados'?'TOP MATRIMONIOS':filtro==='novios'?'TOP NOVIAZGOS':'TOP PAREJAS',
     500,
     230,
-    68,
+    filtro==='todos'?68:55,
     '#ffffff',
     true,
     'center'
@@ -1214,7 +987,7 @@ async function crearImagen(top, stats, conn) {
 
   const estadisticas = [
     {
-      titulo: 'PAREJAS',
+      titulo: 'VISIBLES',
       valor: stats.total
     },
     {
@@ -1434,7 +1207,7 @@ async function crearImagen(top, stats, conn) {
 
     texto(
       ctx,
-      p.nivel.nombre,
+      ajustarTexto(ctx,p.nivel.nombre+(p.interacciones===null?'':' · '+formatoPuntos(p.interacciones)+' inter.'),510,19,true),
       180,
       y + 102,
       19,
@@ -1468,7 +1241,7 @@ async function crearImagen(top, stats, conn) {
 
     texto(
       ctx,
-      tiempoRelacion(p.relacionFecha),
+      p.racha===null?tiempoRelacion(p.relacionFecha):'Racha: '+p.racha+' d',
       910,
       y + 103,
       17,
@@ -1495,7 +1268,7 @@ async function crearImagen(top, stats, conn) {
 
   texto(
     ctx,
-    'TOP PAREJAS ULTRA V2',
+    'TOP PAREJAS ULTRA V3.0',
     500,
     HEIGHT - 45,
     18,
@@ -1534,91 +1307,24 @@ function frasePuesto(posicion) {
   return elegir(FRASES_GENERALES)
 }
 
-function crearMensaje(
-  top,
-  stats,
-  filtro
-) {
-  const titulo =
-    filtro === 'casados'
-      ? '💍 TOP MATRIMONIOS'
-      : filtro === 'novios'
-        ? '💑 TOP NOVIAZGOS'
-        : '🏆 TOP PAREJAS'
-
-  let mensaje = `╭━━━〔 ${titulo} 〕━━━⬣
-
-👑 *ROYAL LOVE EDITION*
-💞 WHATSAPP-BOT
-
-`
-
-  if (CONFIG.mostrarEstadisticas) {
-    mensaje += `📊 *ESTADÍSTICAS GENERALES*
-
-💞 Parejas registradas: ${stats.total}
-💑 Noviazgos: ${stats.novios}
-💍 Matrimonios: ${stats.casados}
-❤️ Puntos totales: ${formatoPuntos(stats.puntos)}
-
-`
-  }
-
-  mensaje += '━━━━━━━━━━━━━━━━━━\n\n'
-
-  const medallas = [
-    '🥇',
-    '🥈',
-    '🥉'
-  ]
-
-  for (let i = 0; i < top.length; i++) {
-    const p = top[i]
-
-    const medalla =
-      medallas[i] || '💗'
-
-    const estado = p.casados
-      ? '💍 Casados'
-      : '💑 Novios'
-
-    mensaje += `${medalla} *PUESTO ${i + 1}*
-
-${tag(p.u1)} ${p.casados ? '💍' : '❤️'} ${tag(p.u2)}
-
-📋 Estado: ${estado}
-❤️ Amor: *${formatoPuntos(p.amor)} puntos*
-`
-
-    if (CONFIG.mostrarNivel) {
-      mensaje += `${p.nivel.emoji} Nivel: ${p.nivel.nombre}\n`
-    }
-
-    if (CONFIG.mostrarTiempo) {
-      mensaje += `⏳ Juntos: ${tiempoRelacion(p.relacionFecha)}\n`
-
-      if (p.casados) {
-        mensaje += `💒 Casados: ${tiempoRelacion(p.matrimonioFecha)}\n`
-      }
-    }
-
-    const frase = frasePuesto(i)
-
-    if (frase) {
-      mensaje += `\n_${frase}_\n`
-    }
-
-    mensaje += '\n━━━━━━━━━━━━━━━━━━\n\n'
-  }
-
-  mensaje += `🏹 *¡QUE VIVA EL AMOR!*
-
-_${elegir(FRASES_FINALES)}_
-
-╰━━━━━━━━━━━━━━━━⬣
-       💜 WHATSAPP-BOT`
-
-  return mensaje
+function crearMensaje(top,stats,filtro) {
+  const titulo=filtro==='casados'?'💍 TOP MATRIMONIOS':filtro==='novios'?'💑 TOP NOVIAZGOS':'🏆 TOP PAREJAS'
+  const lines=['*'+titulo+'*','',
+    '💞 Parejas visibles: '+stats.total+'  •  💍 Casados: '+stats.casados,
+    '💗 Amor acumulado: '+formatoPuntos(stats.puntos),'']
+  top.forEach((p,i)=>{
+    const medal=['🥇','🥈','🥉'][i]||'💗'
+    lines.push(medal+' *'+(i+1)+'.* '+tag(p.u1)+' '+(p.casados?'💍':'❤️')+' '+tag(p.u2),
+      (p.casados?'Casados':'Novios')+' · *'+formatoPuntos(p.amor)+' pts* · '+p.nivel.nombre)
+    const details=[]
+    if(p.interacciones!==null)details.push(formatoPuntos(p.interacciones)+' interacciones')
+    if(p.racha!==null)details.push('🔥 '+p.racha+' d')
+    if(p.mejorRacha!==null)details.push('🏆 '+p.mejorRacha+' d')
+    if(details.length)lines.push(details.join(' · '))
+    if(CONFIG.mostrarTiempo)lines.push('Juntos: '+tiempoRelacion(p.relacionFecha))
+    lines.push('')
+  })
+  return lines.join('\n')+'_WHATSAPP-BOT · Royal Love_'
 }
 
 // ============================================================
@@ -1647,18 +1353,12 @@ Estadísticas generales.
 📋 *.topparejas menu*
 Mostrar este menú.
 
+📄 *.topparejas texto*
+Ranking sin imagen.
+
 ❤️ *NIVELES DE AMOR*
 
-💌 0 — Primeros latidos
-🌹 10 — Amor creciente
-🥰 50 — Enamorados
-💞 100 — Corazones unidos
-🔥 250 — Romance intenso
-❤️ 500 — Amor verdadero
-💍 1.000 — Amor inquebrantable
-💎 2.500 — Almas gemelas
-👑 5.000 — Amor legendario
-♾️ 10.000 — Amor eterno
+${RANGOS.map(([pts,name,emoji])=>emoji+' '+formatoPuntos(pts)+' — '+name).join('\n')}
 
 🔒 Exclusivo para owners.
 
@@ -1669,14 +1369,15 @@ Mostrar este menú.
 // 🏆 HANDLER PRINCIPAL
 // ============================================================
 
-const handler = async (
+const runHandler = async (
   m,
   {
     conn,
     command,
     text,
     isOwner,
-    isROwner
+    isROwner,
+    ...extra
   }
 ) => {
   // Solamente grupos.
@@ -1748,12 +1449,9 @@ Este ranking es exclusivo para los propietarios de WHATSAPP-BOT.
   STATE.activos.add(m.chat)
 
   try {
-    const db = loadDB()
-
-    const parejas = await recopilarParejas(
-      db,
-      conn
-    )
+    const members = await getMembers(conn,m,extra)
+    const snap = await snapshot(conn,members)
+    const parejas = recopilarParejas(snap,members)
 
     const stats = obtenerEstadisticas(
       parejas
@@ -1782,7 +1480,7 @@ Este ranking es exclusivo para los propietarios de WHATSAPP-BOT.
 
       let mensaje = `╭━━━〔 📊 ESTADÍSTICAS 〕━━━⬣
 
-💞 *REGISTRO OFICIAL DEL AMOR*
+💞 *ESTADÍSTICAS DE PAREJAS VISIBLES*
 
 👥 Personas en pareja: ${stats.total * 2}
 
@@ -1813,11 +1511,12 @@ ${campeones.nivel.emoji} ${campeones.nivel.nombre}
       mensaje += `╰━━━━━━━━━━━━━━━━⬣
        💜 WHATSAPP-BOT`
 
+      if(!await privacidadVigente(conn,members,parejas))return m.reply('🔒 La privacidad cambió. Consultá nuevamente.')
       return await conn.sendMessage(
         m.chat,
         {
           text: mensaje,
-          mentions: menciones
+          mentions: mentionList(mensaje,menciones)
         },
         { quoted: m }
       )
@@ -1881,7 +1580,7 @@ ${campeones.nivel.emoji} ${campeones.nivel.nombre}
 
 🏹 Cupido todavía está trabajando.
 
-No hay ${estado} registrados para mostrar.
+No hay ${estado} visibles para mostrar.
 
 💌 ¡Pronto podría comenzar una nueva historia!
 
@@ -1900,11 +1599,7 @@ No hay ${estado} registrados para mostrar.
       filtro
     )
 
-    const mentions = [...new Set(
-      top.flatMap(
-        p => [p.u1, p.u2]
-      )
-    )]
+    const mentions = mentionList(mensaje,top.flatMap(p=>[p.u1,p.u2]))
 
     // --------------------------------------------------------
     // 🎨 GENERAR IMAGEN
@@ -1912,19 +1607,17 @@ No hay ${estado} registrados para mostrar.
 
     let imagen = null
 
-    if (CONFIG.enviarImagen) {
+    if (CONFIG.enviarImagen && opcion!=='texto') {
       try {
         imagen = await crearImagen(
           top,
           stats,
-          conn
+          conn,
+          filtro
         )
       } catch (error) {
         if (CONFIG.debug) {
-          console.error(
-            '[TOP PAREJAS] Canvas:',
-            error.message
-          )
+          logger.warn({type:error?.name},'No se pudo generar la tarjeta')
         }
       }
     }
@@ -1933,6 +1626,7 @@ No hay ${estado} registrados para mostrar.
     // 📤 ENVIAR RESULTADO
     // --------------------------------------------------------
 
+    if(!await privacidadVigente(conn,members,parejas))return m.reply('🔒 La privacidad cambió. Consultá nuevamente.')
     if (imagen) {
       return await conn.sendMessage(
         m.chat,
@@ -1957,10 +1651,7 @@ No hay ${estado} registrados para mostrar.
     )
 
   } catch (error) {
-    console.error(
-      '[TOP PAREJAS]',
-      error.message
-    )
+    logger.warn({type:error?.name,code:error?.code},'Error preparando ranking')
 
     return m.reply(
       '⚠️ No pude preparar el ranking de parejas. Revisa la base de datos e intenta nuevamente.'
@@ -1975,6 +1666,12 @@ No hay ${estado} registrados para mostrar.
 // ⚙️ COMANDOS Y PERMISOS
 // ============================================================
 
+const handler=async(m,extra={})=>{
+  if(!extra.conn||!String(m.chat||'').endsWith('@g.us'))return
+  if(STATE.queue.size>=5)return m.reply('⏳ El ranking está ocupado. Probá en unos segundos.')
+  return STATE.queue.add(()=>runHandler(m,extra))
+}
+
 handler.help = [
   'topparejas',
   'topamor',
@@ -1988,12 +1685,5 @@ handler.command =
   /^(topparejas|topamor|topcasados|topnovios)$/i
 
 handler.group = true
-handler.private = false
-handler.owner = false
-handler.rowner = false
-handler.admin = false
-handler.botAdmin = false
-handler.register = false
-handler.limit = false
 
 export default handler

@@ -1,5 +1,5 @@
 // ============================================================
-// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V3.2 — SMART SECURE RESET
+// ♻️ WHATSAPP-BOT — RESET ABSOLUTO V3.3 — PHONE & SOCIAL RESET
 // 💎 PN / LID + ADMIN WARNS
 //
 // ✅ Advertencias normales
@@ -16,6 +16,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { parsePhoneNumberFromString } from 'libphonenumber-js'
+import { withTimeout } from 'async-mutex'
 import writeFileAtomic from 'write-file-atomic'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
@@ -358,123 +360,182 @@ function resetAdminWarns(db, refs) {
 // 🎯 DETECTAR USUARIO
 // ============================================================
 
-async function getTarget(
-  m,
-  conn,
-  text,
-  mentionedJid
-) {
-  const ctx =
-    m.msg?.contextInfo ||
-    m.message?.extendedTextMessage?.contextInfo ||
-    m.contextInfo
+// Un número escrito es un teléfono internacional, nunca un LID implícito.
+function phoneTarget(text) {
+  const input = String(text || '').trim()
+  if (/^\d+(?::\d+)?@lid$/i.test(input)) return normalizeJid(input)
+  const exact = input.match(/^\+?(\d{7,15})(?:@s\.whatsapp\.net|@c\.us)$/i)
+  if (exact) return normalizeJid(exact[1])
+  if (!/^\+?[\d ()-]+$/.test(input)) return ''
+  const digits = input.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15 || digits.startsWith('0')) return ''
+  const phone = parsePhoneNumberFromString('+' + digits, { extract: false })
+  // Aceptar números posibles, incluso si el rango aún no figura como válido.
+  if (!phone?.isPossible()) return ''
+  return normalizeJid(phone.number)
+}
 
-  // Prioridad a la mención.
-
-  const mentions = uniqueIds(
-    m.mentionedJid || [],
-    mentionedJid || [],
-    ctx?.mentionedJid || []
-  )
-
+async function getTarget(m, conn, text, mentionedJid) {
+  let node = m.message || {}
+  for (let i = 0; i < 5; i++) {
+    const next = node.ephemeralMessage?.message || node.viewOnceMessage?.message ||
+      node.viewOnceMessageV2?.message || node.viewOnceMessageV2Extension?.message ||
+      node.documentWithCaptionMessage?.message
+    if (!next) break
+    node = next
+  }
+  const contexts = [m.msg?.contextInfo, node.extendedTextMessage?.contextInfo,
+    node.imageMessage?.contextInfo, node.videoMessage?.contextInfo,
+    node.documentMessage?.contextInfo, m.contextInfo].filter(Boolean)
+  const rawMentions = uniqueIds(contexts.flatMap(c => c.mentionedJid || []))
+  const mentions = rawMentions.length ? rawMentions : uniqueIds(m.mentionedJid || [], mentionedJid || [])
+  const input = String(text || '').trim()
+  const explicit = phoneTarget(input)
   let refs = []
 
-  if (mentions.length) {
-
+  if (explicit) {
+    // Si hay un número explícito, nunca elegir una cita diferente por accidente.
+    refs = uniqueIds(explicit, mentions)
+  } else if (input && /^[+\d]/.test(input)) {
+    // Un teléfono mal escrito no debe resetear accidentalmente al usuario citado.
+    return null
+  } else if (mentions.length) {
     refs = mentions
-
-  } else if (
-    m.quoted ||
-    ctx?.stanzaId ||
-    ctx?.quotedMessage
-  ) {
-
-    // Usuario citado.
-
-    refs = uniqueIds(
-      ctx?.participant ||
-      m.quoted?.key?.participant ||
-      m.quoted?.sender
-    )
-
   } else {
-
-    // Número escrito.
-
-    const input = String(text || '').trim()
-
-    if (
-      /^\+?\d{5,20}(?:@lid|@s\.whatsapp\.net)?$/.test(input)
-    ) {
-      refs = uniqueIds(input)
+    const ctx = contexts.find(c => c.stanzaId || c.quotedMessage)
+    const q = m.quoted
+    if (q || ctx) {
+      const chat = String(m.chat)
+      if ([q?.chat, q?.key?.remoteJid, ctx?.remoteJid].filter(v => String(v || '').endsWith('@g.us')).some(v => v !== chat)) {
+        throw Error('Cita de otro grupo')
+      }
+      const qid = q?.key?.id || q?.id
+      if (ctx?.stanzaId && qid && ctx.stanzaId !== qid) throw Error('Cita contradictoria')
+      const primary = normalizeJid(ctx?.participant || q?.key?.participant || q?.sender)
+      if (primary) refs = uniqueIds(primary,
+        normalizeJid(ctx?.participant) === primary ? ctx?.participantAlt : null,
+        normalizeJid(q?.key?.participant) === primary ? q?.key?.participantAlt : null,
+        normalizeJid(q?.sender) === primary ? q?.senderAlt : null)
     }
   }
 
-  if (!validIds(refs)) return null
+  if (!refs.length) return null
+  if (!validIds(refs)) throw Error('Identidades contradictorias o varios usuarios')
 
-  let meta
+  // Los metadatos ayudan, pero no son obligatorios si el teléfono escrito
+  // corresponde a una identidad almacenada, incluso fuera del grupo.
+  let members = []
+  if (typeof conn.groupMetadata === 'function') {
+    try {
+      const meta = await pTimeout(Promise.resolve().then(() => conn.groupMetadata(m.chat)), { milliseconds: 5000 })
+      if (Array.isArray(meta?.participants)) members = meta.participants
+    } catch { /* El reset sigue limitado a identificadores comprobables. */ }
+  }
+  const initial = members.filter(p => participantIds(p).includes(refs[0]))
+  if (initial.length > 1) throw Error('Se encontraron varias identidades')
+  const matched = initial[0]
 
+  // Si se pasaron dos referencias de distinto dominio, verificar que realmente
+  // apuntan a la misma persona antes de usar ambas para borrar datos.
+  let aliases = uniqueIds(refs[0], participantIds(matched))
+  if (!validIds(aliases)) throw Error('Identidades contradictorias en el grupo')
+  const map = conn.signalRepository?.lidMapping
+  if (aliases.length === 1) {
+    const id = aliases[0], isLid = id.endsWith('@lid')
+    const method = isLid ? 'getPNForLID' : 'getLIDForPN'
+    const domain = isLid ? 's.whatsapp.net' : 'lid'
+    if (typeof map?.[method] === 'function') {
+      let found
+      try { found = await pTimeout(Promise.resolve().then(() => map[method](id)), { milliseconds: 1800 }) } catch {}
+      const alt = normalizeJid(found, domain)
+      if (alt.endsWith('@'+domain)) aliases = uniqueIds(aliases, alt)
+    }
+  }
+  if (!validIds(aliases)) throw Error('Identidades contradictorias en el mapeo')
+  const matches = members.filter(p => participantIds(p).some(id => aliases.includes(id)))
+  if (matches.length > 1) throw Error('Identidad ambigua en el grupo')
+  const member = matches[0] || matched
+  aliases = uniqueIds(aliases, participantIds(member))
+  if (!validIds(aliases)) throw Error('Identidades contradictorias')
+  // Una cita puede declarar su propio participante alternativo. No aceptar
+  // menciones o números combinados sin evidencia independiente.
+  if (!explicit && !mentions.length) aliases = uniqueIds(aliases, refs)
+  if (!validIds(aliases)) throw Error('Identidades contradictorias')
+  return {
+    mention: normalizeJid(member?.id || member?.jid) || refs[0],
+    aliases,
+    requiredRefs: refs
+  }
+}
+
+// Las versiones sociales actuales comparten estos mutex por proceso.
+// Se adquieren antes de la lectura y se liberan antes de enviar el aviso.
+async function acquireSocialLocks() {
+  const mutexes = [...new Set([
+    globalThis[Symbol.for('whatsapp-bot.parejas.v3.runtime')]?.dbMutex,
+    globalThis[Symbol.for('whatsapp-bot.hermanos.v3.runtime')]?.dbMutex,
+    globalThis[Symbol.for('whatsapp-bot.perfil.v36.runtime')]?.mutationMutex
+  ].filter(mutex => typeof mutex?.acquire === 'function'))]
+  const releases = []
   try {
-
-    meta = await pTimeout(conn.groupMetadata(m.chat), { milliseconds: 8000 })
-
+    for (const mutex of mutexes) releases.push(await withTimeout(mutex, 10000).acquire())
   } catch (error) {
+    for (const release of releases.reverse()) release()
     throw error
   }
+  return () => { for (const release of releases.splice(0).reverse()) release() }
+}
 
-  if (!Array.isArray(meta?.participants)) {
-    throw new Error(
-      'No pude consultar los participantes.'
-    )
+function ownAliases(key, row) {
+  return uniqueIds(key, Array.isArray(row?.aliases) ? row.aliases : [],
+    Array.isArray(row?.privacyAliases) ? row.privacyAliases : [],
+    Array.isArray(row?.ids) ? row.ids : [])
+}
+function relationshipRef(value) {
+  return value && typeof value === 'object'
+    ? value.jid || value.id || value.hermano || value.usuario || value.de
+    : value
+}
+function clearPartnerProposal(row, field) {
+  for (const suffix of ['', 'Fecha', 'Grupo', 'Id', 'MensajeId']) row[field+suffix] = null
+}
+function unlinkPartner(row) {
+  Object.assign(row, {
+    pareja:null, estado:'soltero', relacionFecha:null, matrimonioFecha:null,
+    grupoRelacion:null, avisoCasarseEnviado:false, avisoCasarseEnviadoEn:null,
+    avisosCasarseDia:null, avisosCasarseTurnos:[], amor:0,
+    interaccionesPersonales:0, interaccionesPareja:0, accionesRomanticas:{},
+    rachaPareja:0, mejorRachaPareja:0, ultimaActividadDia:null,
+    ultimoRomantico:0, logrosPareja:[], historialPareja:[], aniversarioAvisado:null
+  })
+  clearPartnerProposal(row,'propuesta')
+  clearPartnerProposal(row,'propuestaMatrimonio')
+}
+function detachBrother(row, matches) {
+  let changed = false
+  if (matches(relationshipRef(row.hermano))) { delete row.hermano; changed = true }
+  if (Array.isArray(row.hermanos)) {
+    const next = row.hermanos.filter(ref => !matches(relationshipRef(ref)))
+    if (next.length !== row.hermanos.length) {
+      row.hermanos = next
+      if (!next.length && !row.hermano) row.hermandadFecha = null
+      changed = true
+    }
   }
-
-  // Buscar PN y LID reales.
-
-  const encontrados = meta.participants.filter(
-    p => participantIds(p).some(
-      id => refs.includes(id)
-    )
-  )
-
-  if (encontrados.length > 1) {
-    throw new Error(
-      'Se encontraron varias identidades. Operación cancelada.'
-    )
+  if (isPlainRecord(row.vinculos)) {
+    for (const key of Object.keys(row.vinculos)) {
+      if (matches(key)) { delete row.vinculos[key]; changed = true }
+    }
   }
-
-  const participante = encontrados[0]
-
-  const aliases = uniqueIds(
-    refs,
-    participantIds(participante)
-  )
-
-  if (
-    !validIds(aliases) ||
-    (
-      refs.length > 1 &&
-      (
-        !participante ||
-        !refs.every(
-          j => participantIds(participante).includes(j)
-        )
-      )
-    )
-  ) {
-    throw new Error(
-      'No pude vincular los identificadores del usuario.'
-    )
+  if (Array.isArray(row.propuestas)) {
+    const next = row.propuestas.filter(ref => !matches(relationshipRef(ref)))
+    if (next.length !== row.propuestas.length) { row.propuestas = next; changed = true }
   }
-
-  const mention =
-    normalizeJid(participante?.id) ||
-    normalizeJid(participante?.jid) ||
-    refs[0]
-
-  return {
-    mention,
-    aliases
+  if (matches(relationshipRef(row.propuesta))) {
+    delete row.propuesta; delete row.propuestaFecha; changed = true
   }
+  if (changed && !row.hermano && (!Array.isArray(row.hermanos) || !row.hermanos.length)) row.hermandadFecha = null
+  return changed
 }
 
 // ============================================================
@@ -499,6 +560,7 @@ const ejecutar = async (
   {
     conn,
     text = '',
+    args = [],
     mentionedJid,
     usedPrefix = '.'
   }
@@ -524,6 +586,7 @@ const ejecutar = async (
   let backupDir
   let globalAttempted = false
   let globalOriginals = {}
+  let releaseSocial = () => {}
 
   try {
 
@@ -534,7 +597,7 @@ const ejecutar = async (
     const target = await getTarget(
       m,
       conn,
-      text,
+      text || (Array.isArray(args) ? args.join(' ') : ''),
       mentionedJid
     )
 
@@ -552,7 +615,8 @@ const ejecutar = async (
 Mencioná, citá o escribí el número.
 
 📌 Ejemplo:
-*${usedPrefix}re @usuario*`
+*${usedPrefix}re @usuario*
+*${usedPrefix}re +598 9XXXXXXX*`
 
         ),
 
@@ -560,7 +624,8 @@ Mencioná, citá o escribí el número.
       )
     }
 
-    const { mention, aliases } = target
+    let { mention, aliases } = target
+    releaseSocial = await acquireSocialLocks()
 
     const matches = jid =>
       aliases.includes(
@@ -577,6 +642,8 @@ Mencioná, citá o escribí el número.
       perfiles: 0,
       parejas: 0,
       hermanos: 0,
+      parejasDesvinculadas: 0,
+      hermanosDesvinculados: 0,
       contadorRegistros: 0,
       contadorMensajes: 0,
       contadorGrupos: 0,
@@ -606,22 +673,30 @@ Mencioná, citá o escribí el número.
       schema.parse(data)
       originals.set(file, fs.readFileSync(file))
     }
-    // Resolver alias almacenados en advertencias y contador sin aceptar contradicciones.
+    // Resolver alias de todas las bases modernas, incluso con el usuario ausente.
+    // Solo campos de identidad propia; jamás pareja, hermanos o propuestas.
+    const identityRows = []
+    for (const db of [warns, adminWarns, counterGroups]) {
+      for (const group of Object.values(db || {})) {
+        for (const [key, record] of Object.entries(group)) identityRows.push(ownAliases(key,record))
+      }
+    }
+    for (const db of [perfiles, parejas, hermanos]) {
+      for (const [key, record] of Object.entries(db || {})) identityRows.push(ownAliases(key,record))
+    }
     let changed = true
     while (changed) {
       changed = false
-      for (const db of [warns, adminWarns, counterGroups]) {
-        for (const group of Object.values(db || {})) {
-          for (const [key, record] of Object.entries(group)) {
-            const refs = uniqueIds(key, Array.isArray(record.ids) ? record.ids : [], Array.isArray(record.aliases) ? record.aliases : [])
-            if (!refs.some(id => aliases.includes(id))) continue
-            const linked = uniqueIds(aliases, refs)
-            if (!validIds(linked)) throw Error('Identidades contradictorias')
-            if (linked.length !== aliases.length) { aliases.splice(0, aliases.length, ...linked); changed = true }
-          }
-        }
+      for (const refs of identityRows) {
+        if (!refs.some(id => aliases.includes(id))) continue
+        const linked = uniqueIds(aliases, refs)
+        if (!validIds(linked)) throw Error('Identidades contradictorias en las bases')
+        if (linked.length !== aliases.length) { aliases.splice(0, aliases.length, ...linked); changed = true }
       }
     }
+    if (!target.requiredRefs.every(id => aliases.includes(id))) throw Error('No pude vincular los identificadores solicitados')
+    // Si no queda una referencia real del grupo, preferir el PN ya comprobado.
+    if (!mention || !aliases.includes(mention)) mention = aliases.find(id => id.endsWith('@s.whatsapp.net')) || aliases[0]
 
     // Validar el plan del contador antes de guardar otras bases.
     const counterPlan = planCounterReset(counter, aliases)
@@ -704,25 +779,26 @@ Mencioná, citá o escribí el número.
     // ========================================================
 
     if (parejas) {
-
-      for (const id of Object.keys(parejas)) {
-
-        if (
-          matches(id) ||
-          matches(parejas[id]?.pareja)
-        ) {
-
+      for (const [id, row] of Object.entries(parejas)) {
+        if (matches(id)) {
           delete parejas[id]
-
           resultados.parejas++
+          continue
+        }
+        // Cortar el vínculo, pero conservar los aliases y campos ajenos
+        // de la otra persona. Retirar propuestas que involucren al objetivo.
+        if (matches(relationshipRef(row.pareja))) {
+          unlinkPartner(row)
+          resultados.parejasDesvinculadas++
+        } else {
+          let dirty = false
+          for (const field of ['propuesta', 'propuestaMatrimonio']) {
+            if (matches(relationshipRef(row[field]))) { clearPartnerProposal(row,field); dirty = true }
+          }
+          if (dirty) resultados.parejasDesvinculadas++
         }
       }
-
-      if (resultados.parejas > 0) {
-
-        changes.set(PAREJAS_FILE, parejas)
-
-      }
+      if (resultados.parejas || resultados.parejasDesvinculadas) changes.set(PAREJAS_FILE, parejas)
     }
 
     // ========================================================
@@ -730,25 +806,16 @@ Mencioná, citá o escribí el número.
     // ========================================================
 
     if (hermanos) {
-
-      for (const id of Object.keys(hermanos)) {
-
-        if (
-          matches(id) ||
-          matches(hermanos[id]?.hermano)
-        ) {
-
+      for (const [id,row] of Object.entries(hermanos)) {
+        if (matches(id)) {
           delete hermanos[id]
-
           resultados.hermanos++
+        } else if (detachBrother(row,matches)) {
+          // No borrar el nivel personal ni otros vínculos del hermano.
+          resultados.hermanosDesvinculados++
         }
       }
-
-      if (resultados.hermanos > 0) {
-
-        changes.set(HERMANOS_FILE, hermanos)
-
-      }
+      if (resultados.hermanos || resultados.hermanosDesvinculados) changes.set(HERMANOS_FILE, hermanos)
     }
 
     // ========================================================
@@ -808,6 +875,7 @@ Mencioná, citá o escribí el número.
     // 📢 SIN REGISTROS
     // ========================================================
 
+    releaseSocial()
     if (!removed) {
 
       return await conn.sendMessage(
@@ -875,6 +943,7 @@ No encontré datos guardados para este usuario. No se hizo ningún cambio.`
 • Perfiles: ${estado(resultados.perfiles)}
 • Parejas: ${estado(resultados.parejas)}
 • Hermandades: ${estado(resultados.hermanos)}
+• Vínculos retirados: ${cantidad(resultados.parejasDesvinculadas + resultados.hermanosDesvinculados)}
 • Base de usuarios: ${estado(resultados.global)}
 
 💬 *Contador de mensajes*
@@ -931,7 +1000,9 @@ _El reinicio del contador no borra los mensajes del chat._`
 
             removed
               ? 'Revisá las bases de datos y la copia de seguridad: hubo un error durante la operación o su confirmación.'
-              : 'No se pudo completar la operación.'
+              : /identidad|identificadores|cita|varios usuarios/i.test(String(error?.message || ''))
+                ? 'No pude verificar una identidad única. No se modificaron los registros.'
+                : 'No se pudo completar la operación.'
           ),
 
           m
@@ -942,6 +1013,7 @@ _El reinicio del contador no borra los mensajes del chat._`
 
   } finally {
 
+    releaseSocial()
     locks.delete(m.chat)
   }
 }
@@ -950,7 +1022,8 @@ _El reinicio del contador no borra los mensajes del chat._`
 // ⚙️ CONFIGURACIÓN
 // ============================================================
 
-const handler = async (m, context) => {
+const handler = async (m, context = {}) => {
+  if (!context.isROwner && !m.key?.fromMe && !m.fromMe) return
   if (!m.isGroup || !String(m.chat).endsWith('@g.us')) return
   if (Date.now() < state.pause) return
   const id = m.key?.id || m.id
@@ -970,7 +1043,9 @@ handler.command = [
 
 handler.help = [
   're @usuario',
-  'resetabsoluto @usuario'
+  're +598XXXXXXXX',
+  'resetabsoluto @usuario',
+  'resetuser +598XXXXXXXX'
 ]
 
 handler.rowner = true

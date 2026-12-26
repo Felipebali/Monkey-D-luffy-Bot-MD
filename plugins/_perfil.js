@@ -1,6 +1,6 @@
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V3.5 — SOCIAL SYNC
+// 👑 PERFIL ULTRA V3.6 — SOCIAL PERFORMANCE
 
 import fs from 'fs'
 import path from 'path'
@@ -8,6 +8,16 @@ import writeFileAtomic from 'write-file-atomic'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
 import { z } from 'zod'
+import { Mutex } from 'async-mutex'
+import pino from 'pino'
+import emojiRegex from 'emoji-regex'
+import { createRequire } from 'node:module'
+
+const logger = pino({ name: 'PERFIL', level: 'info' })
+const logError = (scope, error) => logger.warn({
+    scope, code: error?.code, kind: error?.name
+}, 'No se pudo completar la operación')
+const require = createRequire(import.meta.url)
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -21,9 +31,18 @@ const CONFIG = {
     maxPhoto: 3 * 1024 * 1024
 }
 
-const processing = new Set()
-const queue = new PQueue({ concurrency: CONFIG.maxConcurrent })
-const identityCaches = new WeakMap()
+// Compartir la cola y los bloqueos entre recargas del plugin.
+const runtimeKey = Symbol.for('whatsapp-bot.perfil.v36.runtime')
+const runtime = globalThis[runtimeKey] || (globalThis[runtimeKey] = {
+    processing: new Set(),
+    queue: new PQueue({ concurrency: CONFIG.maxConcurrent }),
+    mutationMutex: new Mutex(),
+    identityCaches: new WeakMap(),
+    pendingWrites: 0
+})
+const { processing, queue, mutationMutex, identityCaches } = runtime
+const snapshots = new WeakMap()
+const MUTATIONS = new Set(['setbr','bio','genero','privacidad','otorgar','quitar','clearinsignias'])
 const jsonSchema = z.record(z.string(), z.unknown())
 
 function mappingCache(conn) {
@@ -100,40 +119,50 @@ if (!fs.existsSync(PERFIL_FILE)) {
 // 💾 BASE DE DATOS SEGURA
 // ============================================================
 
-function loadJSON(file) {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'))
-
-    if (!jsonSchema.safeParse(data).success) {
-        throw new Error('JSON inválido: ' + file)
-    }
-
-    // Validar registros de perfiles, sin recortar campos de otras bases.
-    if (file === PERFIL_FILE) {
-        const valid = Object.entries(data).every(([key, value]) =>
-            !['__proto__', 'constructor', 'prototype'].includes(key) &&
-            value && typeof value === 'object' && !Array.isArray(value)
-        )
-        if (!valid) throw new Error('Registros de perfil inválidos: ' + file)
-    }
+function parseDatabase(raw, file) {
+    const data = JSON.parse(raw)
+    if (!jsonSchema.safeParse(data).success) throw new Error('JSON inválido: ' + file)
+    if (file === PERFIL_FILE && !Object.entries(data).every(([key, value]) =>
+        !['__proto__', 'constructor', 'prototype'].includes(key) &&
+        value && typeof value === 'object' && !Array.isArray(value)
+    )) throw new Error('Registros de perfil inválidos: ' + file)
+    if (file === PERFIL_FILE) snapshots.set(data, raw)
     return data
 }
 
-function readRelationship(file, read, fallback) {
+async function loadJSON(file) {
+    return parseDatabase(await fs.promises.readFile(file, 'utf8'), file)
+}
+
+function readRelationship(file, read, fallback, conn) {
     try {
-        return read(loadJSON(file))
+        return read(conn.socialData.get(file) || {})
     } catch (error) {
-        if (error.code === 'ENOENT') return read({})
-        console.error('[PERFIL] Base externa:', file, error?.message || error)
+        logError('base externa', error)
         return fallback
     }
 }
 
-function saveJSON(file, data) {
-    // No sobrescribir archivos dañados. Conservar copia anterior.
-    loadJSON(file)
-    const contenido = JSON.stringify(data, null, 2)
-    writeFileAtomic.sync(file + '.bak', fs.readFileSync(file), { mode: 0o600 })
-    writeFileAtomic.sync(file, contenido, { mode: 0o600 })
+async function saveJSON(file, data) {
+    // El mutex cubre la lectura y la escritura de cada mutación. Si otro
+    // proceso alteró la base, abortar antes de sobrescribir sus cambios.
+    const previous = await fs.promises.readFile(file, 'utf8')
+    parseDatabase(previous, file)
+    if (snapshots.get(data) !== previous) {
+        const error = new Error('La base cambió durante la operación')
+        error.code = 'PROFILE_CONFLICT'
+        throw error
+    }
+    await writeFileAtomic(file + '.bak', previous, { mode: 0o600 })
+    const latest = await fs.promises.readFile(file, 'utf8')
+    if (latest !== previous) {
+        const error = new Error('La base cambió durante la operación')
+        error.code = 'PROFILE_CONFLICT'
+        throw error
+    }
+    const content = JSON.stringify(data, null, 2)
+    await writeFileAtomic(file, content, { mode: 0o600 })
+    snapshots.set(data, content)
 }
 
 function stamp(profile) {
@@ -315,6 +344,11 @@ function mentionedUsers(m, conn) {
 function quotedIds(m, conn) {
     const quoted = targetContexts(m).find(ctx => ctx.quotedMessage || ctx.stanzaId)
     const normalized = v => normalizeJid(v, conn)
+    const chat = String(m.chat || m.key?.remoteJid || '')
+    const quoteChat = quoted?.remoteJid || m.quoted?.key?.remoteJid || m.quoted?.chat
+    if (quoteChat && String(quoteChat) !== chat) return []
+    const quotedId = m.quoted?.key?.id || m.quoted?.id
+    if (quoted?.stanzaId && quotedId && quoted.stanzaId !== quotedId) return []
     const primary = normalized(quoted?.participant) ||
         normalized(m.quoted?.key?.participant) || normalized(m.quoted?.sender)
     if (!primary) return []
@@ -358,7 +392,7 @@ function compatibleIds(ids) {
 // Cada plugin conserva su JSON y sólo escribe sus propios datos.
 // Jamás se vinculan dos dominios por coincidencia de dígitos.
 // ============================================================
-function socialIndex() {
+async function socialIndex() {
   const graph = new Map()
   const normalize = value => {
     const s = String(value || '').trim().toLowerCase()
@@ -368,10 +402,12 @@ function socialIndex() {
     return s.replace(/:\d+@/, '@')
   }
   const unique = values => [...new Set(values.flat(Infinity).map(normalize).filter(Boolean))]
+  const dataByFile = new Map()
   for (const [file, field] of [['parejas.json','aliases'],['hermanos.json','aliases'],['perfiles.json','privacyAliases']]) {
     try {
-      const data = JSON.parse(fs.readFileSync(path.join('./database',file),'utf8'))
-      if (!data || typeof data !== 'object' || Array.isArray(data)) continue
+      const location = path.join(DIR, file)
+      const data = await loadJSON(location)
+      dataByFile.set(location, data)
       for (const [key,row] of Object.entries(data)) {
         if (!row || !Array.isArray(row[field])) continue
         const ids = unique([key,row[field]])
@@ -382,10 +418,13 @@ function socialIndex() {
         }
       }
     } catch(e) {
-      if(e.code !== 'ENOENT') console.warn('[SOCIAL SYNC] No pude leer aliases de '+file+': '+(e?.message||e))
+      if (e.code !== 'ENOENT' || file === 'perfiles.json') {
+        logError('snapshot social', e)
+        throw e // No revelar datos si no podemos verificar su privacidad.
+      }
     }
   }
-  return refs => {
+  const expand = refs => {
     const all = new Set(unique([refs]))
     for (const id of all) {
       for (const alias of graph.get(id)||[]) all.add(alias)
@@ -396,6 +435,7 @@ function socialIndex() {
     }
     return [...all]
   }
+  return { expand, data: dataByFile }
 }
 
 async function identityContext(raw, m, extra) {
@@ -420,7 +460,9 @@ async function identityContext(raw, m, extra) {
     const groups = new Map()
 
     conn.profileAliases = groups
-    conn.socialExpand = socialIndex()
+    const social = await socialIndex()
+    conn.socialExpand = social.expand
+    conn.socialData = social.data
 
     function link(values) {
 
@@ -526,7 +568,7 @@ async function identityContext(raw, m, extra) {
             } catch (error) {
                 // Una inconsistencia ajena no debe inutilizar todos los perfiles.
                 if (refs.some(v => ids.some(id => sameUser(id, v, conn)))) throw error
-                console.warn('[PERFIL] Participante con identidad contradictoria; se omitió.')
+                logger.warn('Participante con identidad contradictoria; se omitió')
             }
         }
     }
@@ -1081,10 +1123,10 @@ function privacyProfile(data, id, conn) {
 
 // Verificar nuevamente antes de enviar el perfil.
 
-function privacyStillCurrent(id, conn, snapshot) {
+function privacyStillCurrent(id, conn, snapshot, current) {
 
     const latest = effectivePrivacy(
-        loadJSON(PERFIL_FILE),
+        current,
         id,
         conn
     )
@@ -1190,10 +1232,7 @@ function getPartner(db, target, conn) {
     const otherIds = brotherRefs([ref, others[0][0], Array.isArray(others[0][1].aliases) ? others[0][1].aliases : []], conn)
     if (!compatibleIds(otherIds) || otherIds.some(id => selfIds.includes(id))) return { conflict: true }
     const other = others[0][1]
-    const shared = field => {
-        const values = [brotherCounter(row[field]), brotherCounter(other[field])].filter(n => n !== null)
-        return values.length ? Math.max(...values) : null
-    }
+    const shared = (field, rows = [row, other]) => sharedCounter(rows, field)
     const dates = [row.ultimaActividadDia, other.ultimaActividadDia]
         .filter(v => typeof v === 'string' && getDateParts(v)).sort()
     const last = dates.at(-1)
@@ -1209,7 +1248,11 @@ function getPartner(db, target, conn) {
         matrimonioFecha: brotherDate(row.matrimonioFecha)||brotherDate(other.matrimonioFecha),
         amor: shared('amor'),
         interaccionesPareja: shared('interaccionesPareja'),
-        rachaPareja: diff !== null && diff >= 0 && diff <= 1 ? shared('rachaPareja') : shared('rachaPareja') === null ? null : 0
+        rachaPareja: currentStreak([row, other], 'rachaPareja', last, diff),
+        mejorRachaPareja: (() => {
+            const best = [shared('mejorRachaPareja'), shared('rachaPareja')].filter(v => v !== null)
+            return best.length ? Math.max(...best) : null
+        })()
     })
 }
 
@@ -1259,6 +1302,23 @@ function brotherCounter(value) {
         (typeof value !== 'number' && typeof value !== 'string')) return null
     const n = Number(value)
     return Number.isSafeInteger(n) && n >= 0 ? n : null
+}
+
+function sharedCounter(rows, field) {
+    const values = []
+    for (const row of rows) {
+        if (row[field] === undefined || row[field] === null) continue
+        const count = brotherCounter(row[field])
+        if (count === null) return null
+        values.push(count)
+    }
+    return values.length ? Math.max(...values) : null
+}
+
+function currentStreak(rows, field, last, diff) {
+    if (sharedCounter(rows, field) === null) return null
+    if (!last || diff === null || diff > 1 || diff < 0) return 0
+    return sharedCounter(rows.filter(r => r.ultimaActividadDia === last), field)
 }
 
 function brotherDate(value) {
@@ -1378,22 +1438,20 @@ function getBrotherStats(db, target, conn, isPrivate = () => false) {
             return entries.map(([,v])=>v)
         }
         const records=reciprocal?[...localRows(record,ids),...localRows(link.record,found.ids)]:[]
-        const maximum=field=>{
-            const values=records.map(v=>brotherCounter(v[field])).filter(n=>n!==null)
-            return values.length?Math.max(...values):null
-        }
+        const maximum = field => sharedCounter(records, field)
         const dates=records.map(v=>brotherDate(v.desde)).filter(v=>v!==null).sort((a,b)=>new Date(a)-new Date(b))
         const last=records.map(v=>v.ultimaActividadDia).filter(v=>typeof v==='string'&&getDateParts(v)).sort().at(-1)
         const dd=getDateParts(last), today=todayUY()
         const diff=dd?(Date.UTC(today.y,today.m-1,today.d)-Date.UTC(dd.y,dd.m-1,dd.d))/86400000:null
-        const streak=maximum('racha')
+        const best = [maximum('mejorRacha'), maximum('racha')].filter(v => v !== null)
         result.brothers.push({
             jid:visible, ids, reciprocal,
             nivel:brotherCounter(details.nivel),
             interacciones:records.length?maximum('interacciones'):brotherCounter(details.interacciones),
             fecha:dates[0]||brotherDate(details.fecha||details.hermandadFecha),
             puntos:maximum('puntos'),
-            racha:streak===null?null:diff!==null&&diff>=0&&diff<=1?streak:0
+            racha:currentStreak(records, 'racha', last, diff),
+            mejorRacha:best.length ? Math.max(...best) : null
         })
     }
     return result
@@ -1441,8 +1499,10 @@ function brotherText(stats, conn) {
             // Compatibilidad con registros antiguos con información por vínculo.
             if (b.nivel !== null) lines.push('   💪 Nivel del vínculo: ' + b.nivel)
             if (b.interacciones !== null) lines.push('   🎮 Interacciones del vínculo: ' + b.interacciones)
+            if (b.puntos !== null) lines.push('   ⭐ Puntos del vínculo: ' + b.puntos)
             if (b.fecha !== null) lines.push('   📅 Desde: ' + formatDate(b.fecha))
             if (b.racha !== null) lines.push('   🔥 Racha del vínculo: ' + b.racha + ' días')
+            if (b.mejorRacha !== null) lines.push('   🏆 Récord: ' + b.mejorRacha + ' días')
             if (b.interacciones === null && b.nivel === null) lines.push('   Sin historial por vínculo')
         })
         if (stats.nivel === null && stats.interacciones === null &&
@@ -1571,7 +1631,8 @@ function canvasLib() {
     if (!canvasPromise) {
 
         canvasPromise = import('@napi-rs/canvas')
-            .catch(() => null)
+            .then(lib => { registerFonts(lib); return lib })
+            .catch(error => { logError('canvas', error); canvasPromise = null; return null })
     }
 
     return canvasPromise
@@ -1809,6 +1870,78 @@ function poly(ctx, pts, color) {
 // 🔤 TEXTOS ADAPTATIVOS
 // ============================================================
 
+let fontsRegistered = false
+let emojiFont = false
+function registerFonts(lib) {
+    if (fontsRegistered) return
+    let textFont = false
+    for (const weight of ['400', '700']) {
+        try {
+            textFont = Boolean(lib.GlobalFonts?.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-' + weight + '-normal.woff2'), 'Perfil Roboto')) || textFont
+        } catch {}
+    }
+    if (!textFont) {
+        for (const files of [
+            ['fonts/Roboto-Regular.ttf', 'fonts/Roboto-Bold.ttf'],
+            ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'],
+            ['/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf'],
+            ['/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf']
+        ]) {
+            try {
+                if (!fs.existsSync(files[0])) continue
+                if (lib.GlobalFonts?.registerFromPath(path.resolve(files[0]), 'Perfil Roboto')) {
+                    if (fs.existsSync(files[1])) lib.GlobalFonts?.registerFromPath(path.resolve(files[1]), 'Perfil Roboto')
+                    textFont = true
+                    break
+                }
+            } catch {}
+        }
+    }
+    if (!textFont) throw new Error('No hay una fuente de texto disponible para la tarjeta')
+    fontsRegistered = true
+    for (const file of [
+        'NotoColorEmoji.ttf', 'NotoColorEmoji9.ttf', 'notocoloremoji9.ttf',
+        'fonts/NotoColorEmoji.ttf', 'fonts/NotoColorEmoji9.ttf', 'fonts/notocoloremoji9.ttf',
+        'src/fonts/NotoColorEmoji.ttf', 'src/NotoColorEmoji.ttf', 'lib/NotoColorEmoji.ttf',
+        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+    ]) {
+        try {
+            if (fs.existsSync(file) && lib.GlobalFonts?.registerFromPath(path.resolve(file), 'Perfil Emoji')) {
+                emojiFont = true
+                break
+            }
+        } catch {}
+    }
+    if (!emojiFont) {
+        try { emojiFont = /Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(lib.GlobalFonts?.families || '')) }
+        catch {}
+    }
+}
+function canvasText(value) {
+    const text = clean(value)
+    return emojiFont ? text : text.replace(emojiRegex(), '').trim()
+}
+const fontStack = '"Perfil Roboto", sans-serif'
+function emojiRuns(ctx, text, size, bold = false) {
+    const textFont = `${bold ? 'bold ' : ''}${size}px ${fontStack}`
+    const emojiFace = `${size}px "Perfil Emoji", "Noto Color Emoji"`
+    const runs = []
+    for (const part of chars(text)) {
+        const font = emojiFont && emojiRegex().test(part) ? emojiFace : textFont
+        const last = runs.at(-1)
+        if (last?.font === font) last.text += part
+        else runs.push({ font, text: part })
+    }
+    for (const run of runs) {
+        ctx.font = run.font
+        run.width = ctx.measureText(run.text).width
+    }
+    return runs
+}
+function measureMixed(ctx, text, size, bold = false) {
+    return emojiRuns(ctx, text, size, bold).reduce((sum, run) => sum + run.width, 0)
+}
+
 const segmenter = new Intl.Segmenter('es', {
     granularity: 'grapheme'
 })
@@ -1853,7 +1986,7 @@ function txt(
 ) {
 
     ctx.font =
-        `${bold ? 'bold ' : ''}${size}px sans-serif`
+        `${bold ? 'bold ' : ''}${size}px ${fontStack}`
 
     ctx.fillStyle = color
 
@@ -1861,13 +1994,13 @@ function txt(
 
     ctx.textBaseline = 'middle'
 
-    const parts = chars(clean(value))
+    const parts = chars(canvasText(value))
 
     let s = parts.join('')
 
     while (
         parts.length &&
-        ctx.measureText(s).width > max
+        measureMixed(ctx, s, size, bold) > max
     ) {
 
         parts.pop()
@@ -1875,22 +2008,30 @@ function txt(
         s = parts.join('') + '…'
     }
 
-    ctx.fillText(s, x, y)
+    const runs = emojiRuns(ctx, s, size, bold)
+    const width = runs.reduce((sum, run) => sum + run.width, 0)
+    let left = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x
+    ctx.textAlign = 'left'
+    for (const run of runs) {
+        ctx.font = run.font
+        ctx.fillText(run.text, left, y)
+        left += run.width
+    }
 }
 
 function wrap(ctx, value, width, maxLines, size) {
 
-    ctx.font = `${size}px sans-serif`
+    ctx.font = `${size}px ${fontStack}`
 
     const lines = []
 
     let line = ''
 
-    for (const c of chars(clean(value))) {
+    for (const c of chars(canvasText(value))) {
 
         if (
             line &&
-            ctx.measureText(line + c).width > width
+            measureMixed(ctx, line + c, size) > width
         ) {
 
             lines.push(line.trim())
@@ -2224,7 +2365,7 @@ async function renderCard(lib, v, photo) {
 
     txt(
         ctx,
-        'PERFIL ULTRA / V3.5',
+        'PERFIL ULTRA / V3.6',
         500, 99, 19,
         '#D4DCE8', false, 880, 'center'
     )
@@ -2547,7 +2688,7 @@ const runHandler = async (m, extra = {}) => {
             )
         }
 
-        const perfiles = loadJSON(PERFIL_FILE)
+        const perfiles = conn.socialData.get(PERFIL_FILE)
 
         const sender = senderId(m, conn)
 
@@ -2678,7 +2819,7 @@ ${p}privacidad mostrar todo
 
             perfiles[senderKey] = stamp(profile)
 
-            saveJSON(PERFIL_FILE, perfiles)
+            await saveJSON(PERFIL_FILE, perfiles)
 
             const status = action === 'ocultar'
 
@@ -2744,6 +2885,11 @@ Consultá tu perfil con *${p}perfil*.
                 privacyKeys(perfiles, target, conn).ids
             )
 
+            const fresh = await socialIndex()
+            conn.socialExpand = fresh.expand
+            if (effectivePrivacy(fresh.data.get(PERFIL_FILE), target, conn).juegos) {
+                return await replyMention(conn, m, '🔐 Las estadísticas de este usuario son privadas.')
+            }
             const rows = stats.rows.length
 
                 ? stats.rows.map(v =>
@@ -2800,7 +2946,7 @@ Uso: *${p}setbr 31/12/1998*`
             perfiles[senderKey].birth = birth
             rememberProfileAliases(perfiles, senderKey, sender, conn)
 
-            saveJSON(PERFIL_FILE, perfiles)
+            await saveJSON(PERFIL_FILE, perfiles)
 
             const privacy = effectivePrivacy(
                 perfiles,
@@ -2866,7 +3012,7 @@ Máximo 300 caracteres.`
             perfiles[senderKey].bio = text
             rememberProfileAliases(perfiles, senderKey, sender, conn)
 
-            saveJSON(PERFIL_FILE, perfiles)
+            await saveJSON(PERFIL_FILE, perfiles)
 
             const hidden = privateField(
                 privacyProfile(perfiles, sender, conn),
@@ -2910,7 +3056,7 @@ Máximo 40 caracteres.`
             perfiles[senderKey].genero = text
             rememberProfileAliases(perfiles, senderKey, sender, conn)
 
-            saveJSON(PERFIL_FILE, perfiles)
+            await saveJSON(PERFIL_FILE, perfiles)
 
             const hidden = privateField(
                 privacyProfile(perfiles, sender, conn),
@@ -2977,7 +3123,7 @@ Confirmá con:
                 profile.insignias = []
             }
 
-            saveJSON(PERFIL_FILE, perfiles)
+            await saveJSON(PERFIL_FILE, perfiles)
 
             return await replyMention(
                 conn,
@@ -3090,7 +3236,7 @@ Confirmá con:
                 perfiles[id].insignias = list
                 rememberProfileAliases(perfiles, id, selected, conn)
 
-                saveJSON(PERFIL_FILE, perfiles)
+                await saveJSON(PERFIL_FILE, perfiles)
 
                 return await replyMention(
                     conn,
@@ -3143,7 +3289,7 @@ ${hidden ? '🔒 Lista privada' : formatBadges(list)}
             perfiles[id].insignias = list
             rememberProfileAliases(perfiles, id, selected, conn)
 
-            saveJSON(PERFIL_FILE, perfiles)
+            await saveJSON(PERFIL_FILE, perfiles)
 
             return await replyMention(
                 conn,
@@ -3184,9 +3330,12 @@ ${hidden ? '🔒 Lista privada' : formatBadges(list)}
                 )
             }
 
-            const list = badgesOf(
-                perfiles[targetKey]
-            )
+            const fresh = await socialIndex()
+            conn.socialExpand = fresh.expand
+            if (effectivePrivacy(fresh.data.get(PERFIL_FILE), target, conn).insignias) {
+                return await replyMention(conn, m, '🔐 Las insignias de este usuario son privadas.')
+            }
+            const list = badgesOf(fresh.data.get(PERFIL_FILE)[profileKey(fresh.data.get(PERFIL_FILE), target, conn)])
 
             return await replyMention(
                 conn,
@@ -3235,15 +3384,15 @@ ${formatBadges(list)}
             let partnerHidden = false
             let checkedBrothers = []
             const hidePair = () => hidden('relaciones') || partnerHidden
-            const privacyChanged = () => {
-                // Releer equivalencias y privacidad antes del envío: otro plugin
-                // puede haber aprendido un PN/LID mientras se generaba la tarjeta.
-                conn.socialExpand = socialIndex()
-                const current = loadJSON(PERFIL_FILE)
+            const privacyChanged = async () => {
+                // Verificar privacidad y alias frescos justo antes de publicar.
+                const fresh = await socialIndex()
+                conn.socialExpand = fresh.expand
+                const current = fresh.data.get(PERFIL_FILE)
                 return Boolean(
-                    (verifiedPartner && effectivePrivacy(current,verifiedPartner,conn).relaciones !== partnerHidden) ||
-                    checkedBrothers.some(b=>effectivePrivacy(current,b.jid,conn).relaciones) ||
-                    !privacyStillCurrent(target,conn,privacySnapshot)
+                    (verifiedPartner && effectivePrivacy(current, verifiedPartner, conn).relaciones !== partnerHidden) ||
+                    checkedBrothers.some(b => effectivePrivacy(current, b.jid, conn).relaciones) ||
+                    !privacyStillCurrent(target, conn, privacySnapshot, current)
                 )
             }
 
@@ -3298,7 +3447,7 @@ Volvé a usar *${p}perfil*.`
 
                 : readRelationship(PAREJAS_FILE,
                     data => getPartner(data, privacyKeys(perfiles, target, conn).ids, conn),
-                    { unavailable: true })
+                    { unavailable: true }, conn)
 
             verifiedPartner = parejaInfo?.parejaJid || null
             if (verifiedPartner) partnerHidden = effectivePrivacy(perfiles, verifiedPartner, conn).relaciones
@@ -3314,7 +3463,7 @@ Volvé a usar *${p}perfil*.`
                     data => getBrotherStats(data, privacyKeys(perfiles, target, conn).ids, conn,
                         (ids, visible) => ids.some(id => effectivePrivacy(perfiles, id, conn).relaciones) ||
                             effectivePrivacy(perfiles, visible, conn).relaciones),
-                    { brothers: [], nivel: null, interacciones: null, fecha: null, unavailable: true })
+                    { brothers: [], nivel: null, interacciones: null, fecha: null, unavailable: true }, conn)
 
             const brothers = brotherStats?.brothers || []
             checkedBrothers = brothers
@@ -3424,6 +3573,7 @@ Volvé a usar *${p}perfil*.`
                     relation += '\n• Detalles iniciados: ' + brotherCounter(parejaInfo.interaccionesPersonales)
                 }
                 if (parejaInfo.rachaPareja !== null) relation += '\n🔥 Racha: ' + parejaInfo.rachaPareja + ' días'
+                if (parejaInfo.mejorRachaPareja !== null) relation += '\n🏆 Récord: ' + parejaInfo.mejorRachaPareja + ' días'
 
                 if (parejaInfo.matrimonioFecha) {
 
@@ -3572,13 +3722,13 @@ ${gameText}
                             relationDetail: hidePair()
                                 ? 'Información oculta'
                                 : pareja ? brotherDate(parejaInfo.relacionFecha) !== null
-                                    ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días juntos'
-                                    : 'Fecha no registrada'
+                                    ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días' +
+                                        (parejaInfo.interaccionesPareja !== null ? ' · ' + parejaInfo.interaccionesPareja + ' inter.' : '')
+                                    : (parejaInfo.interaccionesPareja !== null ? parejaInfo.interaccionesPareja + ' interacciones' : 'Fecha no registrada')
                                 : parejaInfo?.conflict || parejaInfo?.unavailable ? 'Datos no confirmados'
                                     : 'Sin pareja registrada',
                             relationRank: hidePair() || !pareja ? '' :
-                                loveRank(parejaInfo.amor).replace(/^\S+\s+/, '') +
-                                (parejaInfo.interaccionesPareja !== null ? ' · ' + parejaInfo.interaccionesPareja + ' inter.' : ''),
+                                loveRank(parejaInfo.amor).replace(/^\S+\s+/, ''),
                             brotherTitle: hidden('relaciones') ? 'Privados' : brotherSummaryLabel(brotherStats) + (brotherStats.conflict || brotherStats.unavailable ? '' : ' hermanos'),
                             brotherDetail: hidden('relaciones') ? 'Información oculta'
                                 : brotherCardDetail(brotherStats),
@@ -3592,20 +3742,20 @@ ${gameText}
                         const caption = body.length <= 3000 ? body :
                             '👤 *PERFIL ULTRA*\n' + tag(targetMention) + '\n' + role +
                             '\n\n' + p + 'perfil texto para ver todos los detalles.'
-                        if (privacyChanged()) return await retryPrivacy()
+                        if (await privacyChanged()) return await retryPrivacy()
                         return await conn.sendMessage(m.chat, {
                             image,
                             caption,
                             mentions: visibleMentions(conn, caption, mentions)
                         }, { quoted: m })
                     } catch (error) {
-                        console.error('[PERFIL] Tarjeta:', error?.message || error)
+                        logError('tarjeta', error)
                     }
                 }
             }
 
             // Fallback de texto cuando Canvas o la tarjeta no están disponibles.
-            if (privacyChanged()) {
+            if (await privacyChanged()) {
 
                 return await retryPrivacy()
             }
@@ -3624,11 +3774,7 @@ ${gameText}
 
     } catch (error) {
 
-        console.error(
-            '[PERFIL] ERROR:',
-            cmd,
-            error
-        )
+        logError(cmd, error)
 
         try {
 
@@ -3642,10 +3788,7 @@ Revisá la consola del bot.`
 
         } catch (sendError) {
 
-            console.error(
-                '[PERFIL] Error enviando respuesta:',
-                sendError
-            )
+            logError('respuesta', sendError)
         }
 
     }
@@ -3654,12 +3797,27 @@ Revisá la consola del bot.`
 const handler = async (m, extra = {}) => {
     const command = String(extra.command || '').replace(/^[.!#/]/, '').trim().toLowerCase()
 
-    if (!['perfil', 'logros'].includes(command)) {
+    if (MUTATIONS.has(command)) {
+        if (runtime.pendingWrites >= CONFIG.maxQueued) {
+            return replyMention(extra.conn, m, '⏳ Hay muchas operaciones pendientes. Probá en unos segundos.')
+        }
+        runtime.pendingWrites++
+        try {
+            return await mutationMutex.runExclusive(() => runHandler(m, extra))
+        } finally {
+            runtime.pendingWrites--
+        }
+    }
+
+    if (!['perfil', 'logros', 'insignias'].includes(command)) {
         return runHandler(m, extra)
     }
 
     const lock = String(m.chat) + '|' + String(m.key?.participant || m.sender)
-    if (processing.has(lock) || queue.size >= CONFIG.maxQueued) return
+    if (processing.has(lock)) return
+    if (queue.size >= CONFIG.maxQueued) {
+        return replyMention(extra.conn, m, '⏳ Hay muchas consultas pendientes. Probá en unos segundos.')
+    }
     processing.add(lock)
 
     try {
@@ -3682,8 +3840,6 @@ handler.tags = [
 
 handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros|insignias|otorgar|quitar|clearinsignias)$/i
 
-console.log(
-    '✅ [PERFIL] PERFIL ULTRA V3.5 — SOCIAL SYNC cargado correctamente'
-)
+logger.info('PERFIL ULTRA V3.6 — SOCIAL PERFORMANCE cargado')
 
 export default handler

@@ -1,12 +1,17 @@
 // 📂 plugins/id-lid-owner.js
-// 🧠 ID / LID V2.0 — GLOBAL IDENTITY
+// 🧠 ID / LID V2.1 — VERIFIED MEMORY
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
 // .id [@usuario | número | JID | LID] | .lid [usuario]
 // Solo owners configurados. Sin cambios en la lista negra.
+// Memoria limitada a identidades consultadas y relaciones comprobadas.
 
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import PQueue from 'p-queue'
 import { LRUCache } from 'lru-cache'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { Mutex } from 'async-mutex'
+import writeFileAtomic from 'write-file-atomic'
 
 const GRUPOS = [
     '120363416936369807@g.us',
@@ -23,10 +28,14 @@ const CONFIG = {
     intervalo: 750,
     pausa429: 15 * 60 * 1000,
     maxCola: 6,
-    maxTexto: 3500
+    maxTexto: 3500,
+    retencionPendientes: 7 * 24 * 60 * 60 * 1000,
+    retencionPares: 30 * 24 * 60 * 60 * 1000,
+    maxRegistros: 300,
+    cooldownEvento: 60000
 }
 
-const KEY = Symbol.for('whatsapp-bot.id-lid.v2')
+const KEY = Symbol.for('whatsapp-bot.id-lid.v21')
 if (!(globalThis[KEY] instanceof WeakMap)) globalThis[KEY] = new WeakMap()
 const memorias = globalThis[KEY]
 
@@ -37,10 +46,11 @@ function memoria(conn) {
             cola: new PQueue({ concurrency: 1 }),
             pendientes: new Set(),
             // Solo para la comprobación del remitente si el handler no
-            // entrega metadatos. No almacena identidades en disco.
+            // entrega metadatos. Caché breve, solo de autorización.
             authMeta: new LRUCache({ max: GRUPOS.length, ttl: 15000 }),
             authCola: new PQueue({ concurrency: 1, intervalCap: 1, interval: 750 }),
-            pausa: 0
+            pausa: 0,
+            eventosConsulta: new LRUCache({ max: CONFIG.maxRegistros, ttl: CONFIG.cooldownEvento })
         }
         memorias.set(conn, estado)
     }
@@ -125,6 +135,333 @@ async function timeout(fn, ms) {
     } finally {
         clearTimeout(timer)
     }
+}
+
+// ============================================================
+// 💾 MEMORIA LOCAL: solo objetivos consultados y pares explícitos.
+// ============================================================
+
+const REG_FILE = path.resolve('./database/id-lid-consultas.json')
+const REG_KEY = Symbol.for('whatsapp-bot.id-lid.v21.registro')
+
+if (!globalThis[REG_KEY]) {
+    globalThis[REG_KEY] = {
+        mutex: new Mutex(), cargado: false, habilitado: true,
+        pendientes: [], pares: [], listeners: new WeakMap(),
+        procesando: new Set()
+    }
+}
+
+const registro = globalThis[REG_KEY]
+const INSTANCIA = Symbol('id-lid.v21')
+registro.instancia = INSTANCIA
+
+function cuenta(conn) {
+    const refs = idsPersona(conn?.user)
+    return coherentes(refs) ? refs.find(esPN) || refs.find(esLID) || '' : ''
+}
+
+function limpiarRegistros() {
+    const ahora = Date.now()
+    const antes = registro.pendientes.length + registro.pares.length
+    registro.pendientes = registro.pendientes.filter(p => p.vence > ahora)
+    registro.pares = registro.pares.filter(p => p.vence > ahora)
+    return antes !== registro.pendientes.length + registro.pares.length
+}
+
+async function cargarRegistro() {
+    if (registro.cargado) return
+
+    try {
+        const stat = await fs.stat(REG_FILE)
+        if (stat.size > 1024 * 1024) throw Error('REGISTRO_DEMASIADO_GRANDE')
+        const data = JSON.parse(await fs.readFile(REG_FILE, 'utf8'))
+
+        if (data?.version !== 1 || !Array.isArray(data.pendientes) ||
+            !Array.isArray(data.pares) ||
+            data.pendientes.length > CONFIG.maxRegistros ||
+            data.pares.length > CONFIG.maxRegistros) {
+            throw Error('REGISTRO_INVALIDO')
+        }
+
+        const ahora = Date.now()
+        const pendienteValido = p => p && normalizar(p.cuenta) === p.cuenta &&
+            normalizar(p.ref) === p.ref && GRUPOS.includes(p.grupo) &&
+            Number.isFinite(p.vence) && p.vence <= ahora + CONFIG.retencionPendientes
+        const parValido = p => p && normalizar(p.cuenta) === p.cuenta &&
+            normalizar(p.pn, 's.whatsapp.net') === p.pn &&
+            normalizar(p.lid, 'lid') === p.lid && GRUPOS.includes(p.grupo) &&
+            Number.isFinite(p.vence) && p.vence <= ahora + CONFIG.retencionPares &&
+            Number.isFinite(p.confirmado) && p.confirmado <= ahora &&
+            ['Metadatos de los grupos','Mapeo PN/LID de Baileys','Mensaje entrante','Ingreso al grupo','Evento corroborado'].includes(p.fuente)
+
+        if (!data.pendientes.every(pendienteValido) || !data.pares.every(parValido)) {
+            throw Error('REGISTRO_INVALIDO')
+        }
+
+        // Una base de datos local contradictoria no puede confirmar identidades.
+        const vistos = new Set()
+        for (const p of data.pares) {
+            const claves = [p.cuenta + ':' + p.pn, p.cuenta + ':' + p.lid]
+            if (claves.some(k => vistos.has(k))) throw Error('REGISTRO_CONTRADICTORIO')
+            for (const k of claves) vistos.add(k)
+        }
+
+        registro.pendientes = data.pendientes
+        registro.pares = data.pares
+    } catch (error) {
+        if (error?.code !== 'ENOENT') {
+            registro.habilitado = false
+            console.warn('[ID/LID V2.1] Registro local inválido o inaccesible. Se conserva el archivo y se usan consultas en vivo.')
+        }
+    } finally {
+        registro.cargado = true
+    }
+}
+
+async function guardarRegistro() {
+    if (!registro.habilitado) return false
+    try {
+        await fs.mkdir(path.dirname(REG_FILE), { recursive: true })
+        await writeFileAtomic(REG_FILE, JSON.stringify({
+            version: 1,
+            pendientes: registro.pendientes,
+            pares: registro.pares
+        }, null, 2), { mode: 0o600, fsync: true })
+        return true
+    } catch {
+        console.warn('[ID/LID V2.1] No se pudo guardar el registro local.')
+        return false
+    }
+}
+
+async function transaccion(fn) {
+    return registro.mutex.runExclusive(async () => {
+        await cargarRegistro()
+        if (!registro.habilitado) return null
+        const eliminado = limpiarRegistros()
+        const resultado = fn()
+        if (eliminado || resultado?.cambio || registro.sucio) {
+            // Si falla el disco, los datos válidos permanecen en memoria;
+            // se reintenta al consultar de nuevo, sin inventar persistencia.
+            registro.sucio = !await guardarRegistro()
+            if (registro.sucio) return null
+        }
+        return resultado?.valor ?? null
+    })
+}
+
+function coincidePar(par, refs) {
+    return refs.includes(par.pn) || refs.includes(par.lid)
+}
+
+function pendientesDe(c, refs) {
+    return registro.pendientes.filter(p =>
+        p.cuenta === c && p.vence > Date.now() && refs.includes(p.ref)
+    )
+}
+
+async function pendienteConsulta(conn, ref, grupoId) {
+    const c = cuenta(conn)
+    if (!c || !normalizar(ref) || !GRUPOS.includes(grupoId)) return false
+
+    return Boolean(await transaccion(() => {
+        registro.pendientes = registro.pendientes.filter(p => p.cuenta !== c || p.ref !== ref)
+        registro.pendientes.push({
+            cuenta: c, ref, grupo: grupoId,
+            vence: Date.now() + CONFIG.retencionPendientes
+        })
+        if (registro.pendientes.length > CONFIG.maxRegistros) registro.pendientes.shift()
+        return { cambio: true, valor: true }
+    }))
+}
+
+async function obtenerParLocal(conn, ref) {
+    const c = cuenta(conn)
+    if (!c) return null
+    return transaccion(() => {
+        const par = registro.pares.find(p => p.cuenta === c && coincidePar(p, [ref]))
+        return { valor: par ? { ...par } : null }
+    })
+}
+
+async function invalidarPar(conn, refs) {
+    const c = cuenta(conn)
+    if (!c) return
+    await transaccion(() => {
+        const antes = registro.pares.length
+        registro.pares = registro.pares.filter(p => p.cuenta !== c || !coincidePar(p, refs))
+        return { cambio: antes !== registro.pares.length, valor: true }
+    })
+}
+
+// Solo persiste una pareja proporcionada por una fuente comprobada.
+// Una señal contradictoria elimina el dato anterior; no lo reemplaza a
+// espaldas del propietario. La consulta en vivo posterior puede confirmarlo.
+async function confirmarPar(conn, grupoId, refs, fuente, consulta = false) {
+    const c = cuenta(conn)
+    const par = ids(refs)
+
+    if (!c || !GRUPOS.includes(grupoId) || par.length !== 2 || !coherentes(par)) return false
+
+    return Boolean(await transaccion(() => {
+        const pn = par.find(esPN)
+        const lid = par.find(esLID)
+        const encontrados = registro.pares.filter(p => p.cuenta === c && coincidePar(p, par))
+        const pendientes = pendientesDe(c, par)
+        const conflicto = encontrados.some(p => p.pn !== pn || p.lid !== lid)
+
+        if (conflicto) {
+            registro.pares = registro.pares.filter(p => p.cuenta !== c || !coincidePar(p, par))
+            if (!consulta) return { cambio: true, valor: false }
+        }
+
+        // No construir un directorio de todos los participantes.
+        // Las señales pasivas solo resuelven una consulta pendiente.
+        if (!consulta && !pendientes.length) return { valor: false }
+
+        registro.pares = registro.pares.filter(p => p.cuenta !== c || !coincidePar(p, par))
+        registro.pares.push({
+            cuenta: c, pn, lid, grupo: grupoId, fuente,
+            confirmado: Date.now(), vence: Date.now() + CONFIG.retencionPares
+        })
+        if (registro.pares.length > CONFIG.maxRegistros) registro.pares.shift()
+
+        registro.pendientes = registro.pendientes.filter(p =>
+            p.cuenta !== c || !par.includes(p.ref)
+        )
+
+        return { cambio: true, valor: true }
+    }))
+}
+
+// No espera la red ni el disco dentro del dispatcher. La cola de disco
+// queda limitada y deduplicada incluso cuando llegan muchos mensajes.
+function observarPar(conn, chat, refs, fuente) {
+    const c = cuenta(conn)
+    const par = ids(refs)
+    if (!c || !GRUPOS.includes(chat) || par.length !== 2 || !coherentes(par)) return
+    if (registro.cargado && !registro.habilitado) return
+
+    if (registro.cargado && !pendientesDe(c, par).length &&
+        !registro.pares.some(p => p.cuenta === c && coincidePar(p, par) &&
+            (p.pn !== par.find(esPN) || p.lid !== par.find(esLID)))) return
+
+    const clave = c + ':' + par.slice().sort().join('|')
+    if (registro.procesando.has(clave) || registro.procesando.size >= 100) return
+
+    registro.procesando.add(clave)
+    confirmarPar(conn, chat, par, fuente).catch(() => {}).finally(() => {
+        registro.procesando.delete(clave)
+    })
+}
+
+function observarMensaje(conn, m) {
+    const key = m?.key
+    if (!key || key.fromMe || !GRUPOS.includes(key.remoteJid || m.chat)) return
+    if (key.remoteJid && m.chat && key.remoteJid !== m.chat) return
+
+    // Únicamente datos del remitente real entregados por Baileys.
+    // No se interpreta texto, menciones, mensajes citados ni números parecidos.
+    if (!normalizar(key.participant)) return
+    const par = ids(
+        key.participant,
+        key.participantAlt,
+        normalizar(key.participantPn, 's.whatsapp.net'),
+        normalizar(key.participantLid, 'lid')
+    )
+    observarPar(conn, key.remoteJid || m.chat, par, 'Mensaje entrante')
+}
+
+function observarIngreso(conn, evento) {
+    const chat = evento?.id
+    if (evento?.action !== 'add' || !GRUPOS.includes(chat)) return
+
+    for (const miembro of (Array.isArray(evento.participants) ? evento.participants : [])) {
+        if (!miembro || typeof miembro !== 'object') continue
+        observarPar(conn, chat, idsPersona(miembro), 'Ingreso al grupo')
+    }
+}
+
+// El evento de mapeo es solo una señal. Para persistirlo se corrobora
+// el par completo en metadatos frescos del grupo de la consulta pendiente.
+async function observarMapeo(conn, evento) {
+    const c = cuenta(conn)
+    if (!c) return
+    const estado = memoria(conn)
+    if (estado.pausa > Date.now()) return
+
+    for (const dato of (Array.isArray(evento) ? evento : [evento]).slice(0, CONFIG.maxRegistros)) {
+        const refs = ids(normalizar(dato?.lid, 'lid'), normalizar(dato?.pn, 's.whatsapp.net'))
+        if (refs.length !== 2 || !coherentes(refs)) continue
+        // La mayoría de eventos no guarda relación con una consulta
+        // del owner; descartarlos sin siquiera entrar al mutex.
+        if (registro.cargado && !pendientesDe(c, refs).length &&
+            !registro.pares.some(p => p.cuenta === c && coincidePar(p, refs) &&
+                (!refs.includes(p.pn) || !refs.includes(p.lid)))) continue
+
+        const pendientes = await transaccion(() => {
+            const antes = registro.pares.length
+            registro.pares = registro.pares.filter(p =>
+                p.cuenta !== c || !coincidePar(p, refs) ||
+                (refs.includes(p.pn) && refs.includes(p.lid))
+            )
+            return {
+                cambio: antes !== registro.pares.length,
+                valor: pendientesDe(c, refs).map(p => ({ ...p }))
+            }
+        })
+        if (!pendientes?.length) continue
+
+        for (const p of pendientes) {
+            const clave = p.ref + ':' + p.grupo
+            if (estado.eventosConsulta.has(clave) || estado.cola.size + estado.cola.pending >= CONFIG.maxCola) continue
+            estado.eventosConsulta.set(clave, true)
+
+            estado.cola.add(async () => {
+                if (estado.pausa > Date.now()) return
+                const meta = await metadata(conn, p.grupo, estado)
+                if (!meta) return
+
+                const confirmados = meta.participants.filter(miembro => {
+                    const par = idsPersona(miembro)
+                    return par.length === 2 && coherentes(par) && refs.every(ref => par.includes(ref))
+                })
+
+                // Rechazar alias contradictorios dentro del grupo también.
+                const miembro = buscarParticipante(meta, refs)
+
+                if (confirmados.length === 1 && miembro === confirmados[0]) {
+                    await confirmarPar(conn, p.grupo, refs, 'Evento corroborado')
+                }
+            }).catch(() => {})
+        }
+    }
+}
+
+function activarEventos(conn) {
+    const ev = conn?.ev
+    if (!ev || typeof ev.on !== 'function') return
+    const previo = registro.listeners.get(ev)
+
+    if (previo?.instancia === INSTANCIA) return
+    if (previo) {
+        const off = ev.off || ev.removeListener
+        if (typeof off !== 'function') return
+        off.call(ev, 'group-participants.update', previo.ingreso)
+        off.call(ev, 'lid-mapping.update', previo.mapeo)
+    }
+
+    const ingreso = dato => {
+        if (registro.instancia === INSTANCIA) observarIngreso(conn, dato)
+    }
+    const mapeo = dato => {
+        if (registro.instancia === INSTANCIA) observarMapeo(conn, dato).catch(() => {})
+    }
+
+    ev.on('group-participants.update', ingreso)
+    ev.on('lid-mapping.update', mapeo)
+    registro.listeners.set(ev, { instancia: INSTANCIA, ingreso, mapeo })
 }
 
 // ============================================================
@@ -328,6 +665,33 @@ async function identidadGlobal(conn, inicial, estado, grupos) {
         refs = integrarGrupos(grupos, nuevos)
     }
 
+    let desdeRegistro = false
+
+    // Primero metadatos y mapeo en vivo. Solo si no resuelven la
+    // equivalencia se consulta el registro, limitado a estos seis grupos.
+    if (refs.length === 1) {
+        const local = await obtenerParLocal(conn, inicial)
+
+        if (local) {
+            try {
+                const candidatos = integrarGrupos(grupos, ids(refs, local.pn, local.lid))
+                const presente = grupos.some(g => g.meta && buscarParticipante(g.meta, candidatos))
+
+                if (presente) {
+                    refs = candidatos
+                    fuente = 'Registro local verificado (' + local.fuente + ')'
+                    desdeRegistro = true
+                }
+            } catch (error) {
+                if (error.message === 'IDENTIDAD_CONTRADICTORIA') {
+                    await invalidarPar(conn, ids(refs, local.pn, local.lid))
+                    throw error
+                }
+                throw error
+            }
+        }
+    }
+
     const encontrados = []
     for (const g of grupos) {
         if (!g.meta) continue
@@ -351,7 +715,23 @@ async function identidadGlobal(conn, inicial, estado, grupos) {
         }
     }
 
-    return { refs, fuente, nombre: limpio(nombre, 'Usuario'), encontrados, grupos }
+    let guardado = false
+    let pendiente = false
+
+    // No guardar objetivos que no estén confirmados en al menos un grupo.
+    // No renovar indefinidamente un registro revelado por la propia memoria.
+    if (encontrados.length) {
+        if (refs.length === 2 && !desdeRegistro) {
+            guardado = await confirmarPar(conn, encontrados[0].chat, refs, fuente, true)
+        } else if (refs.length === 1) {
+            pendiente = await pendienteConsulta(conn, inicial, encontrados[0].chat)
+        }
+    }
+
+    return {
+        refs, fuente, nombre: limpio(nombre, 'Usuario'), encontrados, grupos,
+        desdeRegistro, guardado, pendiente
+    }
 }
 
 // ============================================================
@@ -409,9 +789,15 @@ function formatoIdentidad(data) {
     }
 
     if (data.refs.length !== 2) {
-        lineas.push('', 'ℹ️ WhatsApp no proporcionó la relación PN/LID completa. No se inventaron identificadores.')
+        lineas.push('', 'ℹ️ WhatsApp no proporcionó la relación PN/LID completa.')
+        if (data.pendiente) {
+            lineas.push('⏳ Consulta registrada por 7 días. Se resolverá si WhatsApp facilita un par verificable.')
+        }
     } else {
-        lineas.push('', '✅ Relación PN/LID disponible.')
+        lineas.push('', data.desdeRegistro
+            ? '✅ Relación recuperada del registro local; presencia corroborada.'
+            : '✅ Relación PN/LID disponible.')
+        if (data.guardado) lineas.push('💾 Relación guardada durante 30 días.')
     }
 
     return lineas.join('\n')
@@ -468,6 +854,7 @@ async function listarGrupo(conn, m, meta) {
 
 const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => {
     if (!conn || !m.chat) return
+    activarEventos(conn)
     const cmd = String(command || '').toLowerCase()
     if (!['id', 'lid'].includes(cmd)) return
 
@@ -546,11 +933,19 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
         })
     } catch (error) {
         if (rate(error)) marcarPausa(estado)
-        console.warn('[ID/LID V2] Consulta no completada.')
+        console.warn('[ID/LID V2.1] Consulta no completada.')
         await enviar(conn, m, '⚠️ No se pudo completar la consulta.')
     } finally {
         estado.pendientes.delete(clave)
     }
+}
+
+handler.before = function (m, { conn } = {}) {
+    const conexion = conn || this
+    if (!conexion) return false
+    activarEventos(conexion)
+    observarMensaje(conexion, m)
+    return false
 }
 
 handler.command = /^(id|lid)$/i
@@ -558,4 +953,7 @@ handler.help = ['id', 'id @usuario', 'id +número', 'lid']
 handler.tags = ['owner', 'info']
 // Validación de owners exactos dentro del handler para admitir LID sin
 // depender de coincidencias parciales del dispatcher.
+if (global.conn?.ev) activarEventos(global.conn)
+transaccion(() => ({ valor: true })).catch(() => {})
+
 export default handler

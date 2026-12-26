@@ -1,5 +1,5 @@
 /**
- * KICKALL GLOBAL V2.0 | WHATSAPP-BOT | Node.js 24 / ESM
+ * KICKALL GLOBAL V2.1 | WHATSAPP-BOT | Node.js 24 / ESM
  * .kickall <ID@g.us> / .k5 <ID@g.us>
  *
  * Actúa únicamente en los grupos autorizados.
@@ -26,7 +26,7 @@ const BATCH_SIZE = 10
 const BATCH_DELAY = 10000
 const MAX_CONSECUTIVE_ERRORS = 3
 
-const log = pino({ name: 'KICKALL GLOBAL V2.0' })
+const log = pino({ name: 'KICKALL GLOBAL V2.1' })
 
 // Un único proceso de limpieza, incluso tras recargar el plugin.
 const STATE = Symbol.for('whatsapp-bot.kickall.global.v2')
@@ -127,13 +127,59 @@ function unsafeIdentity(p, participants, owners) {
   return false
 }
 
-function protectedParticipant(p, metadata, owners, bot) {
+function protectionReason(p, metadata, owners, bot) {
   const ids = idsOf(p)
-  return !normalize(p?.id) ||
-    intersects(ids, owners) ||
-    intersects(ids, bot) ||
-    isCreator(p, metadata) ||
-    unsafeIdentity(p, metadata.participants, owners)
+  if (!normalize(p?.id)) return 'invalid'
+  if (intersects(ids, owners)) return 'owner'
+  if (intersects(ids, bot)) return 'bot'
+  if (isCreator(p, metadata)) return 'creator'
+  if (unsafeIdentity(p, metadata.participants, owners)) return 'unresolved'
+  return ''
+}
+
+function protectedParticipant(p, metadata, owners, bot) {
+  return Boolean(protectionReason(p, metadata, owners, bot))
+}
+
+// Sólo asociar PN y LID que WhatsApp entrega en la misma fila,
+// y no incorporar alias duplicados o contradictorios.
+async function resolveSender(conn, m, sender) {
+  const candidate = new Set(sender)
+  const configured = ownerIds()
+  if (intersects(candidate, configured) &&
+      new Set([...candidate].map(id => id.split('@')[1])).size > 1) {
+    return candidate
+  }
+  try {
+    const meta = await conn.groupMetadata(m.chat)
+    if (!Array.isArray(meta?.participants) || (meta.id && meta.id !== m.chat)) {
+      return candidate
+    }
+    const row = uniqueMatch(meta.participants, candidate)
+    if (!row) return candidate
+    const rowIds = idsOf(row)
+    if (!intersects(rowIds, configured) && !intersects(candidate, configured)) {
+      return candidate
+    }
+    for (const id of rowIds) {
+      if (uniqueMatch(meta.participants, new Set([id])) === row) candidate.add(id)
+    }
+  } catch (error) {
+    log.warn({ code: errorCode(error) }, 'No se pudieron contrastar alias en el grupo de origen')
+  }
+  return candidate
+}
+
+function parseTarget(m, text, args) {
+  const supplied = typeof text === 'string' && text.trim()
+    ? text.trim()
+    : Array.isArray(args) && args.length
+      ? args.join(' ').trim()
+      : String(m.text || '').trim().replace(/^[.!/#]?(?:kickall|k5)(?:\s+|$)/i, '').trim()
+  const match = /^(\d+@g\.us)(?:\s+(revisar))?$/i.exec(supplied)
+  return match
+    ? { destination: match[1].toLowerCase(), dryRun: Boolean(match[2]) }
+    : { destination: '', dryRun: false }
 }
 
 async function getSnapshot(conn, group, sender) {
@@ -148,9 +194,9 @@ async function getSnapshot(conn, group, sender) {
 
   // La autorización debe existir también en el grupo elegido,
   // no solamente en el grupo donde se escribe el comando.
-  if (!actor || !isAdmin(actor) || !intersects(idsOf(actor), owners)) {
-    throw new Error('TARGET_PERMISSION')
-  }
+  if (!intersects(sender, owners)) throw new Error('OWNER_NOT_VERIFIED')
+  if (!actor) throw new Error('ACTOR_NOT_FOUND')
+  if (!isAdmin(actor)) throw new Error('TARGET_PERMISSION')
 
   if (!botRow || !isAdmin(botRow)) {
     throw new Error('BOT_NOT_ADMIN')
@@ -180,17 +226,33 @@ async function report(conn, m, destination, text) {
   }
 }
 
-const handler = async (m, { conn, text }) => {
-  if (!m.isGroup) return
+const handler = async (m, { conn, text, args }) => {
+  log.info({ group: Boolean(m?.isGroup || String(m?.chat || '').endsWith('@g.us')) }, 'Comando recibido')
+  if (!m?.chat || !String(m.chat).endsWith('@g.us')) {
+    log.warn('Comando rechazado: no se ejecutó en un grupo')
+    return
+  }
 
   const configured = ownerIds()
-  const sender = senderIds(m)
+  const rawSender = senderIds(m)
 
-  // Autorización estricta: sin coincidencias parciales ni convertir LID a PN.
-  if (!intersects(sender, configured)) return
-
-  const destination = String(text || '').trim()
+  // Primero validar el destino explícito. Nunca usar el grupo actual por omisión.
+  const { destination, dryRun } = parseTarget(m, text, args)
+  if (!intersects(rawSender, configured) && !rawSender.size) {
+    log.warn('Owner sin identificadores válidos')
+    return
+  }
+  const sender = await resolveSender(conn, m, rawSender)
+  if (!intersects(sender, configured)) {
+    log.warn({
+      pn: [...sender].some(id => id.endsWith('@s.whatsapp.net')),
+      lid: [...sender].some(id => id.endsWith('@lid')),
+      identitiesConfigured: configured.size
+    }, 'Owner no verificado; no se hizo ninguna modificación')
+    return
+  }
   if (!GROUPS.has(destination)) {
+    log.warn('Destino no incluido en los grupos autorizados')
     // Nunca actuar sobre el grupo actual por omisión.
     return report(conn, m, '', '⚠️ Indicá un ID de grupo autorizado.\n\nUso: .kickall <ID@g.us>')
   }
@@ -209,18 +271,44 @@ const handler = async (m, { conn, text }) => {
   let stopped = false
   let reason = ''
   let name = 'Grupo autorizado'
+  let totalParticipants = 0
+  const excluded = { owner: 0, bot: 0, creator: 0, unresolved: 0, invalid: 0 }
 
   try {
     const initial = await getSnapshot(conn, destination, sender)
     name = String(initial.meta.subject || name).slice(0, 100)
 
     // El comando opera sobre una lista inicial: no persigue nuevas altas.
-    const targets = initial.meta.participants
-      .filter(p => !protectedParticipant(p, initial.meta, initial.owners, initial.bot))
-      .map(p => idsOf(p))
+    totalParticipants = initial.meta.participants.length
+    const targets = []
+    for (const p of initial.meta.participants) {
+      const why = protectionReason(p, initial.meta, initial.owners, initial.bot)
+      if (why) excluded[why]++
+      else targets.push(idsOf(p))
+    }
     planned = targets.length
 
-    log.info({ group: destination, planned }, 'Limpieza iniciada')
+    log.info({ group: destination, totalParticipants, planned, excluded, dryRun }, 'Verificación del grupo completada')
+
+    if (dryRun) {
+      return await report(conn, m, destination, [
+        '🔎 *DIAGNÓSTICO KICKALL*',
+        '👥 Grupo: ' + name,
+        '👥 Participantes: ' + totalParticipants,
+        '📋 Seleccionables: ' + planned,
+        '🛡️ Protegidos: ' + (excluded.owner + excluded.bot + excluded.creator),
+        '🪪 Identidad sin verificar: ' + (excluded.unresolved + excluded.invalid),
+        '✅ Permisos verificados',
+        '_No se realizó ninguna expulsión._'
+      ].join('\n'))
+    }
+
+    if (!planned) {
+      stopped = true
+      reason = excluded.unresolved || excluded.invalid
+        ? 'No hay participantes seleccionables. Hay identidades que no fue posible verificar.'
+        : 'No hay participantes seleccionables.'
+    }
 
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
       const current = await getSnapshot(conn, destination, sender)
@@ -310,13 +398,15 @@ const handler = async (m, { conn, text }) => {
   } catch (error) {
     stopped = true
     const messages = {
+      OWNER_NOT_VERIFIED: 'La identidad del solicitante ya no coincide con la configuración.',
+      ACTOR_NOT_FOUND: 'No pude identificar al solicitante entre los miembros del grupo seleccionado.',
       TARGET_PERMISSION: 'El owner debe ser administrador del grupo seleccionado.',
       BOT_NOT_ADMIN: 'El bot no tiene permisos de administrador en ese grupo.',
       INVALID_METADATA: 'No se pudieron verificar los participantes.',
       GROUP_MISMATCH: 'El grupo recibido no coincide con el solicitado.'
     }
     reason = messages[error?.message] || 'No se pudo completar la operación.'
-    log.warn({ group: destination, status: errorCode(error), type: error?.name }, reason)
+    log.warn({ group: destination, status: errorCode(error), type: error?.name, code: messages[error?.message] ? error.message : 'REQUEST_FAILED' }, reason)
   } finally {
     release()
   }
@@ -329,7 +419,10 @@ const handler = async (m, { conn, text }) => {
     stopped ? '⚠️ *LIMPIEZA DETENIDA*' : '🧹 *LIMPIEZA FINALIZADA*',
     '',
     '👥 Grupo: ' + name,
+    '👥 Participantes revisados: ' + totalParticipants,
     '📋 Seleccionados: ' + planned,
+    '🛡️ Protegidos: ' + (excluded.owner + excluded.bot + excluded.creator),
+    '🪪 Identidad sin verificar: ' + (excluded.unresolved + excluded.invalid),
     '✅ Ya no presentes: ' + removed,
     '🛡️ Omitidos al revalidar: ' + skipped,
     '⚠️ No verificados o aún presentes: ' + failed,
@@ -341,7 +434,7 @@ const handler = async (m, { conn, text }) => {
 }
 
 handler.command = /^(kickall|k5)$/i
-handler.help = ['kickall <ID@g.us>', 'k5 <ID@g.us>']
+handler.help = ['kickall <ID@g.us>', 'k5 <ID@g.us>', 'kickall <ID@g.us> revisar']
 handler.tags = ['owner']
 handler.group = true
 handler.owner = true

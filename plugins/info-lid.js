@@ -1,5 +1,5 @@
 // 📂 plugins/id-lid-owner.js
-// 🧠 ID / LID V2.2 — GROUP DIRECTORY
+// 🧠 ID / LID V2.3 — PRIVATE DELIVERY FIX
 // WHATSAPP-BOT · Node.js 24 · Baileys ESM
 // .id [@usuario | número | JID | LID] | .lid [usuario] | .ids <ID de grupo>
 // Solo owners configurados. Sin cambios en la lista negra.
@@ -871,15 +871,183 @@ function objetivoGrupo(m, text, args) {
 
 function autorPrivado(m, conn) {
     const key = m.key || {}
-    const refs = key.fromMe === true
-        ? idsPersona(conn.user)
-        : ids(key.participant, key.participantAlt)
 
-    if (!coherentes(refs)) return ''
+    if (key.fromMe === true) {
+        const refs = idsPersona(conn.user)
+        return coherentes(refs)
+            ? normalizar(conn.user?.id) || refs.find(esPN) || refs.find(esLID) || ''
+            : ''
+    }
 
-    // Elegir solo una dirección del remitente real autenticado.
-    // Nunca usar un número escrito, mencionado o citado en el comando.
-    return refs.find(esPN) || refs.find(esLID) || ''
+    const principal = normalizar(key.participant)
+    const refs = ids(
+        principal, key.participantAlt,
+        normalizar(key.participantPn, 's.whatsapp.net'),
+        normalizar(key.participantLid, 'lid')
+    )
+
+    // La dirección original del remitente es preferible a forzar PN.
+    // Solo se utilizan identificadores de la clave real del mensaje.
+    return coherentes(refs) ? (principal || refs[0]) : ''
+}
+
+function refsEntrega(m, conn, groupMetadata) {
+    const key = m.key || {}
+    const principal = autorPrivado(m, conn)
+    if (!principal) return []
+
+    try {
+        let refs = key.fromMe === true
+            ? idsPersona(conn.user)
+            : ids(principal, key.participantAlt,
+                normalizar(key.participantPn, 's.whatsapp.net'),
+                normalizar(key.participantLid, 'lid'))
+
+        comprobar(refs)
+        const meta = !groupMetadata?.id || groupMetadata.id === m.chat
+            ? groupMetadata : null
+        const p = buscarParticipante(meta, refs)
+        if (p) refs = comprobar(ids(refs, idsPersona(p)))
+        return refs
+    } catch {
+        return []
+    }
+}
+
+function clasificarEntrega(error) {
+    const estado = Number(error?.output?.statusCode || error?.response?.status ||
+        error?.statusCode || error?.status || error?.data?.statusCode) || 0
+    const mensaje = String(error?.message || '')
+    const codigo = String(error?.code || '').slice(0, 50)
+
+    const limitado = rate(error) || estado === 429
+    const denegado = [401, 403].includes(estado) ||
+        /forbidden|not.authorized|not.allowed|permission|privacy|blocked|bloquead/i.test(mensaje)
+    const incierto = /timeout|timed.out|tiempo.agotado|connection.closed|network|econnreset|econnrefused|socket.hang.up/i.test(mensaje + ' ' + codigo)
+
+    // Una falla confirmada en la preparación/subida de media permite
+    // cambiar a texto privado, sin repetir una entrega incierta.
+    const media = !limitado && !denegado && !incierto && (
+        [413, 415].includes(estado) ||
+        /media upload failed|failed to upload media|upload failed on all hosts|unsupported.(?:media|mime|document)|invalid.(?:media|mime|document)|document too large/i.test(mensaje)
+    )
+
+    // Reintento exclusivo con una segunda dirección verificada del mismo
+    // owner, ante rechazo de dirección/solicitud explícito.
+    const direccion = !limitado && !denegado && !incierto && !media && (
+        [400, 404].includes(estado) ||
+        /bad.request|item.not.found|invalid.(?:jid|recipient|address)|not.registered|no.session.for/i.test(mensaje)
+    )
+
+    return {
+        estado, codigo, mensaje, limitado, denegado, incierto, media, direccion
+    }
+}
+
+function logEntrega(info, destino, formato, intento) {
+    // Nunca escribir el roster, JID completo, tokens ni URLs en consola.
+    const sanitizar = valor => String(valor || '')
+        .replace(/https?:\/\/[^\s]+/gi, '[URL]')
+        .replace(/\d+(?::\d+)?@(?:s\.whatsapp\.net|lid|g\.us)/gi, '[JID]')
+        .replace(/\d{7,}/g, '[NÚMERO]')
+        .replace(/(?:Bearer\s+|(?:token|auth|cookie|secret|api[-_]?key)\s*[:=]\s*)[^\s,;]+/gi, '[CREDENCIAL]')
+        .replace(/[a-z0-9_+/=-]{40,}/gi, '[VALOR]')
+        .replace(/[\r\n\x00-\x1f]/g, ' ')
+        .slice(0, 180)
+    const tipo = esLID(destino) ? 'LID' : 'PN'
+    console.warn(
+        '[ID/LID V2.3] Entrega privada | intento: ' + intento +
+        ' | destino: ' + tipo + ' | formato: ' + formato +
+        ' | estado: ' + (info.estado || 'sin código HTTP') +
+        (info.codigo ? ' | código: ' + sanitizar(info.codigo) : '') +
+        ' | error: ' + (sanitizar(info.mensaje) || 'No especificado')
+    )
+}
+
+async function enviarDirectorioPrivado(conn, m, metaActual, estado, informe, chat, caption) {
+    let destino = autorPrivado(m, conn)
+    let refs = refsEntrega(m, conn, metaActual)
+
+    if (!destino || !refs.includes(destino)) {
+        console.warn('[ID/LID V2.3] Entrega privada | destinatario no verificable o contradictorio.')
+        return false
+    }
+
+    let formato = 'documento'
+    let alternativoUsado = false
+    let textoUsado = false
+
+    // Máximo tres intentos: documento, posible alias confirmado y
+    // posible texto si la subida de media fue explícitamente rechazada.
+    for (let intento = 1; intento <= 3; intento++) {
+        if (estado.pausa > Date.now()) return false
+
+        // Confirmar permisos nuevamente antes de cada intento.
+        if (!(await esOwner(m, conn, metaActual, estado))) return false
+        if (estado.pausa > Date.now()) return false
+
+        try {
+            if (formato === 'documento') {
+                await conn.sendMessage(destino, {
+                    document: informe.buffer,
+                    mimetype: 'text/plain',
+                    fileName: 'identidades-' + chat.split('@')[0] + '.txt',
+                    caption
+                })
+            } else {
+                await conn.sendMessage(destino, {
+                    text: informe.buffer.toString('utf8')
+                })
+            }
+            return true
+        } catch (error) {
+            const info = clasificarEntrega(error)
+            logEntrega(info, destino, formato, intento)
+
+            if (info.limitado) {
+                marcarPausa(estado)
+                return false
+            }
+
+            // No evadir restricciones ni repetir estados no concluyentes.
+            if (info.denegado || info.incierto) return false
+
+            if (intento < 3 && info.media && !textoUsado && formato === 'documento' &&
+                informe.buffer.length <= 24000) {
+                textoUsado = true
+                formato = 'texto'
+                continue
+            }
+
+            if (intento < 3 && info.direccion && !alternativoUsado) {
+                alternativoUsado = true
+
+                try {
+                    if (refs.length === 1) {
+                        // Solamente se solicita un alias del owner real,
+                        // jamás se busca a otros miembros del grupo.
+                        refs = comprobar(await mapear(conn, refs, estado))
+                        const p = buscarParticipante(metaActual, refs)
+                        if (p) refs = comprobar(ids(refs, idsPersona(p)))
+                    }
+
+                    const otro = refs.find(ref =>
+                        ref !== destino && esLID(ref) !== esLID(destino)
+                    )
+
+                    if (!otro || estado.pausa > Date.now()) return false
+                    destino = otro
+                    continue
+                } catch {
+                    return false
+                }
+            }
+
+            return false
+        }
+    }
+
+    return false
 }
 
 function generarDirectorio(meta, chat) {
@@ -979,17 +1147,14 @@ async function exportarGrupo(conn, m, chat, estado, groupMetadata) {
         '🔒 Informe privado. Solo datos disponibles en el grupo.'
     ].join('\n')
 
-    try {
-        await conn.sendMessage(destino, {
-            document: informe.buffer,
-            mimetype: 'text/plain',
-            fileName: 'identidades-' + chat.split('@')[0] + '.txt',
-            caption
-        })
-    } catch (error) {
-        if (rate(error)) marcarPausa(estado)
-        console.warn('[ID/LID V2.2] Informe privado no enviado.')
-        return enviar(conn, m, '⚠️ No pude enviarte el informe por privado. No se publicó ningún dato en el grupo.')
+    const enviado = await enviarDirectorioPrivado(
+        conn, m, groupMetadata, estado, informe, chat, caption
+    )
+
+    if (!enviado) {
+        return enviar(conn, m,
+            '⚠️ No pude enviarte el informe por privado. No se publicó ningún dato en el grupo.\n' +
+            '🔎 Revisá la línea [ID/LID V2.3] de la consola.')
     }
 
     // Nunca repetir la entrega si solamente falla la confirmación.
@@ -1010,6 +1175,8 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
     if (!conn || !m.chat) return
     activarEventos(conn)
     const cmd = String(command || '').toLowerCase()
+    // Los metadatos del dispatcher deben pertenecer al chat de origen.
+    if (groupMetadata?.id && groupMetadata.id !== m.chat) groupMetadata = null
     if (!['id', 'lid', 'ids'].includes(cmd)) return
 
     const estado = memoria(conn)
@@ -1102,7 +1269,7 @@ const handler = async (m, { conn, command, text, args, groupMetadata } = {}) => 
         })
     } catch (error) {
         if (rate(error)) marcarPausa(estado)
-        console.warn('[ID/LID V2.2] Consulta no completada.')
+        console.warn('[ID/LID V2.3] Consulta no completada.')
         await enviar(conn, m, '⚠️ No se pudo completar la consulta.')
     } finally {
         estado.pendientes.delete(clave)

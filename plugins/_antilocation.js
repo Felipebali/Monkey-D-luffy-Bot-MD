@@ -1,40 +1,57 @@
 // 📂 plugins/antilocation.js
-// ⚙️ WHATSAPP-BOT — AntiLocation
-// Comando: .antilocation
-// Detecta: Location
+// 📍 ANTILOCATION V2.0 — DEFAULT ACTIVE
+// WHATSAPP-BOT | Node.js 24 | ESM
 
 function getChatData(chatId) {
   global.db.data.chats = global.db.data.chats || {}
-  global.db.data.chats[chatId] =
-    global.db.data.chats[chatId] || {}
 
-  return global.db.data.chats[chatId]
+  const chats = global.db.data.chats
+
+  chats[chatId] = chats[chatId] || {}
+
+  return chats[chatId]
 }
 
 // ============================================================
-// 🔎 DETECTAR LOCATION
+// 🟢 ACTIVADO POR DEFECTO
+// ============================================================
+
+function isEnabled(chatId) {
+  return global.db?.data?.chats?.[chatId]?.antilocation !== false
+}
+
+// ============================================================
+// 🔎 DETECTAR UBICACIONES
 // ============================================================
 
 function containsLocation(message, depth = 0) {
-  if (!message || typeof message !== 'object' || depth > 10) {
-    return false
-  }
+  if (
+    !message ||
+    typeof message !== 'object' ||
+    depth > 10 ||
+    Buffer.isBuffer(message) ||
+    ArrayBuffer.isView(message)
+  ) return false
 
   for (const [key, value] of Object.entries(message)) {
-    const normalized = key.toLowerCase()
+    const type = key.toLowerCase()
+
+    // No detectar ubicaciones de mensajes citados.
+    if (
+      type === 'contextinfo' ||
+      type === 'quotedmessage'
+    ) continue
 
     if (
-      normalized === 'locationmessage' ||
-      normalized === 'liv elocationmessage'.replace(' ', '')
-    ) {
-      return true
-    }
+      type === 'locationmessage' ||
+      type === 'livelocationmessage'
+    ) return true
 
-    if (value && typeof value === 'object') {
-      if (containsLocation(value, depth + 1)) {
-        return true
-      }
-    }
+    if (
+      value &&
+      typeof value === 'object' &&
+      containsLocation(value, depth + 1)
+    ) return true
   }
 
   return false
@@ -44,9 +61,12 @@ function isLocationMessage(m) {
   const type = String(m.mtype || '').toLowerCase()
 
   return (
-    type === 'location' ||
-    type === 'liveLocation' .toLowerCase() ||
-    type.includes('locationmessage') ||
+    [
+      'location',
+      'livelocation',
+      'locationmessage',
+      'livelocationmessage'
+    ].includes(type) ||
     containsLocation(m.message) ||
     containsLocation(m.msg)
   )
@@ -57,75 +77,90 @@ function isLocationMessage(m) {
 // ============================================================
 
 const handler = async (m, { conn }) => {
-  if (!m.isGroup) {
-    return m.reply('⚠️ Este comando solo funciona en grupos.')
+  if (!m.isGroup) return
+
+  if (!global.db?.data) {
+    return m.reply('⚠️ Base de datos no disponible.')
   }
 
   const chat = getChatData(m.chat)
-  chat.antilocation = !chat.antilocation
+
+  chat.antilocation = !isEnabled(m.chat)
 
   return conn.sendMessage(m.chat, {
     text: chat.antilocation
-      ? '📍 *ANTILOCATION ACTIVADO* ✅\n\n🚫 Se intentarán eliminar las ubicaciones enviadas al grupo.\n🔔 Se mencionará al usuario.'
-      : '📍 *ANTILOCATION DESACTIVADO* ❌\n\nLa función quedó desactivada.'
+      ? '🟢 *ANTILOCATION ACTIVADO*\n\n📍 No se permiten ubicaciones en el grupo.'
+      : '🔴 *ANTILOCATION DESACTIVADO*\n\n📍 Las ubicaciones están permitidas.'
   })
 }
+
+// ============================================================
+// 🗑️ MODERACIÓN AUTOMÁTICA
+// ============================================================
+
+handler.all = async function (m) {
+  try {
+    if (!m?.isGroup || !m.chat) return
+    if (m.fromMe || m.key?.fromMe) return
+    if (!global.db?.data) return
+    if (!isEnabled(m.chat)) return
+    if (!isLocationMessage(m)) return
+
+    const sender =
+      m.key?.participant ||
+      m.sender ||
+      m.participant
+
+    if (!sender || !m.key?.id) return
+
+    const number = sender
+      .split('@')[0]
+      .split(':')[0]
+
+    let deleted = false
+
+    try {
+      await this.sendMessage(m.chat, {
+        delete: {
+          remoteJid: m.chat,
+          id: m.key.id,
+          participant: m.key.participant || sender,
+          fromMe: false
+        }
+      })
+
+      deleted = true
+
+    } catch (error) {
+      console.error(
+        '[ANTILOCATION] Error al borrar:',
+        error?.message
+      )
+    }
+
+    await this.sendMessage(m.chat, {
+      text: deleted
+        ? `📍 *ANTILOCATION*\n\n@${number}, no se permiten ubicaciones en este grupo.\n\n🗑️ Eliminación solicitada.`
+        : `📍 *ANTILOCATION*\n\n@${number}, no se permiten ubicaciones en este grupo.\n\n⚠️ No pude eliminar el mensaje.`,
+      mentions: [sender]
+    })
+
+  } catch (error) {
+    console.error(
+      '[ANTILOCATION]',
+      error?.message || error
+    )
+  }
+}
+
+// ============================================================
+// 📌 CONFIGURACIÓN
+// ============================================================
 
 handler.help = ['antilocation']
 handler.tags = ['grupo']
 handler.command = ['antilocation']
 handler.group = true
 handler.admin = true
-
-// ============================================================
-// 🗑️ DETECCIÓN Y ELIMINACIÓN
-// ============================================================
-
-handler.all = async function (m) {
-  if (!m || !m.chat || !m.isGroup || m.fromMe) return
-
-  const chat = global.db?.data?.chats?.[m.chat]
-  if (!chat?.antilocation) return
-
-  if (!isLocationMessage(m)) return
-
-  const sender =
-    m.sender ||
-    m.key?.participant ||
-    m.participant
-
-  if (!sender) return
-
-  let deleted = false
-  const key = m.key
-
-  if (key?.id && key?.remoteJid) {
-    try {
-      await this.sendMessage(m.chat, {
-        delete: key
-      })
-      deleted = true
-    } catch {
-      deleted = false
-    }
-  }
-
-  const text = deleted
-    ? '📍 *ANTILOCATION*\n\n' +
-      `👤 Usuario: @${sender.split('@')[0]}\n` +
-      '🚫 No se permiten ubicaciones en este grupo.\n' +
-      '🗑️ Se solicitó eliminar el mensaje.'
-    : '📍 *ANTILOCATION*\n\n' +
-      `👤 Usuario: @${sender.split('@')[0]}\n` +
-      '🚫 Se detectó una ubicación.\n' +
-      '⚠️ No se pudo confirmar la eliminación.'
-
-  try {
-    await this.sendMessage(m.chat, {
-      text,
-      mentions: [sender]
-    })
-  } catch {}
-}
 
 export default handler

@@ -7,7 +7,7 @@ import writeFileAtomic from 'write-file-atomic'
 import { z } from 'zod'
 
 // ============================================================
-// ⚠️ WHATSAPP-BOT — SISTEMA DE ADVERTENCIAS V3.0 — SMART MODERATION
+// ⚠️ WHATSAPP-BOT — SISTEMA DE ADVERTENCIAS V3.1 — MINIMALIST EDITION
 // ============================================================
 
 const DATA_PATH = path.join(process.cwd(), 'data')
@@ -84,7 +84,8 @@ function normalizeJid(jid) {
 }
 
 function getTag(jid) {
-  return `@${String(jid).split('@')[0]}`
+  const id = validJid(jid)
+  return id ? '@' + id.split('@')[0] : 'Usuario'
 }
 
 function getDate() {
@@ -124,8 +125,18 @@ function aliases(values) {
   return [...new Set(values.map(validJid).filter(Boolean))]
 }
 
+// Un LID recibido en un campo explícito nunca se convierte a PN.
+function asLid(value) {
+  return /^\d+$/.test(String(value)) ? value + '@lid' : value
+}
+
 function participantIds(p) {
-  return aliases([p.id, p.jid, /^\d+$/.test(String(p.lid)) ? p.lid + '@lid' : p.lid, p.pn, p.phoneNumber])
+  return aliases([p?.id, p?.jid, asLid(p?.lid), p?.pn, p?.phoneNumber])
+}
+
+function adminParticipant(p) {
+  return Boolean(p && (['admin', 'superadmin', 'creator'].includes(p.admin) ||
+    p.admin === true || p.isAdmin === true || p.isSuperAdmin === true))
 }
 
 async function resolveIds(conn, participants, values) {
@@ -166,7 +177,7 @@ async function getTarget(conn, m, warns) {
   if (mentions.length > 1) throw new Error('Mencioná solamente a un usuario.')
   const q = m.quoted
   const values = mentions.length ? mentions : [q?.sender, q?.key?.participant,
-    q?.key?.participantAlt, q?.participant, q?.senderPn, q?.senderLid,
+    q?.key?.participantAlt, q?.participant, q?.senderPn, asLid(q?.senderLid),
     ctx.quotedMessage ? ctx.participant : null]
   if (!aliases(values).length) return null
   const participants = await getParticipants(conn, m.chat)
@@ -210,16 +221,29 @@ function getCount(warn) {
   return Math.max(0, Number(warn?.count) || 0)
 }
 
-function getFooter() {
-  return '\n\n╰━━━━━━━━━━━━━━━━━━╯\n      ⚙️ *WHATSAPP-BOT*'
+// Diseño compacto de WhatsApp, sin marcos ni marca repetida.
+function getHeader(title) {
+  return '*' + title + '*\n\n'
 }
 
-function getHeader(title) {
-  return (
-    '╭━━━〔 ⚠️ 〕━━━╮\n' +
-    `   *${title}*\n` +
-    '╰━━━━━━━━━━━━━━╯\n\n'
-  )
+function contador(count) {
+  const n = Math.max(0, Math.min(WARN_LIMIT, getCount({ count })))
+  const lleno = count >= WARN_LIMIT ? '🟥' : '🟨'
+  return lleno.repeat(n) + '⬜'.repeat(WARN_LIMIT - n) + '  *' + count + '/' + WARN_LIMIT + '*'
+}
+
+function listaJid(jid, warning, participants) {
+  const refs = aliases([jid, ...(warning.ids || [])])
+  const matches = (participants || []).filter(p => participantIds(p).some(id => refs.includes(id)))
+  if (matches.length === 1) {
+    const all = aliases([...refs, ...participantIds(matches[0])])
+    if (all.filter(id => id.endsWith('@lid')).length <= 1 &&
+        all.filter(id => id.endsWith('@s.whatsapp.net')).length <= 1) {
+      const member = validJid(matches[0].id || matches[0].jid)
+      if (member) return member
+    }
+  }
+  return validJid(jid)
 }
 
 async function react(conn, m, emoji) {
@@ -234,11 +258,23 @@ async function send(conn, m, text, mentions = []) {
   return conn.sendMessage(
     m.chat,
     {
-      text: text + getFooter(),
+      text,
       mentions: [...new Set(mentions.filter(Boolean))]
     },
     { quoted: m }
   )
+}
+
+// Un fallo al avisar no significa que la expulsión haya fallado.
+// No reenviar a ciegas: el resultado del envío puede ser ambiguo.
+async function avisarResultado(conn, m, text, mentions = []) {
+  try {
+    return await send(conn, m, text, mentions)
+  } catch (error) {
+    rateLimit(error)
+    console.warn('[WARN V3.1] No se pudo confirmar el aviso:', error?.message || error)
+    return null
+  }
 }
 
 // ============================================================
@@ -248,7 +284,7 @@ async function send(conn, m, text, mentions = []) {
 async function getParticipants(conn, chat) {
   try {
     const metadata = await conn.groupMetadata(chat)
-    return metadata?.participants || []
+    return Array.isArray(metadata?.participants) ? metadata.participants : null
   } catch (error) {
     rateLimit(error)
     console.error('[WARN] No se pudo consultar el grupo:', error)
@@ -285,7 +321,7 @@ const ejecutarHandler = async (
   }
 ) => {
   if (!m.isGroup) {
-    return m.reply('🚫 Este comando solo está disponible en grupos.')
+    return m.reply('⚠️ Solo disponible en grupos.')
   }
 
   const db = loadWarns()
@@ -305,7 +341,7 @@ const ejecutarHandler = async (
     'warn'
   ].includes(cmd)) {
     if (!isAdmin && !isROwner) {
-      return m.reply('🛡️ Solo los administradores pueden dar advertencias.')
+      return m.reply('🔒 Solo la administración puede dar advertencias.')
     }
 
     const identity = await getTarget(conn, m, warns)
@@ -313,30 +349,28 @@ const ejecutarHandler = async (
 
     if (!user) {
       return m.reply(
-        `⚠️ *FALTA EL USUARIO*\n\n` +
-        `Mencioná a una persona o respondé a su mensaje.\n\n` +
-        `📌 *Ejemplo:*\n${usedPrefix}${cmd} @usuario spam`
+        `⚠️ Mencioná a una persona o citá su mensaje.\n\n💡 *${usedPrefix || '.'}${cmd} @usuario spam*`
       )
     }
 
     const targetParticipant = identity.participant
-    if (!targetParticipant) return m.reply('❌ Ese usuario no figura como participante del grupo.')
+    if (!targetParticipant) return m.reply('⚠️ Esa persona no está en el grupo.')
     const participants = await getParticipants(conn, m.chat)
-    if (!participants) return m.reply('❌ No pude verificar los participantes.')
-    const bot = await resolveIds(conn, participants, [conn.user?.id, conn.user?.lid])
+    if (!participants) return m.reply('⚠️ No pude verificar los participantes.')
+    const bot = await resolveIds(conn, participants, [conn.user?.id, asLid(conn.user?.lid)])
     const owners = Array.isArray(global.owner) ? global.owner : [global.owner]
     const protectedIds = await Promise.all(owners.map(o => resolveIds(conn, participants, [Array.isArray(o) ? o[0] : o])))
-    if (!protectedIds.length || protectedIds.some(o => !o.ids.length || !o.ids.some(id => identity.ids.some(t => t.split('@')[1] === id.split('@')[1]))) || !bot.participant) return m.reply('⚠️ No pude verificar las identidades protegidas.')
+    if (!protectedIds.length || protectedIds.some(o => !o.ids.length || !o.ids.some(id => identity.ids.some(t => t.split('@')[1] === id.split('@')[1]))) || !bot.participant) return m.reply('⚠️ No pude comprobar las protecciones.')
     if ([bot, ...protectedIds].some(o => o.ids.some(id => identity.ids.includes(id)))) {
-      return m.reply('🛡️ No se puede advertir al bot ni a un owner.')
+      return m.reply('🛡️ Esa cuenta está protegida.')
     }
-    if (['admin', 'superadmin'].includes(targetParticipant.admin)) {
-      return m.reply('🛡️ No se puede advertir a un administrador del grupo.')
+    if (adminParticipant(targetParticipant)) {
+      return m.reply('🛡️ Los administradores están protegidos.')
     }
 
     if (AUTO_REMOVE && !isBotAdmin) {
       return m.reply(
-        '🤖 Necesito ser administrador para poder ejecutar expulsiones automáticas.'
+        '⚠️ Necesito permisos de administrador para aplicar advertencias.'
       )
     }
 
@@ -363,7 +397,7 @@ const ejecutarHandler = async (
     }
 
     if (!saveWarns(db)) {
-      return m.reply('❌ No se pudo guardar la advertencia. No se aplicó la sanción.')
+      return m.reply('⚠️ No se pudo registrar la advertencia. No se aplicó la sanción.')
     }
 
     await react(conn, m, '⚠️')
@@ -373,58 +407,75 @@ const ejecutarHandler = async (
     // --------------------------------------------------------
 
     if (newCount >= WARN_LIMIT && AUTO_REMOVE) {
-      const warningMessage =
-        getHeader('LÍMITE DE ADVERTENCIAS') +
-        `👤 *Usuario:* ${getTag(identity.jid)}\n` +
-        `📋 *Advertencias:* ${newCount}/${WARN_LIMIT}\n` +
-        `📝 *Último motivo:* ${motivo}\n\n` +
-        '🚫 Se alcanzó el límite establecido.\n' +
-        '🧹 Se intentará retirar al usuario del grupo.'
+      // No anunciar una expulsión antes de confirmarla.
+      let eliminado = false
+      let ausenciaConfirmada = false
+      let avisoJid = identity.jid
 
       try {
-        // Avisar antes de intentar la expulsión.
-        await send(conn, m, warningMessage, [identity.jid])
-
         if (Date.now() < state.pause) throw new Error('Moderación pausada temporalmente.')
         const current = await getParticipants(conn, m.chat)
         if (!current) throw new Error('Permisos no verificados.')
         const target = await resolveIds(conn, current, identity.ids)
-        const currentBot = await resolveIds(conn, current, [conn.user?.id, conn.user?.lid])
+        const currentBot = await resolveIds(conn, current, [conn.user?.id, asLid(conn.user?.lid)])
         const actor = await resolveIds(conn, current, [m.sender, m.key?.participant, m.key?.participantAlt])
         const currentOwners = await Promise.all(owners.map(o => resolveIds(conn, current, [Array.isArray(o) ? o[0] : o])))
-        if (!target.participant || ['admin','superadmin'].includes(target.participant.admin) || !['admin','superadmin'].includes(currentBot.participant?.admin) || (!isROwner && !['admin','superadmin'].includes(actor.participant?.admin)) || !currentOwners.length || currentOwners.some(o => !o.ids.some(id => target.ids.some(t => t.split('@')[1] === id.split('@')[1])) || o.ids.some(id => target.ids.includes(id))) || currentBot.ids.some(id => target.ids.includes(id)) || Date.now() < state.pause) throw new Error('Protecciones o permisos cambiaron.')
+        if (!target.participant || adminParticipant(target.participant) || !adminParticipant(currentBot.participant) || (!isROwner && !adminParticipant(actor.participant)) || !currentOwners.length || currentOwners.some(o => !o.ids.some(id => target.ids.some(t => t.split('@')[1] === id.split('@')[1])) || o.ids.some(id => target.ids.includes(id))) || currentBot.ids.some(id => target.ids.includes(id)) || Date.now() < state.pause) throw new Error('Protecciones o permisos cambiaron.')
+        const realJid = validJid(target.participant.id || target.participant.jid)
+        if (!realJid) throw new Error('Identidad de expulsión no verificada.')
+        avisoJid = realJid
         const result = await conn.groupParticipantsUpdate(m.chat, [target.participant.id || target.participant.jid], 'remove')
-        if (Array.isArray(result) && result.some(rateLimit)) throw new Error('Límite 429.')
-        if (!Array.isArray(result) || !result.some(r => Number(r.status) === 200)) {
+        const respuestas = Array.isArray(result) ? result : result && typeof result === 'object' ? [result] : []
+        if (respuestas.some(rateLimit)) throw new Error('Límite 429.')
+        const estados = respuestas.map(r => r?.status).filter(status => status != null)
+        // Un rechazo explícito nunca equivale a una expulsión confirmada.
+        const idsRespuesta = aliases(respuestas.flatMap(r => [r?.jid, r?.participant]))
+        if (estados.some(status => Number(status) !== 200) || respuestas.length > 1 ||
+            idsRespuesta.some(id => !target.ids.includes(id) && id !== realJid)) {
+          throw new Error('Expulsión rechazada o resultado ambiguo.')
+        }
+        eliminado = estados.length === 1 && Number(estados[0]) === 200
+        if (!eliminado) {
           const fresh = await getParticipants(conn, m.chat)
-          if (!fresh || fresh.some(p => participantIds(p).some(id => identity.ids.includes(id)))) throw new Error('Expulsión no confirmada.')
+          const refs = aliases([...target.ids, ...identity.ids])
+          if (!fresh?.length ||
+              !fresh.some(p => participantIds(p).some(id => currentBot.ids.includes(id))) ||
+              fresh.some(p => {
+                const ids = participantIds(p)
+                return !ids.length || ids.some(id => refs.includes(id)) ||
+                  ids.filter(id => id.endsWith('@lid')).length > 1 ||
+                  ids.filter(id => id.endsWith('@s.whatsapp.net')).length > 1 ||
+                  !ids.some(id => refs.some(ref => id.split('@')[1] === ref.split('@')[1]))
+              })) throw new Error('Expulsión no confirmada.')
+          // Ausencia probada, pero sin un 200 no atribuir la salida al bot.
+          ausenciaConfirmada = true
         }
-
-        // Borrar el registro solo después de una expulsión exitosa.
-        delete warns[user]
-
-        if (!saveWarns(db)) {
-          console.error('[WARN] No se pudo guardar el borrado posterior a la expulsión.')
-        }
-
-        return
       } catch (error) {
         rateLimit(error)
         console.error('[WARN] Error al expulsar:', error)
 
-        // Se conservan las advertencias si falla la expulsión.
-        return send(
-          conn,
-          m,
-          getHeader('EXPULSIÓN NO REALIZADA') +
-          `👤 *Usuario:* ${getTag(identity.jid)}\n` +
-          `📋 *Advertencias:* ${newCount}/${WARN_LIMIT}\n\n` +
-          '❌ No se pudo expulsar al usuario.\n' +
-          '⚠️ Las advertencias se conservaron.\n' +
-          '🛡️ Revisá los permisos del bot.',
-          [identity.jid]
-        )
+        // Se conservan las advertencias si falla o no se confirma la expulsión.
+        return avisarResultado(conn, m,
+          getHeader('⚠️ Expulsión sin confirmar') +
+          getTag(avisoJid) + '\n' + contador(newCount) + '\n' +
+          '📝 Motivo: ' + motivo + '\n\n' +
+          'Las advertencias siguen activas. Revisá los permisos o probá más tarde.',
+          [avisoJid])
       }
+
+      // Guardar el borrado después de verificar que salió del grupo.
+      // El aviso se envía fuera del try de expulsión, para no confundir fallos.
+      delete warns[user]
+      const guardado = saveWarns(db)
+      if (!guardado) console.error('[WARN] No se pudo guardar el borrado posterior a la expulsión.')
+      return avisarResultado(conn, m,
+        getHeader(eliminado ? '🚫 Usuario eliminado' : '🚪 Usuario fuera del grupo') +
+        getTag(avisoJid) + '\n' + contador(newCount) + '\n' +
+        '📝 Motivo: ' + motivo + '\n\n' +
+        (eliminado ? 'Expulsado por alcanzar el límite de advertencias.' :
+          ausenciaConfirmada ? 'Ya no figura en el grupo.' : 'Salida sin confirmar.') +
+        (guardado ? '' : '\n⚠️ No se pudieron reiniciar sus advertencias.'),
+        [avisoJid])
     }
 
     // --------------------------------------------------------
@@ -434,16 +485,16 @@ const ejecutarHandler = async (
     const restantes = Math.max(0, WARN_LIMIT - newCount)
 
     const mensaje =
-      getHeader('ADVERTENCIA REGISTRADA') +
-      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
-      `🛡️ *Aplicada por:* ${getTag(m.sender)}\n` +
-      `📝 *Motivo:* ${motivo}\n` +
-      `📅 *Fecha:* ${fecha}\n\n` +
-      `📊 *Advertencias:* ${newCount}/${WARN_LIMIT}\n` +
-      `⚠️ *Restantes hasta el límite:* ${restantes}\n\n` +
+      getHeader('⚠️ Advertencia') +
+      getTag(identity.jid) + '\n' +
+      contador(newCount) + '\n' +
+      '📝 Motivo: ' + motivo + '\n' +
+      '🛡️ Por: ' + getTag(m.sender) + '\n\n' +
       (restantes > 0
-        ? '📌 Respetá las reglas del grupo para evitar nuevas sanciones.'
-        : '⚠️ Se alcanzó el límite, pero la expulsión automática está desactivada.')
+        ? (AUTO_REMOVE
+          ? restantes === 1 ? 'Una advertencia más y serás expulsado.' : 'Te quedan ' + restantes + ' advertencias antes de la expulsión.'
+          : 'Te quedan ' + restantes + ' advertencias hasta el límite.')
+        : 'Límite alcanzado. La expulsión automática está desactivada.')
 
     return send(conn, m, mensaje, [identity.jid, m.sender])
   }
@@ -458,14 +509,14 @@ const ejecutarHandler = async (
     'sacarwarn'
   ].includes(cmd)) {
     if (!isAdmin && !isROwner) {
-      return m.reply('🛡️ Solo los administradores o el dueño pueden retirar advertencias.')
+      return m.reply('🔒 Solo la administración puede retirar advertencias.')
     }
 
     const identity = await getTarget(conn, m, warns)
     const target = identity?.key
 
     if (!target) {
-      return m.reply('⚠️ Mencioná al usuario o respondé a uno de sus mensajes.')
+      return m.reply('💡 Mencioná al usuario o citá un mensaje.')
     }
 
     const userWarn = warns[target]
@@ -474,7 +525,7 @@ const ejecutarHandler = async (
       return send(
         conn,
         m,
-        getHeader('SIN ADVERTENCIAS') +
+        getHeader('✅ Sin advertencias') +
         `✅ ${getTag(identity.jid)} no tiene advertencias registradas.`,
         [identity.jid]
       )
@@ -493,7 +544,7 @@ const ejecutarHandler = async (
     }
 
     if (!saveWarns(db)) {
-      return m.reply('❌ No se pudo guardar el cambio en las advertencias.')
+      return m.reply('⚠️ No se pudo retirar la advertencia.')
     }
 
     await react(conn, m, '🟢')
@@ -501,11 +552,10 @@ const ejecutarHandler = async (
     return send(
       conn,
       m,
-      getHeader('ADVERTENCIA RETIRADA') +
-      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
-      `🛡️ *Gestionado por:* ${getTag(m.sender)}\n\n` +
-      `📊 *Advertencias actuales:* ${count}/${WARN_LIMIT}\n` +
-      '✅ La modificación fue guardada correctamente.',
+      getHeader('🟢 Advertencia retirada') +
+      getTag(identity.jid) + '\n' + contador(count) +
+      '\n🛡️ Por: ' + getTag(m.sender) +
+      (count === 0 ? '\n\n✅ Ya no tiene advertencias.' : ''),
       [identity.jid, m.sender]
     )
   }
@@ -519,7 +569,7 @@ const ejecutarHandler = async (
     const target = identity?.key
 
     if (!target) {
-      return m.reply('⚠️ Mencioná a un usuario o respondé a su mensaje.')
+      return m.reply('💡 Mencioná al usuario o citá un mensaje.')
     }
 
     const userWarn = warns[target]
@@ -528,30 +578,29 @@ const ejecutarHandler = async (
       return send(
         conn,
         m,
-        getHeader('INFORMACIÓN DE ADVERTENCIAS') +
-        `👤 *Usuario:* ${getTag(identity.jid)}\n\n` +
-        '✅ No tiene advertencias registradas.',
+        getHeader('📋 Advertencias') +
+        getTag(identity.jid) + '\n' + contador(0) + '\n\n' +
+        '✅ No tiene advertencias.',
         [identity.jid]
       )
     }
 
-    if (!saveWarns(db)) return m.reply('❌ No pude guardar la identidad verificada.')
+    if (!saveWarns(db)) return m.reply('⚠️ No pude completar la consulta.')
 
     const history = (userWarn.motivos || [])
       .slice(-10)
       .map((item, index) =>
-        `${index + 1}. *Motivo:* ${item.motivo || 'Sin motivo'}\n` +
-        `   📅 ${item.fecha || 'Fecha desconocida'}`
+        `*${Math.max(0, userWarn.motivos.length - 10) + index + 1}.* ${item.motivo || 'Sin motivo'}\n` +
+        `📅 ${item.fecha || 'Fecha desconocida'}`
       )
       .join('\n\n')
 
     return send(
       conn,
       m,
-      getHeader('INFORMACIÓN DE ADVERTENCIAS') +
-      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
-      `📊 *Total:* ${getCount(userWarn)}/${WARN_LIMIT}\n\n` +
-      `📜 *Últimos registros:*\n${history}`,
+      getHeader('📋 Advertencias') +
+      getTag(identity.jid) + '\n' + contador(getCount(userWarn)) +
+      '\n\n*Historial*\n' + (history || 'Sin motivos registrados.'),
       [identity.jid]
     )
   }
@@ -570,30 +619,25 @@ const ejecutarHandler = async (
       .sort((a, b) => getCount(b[1]) - getCount(a[1]))
 
     if (!entries.length) {
-      return m.reply('✅ No hay usuarios con advertencias en este grupo.')
+      return m.reply('✅ No hay advertencias activas en este grupo.')
     }
 
-    let output = getHeader('LISTA DE ADVERTENCIAS')
+    // Una sola consulta para usar las menciones actuales cuando sea posible.
+    // Si no hay metadatos se conserva el JID registrado, sin deducir un PN.
+    const participants = Date.now() < state.pause ? null : await getParticipants(conn, m.chat)
     const mentions = []
-
-    for (const [jid, warning] of entries.slice(0, 30)) {
+    const rows = entries.slice(0, 30).map(([jid, warning], i) => {
+      const actual = listaJid(jid, warning, participants)
       const last = warning.motivos?.at(-1)
-
-      output +=
-        `👤 ${getTag(jid)}\n` +
-        `📊 *Advertencias:* ${getCount(warning)}/${WARN_LIMIT}\n` +
-        `📝 *Último motivo:* ${last?.motivo || 'Sin motivo'}\n` +
-        `📅 *Fecha:* ${last?.fecha || 'Desconocida'}\n` +
-        '━━━━━━━━━━━━━━━━━━\n\n'
-
-      mentions.push(jid)
-    }
-
-    output += `👥 *Usuarios registrados:* ${entries.length}`
-
-    if (entries.length > 30) {
-      output += '\n📌 Se muestran los primeros 30 registros.'
-    }
+      if (actual) mentions.push(actual)
+      return `*${i + 1}.* ${getTag(actual)}\n` +
+        contador(getCount(warning)) + '\n' +
+        '📝 ' + (last?.motivo || 'Sin motivo') + '\n' +
+        '📅 ' + (last?.fecha || 'Sin fecha')
+    })
+    const output = getHeader('📋 Lista de advertencias') +
+      '👥 Usuarios: ' + entries.length + '\n\n' +
+      rows.join('\n\n') + (entries.length > 30 ? '\n\nSe muestran los primeros 30 de ' + entries.length + '.' : '')
 
     return send(conn, m, output, mentions)
   }
@@ -604,14 +648,14 @@ const ejecutarHandler = async (
 
   else if (['warnclear', 'limpiarwarnuser'].includes(cmd)) {
     if (!isAdmin && !isROwner) {
-      return m.reply('🛡️ Solo los administradores o el dueño pueden realizar esta acción.')
+      return m.reply('🔒 No tenés permiso para retirar advertencias.')
     }
 
     const identity = await getTarget(conn, m, warns)
     const target = identity?.key
 
     if (!target) {
-      return m.reply('⚠️ Mencioná a un usuario o respondé a su mensaje.')
+      return m.reply('💡 Mencioná al usuario o citá un mensaje.')
     }
 
     if (!warns[target]) {
@@ -621,16 +665,15 @@ const ejecutarHandler = async (
     delete warns[target]
 
     if (!saveWarns(db)) {
-      return m.reply('❌ No se pudo guardar la modificación.')
+      return m.reply('⚠️ No se pudieron retirar las advertencias.')
     }
 
     return send(
       conn,
       m,
-      getHeader('REGISTRO LIMPIADO') +
-      `👤 *Usuario:* ${getTag(identity.jid)}\n` +
-      `🛡️ *Gestionado por:* ${getTag(m.sender)}\n\n` +
-      '🧹 Se eliminaron todas sus advertencias.',
+      getHeader('🧹 Advertencias retiradas') +
+      getTag(identity.jid) + '\n' + contador(0) +
+      '\n🛡️ Por: ' + getTag(m.sender) + '\n\n✅ Se retiraron todas sus advertencias.',
       [identity.jid, m.sender]
     )
   }
@@ -641,7 +684,7 @@ const ejecutarHandler = async (
 
   else if (['clearwarn', 'limpiarwarn'].includes(cmd)) {
     if (!isROwner) {
-      return m.reply('🔐 Solo el dueño principal del bot puede limpiar todas las advertencias.')
+      return m.reply('🔒 No tenés permiso para limpiar todas las advertencias.')
     }
 
     const total = Object.keys(warns).length
@@ -649,16 +692,14 @@ const ejecutarHandler = async (
     db[m.chat] = {}
 
     if (!saveWarns(db)) {
-      return m.reply('❌ No se pudo guardar la limpieza de la base de datos.')
+      return m.reply('⚠️ No se pudieron retirar las advertencias del grupo.')
     }
 
     return send(
       conn,
       m,
-      getHeader('ADVERTENCIAS ELIMINADAS') +
-      `🧹 *Grupo:* ${m.chat}\n` +
-      `📊 *Registros eliminados:* ${total}\n\n` +
-      '✅ Se limpió el registro de advertencias de este grupo.'
+      getHeader('🧹 Advertencias del grupo') +
+      'Registros retirados: ' + total + '\n✅ Advertencias eliminadas.'
     )
   }
 
@@ -670,11 +711,10 @@ const ejecutarHandler = async (
     return send(
       conn,
       m,
-      getHeader('CONFIGURACIÓN DE ADVERTENCIAS') +
-      `📊 *Límite:* ${WARN_LIMIT} advertencias\n` +
-      `🚫 *Expulsión automática:* ${AUTO_REMOVE ? 'Activada' : 'Desactivada'}\n` +
-      `📜 *Historial máximo por usuario:* ${MAX_HISTORY}\n\n` +
-      '⚙️ Para cambiar estos valores, editá las constantes al inicio del plugin.'
+      getHeader('⚙️ Advertencias') +
+      '⚠️ Límite: ' + WARN_LIMIT + '\n' +
+      '🚫 Expulsión automática: ' + (AUTO_REMOVE ? 'Activada' : 'Desactivada') + '\n' +
+      '📜 Historial máximo: ' + MAX_HISTORY + ' por usuario'
     )
   }
 }
@@ -686,13 +726,13 @@ const ejecutarHandler = async (
 const handler = async (m, context) => {
   const key = m.key?.id ? `${m.chat}:${m.key.id}` : null
   if (key && state.seen.has(key)) return
-  if (state.queue.size + state.queue.pending >= 100) return m.reply('⏳ Sistema ocupado. Intentá nuevamente.')
+  if (state.queue.size + state.queue.pending >= 100) return m.reply('⏳ Hay solicitudes en curso. Probá nuevamente.')
   if (key) state.seen.set(key, true)
   try {
     return await state.queue.add(() => ejecutarHandler(m, context))
   } catch (error) {
     rateLimit(error)
-    console.error('[WARN V3]', error.message)
+    console.error('[WARN V3.1]', error.message)
     return m.reply('⚠️ No pude completar la operación.')
   }
 }

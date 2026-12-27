@@ -1,247 +1,218 @@
 /**
- * 📂 plugins/kiss.js
- *
- * 💋 KISS ULTRA V2
- * 💞 Romantic Alert Edition
- *
- * WHATSAPP-BOT
- *
- * Compatible con:
- * - parejas.js
- * - topparejas.js
- * - database/parejas.json
+ * KISS V3.0 — CARIÑO / IDENTITY SYNC
+ * .kiss / .beso | Node.js 24 · ESM · Baileys
+ * Juego independiente: parejas.json y perfiles.json son de SOLO LECTURA.
  */
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { randomInt } from 'node:crypto'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import { z } from 'zod'
+import pino from 'pino'
 
-import fs from 'fs'
-import path from 'path'
-import { randomInt } from 'crypto'
+const CONFIG = { timeout: 3500, maxConcurrent: 5, maxPending: 40, alertarParejas: true,
+  cooldownAlertas: 60000, frasesAleatorias: true }
+const FILE=path.join('./database','parejas.json')
+const PERFIL_FILE=path.join('./database','perfiles.json')
+const HERMANOS_FILE=path.join('./database','hermanos.json')
+const schema=z.record(z.string(),z.unknown())
+const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
+const logger=pino({name:'KISS V3.0'})
+const log=(scope,e)=>logger.warn({scope,tipo:e?.name||'Error',detalle:String(e?.message||e||'').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').slice(0,160)},'Incidencia')
+const KEY=Symbol.for('whatsapp-bot.kiss.v3')
+const runtime=globalThis[KEY]||(globalThis[KEY]={
+  queue:new PQueue({concurrency:CONFIG.maxConcurrent}),
+  mapping:new WeakMap(),
+  phrases:new LRUCache({max:3000,ttl:86400000}),
+  messages:new LRUCache({max:10000,ttl:600000}),
+  alerts:new LRUCache({max:3000,ttl:CONFIG.cooldownAlertas})
+})
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-  permitirBesosConPareja: true,
-  alertarParejas: true,
-  sumarAmor: true,
-  puntosAmor: 5,
-  frasesAleatorias: true,
-  maxConcurrent: 5,
-  timeoutIdentidad: 1500,
-  debug: false
+function normalizarId(v, dominio = 's.whatsapp.net') {
+  const s = String(v || '').trim().toLowerCase().replace(/@c\.us$/, '@s.whatsapp.net')
+  if (/^\+?\d+$/.test(s)) return s.replace(/^\+/, '') + '@' + dominio
+  if (!/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(s)) return ''
+  return s.replace(/:\d+@/, '@')
 }
-
-const FILE = path.join(
-  './database',
-  'parejas.json'
+const idsUnicos = (...list) => [...new Set(list.flat(Infinity).map(v => normalizarId(v)).filter(Boolean))]
+const igual = (a, b) => Boolean(normalizarId(a) && normalizarId(a) === normalizarId(b))
+const intersecta = (a, b) => a.some(j => b.includes(j))
+function comprobar(ids) {
+  ids = idsUnicos(ids)
+  if (ids.filter(j => j.endsWith('@lid')).length > 1 ||
+      ids.filter(j => j.endsWith('@s.whatsapp.net')).length > 1) {
+    throw new Error('Identidades PN/LID contradictorias')
+  }
+  return ids
+}
+const idsParticipante = p => idsUnicos(
+  typeof p === 'string' ? p : null, p?.id, p?.jid,
+  normalizarId(p?.lid, 'lid'), p?.phoneNumber, p?.pn, p?.phoneJid
 )
-
-// ============================================================
-// 🧠 ESTADO GLOBAL
-// ============================================================
-
-const STATE_KEY = Symbol.for(
-  'whatsapp-bot.kiss.v2'
-)
-
-if (!globalThis[STATE_KEY]) {
-  globalThis[STATE_KEY] = {
-    activos: new Set(),
-    frases: new Map()
+const jidParticipante = p => normalizarId(typeof p === 'string' ? p : p?.id) ||
+  normalizarId(p?.jid) || idsParticipante(p)[0] || ''
+function participante(miembros, ids) {
+  const found = miembros.filter(p => intersecta(idsParticipante(p), ids))
+  if (found.length > 1) throw new Error('Identidad ambigua en el grupo')
+  return found[0] || null
+}
+function ctxs(m) {
+  let node = m.message || {}
+  for (let i = 0; i < 6; i++) {
+    const next = node.ephemeralMessage?.message ||
+      node.viewOnceMessage?.message || node.viewOnceMessageV2?.message ||
+      node.viewOnceMessageV2Extension?.message || node.documentWithCaptionMessage?.message
+    if (!next) break
+    node = next
   }
+  const direct = [node.extendedTextMessage?.contextInfo,
+    node.imageMessage?.contextInfo, node.videoMessage?.contextInfo,
+    node.documentMessage?.contextInfo, node.stickerMessage?.contextInfo,
+    node.audioMessage?.contextInfo].filter(Boolean)
+  // Si existe contexto de la carga original, no mezclarlo con el contexto
+  // simulado o heredado de la cita por algunos serializadores.
+  return direct.length ? direct : [m.msg?.contextInfo, m.contextInfo].filter(Boolean)
 }
-
-const STATE = globalThis[STATE_KEY]
-
-// ============================================================
-// 💾 BASE DE DATOS
-// ============================================================
-
-function cargarParejas() {
-  if (!fs.existsSync(FILE)) {
-    return {}
+function mencionesRaw(m) {
+  return idsUnicos(ctxs(m).flatMap(c => c.mentionedJid || []))
+}
+function mencionesSerializadas(m) {
+  return idsUnicos(m.mentionedJid || [], m.mentions || [])
+}
+function menciones(m) {
+  const raw = mencionesRaw(m)
+  if (raw.length) return raw
+  // Una cita no equivale a mencionar a todas las personas del mensaje citado.
+  if (m.quoted || ctxs(m).some(c => c.quotedMessage || c.stanzaId)) return []
+  return mencionesSerializadas(m)
+}
+function refsMencion(m, index = 0) {
+  const raw = mencionesRaw(m), serialized = mencionesSerializadas(m)
+  const primary = menciones(m)[index]
+  if (!primary) return []
+  // Sólo una mención explícita y su representación alternativa; con varias
+  // no emparejar por posición, porque el serializador puede reordenarlas.
+  if (raw.length === 1 && (serialized.length === 1 ||
+      (serialized.length === 2 && serialized.includes(primary)))) {
+    return comprobar(idsUnicos(primary, serialized))
   }
-
-  const data = JSON.parse(
-    fs.readFileSync(FILE, 'utf8')
-  )
-
-  if (
-    !data ||
-    typeof data !== 'object' ||
-    Array.isArray(data)
-  ) {
-    throw new Error(
-      'Base de datos de parejas inválida'
-    )
+  return [primary]
+}
+function citar(m) {
+  const q = m.quoted
+  const c = ctxs(m).find(x => x.quotedMessage || x.stanzaId)
+  if (!q && !c) return []
+  if ([q?.chat, q?.key?.remoteJid, c?.remoteJid].filter(x => String(x || '').endsWith('@g.us')).some(x => x !== m.chat)) {
+    throw new Error('Cita de otro grupo')
   }
-
-  return data
+  const quoteId = q?.key?.id || q?.id
+  if (c?.stanzaId && quoteId && c.stanzaId !== quoteId) {
+    throw new Error('Cita contradictoria')
+  }
+  // PN serializado y LID del contexto pueden pertenecer a la misma cita.
+  // Resolver juntos y comprobar contra metadatos/mapeo antes de utilizar.
+  return comprobar(idsUnicos(
+    c?.participant, c?.participantAlt,
+    q?.key?.participant, q?.key?.participantAlt,
+    q?.participant, q?.sender, q?.senderAlt
+  ))
+}
+function refsAutor(m) {
+  // Son representaciones del autor del mismo mensaje entrante, no de la cita.
+  return comprobar(idsUnicos(
+    m.key?.participant, m.key?.participantAlt,
+    m.sender, m.senderAlt, (!m.key?.participant && !m.sender) ? m.participant : null
+  ))
+}
+function refsObjetivo(m) {
+  const ms = menciones(m)
+  return ms.length ? refsMencion(m) : citar(m)
 }
 
-function guardarParejas(data) {
-  const temporal =
-    FILE + '.kiss.tmp'
-
-  fs.writeFileSync(
-    temporal,
-    JSON.stringify(data, null, 2),
-    'utf8'
-  )
-
-  fs.renameSync(temporal, FILE)
+const modulos = new Map()
+function modulo(name) {
+  if (!modulos.has(name)) modulos.set(name, import(name).catch(e => { log(name, e); return null }))
+  return modulos.get(name)
 }
-
-// ============================================================
-// 🔧 IDENTIFICACIÓN PN Y LID
-// ============================================================
-
-function normalizarJid(jid) {
-  return String(jid || '')
-    .trim()
-    .toLowerCase()
-    .replace(/:\d+@/, '@')
-    .replace(/@c\.us$/, '@s.whatsapp.net')
-}
-
-function jidValido(jid) {
-  return /^\d+@(s\.whatsapp\.net|lid)$/.test(
-    normalizarJid(jid)
-  )
-}
-
-function tag(jid) {
-  return '@' + normalizarJid(jid).split('@')[0]
-}
-
-function mismoJid(a, b) {
-  return Boolean(
-    a &&
-    b &&
-    normalizarJid(a) === normalizarJid(b)
-  )
-}
-
-async function conTimeout(promesa, ms) {
+async function limitado(fn, ms = CONFIG.timeout) {
+  const lib = await modulo('p-timeout')
+  const p = Promise.resolve().then(fn)
+  const timeout = lib?.default || lib?.pTimeout
+  if (typeof timeout === 'function') {
+    try { return await timeout(p, { milliseconds: ms, fallback: () => null }) }
+    catch { return null }
+  }
   let timer
-
-  try {
-    return await Promise.race([
-      promesa,
-
-      new Promise(resolve => {
-        timer = setTimeout(
-          () => resolve(null),
-          ms
-        )
+  try { return await Promise.race([p, new Promise(r => { timer = setTimeout(() => r(null), ms) })]) }
+  catch { return null }
+  finally { clearTimeout(timer) }
+}
+async function miembrosDe(conn, chat, extra = {}, fresco = false) {
+  const known = Array.isArray(extra.participants) && extra.participants.length
+    ? extra.participants : extra.groupMetadata?.participants
+  if (!fresco && Array.isArray(known) && known.length) return known
+  if (typeof conn.groupMetadata !== 'function') return fresco ? [] : (known || [])
+  const meta = await limitado(async () => {
+    const lib = await modulo('p-retry')
+    const retry = lib?.default
+    if (typeof retry === 'function') {
+      return retry(() => conn.groupMetadata(chat), {
+        retries: 1, minTimeout: 300, maxTimeout: 500,
+        shouldRetry: ({ error }) => /timeout|timed out|closed|temporar|503/i.test(String(error?.message || ''))
       })
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
+    }
+    return conn.groupMetadata(chat)
+  }, 5000)
+  return Array.isArray(meta?.participants) ? meta.participants : (fresco ? [] : (known || []))
 }
-
-async function obtenerIdentidades(conn, jid) {
-  const id = normalizarJid(jid)
-
-  if (!jidValido(id)) return []
-
-  const ids = new Set([id])
-
-  try {
-    const mapping =
-      conn.signalRepository &&
-      conn.signalRepository.lidMapping
-
-    if (!mapping) return [...ids]
-
-    if (
-      id.endsWith('@lid') &&
-      typeof mapping.getPNForLID === 'function'
-    ) {
-      let pn = await conTimeout(
-        Promise.resolve(
-          mapping.getPNForLID(id)
-        ),
-        CONFIG.timeoutIdentidad
-      )
-
-      if (pn) {
-        pn = String(pn)
-
-        if (!pn.includes('@')) {
-          pn += '@s.whatsapp.net'
-        }
-
-        if (jidValido(pn)) {
-          ids.add(normalizarJid(pn))
-        }
+function mappingCache(conn) {
+  if (!runtime.mapping.has(conn)) runtime.mapping.set(conn, new LRUCache({ max: 5000, ttl: 60000 }))
+  return runtime.mapping.get(conn)
+}
+function cacheVinculo(cache, ids) {
+  const pn=ids.find(j=>j.endsWith('@s.whatsapp.net'))
+  const lid=ids.find(j=>j.endsWith('@lid'))
+  if(pn&&lid){cache.set(pn,lid);cache.set(lid,pn)}
+}
+async function buscarAlias(conn, id, cache) {
+  const lid=id.endsWith('@lid')
+  const dominio=lid?'s.whatsapp.net':'lid'
+  const map=conn.signalRepository?.lidMapping
+  const method=lid?'getPNForLID':'getLIDForPN'
+  let alt=cache.get(id)
+  if(!alt&&typeof map?.[method]==='function'){
+    alt=normalizarId(await limitado(()=>map[method](id),1500),dominio)
+    if(alt?.endsWith('@'+dominio))cacheVinculo(cache,[id,alt])
+  }
+  return alt?.endsWith('@'+dominio)?alt:''
+}
+async function identidad(conn, miembros, refs) {
+  let ids = comprobar(refs)
+  if (!ids.length) return { ids: [], jid: null, miembro: null }
+  let p = participante(miembros, ids)
+  const cache = mappingCache(conn)
+  const metadataIds = comprobar(idsParticipante(p))
+  ids = comprobar(idsUnicos(ids, metadataIds))
+  // El mapeo de un miembro es una evidencia más fuerte que el cache.
+  if(metadataIds.length===2)cacheVinculo(cache,metadataIds)
+  else {
+    // Aun si llegaron dos alias en un mensaje, contrastarlos si Baileys
+    // dispone de un mapeo. Nunca crear una relación por similitud de números.
+    for(const id of [...ids]){
+      const alt=await buscarAlias(conn,id,cache)
+      if(alt){
+        ids=comprobar(idsUnicos(ids,alt))
+        if(ids.length===2)break
       }
     }
-
-    if (
-      id.endsWith('@s.whatsapp.net') &&
-      typeof mapping.getLIDForPN === 'function'
-    ) {
-      let lid = await conTimeout(
-        Promise.resolve(
-          mapping.getLIDForPN(id)
-        ),
-        CONFIG.timeoutIdentidad
-      )
-
-      if (lid) {
-        lid = String(lid)
-
-        if (!lid.includes('@')) {
-          lid += '@lid'
-        }
-
-        if (jidValido(lid)) {
-          ids.add(normalizarJid(lid))
-        }
-      }
-    }
-  } catch {
-    // Mantener la identidad original.
   }
-
-  return [...ids]
+  p = participante(miembros, ids) || p
+  const verified= comprobar(idsParticipante(p))
+  ids = comprobar(idsUnicos(ids, verified))
+  if(verified.length===2)cacheVinculo(cache,verified)
+  return { ids, jid: jidParticipante(p) || ids[0], miembro: p }
 }
-
-// ============================================================
-// 🎲 FRASES SIN REPETICIÓN INMEDIATA
-// ============================================================
-
-function elegir(lista, grupo, categoria) {
-  const clave = `${grupo}:${categoria}`
-
-  const anterior = STATE.frases.get(clave)
-
-  let indice = randomInt(lista.length)
-
-  if (lista.length > 1) {
-    while (indice === anterior) {
-      indice = randomInt(lista.length)
-    }
-  }
-
-  STATE.frases.delete(clave)
-  STATE.frases.set(clave, indice)
-
-  while (STATE.frases.size > 3000) {
-    const primera =
-      STATE.frases.keys().next().value
-
-    STATE.frases.delete(primera)
-  }
-
-  return lista[indice]
-}
-
-// ============================================================
-// 💋 BESOS NORMALES — 25 FRASES
-// ============================================================
 
 const BESOS = [
   '{a} le mandó un beso a {b}. 😘',
@@ -250,7 +221,7 @@ const BESOS = [
   '{a} le regaló un poquito de cariño a {b}. 🫶',
   '{a} envió un beso enorme para {b}. 💞',
   '{a} saludó a {b} con un beso amistoso. 😊',
-  '{a} le dejó un besito virtual a {b}. 🥰',
+  '{a} le dejó un besito a {b}. 🥰',
   '{a} lanzó un beso directo hacia {b}. 💋',
   '{a} le mandó un beso lleno de ternura a {b}.',
   '{a} sorprendió a {b} con mucho cariño. 💕',
@@ -259,7 +230,7 @@ const BESOS = [
   '{a} mandó un besito con destino a {b}. 💌',
   '{a} le regaló una sonrisa y un beso a {b}.',
   '{a} le mandó un beso con buena energía a {b}.',
-  '{a} dejó un beso virtual para {b}. 🌹',
+  '{a} dejó un beso para {b}. 🌹',
   '{a} le dedicó un besito cariñoso a {b}.',
   '{a} envió un beso gigante a {b}. 😘',
   '{a} le mandó un beso sorpresa a {b}.',
@@ -268,7 +239,7 @@ const BESOS = [
   '{a} envió un beso con entrega inmediata a {b}.',
   '{a} le regaló un besito amistoso a {b}.',
   '{a} activó el modo cariñoso con {b}. 💋',
-  '{a} acaba de enviarle un beso virtual a {b}.'
+  '{a} acaba de enviarle un beso a {b}.'
 ]
 
 // ============================================================
@@ -303,17 +274,17 @@ const BESOS_NOVIOS = [
 // ============================================================
 
 const BESOS_CASADOS = [
-  '{a} le dio un beso matrimonial a {b}.',
+  '{a} le mandó un beso lleno de cariño a {b}.',
   '{a} le recordó a {b} la magia de su boda.',
   '{a} sorprendió a su amor de matrimonio {b}.',
   '{a} le dedicó un beso digno de recién casados a {b}.',
   '{a} renovó su cariño con un beso para {b}.',
-  '{a} le mandó un beso con sello matrimonial a {b}.',
+  '{a} le mandó un beso especial a {b}.',
   '{a} compartió otro momento especial con {b}.',
-  '{a} le regaló un beso de luna de miel a {b}.',
+  '{a} le dedicó un beso lleno de ternura a {b}.',
   '{a} le dedicó un beso eterno a {b}.',
   '{a} le recordó a {b} su historia de amor.',
-  '{a} activó el modo matrimonio romántico con {b}.',
+  '{a} le mandó un besito a {b}.',
   '{a} le regaló un beso lleno de recuerdos a {b}.',
   '{a} sorprendió a {b} con un beso de aniversario.',
   '{a} le mandó un besito a su pareja de matrimonio {b}.',
@@ -337,7 +308,7 @@ const BESOS_AIRE = [
   '{a} mandó un beso sin destinatario.',
   '{a} envió un beso directamente al universo.',
   '{a} activó el modo besitos gratis.',
-  '{a} repartió besos virtuales.',
+  '{a} repartió besos.',
   '{a} dejó un beso perdido por el grupo.',
   '{a} lanzó un beso y Cupido perdió el rumbo.',
   '{a} mandó un beso sin dirección de entrega.',
@@ -369,969 +340,223 @@ const BESOS_PROPIOS = [
   '{a} se regaló un beso legendario.'
 ]
 
-// ============================================================
-// 🚨 TÍTULOS DE ALERTAS
-// ============================================================
 
-const TITULOS_NOVIOS = [
-  '🚨 ¡CUPIDO INFILTRADO!',
-  '👀 ¡ATENCIÓN, PAREJITA!',
-  '🍿 ¡SE ARMÓ LA NOVELA!',
-  '💋 ¡BESO DETECTADO!',
-  '📡 ¡RADAR ROMÁNTICO!',
-  '☕ ¡LLEGÓ EL CHISME!',
-  '🕵️ ¡CUPIDO LO VIO TODO!',
-  '😂 ¡OPERACIÓN BESITO!',
-  '📢 ¡AVISO DEL CORAZÓN!',
-  '💞 ¡ALERTA DE NOVIAZGO!'
-]
-
-const TITULOS_CASADOS = [
-  '💍 ¡ALERTA MATRIMONIAL!',
-  '🚨 ¡OPERACIÓN ANILLO!',
-  '👀 ¡ATENCIÓN, MATRIMONIO!',
-  '💒 ¡CUPIDO INFORMA!',
-  '📡 ¡RADAR MATRIMONIAL!',
-  '🍿 ¡NOVELA MATRIMONIAL!',
-  '💋 ¡BESO DETECTADO!',
-  '🕵️ ¡CUPIDO INVESTIGA!',
-  '📢 ¡AVISO MATRIMONIAL!',
-  '💍 ¡EL ANILLO SIGUE PUESTO!'
-]
-
-// ============================================================
-// 😂 FRASES PARA ALERTAS — 30 FRASES
-// ============================================================
-
-const FRASES_ALERTA = [
-  'Cupido estaba tomando mate y vio todo. 🧉',
-  'El FBI del amor recibió una notificación.',
-  'El radar romántico funciona las 24 horas.',
-  'Cupido no se pierde ningún capítulo.',
-  'El grupo acaba de recibir una noticia.',
-  'Alguien que prepare los pochoclos. 🍿',
-  'El sistema de parejas está actualizado.',
-  'Cupido sigue trabajando horas extras.',
-  'Hasta el WiFi recibió la notificación.',
-  'El departamento del amor informa.',
-  'Cupido tiene memoria para estas cosas.',
-  'El sistema romántico detectó movimiento.',
-  'La novela virtual continúa.',
-  'Cupido no necesita cámaras para enterarse.',
-  'El beso quedó registrado en este mensaje.',
-  'El radar del amor nunca descansa.',
-  'Cupido estaba de guardia.',
-  'El chisme llegó por entrega automática.',
-  'El sistema no se toma vacaciones.',
-  'Cupido informa, pero no saca conclusiones.',
-  'El registro de parejas sigue intacto.',
-  'Un nuevo capítulo del juego romántico.',
-  'Cupido recibió una alerta en su celular.',
-  'El corazón tiene notificaciones activadas.',
-  'El beso llegó con aviso incluido.',
-  'El bot informa y sigue con su trabajo.',
-  'El sistema romántico sigue funcionando.',
-  'Cupido ya cumplió con avisar.',
-  'Todo queda en el juego de WhatsApp.',
-  'Tranquilos, solamente fue un comando.'
-]
-
-// ============================================================
-// 💍 FRASES MATRIMONIALES — 15 FRASES
-// ============================================================
-
-const FRASES_MATRIMONIALES = [
-  'El anillo tiene notificaciones incluidas.',
-  'Cupido revisó el registro matrimonial.',
-  'El matrimonio virtual sigue intacto.',
-  'El anillo recibió una alerta.',
-  'El registro civil del bot no duerme.',
-  'Cupido estaba revisando los matrimonios.',
-  'La luna de miel continúa normalmente.',
-  'El sistema matrimonial recibió el aviso.',
-  'El anillo sigue en su lugar.',
-  'Cupido activó las notificaciones matrimoniales.',
-  'El matrimonio no perdió puntos de amor.',
-  'El radar detectó un matrimonio registrado.',
-  'El certificado matrimonial sigue vigente.',
-  'El bot no modifica ningún matrimonio.',
-  'Solo fue un beso dentro del juego.'
-]
-
-// ============================================================
-// ❤️ FRASES PARA PAREJAS — 15 FRASES
-// ============================================================
-
-const FRASES_AMOR = [
-  '¡Que nunca falten los momentos bonitos!',
-  'Cupido está orgulloso de ustedes.',
-  'Cada detalle suma a su historia.',
-  'Dos corazones siguen escribiendo su historia.',
-  'El cariño también suma puntos.',
-  '¡Otro recuerdo para guardar!',
-  'El ranking del amor sigue creciendo.',
-  'Los pequeños detalles hacen grandes historias.',
-  'Una sonrisa vale más que mil palabras.',
-  '¡Qué linda parejita!',
-  'El amor se construye día a día.',
-  'Sigan compartiendo momentos especiales.',
-  'Cupido les manda sus mejores deseos.',
-  'Cada beso virtual suma un recuerdo.',
-  '¡Van conquistando el ranking del amor!'
-]
-
-// ============================================================
-// 🎨 FORMATO DE MENSAJES
-// ============================================================
-
-function box(titulo, contenido) {
-  return `╭━━━〔 ${titulo} 〕━━━⬣
-
-${contenido}
-
-╰━━━━━━━━━━━━━━━━⬣
-       💜 WHATSAPP-BOT`
+const TITULOS = {
+  normal:['💋 Un besito','💌 De corazón','🌷 Un detalle bonito','✨ Beso sorpresa'],
+  novios:['💞 Un gesto de amor','💌 Para vos, mi amor','🌷 Un beso especial'],
+  casados:['💍 Un beso para siempre','🤍 Su historia continúa','💞 Un poquito de amor'],
+  aire:['💋 Besito al aire','🌷 Un poquito de cariño'],
+  propio:['🫶 Amor propio','💖 Un beso para mí'],
+  alerta:['👀 Cupido se enteró','💌 Un beso inesperado','🌷 Pequeño giro de guion']
 }
 
-function aplicarFrase(frase, a, b = '') {
-  return frase
-    .replaceAll('{a}', tag(a))
-    .replaceAll('{b}', b ? tag(b) : '')
+function elegir(lista,key) {
+  const prev=runtime.phrases.get(key)
+  let i=CONFIG.frasesAleatorias?randomInt(lista.length):0
+  if(CONFIG.frasesAleatorias&&lista.length>1&&Number.isInteger(prev)&&prev<lista.length){
+    i=randomInt(lista.length-1)
+    if(i>=prev)i++
+  }
+  runtime.phrases.set(key,i)
+  return lista[i]
 }
 
-function estaCasado(usuario) {
-  return Boolean(
-    usuario &&
-    (
-      usuario.matrimonioFecha ||
-      usuario.estado === 'casados'
-    )
-  )
-}
-
-function puntosValidos(valor) {
-  const puntos = Number(valor)
-
-  return Number.isFinite(puntos)
-    ? Math.max(0, Math.floor(puntos))
-    : 0
-}
-
-// ============================================================
-// 🔍 RESOLUCIÓN DE RELACIONES
-// ============================================================
-
-function crearResolver(db, conn) {
-  const cache = new Map()
-  const indice = new Map()
-
-  for (const id of Object.keys(db)) {
-    if (!jidValido(id)) continue
-
-    indice.set(
-      normalizarJid(id),
-      id
-    )
-  }
-
-  async function identidades(jid) {
-    const id = normalizarJid(jid)
-
-    if (!jidValido(id)) return []
-
-    if (!cache.has(id)) {
-      cache.set(
-        id,
-        obtenerIdentidades(conn, id)
-      )
-    }
-
-    return cache.get(id)
-  }
-
-  async function resolver(jid, extras = []) {
-    const id = normalizarJid(jid)
-
-    if (!jidValido(id)) return null
-
-    const ids = [
-      id,
-      ...extras,
-      ...await identidades(id)
-    ]
-
-    const candidatos = [...new Set(
-      ids.filter(jidValido).map(normalizarJid)
-    )]
-
-    // Priorizar registros con pareja activa.
-
-    for (const candidato of candidatos) {
-      const encontrado = indice.get(candidato)
-
-      if (
-        encontrado &&
-        db[encontrado] &&
-        db[encontrado].pareja
-      ) {
-        return encontrado
-      }
-    }
-
-    for (const candidato of candidatos) {
-      if (indice.has(candidato)) {
-        return indice.get(candidato)
-      }
-    }
-
-    return id
-  }
-
-  async function iguales(a, b) {
-    if (!a || !b) return false
-
-    if (mismoJid(a, b)) return true
-
-    const [idsA, idsB] = await Promise.all([
-      identidades(a),
-      identidades(b)
-    ])
-
-    return idsA.some(
-      id => idsB.includes(id)
-    )
-  }
-
-  async function relacion(jid, extras = []) {
-    const id = await resolver(jid, extras)
-
-    if (!id) return null
-
-    const usuario = db[id]
-
-    if (!usuario || !usuario.pareja) {
-      return null
-    }
-
-    const parejaId = await resolver(
-      usuario.pareja
-    )
-
-    if (!parejaId) return null
-
-    if (await iguales(id, parejaId)) {
-      return null
-    }
-
-    const pareja = db[parejaId]
-
-    if (!pareja || !pareja.pareja) {
-      return null
-    }
-
-    if (
-      !await iguales(
-        pareja.pareja,
-        id
-      )
-    ) {
-      return null
-    }
-
-    const casados =
-      estaCasado(usuario) ||
-      estaCasado(pareja)
-
-    return {
-      id,
-      parejaId,
-      usuario,
-      pareja,
-      casados,
-      estado: casados
-        ? '💍 Matrimonio'
-        : '💑 Noviazgo'
-    }
-  }
-
-  return {
-    resolver,
-    iguales,
-    relacion
-  }
-}
-
-// ============================================================
-// ❤️ SUMAR PUNTOS DE AMOR
-// ============================================================
-
-async function sumarPuntos(
-  conn,
-  sender,
-  target,
-  extrasSender,
-  extrasTarget
-) {
-  // Leer nuevamente para evitar guardar datos antiguos.
-
-  const db = cargarParejas()
-
-  const resolver = crearResolver(db, conn)
-
-  const relacion = await resolver.relacion(
-    sender,
-    extrasSender
-  )
-
-  const destino = await resolver.resolver(
-    target,
-    extrasTarget
-  )
-
-  if (!relacion || !destino) {
-    return null
-  }
-
-  if (
-    !await resolver.iguales(
-      relacion.parejaId,
-      destino
-    )
-  ) {
-    return null
-  }
-
-  // Nueva lectura después de las operaciones asíncronas.
-
-  const actual = cargarParejas()
-
-  const a = actual[relacion.id]
-  const b = actual[relacion.parejaId]
-
-  if (!a || !b) return null
-
-  if (
-    !mismoJid(
-      a.pareja,
-      relacion.usuario.pareja
-    ) ||
-    !mismoJid(
-      b.pareja,
-      relacion.pareja.pareja
-    )
-  ) {
-    return null
-  }
-
-  if (
-    a.relacionFecha !==
-    relacion.usuario.relacionFecha
-  ) {
-    return null
-  }
-
-  if (
-    b.relacionFecha !==
-    relacion.pareja.relacionFecha
-  ) {
-    return null
-  }
-
-  const puntos = Math.max(
-    puntosValidos(a.amor),
-    puntosValidos(b.amor)
-  ) + CONFIG.puntosAmor
-
-  // Ambos reciben el mismo total.
-  // topparejas.js no duplica estos puntos.
-
-  a.amor = puntos
-  b.amor = puntos
-
-  guardarParejas(actual)
-
-  return puntos
-}
-
-// ============================================================
-// 💋 HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (m, { conn }) => {
-
-  // Exclusivamente grupos.
-
-  if (
-    !m.chat ||
-    !m.chat.endsWith('@g.us')
-  ) return
-
-  const sender = normalizarJid(m.sender)
-
-  if (!jidValido(sender)) return
-
-  const clave = `${m.chat}:${sender}`
-
-  if (STATE.activos.has(clave)) return
-
-  if (
-    STATE.activos.size >=
-    CONFIG.maxConcurrent
-  ) return
-
-  STATE.activos.add(clave)
-
+async function leer(file) {
   try {
-
-    // ========================================================
-    // 👤 IDENTIDAD DEL REMITENTE
-    // ========================================================
-
-    const extrasSender = [
-      sender,
-
-      m.key
-        ? m.key.participant
-        : null,
-
-      m.key
-        ? m.key.participantAlt
-        : null
-
-    ].filter(jidValido).map(normalizarJid)
-
-    // ========================================================
-    // 🎯 IDENTIFICAR DESTINATARIO
-    // ========================================================
-
-    let target = null
-
-    const extrasTarget = []
-
-    // Prioridad: mensaje citado.
-
-    if (m.quoted) {
-      const citado = [
-        m.quoted.sender,
-        m.quoted.participant,
-
-        m.quoted.key
-          ? m.quoted.key.participant
-          : null,
-
-        m.quoted.key
-          ? m.quoted.key.participantAlt
-          : null
-      ]
-        .filter(jidValido)
-        .map(normalizarJid)
-
-      if (citado.length) {
-        target = citado[0]
-        extrasTarget.push(...citado)
-      }
+    const data=JSON.parse(await fs.readFile(file,'utf8'))
+    if(!schema.safeParse(data).success||!Object.entries(data).every(([key,row])=> !['__proto__','constructor','prototype'].includes(key)&&object(row))){
+      throw new Error('Base de datos inválida')
     }
-
-    // Segunda prioridad: mención.
-
-    if (
-      !target &&
-      Array.isArray(m.mentionedJid) &&
-      m.mentionedJid.length
-    ) {
-      const mencionado = normalizarJid(
-        m.mentionedJid[0]
-      )
-
-      if (jidValido(mencionado)) {
-        target = mencionado
-        extrasTarget.push(mencionado)
-      }
-    }
-
-    // ========================================================
-    // 📤 FUNCIÓN DE ENVÍO
-    // ========================================================
-
-    const enviar = async (
-      titulo,
-      contenido,
-      ids = []
-    ) => {
-      const mentions = [...new Set(
-        ids
-          .filter(jidValido)
-          .map(normalizarJid)
-      )]
-
-      return conn.sendMessage(
-        m.chat,
-        {
-          text: box(titulo, contenido),
-          mentions
-        },
-        { quoted: m }
-      )
-    }
-
-    // ========================================================
-    // 💨 BESO AL AIRE
-    // ========================================================
-
-    if (!target) {
-      if (
-        m.quoted ||
-        (
-          Array.isArray(m.mentionedJid) &&
-          m.mentionedJid.length
-        )
-      ) {
-        return m.reply(
-          '⚠️ No pude identificar al destinatario del beso.'
-        )
-      }
-
-      const frase = aplicarFrase(
-        elegir(
-          BESOS_AIRE,
-          m.chat,
-          'aire'
-        ),
-        sender
-      )
-
-      return await enviar(
-        '💋 BESITO AL AIRE',
-        `💋 ${frase}`,
-        [sender]
-      )
-    }
-
-    // ========================================================
-    // 💾 CONSULTAR BASE DE DATOS
-    // ========================================================
-
-    const db = cargarParejas()
-
-    const resolver = crearResolver(
-      db,
-      conn
-    )
-
-    // ========================================================
-    // 😂 BESO A UNO MISMO
-    // ========================================================
-
-    const mismoUsuario =
-      extrasSender.some(
-        id => extrasTarget.includes(id)
-      ) ||
-      await resolver.iguales(
-        sender,
-        target
-      )
-
-    if (mismoUsuario) {
-      const frase = aplicarFrase(
-        elegir(
-          BESOS_PROPIOS,
-          m.chat,
-          'propio'
-        ),
-        sender
-      )
-
-      return await enviar(
-        '😂 AMOR PROPIO',
-        `💋 ${frase}`,
-        [sender]
-      )
-    }
-
-    // ========================================================
-    // 🤖 EVITAR BESAR AL BOT
-    // ========================================================
-
-    const botId = normalizarJid(
-      conn.user && conn.user.id
-    )
-
-    const botLid = normalizarJid(
-      conn.user && conn.user.lid
-    )
-
-    if (
-      extrasTarget.includes(botId) ||
-      extrasTarget.includes(botLid) ||
-      await resolver.iguales(
-        target,
-        botId
-      )
-    ) {
-      return await enviar(
-        '🤖 CUPIDO DIGITAL',
-        `${tag(sender)} intentó besar al bot.
-
-😂 Soy un bot, pero agradezco el cariño.`,
-        [sender]
-      )
-    }
-
-    // ========================================================
-    // 💑 DETECTAR RELACIONES
-    // ========================================================
-
-    const [
-      relacionSender,
-      relacionTarget,
-      idSender,
-      idTarget
-    ] = await Promise.all([
-      resolver.relacion(
-        sender,
-        extrasSender
-      ),
-
-      resolver.relacion(
-        target,
-        extrasTarget
-      ),
-
-      resolver.resolver(
-        sender,
-        extrasSender
-      ),
-
-      resolver.resolver(
-        target,
-        extrasTarget
-      )
-    ])
-
-    const sonPareja = Boolean(
-      relacionSender &&
-      relacionTarget &&
-      await resolver.iguales(
-        relacionSender.parejaId,
-        idTarget
-      ) &&
-      await resolver.iguales(
-        relacionTarget.parejaId,
-        idSender
-      )
-    )
-
-    // ========================================================
-    // 💞 BESO ENTRE PAREJAS REGISTRADAS
-    // ========================================================
-
-    if (sonPareja) {
-      const casados =
-        relacionSender.casados ||
-        relacionTarget.casados
-
-      const frases = casados
-        ? BESOS_CASADOS
-        : BESOS_NOVIOS
-
-      const frase = aplicarFrase(
-        elegir(
-          frases,
-          m.chat,
-          casados
-            ? 'besos-casados'
-            : 'besos-novios'
-        ),
-        sender,
-        target
-      )
-
-      let amor = null
-
-      if (CONFIG.sumarAmor) {
-        amor = await sumarPuntos(
-          conn,
-          sender,
-          target,
-          extrasSender,
-          extrasTarget
-        )
-
-        if (amor === null) {
-          return m.reply(
-            '⚠️ La relación cambió mientras procesaba el beso. Intentá nuevamente.'
-          )
-        }
-      }
-
-      let contenido = `💋 ${frase}
-
-${casados ? '💍' : '💞'} ${tag(sender)} ${casados ? '💍' : '❤️'} ${tag(target)}
-
-📋 Estado: ${casados ? 'Casados' : 'Novios'}`
-
-      if (amor !== null) {
-        contenido += `
-
-❤️ Amor ganado: +${CONFIG.puntosAmor}
-
-💗 Amor acumulado: ${amor.toLocaleString('es-UY')}
-
-🏆 Ranking actualizado.`
-      }
-
-      if (CONFIG.frasesAleatorias) {
-        contenido += `
-
-_${elegir(
-          FRASES_AMOR,
-          m.chat,
-          'amor'
-        )}_`
-      }
-
-      return await enviar(
-        casados
-          ? '💍 BESO MATRIMONIAL'
-          : '💞 BESO DE ENAMORADOS',
-
-        contenido,
-
-        [sender, target]
-      )
-    }
-
-    // ========================================================
-    // 🚨 DETECTAR TERCEROS INVOLUCRADOS
-    // ========================================================
-
-    const senderOcupado = Boolean(
-      relacionSender &&
-      !await resolver.iguales(
-        relacionSender.parejaId,
-        idTarget
-      )
-    )
-
-    const targetOcupado = Boolean(
-      relacionTarget &&
-      !await resolver.iguales(
-        relacionTarget.parejaId,
-        idSender
-      )
-    )
-
-    // ========================================================
-    // 💋 BESO CON ALERTAS ROMÁNTICAS
-    // ========================================================
-
-    if (senderOcupado || targetOcupado) {
-
-      const hayMatrimonio = Boolean(
-        (
-          senderOcupado &&
-          relacionSender.casados
-        ) ||
-        (
-          targetOcupado &&
-          relacionTarget.casados
-        )
-      )
-
-      const permitido =
-        CONFIG.permitirBesosConPareja
-
-      const verbo = permitido
-        ? 'envió un beso virtual a'
-        : 'intentó enviar un beso a'
-
-      const mentions = [
-        sender,
-        target
-      ]
-
-      const avisos = []
-
-      // ------------------------------------------------------
-      // 👀 AVISAR A LA PAREJA DEL DESTINATARIO
-      // ------------------------------------------------------
-
-      if (
-        targetOcupado &&
-        CONFIG.alertarParejas
-      ) {
-        const parejaId =
-          relacionTarget.parejaId
-
-        mentions.push(parejaId)
-
-        const vinculo =
-          relacionTarget.casados
-            ? 'la persona con quien estás casado/a'
-            : 'tu pareja'
-
-        avisos.push(
-          `👀 *¡ATENCIÓN, ${tag(parejaId)}!*
-
-💋 ${tag(sender)} ${verbo} ${tag(target)}, ${vinculo} en el bot.
-
-${relacionTarget.estado}: ${tag(target)} ${relacionTarget.casados ? '💍' : '❤️'} ${tag(parejaId)}`
-        )
-      }
-
-      // ------------------------------------------------------
-      // 👀 AVISAR A LA PAREJA DEL REMITENTE
-      // ------------------------------------------------------
-
-      if (
-        senderOcupado &&
-        CONFIG.alertarParejas
-      ) {
-        const parejaId =
-          relacionSender.parejaId
-
-        mentions.push(parejaId)
-
-        const vinculo =
-          relacionSender.casados
-            ? 'La persona con quien estás casado/a'
-            : 'Tu pareja'
-
-        avisos.push(
-          `👀 *¡ATENCIÓN, ${tag(parejaId)}!*
-
-💋 ${vinculo}, ${tag(sender)}, ${verbo} ${tag(target)}.
-
-${relacionSender.estado}: ${tag(sender)} ${relacionSender.casados ? '💍' : '❤️'} ${tag(parejaId)}`
-        )
-      }
-
-      if (!avisos.length) {
-        avisos.push(
-          `💋 ${tag(sender)} ${verbo} ${tag(target)}.`
-        )
-      }
-
-      // ------------------------------------------------------
-      // 📋 RESULTADO DEL BESO
-      // ------------------------------------------------------
-
-      avisos.push(
-        permitido
-          ? '💋 *BESO VIRTUAL PERMITIDO*'
-          : '🛡️ *BESO BLOQUEADO*'
-      )
-
-      avisos.push(
-        '❤️ Puntos de amor: +0'
-      )
-
-      avisos.push(
-        hayMatrimonio
-          ? '💍 Los matrimonios y las relaciones registradas siguen intactos.'
-          : '💞 Las relaciones registradas siguen intactas.'
-      )
-
-      if (CONFIG.frasesAleatorias) {
-        const frases = hayMatrimonio
-          ? [
-              ...FRASES_ALERTA,
-              ...FRASES_MATRIMONIALES
-            ]
-          : FRASES_ALERTA
-
-        avisos.push(
-          `_${elegir(
-            frases,
-            m.chat,
-            'alertas'
-          )}_`
-        )
-      }
-
-      avisos.push(
-        '🎮 Este aviso corresponde únicamente al juego del bot.'
-      )
-
-      const titulo = CONFIG.alertarParejas
-        ? elegir(
-            hayMatrimonio
-              ? TITULOS_CASADOS
-              : TITULOS_NOVIOS,
-            m.chat,
-            'titulos'
-          )
-        : '💋 BESO VIRTUAL'
-
-      return await enviar(
-        titulo,
-        avisos.join('\n\n'),
-        mentions
-      )
-    }
-
-    // ========================================================
-    // 💋 BESO NORMAL ENTRE SOLTEROS
-    // ========================================================
-
-    const frase = aplicarFrase(
-      elegir(
-        BESOS,
-        m.chat,
-        'normal'
-      ),
-      sender,
-      target
-    )
-
-    return await enviar(
-      '💋 BESITO ESPECIAL',
-      `💋 ${frase}
-
-💌 Un poquito de cariño virtual.`,
-      [sender, target]
-    )
-
-  } catch (error) {
-
-    console.error(
-      '[KISS ULTRA V2]',
-      error.message
-    )
-
-    return m.reply(
-      '⚠️ No pude procesar el beso. Intentá nuevamente.'
-    )
-
-  } finally {
-
-    STATE.activos.delete(clave)
-
+    return {data,valido:true}
+  }catch(e){
+    if(e.code==='ENOENT')return {data:{},valido:true}
+    log(path.basename(file),e)
+    return {data:{},valido:false}
   }
 }
-
-// ============================================================
-// ⚙️ COMANDOS Y PERMISOS
-// ============================================================
-
-handler.help = [
-  'kiss @usuario',
-  'beso @usuario',
-  'kiss',
-  'beso'
-]
-
-handler.tags = ['fun']
-
-handler.command = /^(kiss|beso)$/i
-
-handler.group = true
-handler.private = false
-handler.owner = false
-handler.rowner = false
-handler.admin = false
-handler.botAdmin = false
-handler.register = false
-handler.limit = false
-
+function construirGrafo(fuentes) {
+  const graph=new Map()
+  for(const [data,field] of fuentes){
+    for(const [key,row] of Object.entries(data)){
+      if(!normalizarId(key)||!Array.isArray(row[field]))continue
+      const ids=idsUnicos(key,row[field])
+      for(const id of ids){
+        if(!graph.has(id))graph.set(id,new Set())
+        for(const alias of ids)graph.get(id).add(alias)
+      }
+    }
+  }
+  return graph
+}
+function expandir(graph,refs) {
+  const all=new Set(comprobar(refs))
+  for(const id of all){
+    for(const alias of graph.get(id)||[])all.add(alias)
+    comprobar([...all])
+  }
+  return [...all]
+}
+function indexar(data,field) {
+  const index=new Map()
+  for(const [key,row] of Object.entries(data)){
+    if(!normalizarId(key))continue
+    const ids=idsUnicos(key,Array.isArray(row[field])?row[field]:[])
+    for(const id of ids){
+      if(!index.has(id))index.set(id,new Set())
+      index.get(id).add(key)
+    }
+  }
+  return index
+}
+async function contextoSocial() {
+  const [parejas,hermanos,perfil]=await Promise.all([leer(FILE),leer(HERMANOS_FILE),leer(PERFIL_FILE)])
+  return {
+    parejas,perfil,
+    graph:construirGrafo([[parejas.data,'aliases'],[hermanos.data,'aliases'],[perfil.data,'privacyAliases']]),
+    index:indexar(parejas.data,'aliases'),
+    perfilIndex:indexar(perfil.data,'privacyAliases')
+  }
+}
+async function identidadSocial(conn,members,social,refs) {
+  const initial=await identidad(conn,members,refs)
+  const expanded=expandir(social.graph,initial.ids)
+  return expanded.length!==initial.ids.length?identidad(conn,members,expanded):initial
+}
+function registro(social,refs) {
+  const ids=expandir(social.graph,refs)
+  const keys=new Set()
+  for(const id of ids)for(const key of social.index.get(id)||[])keys.add(key)
+  if(keys.size>1)throw new Error('Registros PN/LID duplicados')
+  return {key:[...keys][0]||null,ids}
+}
+function privada(social,refs) {
+  if(!social.perfil.valido)return true
+  try{
+    const ids=expandir(social.graph,refs)
+    const rows=new Set()
+    for(const id of ids)for(const k of social.perfilIndex.get(id)||[])rows.add(k)
+    return [...rows].some(k=>social.perfil.data[k]?.privacidad?.relaciones===true)
+  }catch(e){log('privacidad',e);return true}
+}
+async function relacion(conn,members,social,who) {
+  if(!social.parejas.valido)return null
+  const a=registro(social,who.ids)
+  if(!a.key)return null
+  const u=social.parejas.data[a.key]
+  if(!u?.pareja||u.estado==='soltero')return null
+  const other=await identidadSocial(conn,members,social,[u.pareja])
+  const b=registro(social,other.ids)
+  if(!b.key||a.key===b.key)return null
+  const v=social.parejas.data[b.key]
+  if(!v?.pareja||v.estado==='soltero')return null
+  const back=await identidadSocial(conn,members,social,[v.pareja])
+  if(registro(social,back.ids).key!==a.key)return null
+  return {a:a.key,b:b.key,idsA:a.ids,idsB:b.ids,other,
+    privada:privada(social,a.ids)||privada(social,b.ids),
+    casados:u.estado==='casados'||v.estado==='casados'||Boolean(u.matrimonioFecha||v.matrimonioFecha)}
+}
+const tag=jid=>'@'+String(jid).split('@')[0]
+const visible=(body,ids)=>idsUnicos(ids).filter(j=>new RegExp('@'+j.split('@')[0]+'(?!\\d)').test(body))
+const escena=(array,a,b,key)=>elegir(array,key).replace(/\{([ab])\}/g,(_,v)=>v==='a'?tag(a):tag(b))
+async function enviar(conn,chat,title,body,ids=[]) {
+  const text='*'+title+'*\n\n'+body
+  // Un mensaje por comando; si la entrega es ambigua, no volver a enviar.
+  const ok=await limitado(async()=>{await conn.sendMessage(chat,{text,mentions:visible(text,ids)});return true},12000)
+  if(!ok)log('envío','Sin confirmación de entrega')
+}
+async function ejecutar(m,extra) {
+  const conn=extra.conn,chat=m.chat
+  const key=chat+'|kiss'
+  let members=await miembrosDe(conn,chat,extra)
+  const authorRefs=refsAutor(m),targetRefs=refsObjetivo(m)
+  if(members.length&&(!participante(members,authorRefs)||(targetRefs.length&&!participante(members,targetRefs)))){
+    const updated=await miembrosDe(conn,chat,{},true)
+    if(updated.length)members=updated
+  }
+  let social=await contextoSocial()
+  const a=await identidadSocial(conn,members,social,authorRefs)
+  if(!a.jid)return
+  const si=a.jid
+  const texto=async(kind,body,ids)=>enviar(conn,chat,elegir(TITULOS[kind],key+':titulo:'+kind),body,ids)
+  if(!targetRefs.length){
+    if(m.quoted||menciones(m).length||ctxs(m).some(c=>c.stanzaId||c.quotedMessage)){
+      return enviar(conn,chat,'💌 Cupido','No pude reconocer a quién respondiste.')
+    }
+    return texto('aire',escena(BESOS_AIRE,si,si,key+':aire'),[si])
+  }
+  const b=await identidadSocial(conn,members,social,targetRefs)
+  if(intersecta(a.ids,b.ids))return texto('propio',escena(BESOS_PROPIOS,si,si,key+':propio'),[si])
+  const bot=await identidadSocial(conn,members,social,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
+  if(intersecta(b.ids,bot.ids)||(!menciones(m).length&&(m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true))){
+    return enviar(conn,chat,'🤍 Un beso para Cupido',tag(si)+' me mandó un besito. ¡Qué lindo!',[si])
+  }
+  if(!b.miembro||!b.jid)return enviar(conn,chat,'💌 Cupido','No pude identificar a esa persona en el grupo.')
+  const di=b.jid
+  // Consultar las relaciones en una lectura fresca, sin guardar nunca los JSON.
+  social=await contextoSocial()
+  const [ra,rb]=await Promise.all([relacion(conn,members,social,a),relacion(conn,members,social,b)])
+  const publicPair=ra&&rb&&!ra.privada&&!rb.privada&&ra.a===rb.b&&ra.b===rb.a
+  const normal=()=>texto('normal',escena(BESOS,si,di,key+':normal'),[si,di])
+  if(publicPair){
+    // Verificar la privacidad inmediatamente antes de revelar el vínculo.
+    const fresh=await contextoSocial()
+    if(privada(fresh,a.ids)||privada(fresh,b.ids)||!fresh.parejas.valido)return normal()
+    const [checkA,checkB]=await Promise.all([relacion(conn,members,fresh,a),relacion(conn,members,fresh,b)])
+    if(!checkA||!checkB||checkA.b!==checkB.a||checkB.b!==checkA.a||checkA.privada||checkB.privada)return normal()
+    const kind=checkA.casados||checkB.casados?'casados':'novios'
+    return texto(kind,escena(kind==='casados'?BESOS_CASADOS:BESOS_NOVIOS,si,di,key+':'+kind),[si,di])
+  }
+  // No avisar a terceros si el vínculo es privado, incompleto o no puede
+  // comprobarse. No se etiqueta a una persona ausente del grupo.
+  const candidates=[
+    [ra,b.ids,si],[rb,a.ids,di]
+  ].filter(([r,other])=>r&&!r.privada&&!intersecta(r.idsB,other))
+  if(CONFIG.alertarParejas&&candidates.length){
+    const latest=await contextoSocial()
+    const checked=[]
+    for(const [r,,jid] of candidates){
+      if(privada(latest,r.idsA)||privada(latest,r.idsB)||!latest.parejas.valido)continue
+      const nowUser=jid===si?a:b
+      const current=await relacion(conn,members,latest,nowUser)
+      if(!current||current.privada||current.b!==r.b)continue
+      const partner=participante(members,current.idsB)
+      const id=jidParticipante(partner)
+      if(!partner||!id||id===si||id===di)continue
+      checked.push({partner:id,jid,casados:current.casados,key:[current.a,current.b].sort().join('|')})
+    }
+    const alerts=[]
+    const mentions=[si,di]
+    const unique=new Set()
+    for(const x of checked){
+      const k=chat+':'+x.key
+      if(unique.has(k)||runtime.alerts.has(k))continue
+      unique.add(k);runtime.alerts.set(k,true)
+      mentions.push(x.partner)
+      alerts.push((x.casados?'💍 ':'💞 ')+tag(x.jid)+' y '+tag(x.partner)+(x.casados?' están casados.':' son pareja.'))
+    }
+    if(alerts.length){
+      return texto('alerta',escena(BESOS,si,di,key+':alerta')+'\n\n'+alerts.join('\n'),mentions)
+    }
+  }
+  return normal()
+}
+const handler=async(m,extra={})=>{
+  const conn=extra.conn
+  if(!conn?.sendMessage||!String(m?.chat||'').endsWith('@g.us')||m.key?.fromMe||m.fromMe)return
+  const lock=m.key?.id?m.chat+'|'+m.key.id:null
+  if(lock&&runtime.messages.has(lock))return
+  if(runtime.queue.size+runtime.queue.pending>=CONFIG.maxPending)return
+  if(lock)runtime.messages.set(lock,true)
+  try{
+    await runtime.queue.add(()=>ejecutar(m,extra))
+  }catch(e){
+    log('kiss',e)
+    await enviar(conn,m.chat,'💌 Cupido','No pude verificar esa identidad. Probá citando o mencionando nuevamente.').catch(err=>log('respuesta',err))
+  }
+}
+handler.help=['kiss @usuario','beso @usuario']
+handler.tags=['fun']
+handler.command=/^(kiss|beso)$/i
+handler.group=true
+logger.info('KISS V3.0 cargado — lectura social')
 export default handler

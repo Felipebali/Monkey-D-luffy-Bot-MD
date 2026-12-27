@@ -1,5 +1,5 @@
 // 📂 plugins/_pareja.js
-// 💞 PAREJAS ULTRA V3.5 — IDENTITY SYNC / CUPIDO
+// 💞 PAREJAS ULTRA V3.6 — HUMAN EDITION / IDENTITY SYNC
 // Node.js 24 · ESM · Baileys · Compatible con parejas.json y PERFIL ULTRA
 
 import fs from 'node:fs'
@@ -52,7 +52,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const logger = pino({ name: 'PAREJAS V3.5', level: 'info' })
+const logger = pino({ name: 'PAREJAS V3.6', level: 'info' })
 const log = (ctx, e) => logger.warn({
   operacion: ctx, tipo: e?.name || 'Error',
   detalle: String(e?.message || e || '').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').replace(/https?:\/\/\S+/gi,'[URL]').slice(0,220)
@@ -516,7 +516,7 @@ function fechaTexto(value) {
   return t ? calendario(t).dia.split('-').reverse().join('/') : 'No registrada'
 }
 function tiempo(ms) {
-  if (!Number.isFinite(ms)) return 'No registrado'
+  if (!Number.isFinite(ms)) return 'Sin fecha'
   ms = Math.max(0, ms)
   return Math.floor(ms/DIA) + 'd, ' + Math.floor(ms/3600000)%24 + 'h y ' + Math.floor(ms/60000)%60 + 'min'
 }
@@ -603,398 +603,261 @@ const ACCIONES = {
 // ============================================================
 
 const ESCENAS = {
-
-  // ❤️ DECLARACIONES DE AMOR
-
   amor: [
-    ['💌 De corazón a corazón', '{a} le dijo a {b}: «Entre tantas personas, qué lindo haber coincidido con vos».'],
-    ['🧉 Mate y confesiones', 'Entre mate y mate, {a} le confesó a {b} que sus días son más lindos desde que se conocieron.'],
-    ['🌙 Antes de dormir', '{a} le mandó a {b} un mensaje: «Que descanses. Ojalá mañana tengamos otra razón para sonreír».'],
-    ['📻 La canción de los dos', '{a} le dedicó una canción a {b}: «Cada vez que la escucho, me acuerdo de vos».'],
-    ['💗 Sin palabras difíciles', '{a} miró a {b} y dijo: «No sé escribir poemas, pero me encanta estar contigo».'],
-    ['☀️ Buenos días, corazón', '{a} quiso alegrarle la mañana a {b} con un simple «Qué suerte tenerte en mi vida».'],
-    ['📖 Una página nueva', '{a} le contó a {b} que su momento favorito del día es cuando pueden hablar de cualquier cosa.'],
-    ['✨ Una pequeña certeza', '{a} le recordó a {b}: «No hace falta que todo salga perfecto para que un día contigo sea lindo».'],
-    ['🌷 Lo que importa', '{a} le dijo a {b}: «Me gusta que podamos ser nosotros mismos».'],
-    ['💞 Confesión espontánea', '{a} interrumpió la conversación para decirle a {b}: «Che, te quiero mucho. Eso nomás».'],
-    ['🎧 Compartiendo auriculares', '{a} compartió su canción favorita con {b} y le dijo: «Ahora también me recuerda a vos».'],
-    ['📝 Una nota escondida', '{a} dejó una notita para {b}: «Gracias por todas esas risas que no tenía planeadas».'],
-    ['🌦️ En los días grises', '{a} le recordó a {b}: «Si hoy fue un día difícil, acá tenés compañía».'],
-    ['🥹 Una sonrisa', '{a} le confesó a {b} que le encanta cuando se ríen hasta olvidarse del tiempo.'],
-    ['💬 Un mensaje sencillo', '{a} escribió para {b}: «De todas las conversaciones de hoy, la nuestra fue mi favorita».'],
-    ['🌌 Un deseo', '{a} miró las estrellas y le dijo a {b}: «Ojalá nos queden muchas noches así».'],
-    ['🎬 Mi escena favorita', '{a} le contó a {b} que los momentos más simples juntos parecen escenas de su película favorita.'],
-    ['☕ Café y cariño', '{a} le dijo a {b}: «Te guardé el último pedacito de torta. Eso sí que es amor».'],
-    ['🪁 Libertad y cariño', '{a} le dijo a {b}: «Me encanta acompañarte mientras perseguís tus propios sueños».'],
-    ['💖 Sin fecha especial', '{a} quiso recordarle a {b} cuánto cariño le tiene, sin esperar ninguna ocasión especial.']
+    ["❤️ Qué suerte encontrarte", "{a} le dedica a {b}: «Entre tantas personas, qué lindo haber coincidido con vos»."],
+    ["💌 Sin fecha especial", "{a} quiere recordarle a {b} que le alegra los días."],
+    ["🌙 Antes de dormir", "{a} le desea a {b} una noche tranquila y sueños lindos."],
+    ["☀️ Buen día, corazón", "{a} le manda a {b} un mensajito para empezar el día con una sonrisa."],
+    ["🫶 Qué lindo tenerte", "{a} le dice a {b}: «Me encanta poder ser yo cuando estoy contigo»."],
+    ["🧉 Mi charla favorita", "{a} le dedica a {b} unos mates y tiempo para hablar de todo."],
+    ["💕 Cosas simples", "{a} le recuerda a {b} que los pequeños detalles también cuentan."],
+    ["✨ Un ratito de paz", "{a} le dice a {b}: «Qué bien me hace hablar contigo»."],
+    ["🌷 Pensando en vos", "{a} le manda a {b} un mensaje bonito porque sí."],
+    ["💗 Con cariño", "{a} dedica unas palabras a {b}: «Gracias por tantos motivos para sonreír»."],
+    ["🤍 A tu ritmo", "{a} le dice a {b}: «No hace falta que todo sea perfecto»."],
+    ["🌦️ Para los días difíciles", "{a} le recuerda a {b} que no tiene que hacer todo en soledad."],
+    ["🎧 Esta es para vos", "{a} le dedica una canción a {b}."],
+    ["🥹 Te quiero mucho", "{a} le manda a {b} un sencillo pero sincero «te quiero»."],
+    ["🌌 Qué linda coincidencia", "{a} le dice a {b}: «De todas las coincidencias, me quedo con la nuestra»."],
+    ["😊 Esa sonrisa", "{a} desea que {b} tenga un día lleno de cosas que le hagan sonreír."],
+    ["💞 Acá estoy", "{a} le ofrece a {b} compañía, charla y un poquito de cariño."],
+    ["📝 Un mensajito", "{a} le escribe a {b}: «Hoy también me acordé de vos»."],
+    ["☕ Mi momento favorito", "{a} invita a {b} a hacer una pausa y compartir algo rico."],
+    ["🌻 Que te vaya lindo", "{a} le desea a {b} lo mejor en todo lo que se proponga."]
   ],
-
-  // 😘 BESOS
-
   besar: [
-    ['😘 Un besito inesperado', '{a} le pidió un beso a {b} y, entre sonrisas, compartieron un momento lleno de ternura.'],
-    ['🌷 Un beso en la frente', '{a} le regaló a {b} un suave beso en la frente, de esos que transmiten tranquilidad.'],
-    ['💋 Entre risas', '{a} y {b} se miraron, se rieron por una tontería y compartieron un besito.'],
-    ['🌧️ Bajo la lluvia', 'En medio de una llovizna, {a} y {b} se refugiaron bajo el paraguas y compartieron un beso.'],
-    ['🌙 Hasta mañana', 'Antes de despedirse, {a} le dio a {b} un beso de buenas noches.'],
-    ['🫶 Un gesto pequeño', '{a} besó la mano de {b} y le dedicó una sonrisa enorme.'],
-    ['☀️ Un buen despertar', '{a} le deseó un hermoso día a {b} con un tierno beso en la mejilla.'],
-    ['🎬 De película', '{a} y {b} compartieron un beso al terminar su película favorita. Los créditos podían esperar.'],
-    ['🧉 Pausa para un beso', 'Entre charla y mate, {a} le regaló un besito a {b}.'],
-    ['🌅 Un atardecer especial', 'Mientras el sol desaparecía, {a} y {b} compartieron un beso y contemplaron el paisaje.'],
-    ['🥹 Un beso tímido', '{a} le preguntó a {b} si podía darle un beso. La escena terminó entre sonrisas.'],
-    ['💗 Un beso de alegría', '{a} celebró una buena noticia de {b} con un beso en la mejilla.'],
-    ['📸 Una foto para recordar', '{a} y {b} posaron para una foto divertida y compartieron un besito.'],
-    ['🎶 Al ritmo de la música', '{a} y {b} terminaron su baile improvisado con un dulce beso.'],
-    ['🤍 Un beso tranquilo', '{a} y {b} compartieron un beso sin apuro, disfrutando de la compañía.'],
-    ['🍿 El mejor final', '{a} le ofreció pochoclos a {b}; acabaron compartiendo también un beso.'],
-    ['🌻 Un paseo bonito', 'Durante un paseo, {a} y {b} se sentaron en un banco y compartieron un beso.'],
-    ['💌 Un beso y una promesa', '{a} le dio un beso a {b} y prometió elegir la próxima película con más cuidado.'],
-    ['✨ Un segundo de magia', '{a} y {b} compartieron un beso, y por un instante todo pareció quedarse quieto.'],
-    ['😄 Besito con risa', '{a} y {b} intentaron ponerse románticos, pero se tentaron de risa antes de darse un beso.']
+    ["😘 Un besito porque sí", "{a} le manda un beso a {b}. ❤️"],
+    ["💋 Para vos", "{a} le dedica un besito a {b}, sin esperar ninguna ocasión especial."],
+    ["🌙 Buenas noches", "{a} le manda a {b} un beso de buenas noches."],
+    ["☀️ Un buen despertar", "{a} le manda a {b} un besito para empezar el día."],
+    ["🌷 En la frente", "{a} le dedica a {b} un beso en la frente, de esos que dan tranquilidad."],
+    ["🫶 Un mimo", "{a} le manda a {b} un besito lleno de cariño."],
+    ["🥹 Qué ternura", "{a} le dedica un besito a {b} y una enorme sonrisa."],
+    ["💞 De corazón", "{a} le manda a {b} un beso con todo su cariño."],
+    ["😊 En la mejilla", "{a} le dedica a {b} un beso en la mejilla."],
+    ["💌 Un beso de lejos", "{a} le manda un beso a {b} y le dice que se acordó de esa personita."],
+    ["✨ Un detalle pequeño", "{a} le manda a {b} un besito para alegrarle el día."],
+    ["🌻 Un poquito de sol", "{a} le dedica a {b} un beso y un lindo deseo."],
+    ["🤭 Te mando otro", "{a} le manda a {b} un besito extra, porque uno nunca alcanza."],
+    ["💗 Sin apuros", "{a} le dedica a {b} un beso con mucha ternura."],
+    ["🍀 Un beso de suerte", "{a} le manda a {b} un besito para que todo salga lindo."],
+    ["🎵 Al ritmo del cariño", "{a} le dedica a {b} un besito y una canción."],
+    ["🌸 Un beso delicado", "{a} le manda a {b} un beso acompañado de una sonrisa."],
+    ["🧉 Pausa para un beso", "{a} le manda a {b} un beso entre mate y mate."],
+    ["💖 Porque te quiero", "{a} le dedica a {b} un beso y un «qué lindo tenerte»."],
+    ["🤍 Un gesto sincero", "{a} le manda a {b} un besito que dice más que mil palabras."]
   ],
-
-  // 🫂 ABRAZOS
-
   abrazar: [
-    ['🫂 Un abrazo que lo dice todo', '{a} abrió los brazos para {b} y compartieron un abrazo de esos que reconfortan.'],
-    ['🤍 Un ratito de calma', '{a} acompañó a {b} con un abrazo tranquilo, sin necesidad de decir nada.'],
-    ['🧸 Abrazo de oso', '{a} y {b} se dieron un abrazo enorme. ¡Nivel peluche gigante!'],
-    ['🌧️ Refugio en un día gris', '{a} le ofreció a {b} un abrazo para hacer más llevadero el día.'],
-    ['☀️ Qué lindo verte', 'Al encontrarse, {a} y {b} se saludaron con un abrazo lleno de alegría.'],
-    ['🧣 Abriguito compartido', '{a} y {b} se abrazaron para combatir el frío mientras esperaban el ómnibus.'],
-    ['🌙 Un abrazo antes de dormir', '{a} le regaló a {b} un abrazo de buenas noches.'],
-    ['🥳 ¡Lo lograste!', '{a} celebró el logro de {b} con un gran abrazo.'],
-    ['🎵 Bailando despacito', '{a} y {b} terminaron un baile improvisado con un abrazo.'],
-    ['🍵 Un momento de paz', '{a} preparó algo calentito para {b} y compartieron un abrazo.'],
-    ['💞 Abrazo de bienvenida', '{a} recibió a {b} con los brazos abiertos y una sonrisa.'],
-    ['🌻 Sin apuros', '{a} y {b} hicieron una pausa en su paseo para darse un abrazo.'],
-    ['😂 Abrazo con cosquillas', '{a} y {b} acabaron riéndose en medio de un abrazo.'],
-    ['💬 No hace falta hablar', '{a} le ofreció compañía a {b} y compartieron un abrazo en silencio.'],
-    ['🪟 Mirando llover', '{a} y {b} se abrazaron junto a la ventana mientras escuchaban la lluvia.'],
-    ['🍂 El calorcito del otoño', '{a} y {b} compartieron un abrazo después de una caminata entre hojas secas.'],
-    ['🎬 Pausa romántica', '{a} y {b} pausaron la serie para compartir un abrazo. Después volvieron a discutir qué capítulo tocaba.'],
-    ['🧉 Un mimo entre mates', '{a} y {b} dejaron el mate sobre la mesa y se dieron un abrazo.'],
-    ['💗 Abrazo de agradecimiento', '{a} le agradeció a {b} por la compañía con un abrazo cariñoso.'],
-    ['✨ Un lugarcito seguro', '{a} y {b} compartieron un abrazo largo y disfrutaron de ese ratito juntos.']
+    ["🫂 Vení, te abrazo", "{a} le manda a {b} un abrazo enorme, de esos que hacen más lindo el día."],
+    ["🤍 Un ratito de calma", "{a} le ofrece a {b} un abrazo tranquilo y compañía."],
+    ["🧸 Abrazo de oso", "{a} le dedica a {b} un abrazo tamaño peluche gigante."],
+    ["🌧️ En los días grises", "{a} le manda un abrazo a {b}, para que el día pese un poquito menos."],
+    ["☀️ Qué lindo saber de vos", "{a} le manda a {b} un abrazo lleno de alegría."],
+    ["🧣 Abriguito", "{a} le dedica a {b} un abrazo calentito."],
+    ["🌙 Hasta mañana", "{a} le manda a {b} un abrazo de buenas noches."],
+    ["🥳 Un abrazo de alegría", "{a} le dedica a {b} un abrazo para celebrar las cosas lindas."],
+    ["🫶 Sin palabras", "{a} le ofrece a {b} un abrazo, sin necesidad de explicar nada."],
+    ["🍵 Una pausa", "{a} le manda a {b} un abrazo y una invitación a tomar algo calentito."],
+    ["💞 Qué bueno tenerte", "{a} le dedica a {b} un abrazo con muchísimo cariño."],
+    ["🌻 Un abrazo para hoy", "{a} le manda a {b} un abrazo porque sí."],
+    ["😊 Un abrazo con sonrisa", "{a} espera sacarle una sonrisa a {b} con un lindo abrazo."],
+    ["💬 Acá tenés compañía", "{a} le ofrece a {b} un abrazo y un oído atento."],
+    ["🪟 Mirando llover", "{a} le dedica a {b} un abrazo para los días de lluvia."],
+    ["🍂 Sin apuro", "{a} le manda a {b} un abrazo de esos que nadie quiere que termine."],
+    ["🎬 Una pausa linda", "{a} le manda a {b} un abrazo y propone una noche de películas."],
+    ["🧉 Un mimo entre mates", "{a} le dedica a {b} un abrazo y un mate."],
+    ["💗 Gracias por estar", "{a} le manda a {b} un abrazo de agradecimiento."],
+    ["✨ Un poquito de cariño", "{a} le dedica a {b} un abrazo y le desea una tarde tranquila."]
   ],
-
-  // 💐 FLORES
-
   flores: [
-    ['🌷 Flores porque sí', '{a} le regaló tulipanes a {b} con una nota: «No hacía falta una fecha especial».'],
-    ['🌻 Un poquito de sol', '{a} sorprendió a {b} con girasoles para alegrarle el día.'],
-    ['🌹 Una rosa y una sonrisa', '{a} le entregó a {b} una rosa con una dedicatoria escrita a mano.'],
-    ['💐 Colores para tu día', '{a} eligió un ramo multicolor para {b}: cada flor llevaba un buen deseo.'],
-    ['🌼 Un detalle de primavera', '{a} le llevó margaritas a {b} y una sonrisa de regalo.'],
-    ['🪻 Un aroma especial', '{a} le regaló lavanda a {b} para que disfrute de un momento de calma.'],
-    ['🌸 Un ramo delicado', '{a} escogió flores rosadas para {b} y las envolvió con una cinta bonita.'],
-    ['🪴 Algo para cuidar', '{a} le regaló a {b} una plantita con flores para ver cómo crece con el tiempo.'],
-    ['🌺 Un día más alegre', '{a} eligió flores tropicales para llenar de color el rincón favorito de {b}.'],
-    ['💌 Un mensaje entre pétalos', '{a} escondió una notita cariñosa entre las flores que le regaló a {b}.'],
-    ['🎨 Un ramo a su gusto', '{a} preparó un ramo con los colores favoritos de {b}.'],
-    ['🌿 Flores silvestres', '{a} le regaló a {b} un pequeño ramo de flores de una florería del barrio.'],
-    ['🌙 Flores de buenas noches', '{a} sorprendió a {b} con unas flores y un deseo de dulces sueños.'],
-    ['🌷 Una sorpresa en la puerta', '{a} dejó un ramo para {b} con una tarjeta: «Espero que hoy sonrías mucho».'],
-    ['🌹 El clásico nunca falla', '{a} le regaló rosas a {b}. La tarjeta decía: «Pensé en vos».'],
-    ['💐 Ramo improvisado', '{a} armó un ramo con flores de papel para {b}. Hasta el moño quedó hecho a mano.'],
-    ['🌼 Pequeños detalles', '{a} le regaló una sola margarita a {b}: pequeña, sencilla y llena de cariño.'],
-    ['🌻 Sol en un florero', '{a} llevó un ramo amarillo para iluminar el día de {b}.'],
-    ['🌸 Un jardín en miniatura', '{a} preparó una macetita con flores para {b} y una etiqueta con una carita feliz.'],
-    ['🧉 Flores y merienda', '{a} sorprendió a {b} con flores y una invitación a compartir la merienda.']
+    ["💐 Un detalle para vos", "{a} le dedica a {b} un ramo de flores. No hacía falta una fecha especial."],
+    ["🌷 Porque sí", "{a} le dedica tulipanes a {b} y una sonrisa."],
+    ["🌻 Un poquito de sol", "{a} le manda a {b} unos girasoles para alegrarle el día."],
+    ["🌹 El clásico", "{a} le dedica una rosa a {b}: «Pensé en vos»."],
+    ["🌼 Pequeños detalles", "{a} le dedica a {b} margaritas llenas de cariño."],
+    ["🪻 Una tarde tranquila", "{a} le dedica lavanda a {b} y un deseo de calma."],
+    ["🌸 Flores rosadas", "{a} le manda a {b} un ramo con una dedicatoria bonita."],
+    ["🪴 Algo para cuidar", "{a} le dedica a {b} una plantita y un buen deseo."],
+    ["🌺 Un día más alegre", "{a} le dedica flores de colores a {b}."],
+    ["💌 Entre pétalos", "{a} le manda a {b} flores con un «te quiero»."],
+    ["🎨 Tus colores", "{a} le dedica a {b} un ramo de todos los colores."],
+    ["🌿 Un gesto sencillo", "{a} le dedica a {b} un pequeño ramo de flores silvestres."],
+    ["🌙 Flores de noche", "{a} le manda a {b} flores y dulces sueños."],
+    ["🌷 Una sorpresa", "{a} le dedica a {b} un ramo con un deseo: «Ojalá sonrías mucho hoy»."],
+    ["💗 Rosas y cariño", "{a} le dedica rosas a {b}, porque a veces sobran las palabras."],
+    ["💐 Con todo el cariño", "{a} le dedica a {b} un ramo enorme y una nota bonita."],
+    ["🌼 Una sola flor", "{a} le dedica a {b} una margarita. Lo sencillo también es especial."],
+    ["🌻 Para iluminar el día", "{a} le manda a {b} flores amarillas y buenas vibras."],
+    ["🌸 Un jardín chiquito", "{a} le dedica a {b} unas florecitas y una sonrisa."],
+    ["🧉 Flores y merienda", "{a} le dedica flores a {b} y propone unos mates."]
   ],
-
-  // 🎁 REGALOS
-
   regalo: [
-    ['🎁 Una pequeña sorpresa', '{a} le dio un regalo a {b}: «Lo vi y enseguida pensé en vos».'],
-    ['🍫 Un regalo dulce', '{a} le regaló a {b} una caja de chocolates. Dejó una nota: «Compartir es opcional».'],
-    ['🧸 Compañía de peluche', '{a} eligió un peluche suave para {b}, ideal para las noches de frío.'],
-    ['📚 Una historia para vos', '{a} le regaló a {b} un libro con un señalador hecho a mano.'],
-    ['🎧 Una lista especial', '{a} preparó para {b} una playlist con canciones que le recuerdan sus momentos juntos.'],
-    ['🖼️ Un recuerdo enmarcado', '{a} le regaló a {b} un dibujo de un paseo imaginario que podrían compartir.'],
-    ['🧉 Un mate nuevo', '{a} le regaló a {b} un mate con una tarjeta: «Para nuestras próximas charlas».'],
-    ['🧣 Abrigo con cariño', '{a} eligió una bufanda para {b}, pensando en los días de invierno.'],
-    ['🍪 Hecho con paciencia', '{a} preparó galletitas para {b}. Algunas salieron torcidas, pero todas tenían cariño.'],
-    ['✉️ Cartas para después', '{a} le regaló a {b} un sobre con pequeñas notas para abrir cuando necesite sonreír.'],
-    ['🎨 Un regalo artesanal', '{a} hizo una pulserita para {b} con sus colores favoritos.'],
-    ['☕ La taza favorita', '{a} le regaló a {b} una taza para acompañar las mañanas de café.'],
-    ['🧩 Una tarde juntos', '{a} le regaló a {b} un rompecabezas y propuso armarlo en compañía.'],
-    ['🎬 Vale por una película', '{a} le entregó a {b} un vale hecho a mano para una noche de cine y pochoclos.'],
-    ['🪴 Una nueva plantita', '{a} eligió una suculenta para {b}: «Tiene pocas exigencias, menos que nosotros eligiendo qué comer».'],
-    ['🌟 Una lucecita', '{a} le regaló a {b} una pequeña lámpara con forma de estrella.'],
-    ['📝 Un frasco de sonrisas', '{a} llenó un frasco de mensajes bonitos para {b}.'],
-    ['🎮 Un detalle gamer', '{a} le regaló a {b} un llavero de mando y propuso una partida amistosa.'],
-    ['🥐 Desayuno sorpresa', '{a} preparó una bandeja de desayuno para {b}, con algo rico y una notita.'],
-    ['💝 El regalo más sencillo', '{a} le ofreció a {b} una tarde sin planes, con tiempo para conversar y disfrutar.']
+    ["🎁 Pensé en vos", "{a} le dedica a {b} un pequeño regalo. Porque los detalles también enamoran."],
+    ["🍫 Algo dulce", "{a} le dedica a {b} chocolates. Compartir es opcional. 🤭"],
+    ["🧸 Un peluche", "{a} le dedica a {b} un peluche para los días de frío."],
+    ["📚 Una historia para vos", "{a} le dedica a {b} un libro y una linda dedicatoria."],
+    ["🎧 Una canción especial", "{a} le arma a {b} una dedicatoria musical."],
+    ["🖼️ Un recuerdo bonito", "{a} le dedica a {b} un dibujo con mucho cariño."],
+    ["🧉 Para los próximos mates", "{a} le dedica a {b} un mate y una charla pendiente."],
+    ["🧣 Que no pases frío", "{a} le dedica a {b} una bufanda calentita."],
+    ["🍪 Algo rico", "{a} le dedica a {b} unas galletitas y una sonrisa."],
+    ["✉️ Una carta", "{a} le dedica a {b} unas palabras para guardar cerquita."],
+    ["🎨 Un detalle artesanal", "{a} le dedica a {b} una pulserita de la amistad y el cariño."],
+    ["☕ Para tus mañanas", "{a} le dedica a {b} una taza y un buen día."],
+    ["🧩 Tiempo para dos", "{a} le propone a {b} armar un rompecabezas juntos."],
+    ["🎬 La próxima película", "{a} le dedica a {b} una invitación a elegir el próximo plan."],
+    ["🪴 Que crezca bonito", "{a} le dedica a {b} una plantita y mucha suerte."],
+    ["🌟 Una lucecita", "{a} le dedica a {b} una estrella para iluminar sus días."],
+    ["📝 Un frasco de sonrisas", "{a} le dedica a {b} un montón de mensajitos bonitos."],
+    ["🎮 Un plan gamer", "{a} le propone a {b} una partida amistosa."],
+    ["🥐 Para la merienda", "{a} le dedica a {b} algo rico y un mensajito."],
+    ["💝 Lo más lindo", "{a} le ofrece a {b} una tarde sin apuros y tiempo para hablar."]
   ],
-
-  // 🌹 CITAS
-
   cita: [
-    ['🌙 Cena bajo las estrellas', '{a} invitó a {b} a una cena con velas, música tranquila y un postre para compartir.'],
-    ['🧉 Mate en la rambla', '{a} propuso a {b} una tarde de mate, caminata y charla mirando el río.'],
-    ['🍿 Noche de películas', '{a} invitó a {b} a elegir una película, preparar pochoclos y debatir qué ver durante media hora.'],
-    ['🌳 Picnic en el parque', '{a} preparó una canasta con frutas y sándwiches para disfrutar una tarde con {b}.'],
-    ['☕ Café para dos', '{a} invitó a {b} a un café tranquilo, de esos donde se pierde la noción del tiempo.'],
-    ['🎳 Una cita con risas', '{a} propuso jugar a los bolos con {b}. El premio: elegir dónde merendar.'],
-    ['🌅 Atardecer frente al agua', '{a} invitó a {b} a mirar el atardecer con una manta y algo rico para tomar.'],
-    ['🎨 Una tarde creativa', '{a} y {b} tenían una cita para pintar cuadros. La idea era divertirse, no ganar un concurso.'],
-    ['🎶 Música en vivo', '{a} invitó a {b} a escuchar música en una plaza y pasear después.'],
-    ['🍕 Pizza casera', '{a} propuso cocinar pizza con {b}. La discusión sobre los ingredientes quedó abierta.'],
-    ['🌌 Contando estrellas', '{a} invitó a {b} a mirar el cielo y buscar constelaciones inventadas.'],
-    ['📚 Entre libros', '{a} propuso recorrer una librería con {b} y elegir un libro para recomendarse.'],
-    ['🚲 Paseo en bicicleta', '{a} invitó a {b} a pedalear tranquilamente y hacer una parada para merendar.'],
-    ['🍦 Helado para dos', '{a} invitó a {b} a probar sabores de helado. Elegir uno solo iba a ser difícil.'],
-    ['🎲 Juegos de mesa', '{a} organizó una tarde de juegos con {b}. Perder no era excusa para robar fichas.'],
-    ['🌧️ Plan de lluvia', '{a} propuso a {b} quedarse bajo techo, preparar chocolate caliente y escuchar música.'],
-    ['🍰 Merienda de domingo', '{a} invitó a {b} a una cafetería a probar torta y ponerse al día.'],
-    ['🛍️ Feria del barrio', '{a} propuso pasear con {b} por una feria de artesanías y elegir pequeños recuerdos.'],
-    ['🎤 Karaoke desafinado', '{a} invitó a {b} a cantar sus canciones favoritas sin preocuparse por las notas.'],
-    ['🗺️ Una aventura pequeña', '{a} invitó a {b} a recorrer una calle nueva y descubrir un lugar bonito para volver algún día.']
+    ["🌙 Un ratito para nosotros", "{a} invita a {b} a compartir una noche de charlas y buenos momentos."],
+    ["🧉 Mate en la rambla", "{a} invita a {b} a tomar mate mirando el río."],
+    ["🍿 ¿Vemos algo?", "{a} propone a {b} una noche de películas y pochoclos."],
+    ["🌳 Un paseo", "{a} invita a {b} a una tarde tranquila en el parque."],
+    ["☕ Café para dos", "{a} propone a {b} un café y una charla sin reloj."],
+    ["🎳 Una cita con risas", "{a} invita a {b} a jugar a los bolos. Quien pierda elige la merienda."],
+    ["🌅 Mirar el atardecer", "{a} invita a {b} a disfrutar de un atardecer juntos."],
+    ["🎨 Una tarde creativa", "{a} propone a {b} pintar y reírse de los resultados."],
+    ["🎶 Un plan musical", "{a} invita a {b} a compartir música y una caminata."],
+    ["🍕 Pizza para dos", "{a} propone a {b} una noche de pizza y charla."],
+    ["🌌 Contando estrellas", "{a} invita a {b} a mirar el cielo y charlar."],
+    ["📚 Entre libros", "{a} propone a {b} recomendarse sus historias favoritas."],
+    ["🚲 Una vuelta", "{a} invita a {b} a dar un paseo en bici y merendar."],
+    ["🍦 ¿Un heladito?", "{a} invita a {b} a elegir un sabor rico."],
+    ["🎲 Juegos y risas", "{a} invita a {b} a una tarde de juegos."],
+    ["🌧️ Plan de lluvia", "{a} propone a {b} chocolate caliente y buena música."],
+    ["🍰 Merienda para dos", "{a} invita a {b} a comer torta y ponerse al día."],
+    ["🛍️ Paseo de domingo", "{a} propone a {b} recorrer una feria sin apuros."],
+    ["🎤 Karaoke", "{a} invita a {b} a cantar sin preocuparse por las notas."],
+    ["🗺️ Un plan diferente", "{a} invita a {b} a descubrir un lugar lindo."]
   ]
 }
-
-// ============================================================
-// 💌 HISTORIAS DE NOVIAZGO Y MATRIMONIO
-// ============================================================
 
 const HISTORIAS = {
-
   propuesta: [
-    ['💌 Una pregunta especial', '{b}, {a} quiere saber si te animás a empezar una linda historia juntos. 🥹\n\n¿Querés ser su pareja?'],
-    ['💘 Cupido hizo de las suyas', '{a} juntó valor para preguntarle a {b} si le gustaría compartir una historia de amor.'],
-    ['🧉 ¿Compartimos algo más que mates?', '{a} le pregunta a {b}: «¿Y si además de compartir risas, compartimos un noviazgo?»'],
-    ['🌷 Un comienzo bonito', '{b}, {a} tiene una pregunta sencilla: «¿Te gustaría que fuéramos pareja?»'],
-    ['🎬 Primera escena', '{a} y {b} podrían tener una historia digna de una comedia romántica. Pero primero hace falta una respuesta: ¿querés empezar?'],
-    ['💗 Sin discursos largos', '{a} tiene una pregunta para {b}: «¿Querés ser mi pareja?». A veces lo sencillo es lo más lindo.'],
-    ['🥹 Mariposas', '{a} se armó de valor y le preguntó a {b}: «¿Me das una oportunidad?»'],
-    ['💐 Una carta para vos', '{a} le escribió a {b} una carta con una sola pregunta al final: «¿Empezamos una historia juntos?»'],
-    ['✨ El principio de algo', '{b}, {a} quiere proponerte un noviazgo lleno de pequeñas aventuras y buenos momentos.'],
-    ['🍀 Una oportunidad', '{a} le pregunta a {b} si quiere darle una oportunidad a esta historia. La respuesta es tuya.']
+    ["💌 Tengo algo que preguntarte...", "{b}, {a} quiere preguntarte algo: ¿querés ser su pareja?"],
+    ["🥹 ¿Me das una oportunidad?", "{a} quiere empezar una historia junto a {b}. ¿Te animás?"],
+    ["🌷 Un comienzo bonito", "{b}, {a} te pregunta: «¿Querés que seamos pareja?»."],
+    ["💗 Sin vueltas", "{a} tiene una pregunta para {b}: ¿querés estar conmigo?"],
+    ["✨ Qué linda coincidencia", "{a} quiere compartir algo más que charlas con {b}. ¿Quieren empezar juntos?"],
+    ["🧉 Algo más que mates", "{a} le pregunta a {b} si quiere compartir un noviazgo."],
+    ["💐 Pensando en vos", "{b}, {a} quiere saber si te gustaría ser su pareja."],
+    ["🤍 Una pregunta sincera", "{a} le pregunta a {b}: ¿nos damos una oportunidad?"],
+    ["💞 Dos corazones", "{a} quiere saber si {b} siente lo mismo."],
+    ["💌 Con un poquito de nervios", "{a} le pregunta a {b}: «¿Querés ser mi pareja?»."]
   ],
-
   aceptar: [
-    ['💞 ¡Ahora son novios!', '{a} ❤️ {b}\n\nQue este sea el comienzo de muchos momentos lindos juntos.'],
-    ['🥹 ¡Se dijeron que sí!', '{a} y {b} se dieron una oportunidad. Que nunca falten las risas ni las conversaciones sinceras.'],
-    ['🌷 Dos corazones, una historia', '{a} ❤️ {b}\n\nHoy comienza su noviazgo. ¡Que disfruten cada pequeño momento!'],
-    ['🎉 ¡Tenemos parejita!', '{a} y {b} empezaron a escribir su historia. ¡Que alguien prepare los pochoclos para la comedia romántica!'],
-    ['📖 Capítulo uno', '{a} y {b} comienzan una nueva historia. El resto de las páginas lo escribirán juntos.'],
-    ['🧉 Ahora el mate es para dos', '{a} ❤️ {b}\n\n¡Oficialmente novios! Que nunca se olviden de preguntar quién ceba el próximo mate.'],
-    ['💖 Qué lindo comienzo', '{a} y {b} se eligieron para compartir este nuevo capítulo. ¡Muchas felicidades!'],
-    ['🎬 Final feliz... por ahora', '{a} y {b} ya son novios. Ahora viene la parte divertida: elegir qué película mirar sin discutir.']
+    ["💞 ¡Tenemos nueva parejita!", "{a} ❤️ {b}\n\nQue nunca les falten las risas, el cariño y las ganas de elegirse."],
+    ["🥹 ¡Se dijeron que sí!", "{a} y {b}, ¡qué lindo comienzo!"],
+    ["🌷 Una historia de dos", "{a} ❤️ {b}\n\nHoy comienza su noviazgo. Disfruten cada pequeño momento."],
+    ["🎉 ¡Vivan los novios!", "{a} y {b} ya son pareja. ¡Muchas felicidades!"],
+    ["📖 Capítulo uno", "{a} ❤️ {b}\n\nQue las próximas páginas estén llenas de buenos recuerdos."],
+    ["🧉 Ahora el mate es para dos", "{a} y {b} comienzan su noviazgo. ¡A compartir!"],
+    ["💖 Una linda noticia", "{a} ❤️ {b}\n\nSe eligieron para empezar algo lindo."],
+    ["✨ Qué lindo coincidir", "{a} y {b}, que tengan muchos motivos para sonreír juntos."]
   ],
-
   rechazar: [
-    ['🤍 Una respuesta sincera', '{a} decidió no aceptar la propuesta de {b}.\n\nNo siempre sentimos lo mismo, y está bien.'],
-    ['🌷 Cada quien a su ritmo', '{a} prefirió no comenzar un noviazgo con {b}. Gracias por respetar su respuesta.'],
-    ['🍂 Caminos distintos', '{a} no aceptó la propuesta de {b}. Que los buenos momentos sigan por otros caminos.'],
-    ['💌 Una puerta distinta', '{a} le dijo que no a la propuesta de {b}. Un no también merece respeto.'],
-    ['🫶 Con cariño y respeto', '{a} decidió no ser pareja de {b}. No hace falta forzar una historia.'],
-    ['☀️ Sin rencores', '{a} no aceptó la propuesta de {b}. Lo importante es poder elegir libremente.']
+    ["🤍 No siempre se da", "{a} prefirió no aceptar la propuesta de {b}. El corazón no se obliga."],
+    ["🌷 Cada quien a su ritmo", "{a} decidió no iniciar un noviazgo con {b}. Gracias por respetar su decisión."],
+    ["🍂 Caminos distintos", "{a} no aceptó la propuesta de {b}. Está bien sentir distinto."],
+    ["💌 Una respuesta sincera", "{a} decidió decirle que no a {b}. Un no también merece respeto."],
+    ["🫶 Sin rencores", "{a} prefirió no ser pareja de {b}. No hace falta forzar nada."],
+    ["☀️ Todo bien", "{a} no aceptó la propuesta de {b}. Cada quien puede elegir libremente."]
   ],
-
   casarse: [
-    ['💍 La gran pregunta', '{a} se arrodilló frente a {b}, sacó un anillo imaginario y preguntó:\n\n«¿Querés seguir escribiendo esta historia conmigo?»'],
-    ['💒 Un paso más', '{b}, {a} quiere dar el siguiente paso a tu lado. 💐\n\n¿Te casarías conmigo?'],
-    ['🌌 Bajo las estrellas', '{a} preparó una noche especial para preguntarle a {b}: «¿Nos casamos?»'],
-    ['🧉 ¿Y si nos casamos?', 'En medio de una charla, {a} sorprendió a {b} con una pregunta que no estaba en los planes: «¿Querés casarte conmigo?»'],
-    ['🎬 Una escena inolvidable', '{a} preparó flores, música y un anillo para {b}. Ahora solo falta escuchar la respuesta.'],
-    ['💌 La carta más especial', '{a} le entregó a {b} una carta que terminaba con: «¿Querés comenzar una nueva etapa conmigo?»'],
-    ['🥹 Con un poquito de nervios', '{a} respiró hondo y le preguntó a {b}: «¿Me acompañás en este nuevo capítulo?» 💍'],
-    ['🌅 Una promesa al atardecer', '{a} quiso convertir un atardecer compartido con {b} en el comienzo de algo nuevo.\n\n¿Querés casarte conmigo?']
+    ["💍 Tengo una pregunta", "{b}, {a} quiere dar un paso más contigo. ¿Querés casarte?"],
+    ["💒 Un nuevo capítulo", "{a} le pregunta a {b}: «¿Nos casamos?»."],
+    ["🌌 Bajo las estrellas", "{a} quiere saber si {b} se anima a dar el siguiente paso."],
+    ["🧉 ¿Y si nos casamos?", "{a} tiene una pregunta para {b}: «¿Querés casarte conmigo?»."],
+    ["🌷 Una propuesta especial", "{b}, {a} quiere seguir compartiendo esta historia contigo. ¿Aceptás?"],
+    ["💌 Un paso más", "{a} quiere preguntarle a {b}: «¿Empezamos una nueva etapa?»."],
+    ["🥹 Con un poquito de nervios", "{a} le pregunta a {b}: ¿me acompañás en este nuevo capítulo? 💍"],
+    ["💐 Dos corazones", "{a} le propone matrimonio a {b}. La respuesta es tuya."]
   ],
-
   si: [
-    ['💒 ¡Que vivan los recién casados!', '{a} 💍 {b}\n\nQue nunca les falten amor, risas y ganas de compartir.'],
-    ['💐 ¡Tenemos boda!', '{a} y {b} se dieron el sí. ¡Que llueva confeti y que nadie se olvide de la torta!'],
-    ['🥂 Brindis por los dos', '{a} 💍 {b}\n\nHoy comienza un nuevo capítulo. ¡Por muchas aventuras compartidas!'],
-    ['🎊 ¡Oficialmente casados!', '{a} y {b} celebran su matrimonio con flores, música y un abrazo enorme.'],
-    ['💍 Dos anillos, una historia', '{a} y {b} se eligieron para esta nueva etapa. Que siempre encuentren motivos para sonreír.'],
-    ['🎂 ¿Quién trajo la torta?', '{a} 💍 {b}\n\n¡Ya se casaron! Cupido tiene listo el confeti, pero alguien tiene que cortar la torta.'],
-    ['🌷 Una página inolvidable', '{a} y {b} se dieron el sí. Que cada nueva página les traiga cariño y buenos recuerdos.'],
-    ['🧉 Casados y con mate', '{a} 💍 {b}\n\n¡Felicidades! Que tengan mucha paciencia, alegría y un termo que nunca se quede sin agua.']
+    ["🥂 ¡Que vivan los novios!", "{a} 💍 {b}\n\nHoy comienza una nueva etapa de su historia."],
+    ["💐 ¡Tenemos boda!", "{a} y {b} se dieron el sí. Que nunca falten las risas."],
+    ["💗 Por ustedes", "{a} 💍 {b}\n\nQue tengan muchos motivos para seguir eligiéndose."],
+    ["🎊 ¡Casados!", "{a} y {b}, ¡muchas felicidades por este nuevo capítulo!"],
+    ["💍 Dos anillos", "{a} y {b} se eligieron de nuevo. Que disfruten lo que viene."],
+    ["🎂 ¿Quién trae la torta?", "{a} 💍 {b}\n\n¡Se casaron! Ahora falta brindar."],
+    ["🌷 Una página más", "{a} y {b} se dieron el sí. Que sigan sumando recuerdos lindos."],
+    ["🧉 Casados y con mate", "{a} 💍 {b}\n\n¡Felicidades! Que nunca falten ganas de compartir."]
   ],
-
   no: [
-    ['🤍 Todo a su tiempo', '{a} decidió no aceptar la propuesta de matrimonio de {b}.\n\n💞 Siguen siendo novios.'],
-    ['🌷 Sin apuros', '{a} prefirió no casarse con {b} por ahora. El noviazgo continúa.'],
-    ['💌 Una respuesta que merece respeto', '{a} no aceptó la propuesta de matrimonio de {b}. Todavía son pareja.'],
-    ['🫶 Cada decisión importa', '{a} decidió decir que no al matrimonio con {b}.\n\n💑 Su noviazgo sigue.'],
-    ['⏳ Un poquito más de tiempo', '{a} no aceptó la propuesta de {b}. No hace falta apresurar esta etapa.\n\n💞 Siguen de novios.'],
-    ['🌙 La historia continúa', '{a} no aceptó casarse con {b}.\n\n💑 El noviazgo no termina por esta respuesta.']
+    ["🌷 Todo a su tiempo", "{a} todavía no quiere dar ese paso con {b}.\n\n💞 Su noviazgo continúa."],
+    ["🤍 Sin apuro", "{a} prefirió no casarse con {b} por ahora. Siguen de novios."],
+    ["💌 Una respuesta sincera", "{a} no aceptó casarse con {b}. Todavía son pareja."],
+    ["🫶 Cada decisión importa", "{a} decidió no casarse con {b}. Su noviazgo sigue."],
+    ["⏳ A su ritmo", "{a} prefirió esperar un poco más con {b}. 💞 Siguen juntos."],
+    ["🌙 La historia continúa", "{a} no aceptó la propuesta de matrimonio de {b}. Su noviazgo continúa."]
   ],
-
   terminar: [
-    ['🥀 No todas las historias son para siempre', '{a} decidió terminar su noviazgo con {b}.\n\n🤍 Ambos vuelven a estar solteros.'],
-    ['🍂 Un capítulo termina', '{a} puso fin a su relación con {b}. Que cada quien encuentre su propio camino.\n\n🤍 Ambos quedan solteros.'],
-    ['🤍 Hora de seguir', 'El noviazgo de {a} y {b} llegó a su fin por decisión de {a}.\n\nQue los buenos recuerdos permanezcan.'],
-    ['📖 Una página nueva', '{a} terminó la relación con {b}. Cada quien puede comenzar una historia diferente.\n\n🤍 Ambos quedan solteros.'],
-    ['🌙 Una despedida', '{a} decidió cerrar esta etapa con {b}. Que la despedida sea con respeto.\n\n🤍 Ambos vuelven a estar solteros.'],
-    ['🌱 Nuevos caminos', '{a} terminó su noviazgo con {b}.\n\n🤍 A partir de ahora, ambos quedan solteros.']
+    ["🥀 A veces toca soltar", "{a} decidió terminar su relación con {b}.\n\n🤍 Ambos vuelven a estar solteros."],
+    ["🍂 Un capítulo termina", "{a} puso fin a su noviazgo con {b}. Que cada quien encuentre su camino."],
+    ["🤍 Hora de seguir", "{a} terminó su relación con {b}. Ambos quedan solteros."],
+    ["📖 Una página nueva", "{a} decidió terminar el noviazgo con {b}. Ojalá les vaya lindo."],
+    ["🌙 Una despedida", "{a} cerró esta etapa con {b}. Que la despedida sea con respeto."],
+    ["🌱 Nuevos caminos", "{a} terminó su noviazgo con {b}. A partir de ahora, ambos quedan solteros."]
   ],
-
   divorciar: [
-    ['🥀 Un capítulo que termina', '{a} decidió finalizar su matrimonio con {b}.\n\n💑 Todavía siguen como novios.'],
-    ['💍 Los anillos descansan', '{a} puso fin al matrimonio con {b}.\n\n💞 Por ahora continúan de novios.'],
-    ['📖 Una etapa diferente', '{a} decidió divorciarse de {b}. Su matrimonio terminó, pero su noviazgo continúa.'],
-    ['🤍 Un nuevo capítulo', '{a} ya no quiere continuar el matrimonio con {b}.\n\n💑 Ambos siguen como novios.'],
-    ['🌙 Una decisión importante', '{a} terminó el matrimonio con {b}.\n\n💞 El noviazgo todavía sigue.'],
-    ['🍂 Un cambio de etapa', '{a} decidió dejar atrás su matrimonio con {b}.\n\n💑 Todavía son pareja.']
+    ["💍 Los anillos descansan", "{a} decidió terminar su matrimonio con {b}.\n\n💞 Todavía siguen de novios."],
+    ["🍂 Una etapa termina", "{a} puso fin al matrimonio con {b}. Por ahora continúan de novios."],
+    ["🤍 Un cambio", "{a} decidió divorciarse de {b}. Su noviazgo continúa."],
+    ["🌷 A su ritmo", "{a} dejó atrás el matrimonio con {b}. Ambos siguen como novios."],
+    ["🌙 Una decisión importante", "{a} decidió finalizar el matrimonio con {b}. Todavía son pareja."],
+    ["📖 Otro capítulo", "{a} y {b} dejan atrás el matrimonio por decisión de {a}. Siguen de novios."]
   ],
-
-  // 🔔 PRIMER AVISO AL CUMPLIR 72 HORAS
-
   aviso: [
-    ['💍 ¡Ya pueden casarse!', '{a} ❤️ {b}\n\n¡Ya pasaron {dias} días desde que empezó su noviazgo! Si quieren dar el siguiente paso, llegó el momento.'],
-    ['💐 Cupido trae buenas noticias', '{a} y {b}, ya cumplieron los {dias} días de noviazgo. ¡Ahora pueden organizar su boda si les apetece!'],
-    ['🧉 ¿Habrá boda?', '{a} ❤️ {b}\n\nYa pasaron {dias} días de novios. ¡Cupido tiene listo el confeti, si ustedes quieren!'],
-    ['🌷 Una nueva posibilidad', '{a} y {b}, después de {dias} días de noviazgo ya pueden casarse. No hay apuro: disfruten su historia.'],
-    ['🎊 Su historia sigue', '{a} ❤️ {b}\n\n¡Se cumplieron los {dias} días! ¿Seguimos de novios o preparamos una boda? Ustedes eligen.'],
-    ['💌 Una invitación especial', '{a} y {b}, ya pueden dar el siguiente paso después de {dias} días de noviazgo. ¡Todo a su tiempo!']
+    ["💍 ¡Ya pueden casarse!", "{a} ❤️ {b}\n\nYa pasaron {dias} días de noviazgo. Si quieren dar el siguiente paso, pueden hacerlo."],
+    ["🌷 Todo a su tiempo", "{a} y {b}, ¡ya cumplieron los {dias} días juntos! Si les nace, pueden casarse."],
+    ["🧉 ¿Habrá boda?", "{a} ❤️ {b}\n\nYa pueden casarse. ¿O seguimos de novios? Ustedes eligen."],
+    ["💌 Una etapa nueva", "{a} y {b}, después de {dias} días juntos pueden dar el siguiente paso cuando quieran."],
+    ["✨ Qué linda historia", "{a} ❤️ {b}\n\n¡Ya pueden casarse! Disfruten su historia sin apuros."],
+    ["🥂 ¿Se viene un brindis?", "{a} y {b}, ya llegó el momento en que pueden casarse, si les apetece."]
   ]
 }
-
-// ============================================================
-// ☀️🌙 RECORDATORIOS DIARIOS DE MATRIMONIO
-// ============================================================
 
 const RECORDATORIOS = {
-
-  // ☀️ 12:00 — HORA URUGUAYA
-
   mediodia: [
-    [
-      '💍 ¡Tenemos una boda pendiente!',
-      '{a} ❤️ {b}\n\nYa cumplieron los {dias} días de noviazgo. ¿Cuándo nos invitan a la boda? 🥹'
-    ],
-    [
-      '💐 Noticias de Cupido',
-      '{a} y {b}, ¡ya pueden casarse! Si les dan ganas, los anillos los esperan.'
-    ],
-    [
-      '🧉 Mate y planes de boda',
-      '{a} ❤️ {b}\n\nCupido puso la pava. ¿Charlamos sobre esa boda? Sin apuros, ustedes eligen.'
-    ],
-    [
-      '🌷 Una tarde especial',
-      '{a} y {b}, ya pasó el tiempo de espera. Si quieren, pueden empezar un nuevo capítulo.'
-    ]
+    ["🧉 Entre mates y chismes", "{a} y {b}, ¿para cuándo esos anillos? Sin apuro. 🤭"],
+    ["💍 ¿Habrá boda?", "{a} ❤️ {b}\n\nSi tienen ganas de dar el siguiente paso, ya pueden."],
+    ["🌷 Una tarde linda", "{a} y {b}, disfruten de su noviazgo. Si quieren casarse, ya pueden hacerlo."],
+    ["💐 Una pregunta de mediodía", "{a} y {b}, ¿se viene una boda o seguimos de novios? Ustedes deciden."]
   ],
-
-  // 🌙 20:00 — HORA URUGUAYA
-
   noche: [
-    [
-      '👀 ¡Cupido sigue esperando!',
-      '{a} y {b}, los anillos están listos y los invitados quieren torta. 😂💍\n\n¿Habrá boda esta noche?'
-    ],
-    [
-      '🌙 Buenas noches, parejita',
-      '{a} ❤️ {b}\n\nSi tienen ganas de dar el siguiente paso, las estrellas y Cupido están de testigos.'
-    ],
-    [
-      '🎂 ¿Quién trae la torta?',
-      '{a} y {b}, Cupido ya tiene el confeti. Solo falta que ustedes quieran celebrar.'
-    ],
-    [
-      '✨ Una noche de película',
-      '{a} ❤️ {b}\n\nEl próximo capítulo podría tener boda... o más noviazgo. ¡Ustedes deciden!'
-    ]
+    ["🌙 Buenas noches, tortolitos", "{a} y {b}, si algún día quieren dar el siguiente paso, acá está la opción."],
+    ["✨ A su ritmo", "{a} ❤️ {b}\n\nQue descansen. El próximo capítulo lo escriben ustedes."],
+    ["🎂 ¿Quién trae la torta?", "{a} y {b}, si hay boda algún día, que no falte la torta. 🤭"],
+    ["💗 Una noche bonita", "{a} ❤️ {b}\n\nDisfruten lo que tienen. Si les nace, pueden casarse."]
   ]
 }
 
-// ============================================================
-// 💗 FRASES ROMÁNTICAS
-// ============================================================
 
-const FRASES_AMOR = [
-  'Los pequeños detalles también cuentan.',
-  'Que nunca les falten motivos para sonreír.',
-  'Ojalá sigan eligiéndose todos los días.',
-  'Qué lindo compartir un ratito así.',
-  'Una página más de su historia. 📖',
-  'Las mejores cosas a veces son las más simples.',
-  'Un poco de cariño hace bien al día.',
-  'Que sigan encontrando momentos para reírse juntos.',
-  'El cariño se demuestra de muchas maneras.',
-  'Que el respeto siempre vaya de la mano del amor.',
-  'A veces basta con estar ahí.',
-  'El amor también tiene sentido del humor. 🤭'
-]
-
-// ============================================================
-// 😂 ALERTAS PARA NOVIOS
-// ============================================================
-
+// Avisos breves con picardía, sin revelar a una tercera persona.
 const TITULOS_NOVIOS = [
-  '👀 Cupido trae novedades',
-  '🍿 ¡Se armó la novela!',
-  '💘 Una flecha fuera de rumbo',
-  '🧉 Pausa para el chisme',
-  '😂 Cupido pide un minuto',
-  '🎬 Escena eliminada',
-  '🌷 Corazones ocupados',
-  '📬 Mensaje de Cupido',
-  '💌 Una pausa romántica',
-  '🎭 Giro inesperado de guion'
+  '👀 ¡Epa, epa!', '🤭 Ojo ahí', '🍿 Se viene el chisme', '💌 Corazón ocupado',
+  '😅 Un segundo', '💞 Primero lo primero', '🧉 Pausa para el mate'
 ]
-
-// ============================================================
-// 💍 ALERTAS PARA CASADOS
-// ============================================================
-
 const TITULOS_CASADOS = [
-  '💍 ¡Ojo con el anillo!',
-  '💒 Cupido se acordó de la boda',
-  '🍿 Escena matrimonial',
-  '🎬 La secuela tendrá que esperar',
-  '💐 Se suspende el ramo',
-  '🧉 Pausa en la luna de miel',
-  '😂 Cupido llegó con el álbum de boda',
-  '🌙 Un giro en la historia',
-  '💍 Los anillos siguen puestos',
-  '📬 Cupido trae una aclaración'
+  '💍 ¡Ojo con el anillo!', '🤭 Epa, despacito', '💐 Un segundo',
+  '👀 Hasta acá llegamos', '🍿 Pausa matrimonial', '💍 Los anillos siguen puestos'
 ]
-
 const FRASES_ALERTA = [
-  'Cupido necesita un mate después de esto. 🧉',
-  'El guion tomó un giro inesperado. 🎬',
-  'Los pochoclos pueden esperar. 🍿',
-  'Hasta la flecha se quedó confundida. 🏹',
-  'Cupido se equivocó de dirección. 🤭',
-  'La comedia romántica sigue mañana.',
-  'Tranqui, no hace falta armar una novela.',
-  'Cupido decidió cambiar de escena.',
-  'El director pidió cortar la escena. 🎬',
-  'La flecha vuelve al carcaj.',
-  'Un recreíto para Cupido.',
-  'La próxima escena será más tranquila.'
+  'No me armes una novela. 🍿', 'Tranqui, cada cosa a su tiempo.',
+  'Primero el corazón, después los detalles.', 'Sin vueltas, respetemos las parejas.',
+  'Que no se arme el chisme. 🤭', 'Mejor dejar las cosas claras.'
 ]
-
 const FRASES_CASADOS = [
-  'El álbum de la boda sigue en su lugar. 📸',
-  'Cupido todavía está juntando el confeti.',
-  'La luna de miel no necesita capítulos extras.',
-  'La torta de boda no se comparte con el drama. 🎂',
-  'Cupido va a guardar las flechas por hoy.',
-  'El anillo hizo su aparición estelar.',
-  'Se cancela la escena, no la boda.',
-  'Cupido pidió volver al capítulo anterior.',
-  'El ramo vuelve al florero. 💐',
-  'El próximo brindis será sin sobresaltos.',
-  'Que nadie se olvide del mate.',
-  'El guion de la boda sigue igual.'
+  'Que no se nos pierdan los anillos. 🤭', 'La torta puede esperar.',
+  'Primero resolvamos lo importante.', 'El ramo se queda en el florero.',
+  'Mejor sin tanto drama, ¿no?', 'No hace falta otro capítulo de novela.'
 ]
 
-// ============================================================
-// 🎲 MENSAJES ALEATORIOS SIN REPETICIÓN INMEDIATA
-// ============================================================
-
-
-// ============================================================
-// 💌 RESPUESTAS, IDENTIDADES VISIBLES Y PRIVACIDAD
-// ============================================================
 function variar(lista, key) {
   if (!Array.isArray(lista) || !lista.length) return ''
   if (!CONFIG.frasesAleatorias || lista.length < 2) return lista[0]
@@ -1028,7 +891,7 @@ async function sendSafe(conn, chat, data) {
   return ok===true
 }
 async function enviar(conn, chat, title, body, ids = []) {
-  const text = '*' + title + '*\n\n' + body
+  const text = title ? '*'+title+'*\n\n'+body : body
   return sendSafe(conn,chat,{text,mentions:visibleMentions(text,ids)})
 }
 function privacidad(ids, field, perfil) {
@@ -1105,50 +968,85 @@ function limpiarCaducadas(db,now) {
 const require = createRequire(import.meta.url)
 let fuentes = false
 let emojiDisponible = false
+let fuenteTexto = 'sans-serif', fuenteNegrita = 'sans-serif', fuenteEmoji = ''
 function registrarFuentes(canvas) {
   if(fuentes)return
   fuentes=true
-  for(const peso of ['400','700']){
-    try{canvas.GlobalFonts?.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-'+peso+'-normal.woff2'),'Love Roboto')}catch{}
+  const fonts=canvas.GlobalFonts
+  if(!fonts)return
+  function registrar(file,alias) {
+    try {return Boolean(fs.existsSync(file)&&fonts.registerFromPath(path.resolve(file),alias))}catch{return false}
   }
+  const familias=()=>{
+    try{
+      let f=fonts.families
+      if(Buffer.isBuffer(f)||typeof f==='string')f=JSON.parse(String(f))
+      return Array.isArray(f)?f.map(x=>x.family).filter(Boolean):[]
+    }catch{return []}
+  }
+  function registrarTexto(peso,alias,alternativas) {
+    try{
+      const file=require.resolve('@fontsource/roboto/files/roboto-latin-'+peso+'-normal.woff2')
+      if(registrar(file,alias))return alias
+    }catch{}
+    for(const file of alternativas)if(registrar(file,alias))return alias
+    const names=familias()
+    return ['Roboto','DejaVu Sans','Liberation Sans','Arial','Noto Sans'].find(f=>names.includes(f))||'sans-serif'
+  }
+  fuenteTexto=registrarTexto('400','Love Regular',[
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf'
+  ])
+  fuenteNegrita=registrarTexto('700','Love Bold',[
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+    '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf'
+  ])
   const posibles=[
     'NotoColorEmoji.ttf','NotoColorEmoji9.ttf','notocoloremoji9.ttf',
-    'fonts/NotoColorEmoji.ttf','fonts/NotoColorEmoji9.ttf',
+    'fonts/NotoColorEmoji.ttf','fonts/NotoColorEmoji9.ttf','fonts/notocoloremoji9.ttf',
     'src/fonts/NotoColorEmoji.ttf','src/NotoColorEmoji.ttf','lib/NotoColorEmoji.ttf',
     '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
   ]
   for(const file of posibles){
-    try{
-      if(fs.existsSync(file)&&canvas.GlobalFonts?.registerFromPath(path.resolve(file),'Hermandad Emoji')){
-        emojiDisponible=true;break
-      }
-    }catch{}
+    if(registrar(file,'Love Emoji')){fuenteEmoji='Love Emoji';break}
   }
-  if(!emojiDisponible){
-    try{emojiDisponible=/Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(canvas.GlobalFonts?.families||''))}catch{}
-  }
+  if(!fuenteEmoji)fuenteEmoji=['Noto Color Emoji','Segoe UI Emoji','Apple Color Emoji'].find(x=>familias().includes(x))||''
+  emojiDisponible=Boolean(fuenteEmoji)
 }
 function textoCanvas(value) {
   const str=String(value??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim()
-  // El texto de WhatsApp conserva todos los emojis. En imágenes sin una
-  // fuente emoji instalada, evitamos los cuadrados de reemplazo.
   return emojiDisponible?str:(str.replace(emojiRegex(),'').trim()||'Usuario')
 }
+// No use una fuente emoji para texto normal: algunos builds de Canvas
+// eligen esa fuente para toda la frase y desaparecen las letras.
+const segmentadorTarjeta=new Intl.Segmenter('es',{granularity:'grapheme'})
 function textfit(ctx,value,x,y,max,size,color,weight='400',align='left') {
-  const str = textoCanvas(value)
-  ctx.textAlign=align
-  ctx.textBaseline='middle'
-  ctx.fillStyle=color
-  let n=size
-  ctx.font=weight+' '+n+'px "Love Roboto", "Hermandad Emoji", "Noto Color Emoji", sans-serif'
-  while(n>15 && ctx.measureText(str).width>max){n--;ctx.font=weight+' '+n+'px "Love Roboto", "Hermandad Emoji", "Noto Color Emoji", sans-serif'}
-  let text=str
-  if(ctx.measureText(text).width>max){
-    const chars=[...new Intl.Segmenter('es',{granularity:'grapheme'}).segment(text)].map(s=>s.segment)
-    while(chars.length && ctx.measureText(chars.join('')+'…').width>max) chars.pop()
-    text=chars.join('')+'…'
+  const str=textoCanvas(value)
+  const parts=[...segmentadorTarjeta.segment(str)].map(s=>s.segment)
+  function runs(chars,n) {
+    const out=[]
+    for(const t of chars){
+      const emoji=emojiDisponible&&emojiRegex().test(t)
+      const family=emoji?fuenteEmoji:(weight==='700'?fuenteNegrita:fuenteTexto)
+      const font=(emoji?'400':weight)+' '+n+'px '+(family==='sans-serif'?family:'"'+family+'"')
+      if(out.length&&out.at(-1).font===font)out.at(-1).text+=t
+      else out.push({font,text:t})
+    }
+    let total=0
+    for(const r of out){ctx.font=r.font;r.width=ctx.measureText(r.text).width;total+=r.width}
+    return {out,total}
   }
-  ctx.fillText(text,x,y)
+  let n=size,chars=parts.slice(),layout=runs(chars,n)
+  while(n>15&&layout.total>max){n--;layout=runs(chars,n)}
+  if(layout.total>max){
+    while(chars.length&&runs([...chars,'…'],n).total>max)chars.pop()
+    layout=runs([...chars,'…'],n)
+  }
+  ctx.textBaseline='middle'
+  ctx.textAlign='left'
+  ctx.fillStyle=color
+  let offset=x-(align==='center'?layout.total/2:align==='right'?layout.total:0)
+  for(const r of layout.out){ctx.font=r.font;ctx.fillText(r.text,offset,y);offset+=r.width}
 }
 function rounded(ctx,x,y,w,h,r,color) {
   ctx.beginPath()
@@ -1199,11 +1097,11 @@ function avatar(ctx,img,x,y,name,accent) {
   const radius=91
   ctx.save()
   ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.clip()
-  ctx.fillStyle='#472B43';ctx.fillRect(x-radius,y-radius,radius*2,radius*2)
+  ctx.fillStyle='#EED9DC';ctx.fillRect(x-radius,y-radius,radius*2,radius*2)
   if(img)ctx.drawImage(img,x-radius,y-radius,radius*2,radius*2)
   else {
     const initials=[...name.trim().split(/\s+/).slice(0,2)].map(v=>[...v][0]||'').join('').toUpperCase()||'U'
-    textfit(ctx,initials,x,y,155,62,'#FFE2EC','700','center')
+    textfit(ctx,initials,x,y,155,62,'#80344D','700','center')
   }
   ctx.restore()
   ctx.strokeStyle=accent;ctx.lineWidth=5;ctx.beginPath();ctx.arc(x,y,radius+4,0,Math.PI*2);ctx.stroke()
@@ -1218,42 +1116,42 @@ async function tarjeta(conn,db,r,a,b,stats,photoA=false,photoB=false) {
     photoB?null:foto(conn,b,clavesRegistro(db,[r.b]).ids,canvas)
   ])
   const surface=canvas.createCanvas(1000,1080),ctx=surface.getContext('2d')
-  const accent=r.casados?'#F5CA80':'#F2A6CA'
+  const accent=r.casados?'#96651F':'#A33E60'
   const bg=ctx.createLinearGradient(0,0,1000,1080)
-  bg.addColorStop(0,'#1B142B');bg.addColorStop(.55,'#322033');bg.addColorStop(1,'#1D1527')
+  bg.addColorStop(0,'#FFF9F5');bg.addColorStop(.55,'#FCEFF1');bg.addColorStop(1,'#FFF6EF')
   ctx.fillStyle=bg;ctx.fillRect(0,0,1000,1080)
-  ctx.strokeStyle='#6B415F';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(24,24,952,1032,28);ctx.stroke()
-  textfit(ctx,'WHATSAPP-BOT',500,61,850,24,accent,'700','center')
-  textfit(ctx,'NUESTRA HISTORIA',500,112,870,47,'#FFF2F8','700','center')
+  ctx.strokeStyle='#E5C7CB';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(24,24,952,1032,28);ctx.stroke()
+  textfit(ctx,'Juntos, a su manera',500,61,850,24,accent,'400','center')
+  textfit(ctx,'Nuestra historia',500,112,870,47,'#422638','700','center')
   avatar(ctx,fa,300,247,na,accent);avatar(ctx,fb,700,247,nb,accent)
   // Corazón vectorial dibujado directamente, no depende de fuentes emoji.
   ctx.save();ctx.translate(500,248);ctx.fillStyle=accent;ctx.beginPath()
   ctx.moveTo(0,24);ctx.bezierCurveTo(-80,-23,-32,-60,0,-27);ctx.bezierCurveTo(32,-60,80,-23,0,24);ctx.fill();ctx.restore()
-  textfit(ctx,na,300,365,380,32,'#FFFFFF','700','center')
-  textfit(ctx,nb,700,365,380,32,'#FFFFFF','700','center')
-  rounded(ctx,240,408,520,54,27,'#58364F')
+  textfit(ctx,na,300,365,380,32,'#422638','700','center')
+  textfit(ctx,nb,700,365,380,32,'#422638','700','center')
+  rounded(ctx,240,408,520,54,27,'#F0DADD')
   textfit(ctx,(r.casados?'CASADOS':'NOVIOS')+'  ·  '+stats.nivel.titulo.replace(/^\S+\s+/,''),500,435,485,25,accent,'700','center')
   const values=[
-    ['DÍAS JUNTOS',stats.dias===null?'Sin fecha':stats.dias],
-    ['PUNTOS DE AMOR',stats.amor.toLocaleString('es-UY')],
-    ['INTERACCIONES',stats.act.toLocaleString('es-UY')],
-    ['RACHA ACTIVA',stats.racha+(stats.racha===1?' día':' días')]
+    ['Tiempo juntos (días)',stats.dias===null?'Sin fecha':stats.dias],
+    ['Puntos de amor',stats.amor.toLocaleString('es-UY')],
+    ['Detalles juntos',stats.act.toLocaleString('es-UY')],
+    ['Racha activa',stats.racha+(stats.racha===1?' día':' días')]
   ]
   values.forEach(([label,val],i)=>{
     const x=65+(i%2)*450,y=492+Math.floor(i/2)*132
-    rounded(ctx,x,y,420,112,19,'#402B46')
+    rounded(ctx,x,y,420,112,19,'#FFFDFC')
     textfit(ctx,label,x+23,y+27,374,20,accent,'700')
-    textfit(ctx,val,x+23,y+73,374,38,'#FFF5FA','700')
+    textfit(ctx,val,x+23,y+73,374,38,'#422638','700')
   })
-  rounded(ctx,65,765,870,142,20,'#402B46')
+  rounded(ctx,65,765,870,142,20,'#FFFDFC')
   const next=stats.nivel.siguiente
-  textfit(ctx,next?'PRÓXIMO RANGO: '+next[1].replace(/^\S+\s+/,''):'RANGO MÁXIMO ALCANZADO',90,798,820,23,accent,'700')
-  rounded(ctx,90,830,820,19,9,'#2A2030')
+  textfit(ctx,next?'Próximo nivel: '+next[1].replace(/^\S+\s+/,''):'¡Nivel máximo!',90,798,820,23,accent,'700')
+  rounded(ctx,90,830,820,19,9,'#F0DADD')
   const w=820*stats.nivel.progreso
   if(w>0)rounded(ctx,90,830,w,19,Math.min(9,w/2),accent)
-  textfit(ctx,next?'Faltan '+Math.max(0,next[0]-stats.amor).toLocaleString('es-UY')+' puntos':'¡Una historia inolvidable!',90,879,820,22,'#F9E4EE')
-  textfit(ctx,'Desde '+fechaTexto(stats.fecha)+'  ·  '+stats.logros.length+(stats.logros.length===1?' logro':' logros'),500,955,850,24,'#EAC7D9','700','center')
-  textfit(ctx,'Cada detalle escribe una página de su historia.',500,1014,850,24,'#D1ACBF','400','center')
+  textfit(ctx,next?'Faltan '+Math.max(0,next[0]-stats.amor).toLocaleString('es-UY')+' puntos':'¡Una historia inolvidable!',90,879,820,22,'#66424E')
+  textfit(ctx,'Desde '+fechaTexto(stats.fecha)+'  ·  '+stats.logros.length+(stats.logros.length===1?' logro':' logros'),500,955,850,24,'#66424E','700','center')
+  textfit(ctx,'Cada detalle escribe una página de su historia.',500,1014,850,24,'#805D6A','400','center')
   return surface.toBuffer('image/png')
 }
 
@@ -1345,15 +1243,15 @@ async function reservarAviso(c,members){
     let title,body
     if(turno){
       const h=escena(turno.inicial?HISTORIAS.aviso:RECORDATORIOS[turno.turno],c.group+':aviso:'+turno.turno,tagGlobal(a),tagGlobal(b))
-      title=h.titulo;body=h.cuerpo+'\n\n💐 *.casarse* — Proponer matrimonio'
+      title=h.titulo;body=h.cuerpo+'\n\n💍 *.casarse* si quieren dar ese paso'
       turno.hechos.add(turno.turno)
       for(const u of [r.u,r.v])Object.assign(u,{avisoCasarseEnviado:true,avisoCasarseEnviadoEn:now,avisosCasarseDia:turno.dia,avisosCasarseTurnos:[...turno.hechos]})
     }else{
-      title='💞 ¡Feliz aniversario!'
+      title='💗 Un día especial'
       body=tagGlobal(a)+' ❤️ '+tagGlobal(b)
     }
     if(aniv){
-      body+='\n\n🎉 Hoy cumplen '+aniv+' juntos. ¡Que sigan sumando buenos recuerdos!'
+      body+='\n\n💗 Hoy cumplen '+aniv+' juntos. ¡Que sigan compartiendo momentos lindos!'
       for(const u of [r.u,r.v])u.aniversarioAvisado=hoy.dia
     }
     // Persistir el intento antes del envío, como en V3.2.
@@ -1444,7 +1342,7 @@ function activarReloj(conn) {
 const COMMANDS=['pareja','aceptar','rechazar','terminar','casarse','casarlos','si','no','divorciar',
   'relacion','amor','besar','abrazar','flores','regalo','cita','listapareja','clearship','menuparejas']
 const ACTIONS=Object.keys(ACCIONES).filter(x=>x!=='pareja')
-const NO_CHANGE='No se modificó ninguna relación.'
+const NO_CHANGE='Tu relación sigue igual.'
 async function responderPropuesta(conn,chat,db,destino,tipo,token,title,body,ids){
   const text='*'+title+'*\n\n'+body
   const receipt=await limitado(()=>conn.sendMessage(chat,{text,mentions:visibleMentions(text,ids)}),12000)
@@ -1480,15 +1378,15 @@ async function ejecutar(m,extra,preflight) {
   const command=String(extra.command||'').toLowerCase()
   const prefix=extra.usedPrefix||'.'
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
-  const reply=(txt)=>()=>enviar(conn,m.chat,'💞 Cupido',txt)
+  const reply=(txt)=>()=>enviar(conn,m.chat,'',txt)
   const {members,s:autorVerificado}=preflight
-  if(!autorVerificado.jid)return reply('No pude identificarte.')
+  if(!autorVerificado.jid)return reply('No pude reconocerte. Intentá de nuevo.')
   const dueños=propietarios()
   // Privilegios sólo a partir de los datos del mensaje y metadatos, no el grafo social.
   const ownerDirecto=autorVerificado.ids.some(id=>dueños.includes(id))
   const owner=ownerDirecto||extra.isOwner===true||extra.isROwner===true
-  if(['casarlos','listapareja','clearship'].includes(command)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
-  if(command==='casarlos'&&!ownerDirecto)return reply('🔒 No pude verificar tu identidad con la configuración de dueños.')
+  if(['casarlos','listapareja','clearship'].includes(command)&&!owner)return reply('🔒 No tenés permiso para usar este comando.')
+  if(command==='casarlos'&&!ownerDirecto)return reply('🔒 No pude confirmar que tengas permiso.')
 
   const db=await leerParejas(), original=JSON.stringify(db), now=Date.now()
   const s=await identidadSocial(conn,members,db,autorVerificado.ids)
@@ -1512,17 +1410,17 @@ async function ejecutar(m,extra,preflight) {
     return ()=>responderPropuesta(conn,m.chat,db,b,kind,token,h.titulo,h.cuerpo+'\n\n'+detail,ids)
   }
   if(command==='menuparejas')return reply(
-    '💌 *NOVIAZGO*\n'+prefix+'pareja @usuario\n'+prefix+'aceptar · '+prefix+'rechazar\n'+prefix+'relacion · '+prefix+'terminar\n\n'+
-    '💍 *MATRIMONIO*\n'+prefix+'casarse · '+prefix+'si · '+prefix+'no\n'+prefix+'divorciar\n\n'+
-    '💕 *DETALLES DE AMOR*\n'+ACTIONS.map(x=>prefix+x+' @usuario').join('\n')+
+    '💞 *Nuestra historia*\n\n💌 *Noviazgo*\n'+prefix+'pareja @usuario\n'+prefix+'aceptar · '+prefix+'rechazar\n'+prefix+'relacion · '+prefix+'terminar\n\n'+
+    '💍 *Matrimonio*\n'+prefix+'casarse · '+prefix+'si · '+prefix+'no\n'+prefix+'divorciar\n\n'+
+    '💕 *Detalles de amor*\n'+ACTIONS.map(x=>prefix+x+' @usuario').join('\n')+
     '\n\n📌 También podés citar un mensaje.\n📄 '+prefix+'relacion texto — sin imagen.'+
-    (owner?'\n\n👑 *ADMINISTRACIÓN*\n'+prefix+'casarlos @usuario1 @usuario2\n'+prefix+'listapareja\n'+prefix+'clearship confirmar':''))
+    (owner?'\n\n🔑 *Administración*\n'+prefix+'casarlos @usuario1 @usuario2\n'+prefix+'listapareja\n'+prefix+'clearship confirmar':''))
   if(command==='clearship'){
-    if(text.toLowerCase()!=='confirmar')return reply('⚠️ Reinicia todas las parejas. Para confirmar, usá *'+prefix+'clearship confirmar*.')
+    if(text.toLowerCase()!=='confirmar')return reply('⚠️ Todas las parejas volverán a estar solteras. Si querés continuar, usá *'+prefix+'clearship confirmar*.')
     const n=Object.values(db).filter(u=>u.pareja).length
     for(const u of Object.values(db))reset(u)
     await guardarDB(db)
-    return reply('🧹 Relaciones reiniciadas.\nRegistros activos antes del reinicio: '+n+'\n💾 Copia anterior guardada.')
+    return reply('🤍 Se reiniciaron todas las relaciones.\nPersonas que tenían pareja: '+n)
   }
   if(command==='listapareja'){
     const pairs=new Set(),rows=[]
@@ -1557,11 +1455,11 @@ async function ejecutar(m,extra,preflight) {
           relacion:r, ids:[a,b],
           text:'*'+(rows.length+1)+'.* '+tagGlobal(a)+' ❤️ '+tagGlobal(b)+'\n'+
             (r.casados?'💍 Casados':'💑 Novios')+' · '+st.amor+' puntos · '+
-            (st.dias===null?'Fecha no registrada':st.dias+' días')+'\n'+st.nivel.titulo
+            (st.dias===null?'Sin fecha':st.dias+' días')+'\n'+st.nivel.titulo
         })
       }catch(e){dudosas++;log('lista de parejas',e)}
     }
-    const summary='💑 Novios: '+novios+'\n💍 Casados: '+casados+'\n🔒 Relaciones privadas: '+privadas+'\n⚠️ Registros por verificar: '+dudosas
+    const summary='💑 Novios: '+novios+'\n💍 Casados: '+casados+'\n🔒 Relaciones privadas: '+privadas+(dudosas?'\nAlgunas relaciones no están disponibles ('+dudosas+').':'')
     // Un documento TXT no admite menciones individuales en su contenido.
     // Mantener el listado en texto y dividir solo si supera el tamaño previsto.
     const pages=[]
@@ -1582,9 +1480,9 @@ async function ejecutar(m,extra,preflight) {
         const part=pages[i]
         const perfil=await perfilFresco()
         if(!perfil.valido||part.rows.some(r=>parejaPrivada(db,r,perfil))){
-          return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+          return reply('🔒 Algunas relaciones ahora son privadas. Volvé a consultar.')()
         }
-        const title='💞 PAREJAS REGISTRADAS'+(pages.length>1?' · '+(i+1)+'/'+pages.length:'')
+        const title='💞 Parejas'+(pages.length>1?' · '+(i+1)+'/'+pages.length:'')
         // Los dos JID van en mentions aunque no sean participantes.
         // visibleMentions verifica que cada JID corresponda al @ visible.
         if(!await enviar(conn,m.chat,title,part.body,idsUnicos(part.ids)))return
@@ -1593,21 +1491,21 @@ async function ejecutar(m,extra,preflight) {
   }
 
   if(command==='casarlos'){
-    if(!members.length)return reply('No pude verificar la lista de participantes.')
+    if(!members.length)return reply('No pude saber quiénes están en el grupo. Intentá más tarde.')
     const ms=menciones(m)
     if(ms.length>2)return reply('Usá '+prefix+'casarlos @usuario1 @usuario2.')
     const a=await identidadSocial(conn,members,db,ms.length?refsMencion(m,0):citar(m))
     if(!a.miembro)return reply('Mencioná o citá a uno de los novios del grupo.')
     const ra=registro(db,a,false)
-    if(!ra.key)return reply('Esa persona no tiene pareja registrada.')
+    if(!ra.key)return reply('Esa persona todavía no tiene pareja.')
     recordar(db,ra.row,idsUnicos(ra.key,ra.ids,a.ids))
     const b=await identidadSocial(conn,members,db,ms.length===2?refsMencion(m,1):[ra.row.pareja])
-    if(!b.miembro)return reply('No pude verificar a los dos novios en el grupo.')
+    if(!b.miembro)return reply('No encuentro a los dos novios en este grupo.')
     const rb=registro(db,b,false)
-    if(!rb.key||ra.key===rb.key)return reply('Solo se puede casar a dos novios registrados.')
+    if(!rb.key||ra.key===rb.key)return reply('Primero tienen que ser novios.')
     recordar(db,rb.row,idsUnicos(rb.key,rb.ids,b.ids))
     const r=relacion(db,ra.key)
-    if(!r||r.b!==rb.key)return reply('Solo se puede casar a una pareja recíproca.')
+    if(!r||r.b!==rb.key)return reply('Tienen que ser pareja para casarse.')
     if(r.casados)return reply('💍 Ya están casados.')
     for(const u of [r.u,r.v]){u.estado='casados';u.matrimonioFecha=now;limpiarPropuestas(u)}
     evento(r,'Matrimonio',now);await guardarDB(db)
@@ -1624,13 +1522,13 @@ async function ejecutar(m,extra,preflight) {
     actual=relacionGrupo(db,sender,members)
   }
   if(command==='terminar'||command==='divorciar'){
-    if(!actual)return reply('💔 No tenés pareja registrada.')
+    if(!actual)return reply('💔 Todavía no tenés pareja.')
     const refs=refsObjetivo(m)
     if(refs.length){
       const chosen=await identidadSocial(conn,members,db,refs)
       const bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
       if(!intersecta(clavesRegistro(db,[actual.b]).ids,chosen.ids)&&
-        !(menciones(m).length===0&&(m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||intersecta(chosen.ids,bot.ids))))return reply('La mención o cita no corresponde a tu pareja.')
+        !(menciones(m).length===0&&(m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||intersecta(chosen.ids,bot.ids))))return reply('👀 Esa persona no es tu pareja.')
     }
     if(command==='terminar'&&actual.casados)return reply('💍 Primero usá *'+prefix+'divorciar*.')
     if(command==='divorciar'&&!actual.casados)return reply('No estás casado/a.')
@@ -1648,43 +1546,43 @@ async function ejecutar(m,extra,preflight) {
     if(!actual)return reply('💔 Todavía no tenés pareja.')
     // Guardar sólo las equivalencias comprobadas; los campos originales siguen intactos.
     if(JSON.stringify(db)!==original)await guardarDB(db)
-    if(parejaPrivada(db,actual))return reply('🔒 Los datos de esta relación son privados.')
+    if(parejaPrivada(db,actual))return reply('🔒 Esta historia es privada.')
     const st=datosRelacion(actual),n=st.nivel.siguiente
     const a=idOf(actual.a),b=idOf(actual.b)
     const body=[
       tagGlobal(a)+' ❤️ '+tagGlobal(b),
       actual.casados?'💍 *Casados*':'💑 *Novios*',
       '🏅 '+st.nivel.titulo,
-      '━━━━━━━━━━━━━━━━━━',
+      '',
       '📅 Desde: '+fechaTexto(st.fecha),
-      '⏳ Juntos: '+(st.fecha?tiempo(now-st.fecha):'No registrado'),
+      '⏳ Juntos: '+(st.fecha?tiempo(now-st.fecha):'Sin fecha'),
       ...(actual.casados?['💍 Matrimonio: '+fechaTexto(actual.u.matrimonioFecha||actual.v.matrimonioFecha)]:[]),
       '❤️ Amor: *'+st.amor.toLocaleString('es-UY')+' puntos*',
       '💬 Interacciones compartidas: '+st.act,
-      '• '+tagGlobal(a)+': '+st.personalA+' iniciadas\n• '+tagGlobal(b)+': '+st.personalB+' iniciadas',
+      '• '+tagGlobal(a)+': '+st.personalA+' detalles\n• '+tagGlobal(b)+': '+st.personalB+' detalles',
       '🔥 Racha: '+st.racha+' días · Récord: '+st.mejor,
       '🏆 Logros: '+(st.logros.length?st.logros.slice(-4).join(' · '):'Por desbloquear'),
       ...(n?['📈 '+n[1]+' — faltan '+Math.max(0,n[0]-st.amor)+' pts']:['👑 Rango máximo alcanzado']),
       ...(!actual.casados&&st.fecha?[(owner||now-st.fecha>=TRES_DIAS)?'💒 Ya pueden casarse.':'💍 Para casarse faltan: '+tiempo(TRES_DIAS-(now-st.fecha))]:[]),
       ...(st.historial.length?['\n📖 *Últimos momentos*',...st.historial.slice(-3).reverse().filter(e=>object(e)&&typeof e.tipo==='string').map(e=>'• '+fechaTexto(e.fecha)+' — '+e.tipo)]:[]),
-      '\n_Interacciones y rachas registradas desde la V3.0._'
+      '_Cada detalle cuenta._'
     ].join('\n')
     return async()=>{
       const antes=await perfilFresco()
-      if(parejaPrivada(db,actual,antes))return reply('🔒 Los datos de esta relación son privados.')()
+      if(parejaPrivada(db,actual,antes))return reply('🔒 Esta historia es privada.')()
       if(CONFIG.tarjetas&&!/^texto(?:\s|$)/i.test(text)){
         try{
           const photoA=privado(db,actual.a,'foto',antes),photoB=privado(db,actual.b,'foto',antes)
           const image=await tarjeta(conn,db,actual,a,b,st,photoA,photoB)
           const despues=await perfilFresco()
-          if(parejaPrivada(db,actual,despues))return reply('🔒 Los datos de esta relación son privados.')()
+          if(parejaPrivada(db,actual,despues))return reply('🔒 Esta historia es privada.')()
           if(image&&privado(db,actual.a,'foto',despues)===photoA&&privado(db,actual.b,'foto',despues)===photoB){
-            return sendSafe(conn,m.chat,{image,caption:'💞 *NUESTRA HISTORIA*\n\n'+body,mentions:visibleMentions(body,[a,b])})
+            return sendSafe(conn,m.chat,{image,caption:'💞 *Nuestra historia*\n\n'+body,mentions:visibleMentions(body,[a,b])})
           }
         }catch(e){log('tarjeta',e)}
       }
-      if(parejaPrivada(db,actual,await perfilFresco()))return reply('🔒 Los datos de esta relación son privados.')()
-      return enviar(conn,m.chat,'💞 NUESTRA HISTORIA',body,[a,b])
+      if(parejaPrivada(db,actual,await perfilFresco()))return reply('🔒 Esta historia es privada.')()
+      return enviar(conn,m.chat,'💞 Nuestra historia',body,[a,b])
     }
   }
   if(command==='pareja'||ACTIONS.includes(command)){
@@ -1692,7 +1590,7 @@ async function ejecutar(m,extra,preflight) {
     const who=refs.length?await identidadSocial(conn,members,db,refs):null
     if(!who?.miembro)return reply('Mencioná o citá a una persona que esté en este grupo.')
     if(intersecta(s.ids,who.ids))return reply('😂 Para esto necesitás otra persona.')
-    if(intersecta(who.ids,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid'))))return reply('🤖 Cupido no participa como pareja.')
+    if(intersecta(who.ids,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid'))))return reply('🤭 Elegí a otra persona.')
     const tr=registro(db,who,false)
     if(tr.row)recordar(db,tr.row,idsUnicos(tr.key,tr.ids,who.ids))
     const targetKey=tr.key
@@ -1704,8 +1602,10 @@ async function ejecutar(m,extra,preflight) {
       if(runtime.alerts.has(lock))return
       runtime.alerts.set(lock,true)
       // Un aviso breve, sin etiquetar innecesariamente a terceros.
-      const title=variar((actual?.casados||other?.casados)?TITULOS_CASADOS:TITULOS_NOVIOS,lock)
-      const body='💌 '+tagGlobal(s.jid)+' y '+tagGlobal(who.jid)+': esa acción no está disponible porque alguno ya tiene pareja.\n\n_'+variar(FRASES_ALERTA,lock+':frase')+'_'
+      const casados=Boolean(actual?.casados||other?.casados)
+      const title=variar(casados?TITULOS_CASADOS:TITULOS_NOVIOS,lock)
+      const a=tagGlobal(s.jid), b=tagGlobal(who.jid)
+      const body=a+' y '+b+', alguno de los dos ya tiene pareja.\n\n_'+variar(casados?FRASES_CASADOS:FRASES_ALERTA,lock+':frase')+'_'
       return ()=>enviar(conn,m.chat,title,body,[s.jid,who.jid])
     }
     if(command==='pareja'){
@@ -1714,25 +1614,25 @@ async function ejecutar(m,extra,preflight) {
       if(a.key===b.key)return reply('No podés enviarte una propuesta.')
       recordar(db,a.row,idsUnicos(a.key,a.ids,s.ids));recordar(db,b.row,idsUnicos(b.key,b.ids,who.ids))
       if(b.row.propuesta&&!expirada(b.row,'propuestaFecha',now)){
-        return reply('💌 Esa persona ya tiene una propuesta pendiente. Esperá su respuesta.')
+        return reply('💌 Esa persona ya tiene una propuesta. Dale tiempo para responder.')
       }
       // Una sola propuesta saliente activa por persona.
       for(const row of Object.values(db))if(row.propuesta&&intersecta(clavesRegistro(db,[row.propuesta]).ids,a.ids)&&!expirada(row,'propuestaFecha',now)){
-        return reply('Ya enviaste una propuesta. Esperá que la acepten, rechacen o venza.')
+        return reply('💌 Ya hiciste una propuesta. Esperá su respuesta.')
       }
       const token=randomUUID()
       Object.assign(b.row,{propuesta:a.key,propuestaFecha:now,propuestaGrupo:m.chat,propuestaId:token,propuestaMensajeId:null})
       await guardarDB(db)
-      return propuesta('propuesta',a.key,b.key,'propuesta',token,'💗 *'+prefix+'aceptar* — Sí, quiero\n🤍 *'+prefix+'rechazar* — No, gracias\n⏳ Válida durante 24 horas.')
+      return propuesta('propuesta',a.key,b.key,'propuesta',token,'💗 *'+prefix+'aceptar* — Sí, quiero\n🤍 *'+prefix+'rechazar* — No, gracias\n_Tenés 24 horas para responder._')
     }
-    if(!actual||actual.b!==targetKey)return reply('💞 Para usar '+prefix+command+' primero tienen que ser pareja.')
+    if(!actual||actual.b!==targetKey)return reply('💞 Ese detalle es para tu pareja. Primero tienen que ser novios.')
     const remaining=CONFIG.cooldownRomantico-(now-integer(actual.u.ultimoRomantico))
-    if(!owner&&remaining>0)return reply('⏳ Esperá '+Math.ceil(remaining/1000)+' segundos antes de otro detalle.')
+    if(!owner&&remaining>0)return reply('⏳ Un poquito de paciencia. Esperá '+Math.ceil(remaining/1000)+' s antes de otro detalle.')
     const stats=sumarAccion(actual,command,ACCIONES[command].puntos,now)
     await guardarDB(db)
     const h=escena(ESCENAS[command],m.chat+':'+command,tag(actual.a),tag(actual.b))
-    return responder(h.titulo,h.cuerpo+'\n\n❤️ Amor: +'+ACCIONES[command].puntos+
-      ' · Total: '+stats.amor+'\n💬 Interacciones: '+stats.act+
+    return responder(h.titulo,h.cuerpo+'\n\n❤️ +'+ACCIONES[command].puntos+' puntos · '+stats.amor+' acumulados' +
+      ' · '+stats.act+' detalles juntos'+
       (stats.ascenso?'\n🏅 Nuevo rango: '+stats.nivel.titulo:'')+
       (stats.nuevos.length?'\n🏆 '+stats.nuevos.join(' · '):''),[actual.a,actual.b])
   }
@@ -1743,10 +1643,10 @@ async function ejecutar(m,extra,preflight) {
     if(u.propuestaGrupo&&u.propuestaGrupo!==m.chat)return reply('Respondé en el grupo donde recibiste la propuesta.')
     const proposer=await identidadSocial(conn,members,db,[u.propuesta])
     const pr=registro(db,proposer,false)
-    if(!proposer.miembro||!pr.key||pr.key===sender)return reply('No pude verificar al autor de la propuesta en este grupo.')
+    if(!proposer.miembro||!pr.key||pr.key===sender)return reply('No encuentro a quien te hizo la propuesta en este grupo.')
     recordar(db,pr.row,idsUnicos(pr.key,pr.ids,proposer.ids))
     if(!await respuestaCorrecta(conn,m,members,db,pr.ids,u.propuestaMensajeId)){
-      return reply('Esa cita o mención no corresponde a la propuesta vigente. Citá su anuncio o mencioná al emisor.')
+      return reply('💌 Esa respuesta no corresponde a tu propuesta. Citá la propuesta o mencioná a quien te la hizo.')
     }
     if(command==='rechazar'){limpiarNoviazgo(u);await guardarDB(db);return historia('rechazar',sender,pr.key)}
     if(u.pareja||pr.row.pareja){limpiarNoviazgo(u);await guardarDB(db);return reply('Uno de los dos ya tiene pareja.')}
@@ -1756,13 +1656,13 @@ async function ejecutar(m,extra,preflight) {
       reset(row);row.pareja=ref;row.estado='novios';row.relacionFecha=now;row.grupoRelacion=m.chat
     }
     const r=relacion(db,sender);evento(r,'Inicio del noviazgo',now);await guardarDB(db)
-    return historia('aceptar',sender,pr.key,'💍 En '+CONFIG.diasMatrimonio+' días podrán casarse.')
+    return historia('aceptar',sender,pr.key,'💍 En '+CONFIG.diasMatrimonio+' días podrán casarse, si quieren.')
   }
   if(command==='casarse'){
     if(!actual)return reply('Primero necesitás tener pareja.')
     if(actual.casados)return reply('💍 Ya están casados.')
     const date=timestamp(actual.u.relacionFecha)||timestamp(actual.v.relacionFecha)
-    if(!date)return reply('No pude encontrar la fecha del noviazgo.')
+    if(!date)return reply('No pude encontrar cuándo empezó su noviazgo.')
     if(!owner&&now-date<TRES_DIAS)return reply('💍 Para casarse faltan: '+tiempo(TRES_DIAS-(now-date)))
     const member=participante(members,clavesRegistro(db,[actual.b]).ids)
     if(!member)return reply('Tu pareja debe estar en este grupo para recibir la propuesta.')
@@ -1771,15 +1671,15 @@ async function ejecutar(m,extra,preflight) {
       const chosen=await identidadSocial(conn,members,db,refs)
       const bot=await identidad(conn,members,idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid')))
       if(!intersecta(chosen.ids,clavesRegistro(db,[actual.b]).ids)&&
-        !(menciones(m).length===0&&(m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||intersecta(chosen.ids,bot.ids))))return reply('La cita o mención no corresponde a tu pareja.')
+        !(menciones(m).length===0&&(m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||intersecta(chosen.ids,bot.ids))))return reply('👀 Esa persona no es tu pareja.')
     }
     const b=actual.v
     if(actual.u.propuestaMatrimonio&&!expirada(actual.u,'propuestaMatrimonioFecha',now))return reply('Ya recibiste una propuesta. Respondé con '+prefix+'si o '+prefix+'no.')
-    if(b.propuestaMatrimonio&&!expirada(b,'propuestaMatrimonioFecha',now))return reply('Ya existe una propuesta de matrimonio pendiente.')
+    if(b.propuestaMatrimonio&&!expirada(b,'propuestaMatrimonioFecha',now))return reply('💍 Ya hay una propuesta de matrimonio esperando respuesta.')
     const token=randomUUID()
     Object.assign(b,{propuestaMatrimonio:sender,propuestaMatrimonioFecha:now,propuestaMatrimonioGrupo:m.chat,propuestaMatrimonioId:token,propuestaMatrimonioMensajeId:null})
     await guardarDB(db)
-    return propuesta('casarse',sender,actual.b,'propuestaMatrimonio',token,'❤️ *'+prefix+'si* — Sí, acepto\n🤍 *'+prefix+'no* — No, gracias\n⏳ Válida durante 24 horas.')
+    return propuesta('casarse',sender,actual.b,'propuestaMatrimonio',token,'❤️ *'+prefix+'si* — Sí, acepto\n🤍 *'+prefix+'no* — No, gracias\n_Tenés 24 horas para responder._')
   }
   if(command==='si'||command==='no'){
     if(!sender||!db[sender].propuestaMatrimonio)return reply('💍 No tenés propuestas de matrimonio pendientes.')
@@ -1787,10 +1687,10 @@ async function ejecutar(m,extra,preflight) {
     if(expirada(u,'propuestaMatrimonioFecha',now)){limpiarMatrimonio(u);await guardarDB(db);return reply('⏳ La propuesta venció.')}
     if(u.propuestaMatrimonioGrupo&&u.propuestaMatrimonioGrupo!==m.chat)return reply('Respondé donde recibiste la propuesta.')
     if(!actual||actual.casados||!destinatarioCoincide(clavesRegistro(db,[actual.b]),u.propuestaMatrimonio)){
-      limpiarMatrimonio(u);await guardarDB(db);return reply('Esa propuesta ya no es válida.')
+      limpiarMatrimonio(u);await guardarDB(db);return reply('🤍 Esa propuesta ya no está disponible.')
     }
     if(!await respuestaCorrecta(conn,m,members,db,clavesRegistro(db,[actual.b]).ids,u.propuestaMatrimonioMensajeId)){
-      return reply('Esa cita o mención no corresponde a la propuesta de matrimonio vigente.')
+      return reply('💍 Esa respuesta no corresponde a tu propuesta de matrimonio.')
     }
     if(command==='no'){limpiarMatrimonio(u);await guardarDB(db);return historia('no',sender,actual.b)}
     for(const row of [actual.u,actual.v]){row.estado='casados';row.matrimonioFecha=now;limpiarPropuestas(row)}
@@ -1832,9 +1732,9 @@ const handler=async(m,extra={})=>{
     const detail=String(e?.message||'')
     const identity=/identidad|duplicados|recíproca|contradictoria/i.test(detail)
     const message=/duplicados/i.test(detail)
-      ? 'Encontré dos registros PN/LID para una identidad. No los fusioné para evitar perder una relación. '+NO_CHANGE
-      : identity?'No pude verificar los registros PN/LID o la relación. '+NO_CHANGE:'No pude completar la operación. Revisá la consola.'
-    await enviar(conn,m.chat,'⚠️ Cupido',message).catch(err=>log('respuesta',err))
+      ? 'No pude confirmar de quién se trata. '+NO_CHANGE
+      : identity?'No pude reconocer bien a las personas de esta relación. '+NO_CHANGE:'Ups, algo salió mal. Probá nuevamente.'
+    await enviar(conn,m.chat,'',message).catch(err=>log('respuesta',err))
   }finally{
     runtime.pendingJobs=Math.max(0,runtime.pendingJobs-1)
     if(runtime.chatJobs.get(m.chat)===tarea)runtime.chatJobs.delete(m.chat)
@@ -1847,6 +1747,6 @@ handler.help=COMMANDS
 handler.tags=['fun']
 handler.command=/^(pareja|aceptar|rechazar|terminar|casarse|casarlos|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
 handler.group=true
-logger.info('PAREJAS ULTRA V3.5 cargado')
+logger.info('PAREJAS ULTRA V3.6 cargado')
 if(global.conn?.sendMessage)activarReloj(global.conn)
 export default handler

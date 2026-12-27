@@ -1,5 +1,5 @@
 // 📂 plugins/hermanos.js
-// 🤝 HERMANDAD ULTRA V3.3 — IDENTITY SYNC
+// 🤝 Nuestra hermandad V3.4 — HUMAN EDITION / IDENTITY SYNC
 // Node.js 24 · ESM · Baileys
 
 import fs from 'node:fs'
@@ -37,7 +37,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const logger = pino({ name: 'HERMANOS V3.3', level: 'info' })
+const logger = pino({ name: 'HERMANOS V3.4', level: 'info' })
 const log = (ctx, e) => logger.warn({
   operacion: ctx, tipo: e?.name || 'Error',
   detalle: String(e?.message || e || '').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').replace(/https?:\/\/\S+/gi,'[URL]').slice(0,220)
@@ -422,10 +422,10 @@ function calendario(ms = Date.now()) {
 }
 function fechaTexto(value) {
   const t = timestamp(value)
-  return t ? calendario(t).dia.split('-').reverse().join('/') : 'No registrada'
+  return t ? calendario(t).dia.split('-').reverse().join('/') : 'Sin fecha'
 }
 function tiempo(ms) {
-  if (!Number.isFinite(ms)) return 'No registrado'
+  if (!Number.isFinite(ms)) return 'Sin fecha'
   ms = Math.max(0, ms)
   return Math.floor(ms/DIA) + 'd, ' + Math.floor(ms/3600000)%24 + 'h y ' + Math.floor(ms/60000)%60 + 'min'
 }
@@ -438,261 +438,133 @@ function diferenciaDias(a,b) {
   return Number.isFinite(x) && Number.isFinite(y) ? Math.round((y-x)/DIA) : null
 }
 const ESCENAS = {
-
-  // 🫂 ABRAZOS
-
   abrazohermano: [
-
-    [
-      '🫂 Un abrazo de verdad',
-      '{a} le dio a {b} un abrazo de esos que levantan el ánimo.'
-    ],
-    [
-      '🧸 Abrazo de oso',
-      '{a} recibió a {b} con un abrazo gigante. ¡Casi se escucha crujir la espalda!'
-    ],
-    [
-      '🌧️ Después de un día largo',
-      '{a} le ofreció un abrazo a {b} y un rato para conversar.'
-    ],
-    [
-      '😂 Ataque de cariño',
-      '{a} y {b} terminaron riéndose en medio de un abrazo.'
-    ],
-    [
-      '🧉 Entre mates',
-      '{a} dejó el termo a un lado y le dio un abrazo a {b}.'
-    ],
-    [
-      '🤍 Sin decir nada',
-      '{a} acompañó a {b} con un abrazo tranquilo.'
-    ],
-    [
-      '🥳 ¡Qué alegría!',
-      '{a} celebró una buena noticia de {b} con un abrazo enorme.'
-    ],
-    [
-      '🍿 Pausa en la película',
-      '{a} y {b} compartieron un abrazo antes de seguir mirando la peli.'
-    ],
-    [
-      '🏠 Qué lindo verte',
-      '{a} saludó a {b} con los brazos abiertos.'
-    ],
-    [
-      '💙 Familia elegida',
-      '{a} le recordó a {b} con un abrazo que la amistad también es familia.'
-    ]
+    ["🫂 Vení, hermano", "{a} le manda a {b} un abrazo de esos que levantan el ánimo."],
+    ["💙 Acá estoy", "{a} quiere recordarle a {b} que siempre puede contar con su compañía."],
+    ["🧸 Abrazo de oso", "{a} le manda un abrazo enorme a {b}. ¡Aguantá, que es con cariño!"],
+    ["🌧️ Para los días difíciles", "{a} le ofrece a {b} un abrazo y un rato para charlar."],
+    ["🧉 Entre mates", "{a} le manda a {b} un abrazo y una invitación a ponerse al día."],
+    ["🤍 Sin decir nada", "{a} le dedica a {b} un abrazo tranquilo. A veces no hacen falta palabras."],
+    ["🥳 ¡Vamos arriba!", "{a} le manda a {b} un abrazo para celebrar todas las cosas lindas."],
+    ["🍿 Pausa para el abrazo", "{a} y {b}, un abrazo y después seguimos con los chismes."],
+    ["😊 Qué lindo tenerte", "{a} le manda a {b} un abrazo por todos los buenos momentos."],
+    ["💪 Un abrazo que da fuerzas", "{a} le dedica a {b} un abrazo y un «vos podés»."],
+    ["🌙 Buenas noches, bro", "{a} le manda a {b} un abrazo antes de cerrar el día."],
+    ["☀️ Buen día", "{a} le manda a {b} un abrazo para empezar la mañana con ganas."],
+    ["🍀 Un abrazo de suerte", "{a} le dedica a {b} mucho ánimo para lo que venga."],
+    ["💬 Te escucho", "{a} le ofrece a {b} un abrazo y un oído atento."],
+    ["🌻 Un poquito de sol", "{a} le manda a {b} un abrazo para levantarle el ánimo."],
+    ["😂 Abrazo con descanso", "{a} le manda a {b} un abrazo. Por esta vez, queda perdonado el último chiste malo."],
+    ["🤝 Familia de corazón", "{a} le manda a {b} un abrazo. El cariño no necesita apellido."],
+    ["✨ Porque sí", "{a} dedica un abrazo a {b}. No hacía falta un motivo."],
+    ["🧣 Abrigadito", "{a} le manda a {b} un abrazo calentito para el frío."],
+    ["💙 Gracias por estar", "{a} le manda a {b} un abrazo de agradecimiento."]
   ],
-
-  // 🛡️ PROTEGER
-
   proteger: [
-
-    [
-      '🛡️ Estoy de tu lado',
-      '{a} acompañó a {b} para que no tuviera que afrontar un problema en soledad.'
-    ],
-    [
-      '☔ Paraguas para dos',
-      '{a} compartió su paraguas con {b} cuando empezó a llover.'
-    ],
-    [
-      '🤝 Cuenta conmigo',
-      '{a} ayudó a {b} a resolver una situación complicada.'
-    ],
-    [
-      '🧥 Abrigo prestado',
-      '{a} le prestó su campera a {b} para combatir el frío.'
-    ],
-    [
-      '🎮 Compañero de misión',
-      '{a} cubrió a {b} durante una partida cooperativa.'
-    ],
-    [
-      '🧉 Consejo entre mates',
-      '{a} escuchó a {b} y le ofreció una mano.'
-    ],
-    [
-      '🚌 Hasta casa',
-      '{a} acompañó a {b} hasta la parada del ómnibus.'
-    ],
-    [
-      '🧰 Al rescate',
-      '{a} ayudó a {b} cuando un arreglo salió mal.'
-    ],
-    [
-      '💙 Un buen equipo',
-      '{a} defendió con respeto la opinión de {b}.'
-    ],
-    [
-      '🌟 No estás solo',
-      '{a} le recordó a {b} que puede pedir ayuda cuando la necesite.'
-    ]
+    ["🛡️ No estás solo", "{a} le recuerda a {b}: «Si necesitás hablar, acá estoy»."],
+    ["🤝 Bancamos los trapos", "{a} le promete a {b} apoyo para los días complicados."],
+    ["💙 Familia se cuida", "{a} le dice a {b} que no tiene que cargar con todo en soledad."],
+    ["🫶 Te banco", "{a} le manda a {b} un mensaje de ánimo: «Confiá en vos»."],
+    ["🌧️ Cuando todo pesa", "{a} le ofrece a {b} compañía y una charla tranquila."],
+    ["🧉 Mate y escucha", "{a} invita a {b} a desahogarse mientras toman unos mates."],
+    ["💪 De a poquito", "{a} le recuerda a {b} que cada pequeño avance cuenta."],
+    ["🍀 Buena suerte", "{a} le desea a {b} lo mejor en lo que esté por hacer."],
+    ["🤍 Con respeto", "{a} le ofrece a {b} apoyo sin juzgar sus decisiones."],
+    ["🌻 Que no te falten ganas", "{a} le dedica a {b} un mensaje para levantarle el ánimo."],
+    ["☕ Acá tenés compañía", "{a} le propone a {b} hacer una pausa y respirar."],
+    ["✨ Todo a su tiempo", "{a} le recuerda a {b} que no hace falta resolver todo hoy."],
+    ["😎 Equipo de confianza", "{a} le dice a {b}: «Si sale mal, buscamos otro camino»."],
+    ["🎧 Un rato de calma", "{a} le dedica a {b} música tranquila y buenos deseos."],
+    ["🌙 Descansá un poco", "{a} le desea a {b} una noche de descanso."],
+    ["💬 Hablemos", "{a} le ofrece a {b} tiempo para conversar sin apuros."],
+    ["🧸 Un mimo a tiempo", "{a} le manda a {b} cariño para que se sienta acompañado."],
+    ["📌 Una cosa a la vez", "{a} anima a {b} a ir paso a paso."],
+    ["💙 La lealtad se demuestra", "{a} le recuerda a {b} que una amistad también sabe escuchar."],
+    ["🤝 Seguimos juntos", "{a} le dice a {b}: «Lo importante es seguir intentando»."]
   ],
-
-  // 🤜 CHOCAR PUÑOS
-
   chocarhermano: [
-
-    [
-      '🤜🤛 ¡Tremendo equipo!',
-      '{a} chocó los puños con {b}. ¡Misión cumplida!'
-    ],
-    [
-      '🏆 Dúo imparable',
-      '{a} y {b} celebraron una victoria con un choque de puños.'
-    ],
-    [
-      '😂 Saludo secreto',
-      '{a} y {b} inventaron un saludo y se olvidaron de la mitad.'
-    ],
-    [
-      '🎮 ¡GG!',
-      '{a} chocó los puños con {b} después de una buena partida.'
-    ],
-    [
-      '⚡ Conexión instantánea',
-      '{a} y {b} chocaron los puños justo al mismo tiempo.'
-    ],
-    [
-      '😎 Pacto de hermanos',
-      '{a} y {b} sellaron un plan para la próxima aventura.'
-    ],
-    [
-      '🍕 Objetivo cumplido',
-      '{a} chocó los puños con {b} después de elegir qué comer.'
-    ],
-    [
-      '🙌 ¡Eso salió bien!',
-      '{a} felicitó a {b} con un choque de puños.'
-    ],
-    [
-      '🎬 Escena épica',
-      '{a} y {b} hicieron un saludo de película en cámara lenta.'
-    ],
-    [
-      '💥 Choque legendario',
-      '{a} y {b} celebraron su amistad con un choque de puños.'
-    ]
+    ["🤜🤛 ¡Eso, hermano!", "{a} le manda a {b} un choque de puños. ¡Buen equipo!"],
+    ["🙌 Chocá esos cinco", "{a} le dedica a {b} un saludo de los buenos."],
+    ["😎 La dupla", "{a} y {b} se llevan un choque de manos por la buena onda."],
+    ["😂 Misión cumplida", "{a} le manda a {b} un choque de puños. El resto del plan se improvisa."],
+    ["🧉 Mate y saludo", "{a} le manda a {b} un choque de manos entre mates."],
+    ["🔥 Tremendo equipo", "{a} celebra la amistad con {b} con un choque de puños."],
+    ["🎉 Una buena noticia", "{a} le manda a {b} un saludo para festejar."],
+    ["👊 Complicidad", "{a} le dedica a {b} un choque de puños. No hace falta explicar el chiste."],
+    ["🎮 ¡Buena partida!", "{a} le manda a {b} un choque de manos de compañero."],
+    ["💪 Dale que va", "{a} le manda a {b} un choque de puños y mucho ánimo."],
+    ["🥳 ¡Vamooo!", "{a} le dedica a {b} un saludo lleno de alegría."],
+    ["🤝 Buen trato", "{a} le manda a {b} un choque de manos por estar siempre."],
+    ["✨ Buena energía", "{a} le manda a {b} un saludo y una sonrisa."],
+    ["🍕 Acuerdo cerrado", "{a} le manda a {b} un choque de puños. Ahora falta decidir qué pizza pedir."],
+    ["🏆 Bien jugado", "{a} le dedica a {b} un choque de manos por cada pequeño logro."],
+    ["😏 Aprobado", "{a} le manda a {b} un choque de puños. Esta vez sí estuvo bueno el chiste."],
+    ["☀️ Arriba ese ánimo", "{a} le dedica a {b} un saludo con energía."],
+    ["🎯 Vamos por más", "{a} le manda a {b} un choque de manos para arrancar otro desafío."],
+    ["💙 De los nuestros", "{a} y {b} celebran su amistad con un saludo."],
+    ["🙌 Un saludo para vos", "{a} le manda a {b} un choque de cinco porque sí."]
   ],
-
-  // 🏋️ ENTRENAMIENTO
-
   entrenarhermano: [
-
-    [
-      '🏋️ Un entrenamiento en equipo',
-      '{a} y {b} se animaron a entrenar juntos, cada quien a su ritmo.'
-    ],
-    [
-      '🏃 Carrera amistosa',
-      '{a} salió a trotar con {b}. La meta era disfrutar del paseo.'
-    ],
-    [
-      '⚽ Fútbol de barrio',
-      '{a} y {b} practicaron pases y terminaron muertos de risa.'
-    ],
-    [
-      '🚲 Dos ruedas',
-      '{a} y {b} salieron a pedalear y se ganaron una buena merienda.'
-    ],
-    [
-      '🧘 Día de recuperación',
-      '{a} y {b} hicieron estiramientos suaves después de entrenar.'
-    ],
-    [
-      '🏀 Tiros al aro',
-      '{a} y {b} practicaron lanzamientos. ¡Hasta los fallos fueron divertidos!'
-    ],
-    [
-      '💪 Una más',
-      '{a} animó a {b} a completar su rutina sin excederse.'
-    ],
-    [
-      '🥊 Entrenamiento sin pelea',
-      '{a} y {b} practicaron movimientos de boxeo al aire.'
-    ],
-    [
-      '🌳 Aire libre',
-      '{a} invitó a {b} a caminar por el parque.'
-    ],
-    [
-      '🎯 Pequeños logros',
-      '{a} y {b} celebraron haber completado su entrenamiento.'
-    ]
+    ["💪 ¡Vamos, equipo!", "{a} invita a {b} a ponerse una meta y avanzar juntos."],
+    ["🎯 Un desafío más", "{a} propone a {b} practicar algo nuevo y celebrar cada avance."],
+    ["🏃 Salimos a caminar", "{a} invita a {b} a dar una vuelta y ponerse al día."],
+    ["🧠 A pensar", "{a} propone a {b} resolver un acertijo entre los dos."],
+    ["🎮 Entrenamiento gamer", "{a} invita a {b} a practicar una partida. Lo importante es divertirse."],
+    ["🧩 Dos cabezas piensan mejor", "{a} propone a {b} armar un rompecabezas."],
+    ["✨ De a poco", "{a} anima a {b} a aprender algo que siempre le dio curiosidad."],
+    ["🎵 Un rato de música", "{a} invita a {b} a practicar una canción con calma."],
+    ["🏆 Pequeñas victorias", "{a} propone a {b} una tarde de desafíos amistosos."],
+    ["🤝 A nuestro ritmo", "{a} invita a {b} a planear juntos una actividad que disfruten."],
+    ["🌳 Aire libre", "{a} propone a {b} un paseo por el parque."],
+    ["📚 Aprender juntos", "{a} invita a {b} a compartir algo nuevo que hayan aprendido."],
+    ["😂 Entrenamiento de paciencia", "{a} y {b} tienen un desafío: elegir una película sin discutir."],
+    ["🎯 A mejorar", "{a} invita a {b} a practicar su juego favorito."],
+    ["☀️ Buen comienzo", "{a} propone a {b} arrancar el día con un plan tranquilo."],
+    ["🚲 Un paseíto", "{a} invita a {b} a dar una vuelta en bici a su ritmo."],
+    ["🧉 Entrenar y merendar", "{a} propone a {b} una actividad y una merecida pausa para el mate."],
+    ["🎨 Team creativo", "{a} invita a {b} a dibujar algo y reírse de los resultados."],
+    ["💡 Compartir ideas", "{a} le propone a {b} aprender un truco nuevo y enseñárselo al otro."],
+    ["🔥 Juntos sale mejor", "{a} anima a {b} a intentarlo una vez más, sin compararse con nadie."]
   ],
-
-  // 💌 PROPUESTAS DE HERMANDAD
-
   hermano: [
-
-    [
-      '💌 Familia que se elige',
-      '{a} quiere sumar a {b} a sus aventuras. ¿Te gustaría que fueran hermanos?'
-    ],
-    [
-      '🤝 ¿Hacemos equipo?',
-      '{a} le propone a {b} una hermandad llena de risas, confianza y buenas historias.'
-    ],
-    [
-      '🧉 Un mate más en la mesa',
-      '{a} quiere que {b} forme parte de su familia de amigos.'
-    ],
-    [
-      '🎮 Compañeros de aventuras',
-      '{a} le pregunta a {b}: «¿Querés ser mi hermano?»'
-    ]
+    ["💙 Familia que se elige", "{b}, {a} quiere preguntarte algo: ¿querés ser parte de su familia de corazón?"],
+    ["🤝 ¿Hacemos equipo?", "{a} le pregunta a {b}: «¿Querés ser mi hermano?»."],
+    ["🧉 Un mate más", "{a} quiere tener a {b} como hermano de corazón. ¿Te animás?"],
+    ["😎 La dupla que faltaba", "{a} le propone a {b} una hermandad llena de risas y buenos momentos."],
+    ["💌 Una pregunta sincera", "{a} quiere saber si {b} se anima a formar una hermandad."],
+    ["✨ Sin compartir apellido", "{a} le propone a {b} ser hermanos de corazón."],
+    ["🎮 Compañeros de aventuras", "{a} quiere que {b} sea su hermano. ¿Armamos equipo?"],
+    ["🫶 De los nuestros", "{b}, {a} tiene una propuesta: ¿nos hacemos hermanos?"]
   ],
-
-  // 🎉 ACEPTAR HERMANDAD
-
   aceptarhermano: [
-
-    [
-      '🎉 ¡Ahora son hermanos!',
-      '{a} y {b} se eligieron como familia. ¡Que empiecen las aventuras!'
-    ],
-    [
-      '💙 Hermanos de corazón',
-      '{a} 🤝 {b}\nNo hace falta compartir apellido para compartir grandes momentos.'
-    ],
-    [
-      '🍕 ¡Hay que festejar!',
-      '{a} y {b} ya son hermanos. ¿Quién trae la pizza?'
-    ],
-    [
-      '📖 Un nuevo capítulo',
-      '{a} y {b} empiezan una historia de amistad y complicidad.'
-    ]
+    ["💙 ¡Ahora son hermanos!", "{a} 🤝 {b}. No hace falta compartir apellido para estar el uno para el otro."],
+    ["🎉 ¡Tenemos nueva dupla!", "{a} y {b} se eligieron como hermanos. ¡Que sobren las risas!"],
+    ["🧉 Una ronda más de mates", "{a} y {b} ya son hermanos de corazón."],
+    ["🍕 Hay que festejar", "{a} y {b} ya son hermanos. ¿Quién trae la pizza?"],
+    ["🤝 Familia elegida", "{a} y {b} comienzan una nueva amistad de hermanos."],
+    ["😎 Un equipo más fuerte", "{a} y {b}, que nunca falte la confianza ni los chistes malos."],
+    ["✨ Una amistad de las lindas", "{a} y {b} se eligieron como familia de corazón."],
+    ["💙 De acá en adelante", "{a} y {b} son hermanos. Que sigan sumando buenos recuerdos."]
   ],
-
-  // 🤍 RECHAZAR PROPUESTAS
-
   rechazarhermano: [
-
-    [
-      '🤍 Una decisión sincera',
-      '{a} no aceptó la propuesta de {b}. No pasa nada: cada quien elige.'
-    ],
-    [
-      '🌷 Con respeto',
-      '{a} prefirió no formar una hermandad con {b}.'
-    ]
+    ["🤍 Todo bien", "{a} prefirió no aceptar la propuesta de {b}. Cada quien tiene derecho a elegir."],
+    ["🌷 A su ritmo", "{a} decidió no formar una hermandad con {b}. Gracias por respetarlo."],
+    ["🍀 Sin rencores", "{a} no aceptó la propuesta de {b}. La buena onda puede seguir."],
+    ["💬 Una respuesta sincera", "{a} le dijo que no a la propuesta de {b}. No hace falta insistir."],
+    ["🤍 No siempre se da", "{a} prefirió no ser hermano de {b}. Está bien."],
+    ["🫶 Con respeto", "{a} decidió no aceptar a {b}. Cada amistad va a su ritmo."],
+    ["☀️ Seguimos con buena onda", "{a} no aceptó la hermandad de {b}. No hay problema."],
+    ["🍂 Cada quien elige", "{a} rechazó la propuesta de {b}. Que sigan los buenos momentos."]
   ],
-
-  // 💔 TERMINAR HERMANDAD
-
   romperhermandad: [
-
-    [
-      '🍂 Caminos distintos',
-      '{a} decidió terminar su hermandad con {b}. Que ambos sigan su camino con respeto.'
-    ],
-    [
-      '📖 Un capítulo termina',
-      '{a} puso fin a su hermandad con {b}. Las demás amistades siguen igual.'
-    ]
+    ["🍂 Caminos distintos", "{a} decidió terminar su hermandad con {b}. Que a ambos les vaya lindo."],
+    ["🤍 A veces toca soltar", "{a} dejó de ser hermano de {b}. Lo compartido sigue siendo parte de su historia."],
+    ["🌱 Una nueva etapa", "{a} puso fin a su hermandad con {b}. Sin rencores."],
+    ["💙 Una decisión que se respeta", "{a} finalizó su hermandad con {b}. Que cada quien siga su camino."],
+    ["🌙 Un capítulo termina", "{a} decidió cerrar esta etapa con {b}. Las demás hermandades continúan."],
+    ["📖 Otra página", "{a} y {b} ya no son hermanos por decisión de {a}. Que haya respeto."],
+    ["🍀 Que les vaya bien", "{a} terminó su hermandad con {b}. Ojalá encuentren buenos momentos por otros caminos."],
+    ["🫶 Hasta acá llegamos", "{a} decidió poner fin a la hermandad con {b}. Cada persona puede elegir."]
   ]
 }
 
@@ -729,7 +601,7 @@ const tagGlobal = jid => '@'+String(jid || '').split('@')[0].split(':')[0]
 function jidVisible(db, key, miembros) {
   const r = clavesRegistro(db,[key])
   const p = participante(miembros,r.ids)
-  return jidParticipante(p) || normalizarId(key)
+  return jidParticipante(p) || r.ids.find(id=>id.endsWith('@s.whatsapp.net')) || r.ids.find(id=>id.endsWith('@lid')) || normalizarId(key)
 }
 function visibleMentions(text, ids) {
   return idsUnicos(ids).filter(j => new RegExp('@'+j.split('@')[0]+'(?!\\d)').test(text))
@@ -741,7 +613,7 @@ async function sendSafe(conn, chat, data) {
   return ok===true
 }
 async function enviar(conn, chat, title, body, ids = []) {
-  const text = '*' + title + '*\n\n' + body
+  const text = title ? '*'+title+'*\n\n'+body : body
   return sendSafe(conn,chat,{text,mentions:visibleMentions(text,ids)})
 }
 function privacidad(ids, field, perfil) {
@@ -762,50 +634,85 @@ function privado(db,key,field,perfil=perfilSnapshots.get(db)) {
 const require = createRequire(import.meta.url)
 let fuentes = false
 let emojiDisponible = false
+let fuenteTexto = 'sans-serif', fuenteNegrita = 'sans-serif', fuenteEmoji = ''
 function registrarFuentes(canvas) {
   if(fuentes)return
   fuentes=true
-  for(const peso of ['400','700']){
-    try{canvas.GlobalFonts?.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-'+peso+'-normal.woff2'),'Love Roboto')}catch{}
+  const fonts=canvas.GlobalFonts
+  if(!fonts)return
+  function registrar(file,alias) {
+    try {return Boolean(fs.existsSync(file)&&fonts.registerFromPath(path.resolve(file),alias))}catch{return false}
   }
+  const familias=()=>{
+    try{
+      let f=fonts.families
+      if(Buffer.isBuffer(f)||typeof f==='string')f=JSON.parse(String(f))
+      return Array.isArray(f)?f.map(x=>x.family).filter(Boolean):[]
+    }catch{return []}
+  }
+  function registrarTexto(peso,alias,alternativas) {
+    try{
+      const file=require.resolve('@fontsource/roboto/files/roboto-latin-'+peso+'-normal.woff2')
+      if(registrar(file,alias))return alias
+    }catch{}
+    for(const file of alternativas)if(registrar(file,alias))return alias
+    const names=familias()
+    return ['Roboto','DejaVu Sans','Liberation Sans','Arial','Noto Sans'].find(f=>names.includes(f))||'sans-serif'
+  }
+  fuenteTexto=registrarTexto('400','Bro Regular',[
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf'
+  ])
+  fuenteNegrita=registrarTexto('700','Bro Bold',[
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+    '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf'
+  ])
   const posibles=[
     'NotoColorEmoji.ttf','NotoColorEmoji9.ttf','notocoloremoji9.ttf',
-    'fonts/NotoColorEmoji.ttf','fonts/NotoColorEmoji9.ttf',
+    'fonts/NotoColorEmoji.ttf','fonts/NotoColorEmoji9.ttf','fonts/notocoloremoji9.ttf',
     'src/fonts/NotoColorEmoji.ttf','src/NotoColorEmoji.ttf','lib/NotoColorEmoji.ttf',
     '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
   ]
   for(const file of posibles){
-    try{
-      if(fs.existsSync(file)&&canvas.GlobalFonts?.registerFromPath(path.resolve(file),'Hermandad Emoji')){
-        emojiDisponible=true;break
-      }
-    }catch{}
+    if(registrar(file,'Bro Emoji')){fuenteEmoji='Bro Emoji';break}
   }
-  if(!emojiDisponible){
-    try{emojiDisponible=/Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(canvas.GlobalFonts?.families||''))}catch{}
-  }
+  if(!fuenteEmoji)fuenteEmoji=['Noto Color Emoji','Segoe UI Emoji','Apple Color Emoji'].find(x=>familias().includes(x))||''
+  emojiDisponible=Boolean(fuenteEmoji)
 }
 function textoCanvas(value) {
   const str=String(value??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim()
-  // El texto de WhatsApp conserva todos los emojis. En imágenes sin una
-  // fuente emoji instalada, evitamos los cuadrados de reemplazo.
   return emojiDisponible?str:(str.replace(emojiRegex(),'').trim()||'Usuario')
 }
+// No use una fuente emoji para texto normal: algunos builds de Canvas
+// eligen esa fuente para toda la frase y desaparecen las letras.
+const segmentadorTarjeta=new Intl.Segmenter('es',{granularity:'grapheme'})
 function textfit(ctx,value,x,y,max,size,color,weight='400',align='left') {
-  const str = textoCanvas(value)
-  ctx.textAlign=align
-  ctx.textBaseline='middle'
-  ctx.fillStyle=color
-  let n=size
-  ctx.font=weight+' '+n+'px "Love Roboto", "Hermandad Emoji", "Noto Color Emoji", sans-serif'
-  while(n>15 && ctx.measureText(str).width>max){n--;ctx.font=weight+' '+n+'px "Love Roboto", "Hermandad Emoji", "Noto Color Emoji", sans-serif'}
-  let text=str
-  if(ctx.measureText(text).width>max){
-    const chars=[...new Intl.Segmenter('es',{granularity:'grapheme'}).segment(text)].map(s=>s.segment)
-    while(chars.length && ctx.measureText(chars.join('')+'…').width>max) chars.pop()
-    text=chars.join('')+'…'
+  const str=textoCanvas(value)
+  const parts=[...segmentadorTarjeta.segment(str)].map(s=>s.segment)
+  function runs(chars,n) {
+    const out=[]
+    for(const t of chars){
+      const emoji=emojiDisponible&&emojiRegex().test(t)
+      const family=emoji?fuenteEmoji:(weight==='700'?fuenteNegrita:fuenteTexto)
+      const font=(emoji?'400':weight)+' '+n+'px '+(family==='sans-serif'?family:'"'+family+'"')
+      if(out.length&&out.at(-1).font===font)out.at(-1).text+=t
+      else out.push({font,text:t})
+    }
+    let total=0
+    for(const r of out){ctx.font=r.font;r.width=ctx.measureText(r.text).width;total+=r.width}
+    return {out,total}
   }
-  ctx.fillText(text,x,y)
+  let n=size,chars=parts.slice(),layout=runs(chars,n)
+  while(n>15&&layout.total>max){n--;layout=runs(chars,n)}
+  if(layout.total>max){
+    while(chars.length&&runs([...chars,'…'],n).total>max)chars.pop()
+    layout=runs([...chars,'…'],n)
+  }
+  ctx.textBaseline='middle'
+  ctx.textAlign='left'
+  ctx.fillStyle=color
+  let offset=x-(align==='center'?layout.total/2:align==='right'?layout.total:0)
+  for(const r of layout.out){ctx.font=r.font;ctx.fillText(r.text,offset,y);offset+=r.width}
 }
 function rounded(ctx,x,y,w,h,r,color) {
   ctx.beginPath()
@@ -856,11 +763,11 @@ function avatar(ctx,img,x,y,name,accent) {
   const radius=91
   ctx.save()
   ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.clip()
-  ctx.fillStyle='#472B43';ctx.fillRect(x-radius,y-radius,radius*2,radius*2)
+  ctx.fillStyle='#D4E9EB';ctx.fillRect(x-radius,y-radius,radius*2,radius*2)
   if(img)ctx.drawImage(img,x-radius,y-radius,radius*2,radius*2)
   else {
     const initials=[...name.trim().split(/\s+/).slice(0,2)].map(v=>[...v][0]||'').join('').toUpperCase()||'U'
-    textfit(ctx,initials,x,y,155,62,'#FFE2EC','700','center')
+    textfit(ctx,initials,x,y,155,62,'#17636C','700','center')
   }
   ctx.restore()
   ctx.strokeStyle=accent;ctx.lineWidth=5;ctx.beginPath();ctx.arc(x,y,radius+4,0,Math.PI*2);ctx.stroke()
@@ -1003,50 +910,52 @@ async function tarjetaHermandad(conn,db,key,rows,miembros,photoHidden) {
   const u=migrar(db[key]),jid=jidVisible(db,key,miembros)
   const [na,photo,...names]=await Promise.all([nombre(conn,jid),photoHidden?null:foto(conn,jid,clavesRegistro(db,[key]).ids,canvas),
     ...rows.map(r=>nombre(conn,jidVisible(db,r.key,miembros)))])
-  const surface=canvas.createCanvas(1000,1060),ctx=surface.getContext('2d'),accent='#7CD5FF'
-  const gradient=ctx.createLinearGradient(0,0,1000,1060)
-  gradient.addColorStop(0,'#0D1B35');gradient.addColorStop(1,'#172C4A')
-  ctx.fillStyle=gradient;ctx.fillRect(0,0,1000,1060)
-  ctx.strokeStyle='#365779';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(24,24,952,1012,28);ctx.stroke()
-  textfit(ctx,'WHATSAPP-BOT',500,62,850,24,accent,'700','center')
-  textfit(ctx,'HERMANDAD ULTRA',500,108,850,43,'#EFF9FF','700','center')
+  const alto=1060-79*(3-Math.max(1,Math.min(rows.length,3)))
+  const surface=canvas.createCanvas(1000,alto),ctx=surface.getContext('2d'),accent='#17636C'
+  const gradient=ctx.createLinearGradient(0,0,1000,alto)
+  gradient.addColorStop(0,'#F3FBFC');gradient.addColorStop(1,'#E9F2F9')
+  ctx.fillStyle=gradient;ctx.fillRect(0,0,1000,alto)
+  ctx.strokeStyle='#BED8DF';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(24,24,952,alto-48,28);ctx.stroke()
+  textfit(ctx,'Familia que se elige',500,62,850,24,accent,'400','center')
+  textfit(ctx,'Nuestra hermandad',500,108,850,43,'#16384A','700','center')
   avatar(ctx,photo,500,245,na,accent)
-  textfit(ctx,na,500,357,870,36,'#FFFFFF','700','center')
+  textfit(ctx,na,500,357,870,36,'#16384A','700','center')
   const rank=rango(u.nivel)
   textfit(ctx,rank.titulo.replace(/^\S+\s+/,''),500,403,870,29,accent,'700','center')
-  for(const [i,[label,value]] of [['PUNTOS PERSONALES',u.nivel],['INTERACCIONES',u.interacciones],['VÍNCULOS',hermanos(db,key).length+'/'+CONFIG.maxHermanos]].entries()){
+  for(const [i,[label,value]] of [['Puntos personales',u.nivel],['Interacciones',u.interacciones],['Hermanos',hermanos(db,key).length+'/'+CONFIG.maxHermanos]].entries()){
     const x=48+i*305
-    rounded(ctx,x,447,294,110,18,'#203653')
+    rounded(ctx,x,447,294,110,18,'#FFFFFF')
     textfit(ctx,label,x+17,474,260,20,accent,'700')
-    textfit(ctx,value,x+17,519,260,37,'#FFFFFF','700')
+    textfit(ctx,value,x+17,519,260,37,'#16384A','700')
   }
   const next=rank.next
-  rounded(ctx,48,579,904,96,18,'#203653')
-  textfit(ctx,next?'PRÓXIMO RANGO: '+next[1].replace(/^\S+\s+/,''):'RANGO MÁXIMO ALCANZADO',71,606,860,22,accent,'700')
-  rounded(ctx,71,632,856,14,7,'#122238')
+  rounded(ctx,48,579,904,96,18,'#FFFFFF')
+  textfit(ctx,next?'Próximo nivel: '+next[1].replace(/^\S+\s+/,''):'¡Nivel máximo!',71,606,next?615:860,22,accent,'700')
+  if(next)textfit(ctx,'Faltan '+Math.max(0,next[0]-u.nivel)+' pts',929,606,230,20,'#456775','400','right')
+  rounded(ctx,71,632,856,14,7,'#D3E8EB')
   const prog=next?(u.nivel-rank.min)/(next[0]-rank.min):1,w=Math.max(0,Math.min(1,prog))*856
   if(w>0)rounded(ctx,71,632,w,14,Math.min(7,w/2),accent)
-  textfit(ctx,'HERMANOS REGISTRADOS',64,706,850,21,accent,'700')
-  if(!rows.length)textfit(ctx,'Sin hermanos registrados',64,766,860,28,'#E5F5FF')
+  textfit(ctx,'Mis hermanos',64,706,850,21,accent,'700')
+  if(!rows.length)textfit(ctx,'Todavía sin hermanos',64,766,860,28,'#456775')
   rows.slice(0,3).forEach((r,i)=>{
     const y=733+i*79
-    rounded(ctx,55,y,890,66,14,'#203653')
-    textfit(ctx,names[i],75,y+22,560,25,'#FFFFFF','700')
+    rounded(ctx,55,y,890,66,14,'#FFFFFF')
+    textfit(ctx,names[i],75,y+22,560,25,'#16384A','700')
     const st=r.reciprocal?linkStats(db,key,r.key):null
-    textfit(ctx,r.reciprocal?(st?st.interacciones+(st.interacciones===1?' interacción':' interacciones')+' · '+st.puntos+' pts · racha '+st.racha+'d':'Sin historial por vínculo'):'Vínculo sin verificar',75,y+47,850,19,'#AADFFF')
+    textfit(ctx,r.reciprocal?(st?st.interacciones+(st.interacciones===1?' interacción':' interacciones')+' · '+st.puntos+' pts · racha '+st.racha+'d':'Todavía sin historial compartido'):'No disponible por ahora',75,y+47,850,19,'#456775')
   })
-  textfit(ctx,'Desde '+fechaTexto(u.hermandadFecha)+' · '+u.logrosHermandad.length+(u.logrosHermandad.length===1?' logro':' logros'),500,1004,850,22,'#BBDDFF','400','center')
+  textfit(ctx,'Desde '+fechaTexto(u.hermandadFecha)+' · '+u.logrosHermandad.length+(u.logrosHermandad.length===1?' logro':' logros'),500,alto-56,850,22,'#456775','400','center')
   return surface.toBuffer('image/png')
 }
 
 async function ejecutar(m,extra,preflight) {
   const conn=extra.conn,cmd=String(extra.command||'').toLowerCase(),p=extra.usedPrefix||'.'
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
-  const reply=body=>()=>enviar(conn,m.chat,'🤝 Hermandad',body)
+  const reply=body=>()=>enviar(conn,m.chat,'',body)
   const {miembros,s:autorVerificado}=preflight
-  if(!autorVerificado.jid)return reply('No pude identificarte.')
+  if(!autorVerificado.jid)return reply('No pude reconocerte. Intentá otra vez.')
   const owner=extra.isOwner===true||extra.isROwner===true||autorVerificado.ids.some(x=>propietarios().includes(x))
-  if(ADMIN.includes(cmd)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
+  if(ADMIN.includes(cmd)&&!owner)return reply('🔒 No tenés permiso para usar este comando.')
   const db=await leerHermanos(),initial=JSON.stringify(db),now=Date.now()
   const s=await identidadSocial(conn,miembros,db,autorVerificado.ids)
   const userRecord=registro(db,s,false)
@@ -1065,7 +974,7 @@ async function ejecutar(m,extra,preflight) {
   if(cmd==='clearbro'){
     if(text.toLowerCase()!=='confirmar')return reply('⚠️ Esto reinicia hermandades, propuestas, niveles e interacciones.\nConfirmá con *'+p+'clearbro confirmar*.')
     for(const u of Object.values(db)){const aliases=Array.isArray(u.aliases)?u.aliases:[];Object.assign(u,nuevoUsuario(),{aliases});delete u.hermano;delete u.propuesta;delete u.propuestaFecha}
-    await guardarDB(db);return reply('🧹 Hermandades reiniciadas. Se guardó la copia anterior.')
+    await guardarDB(db);return reply('🤍 Se reiniciaron todas las hermandades.')
   }
   if(cmd==='tophermanos'||cmd==='listahermanos'){
     const pairs=[],seen=new Set()
@@ -1083,15 +992,15 @@ async function ejecutar(m,extra,preflight) {
     const top=cmd==='tophermanos'
     if(top)pairs.sort((a,b)=>(b.stats?.interacciones??-1)-(a.stats?.interacciones??-1)||(b.stats?.puntos??-1)-(a.stats?.puntos??-1))
     const shown=top?pairs.slice(0,10):pairs
-    const summary='👥 Vínculos visibles: '+pairs.length+'\n🔒 Privados: '+privateCount+'\n⚠️ Sin verificar: '+unverified
+    const summary='🤝 Hermandades: '+pairs.length+(privateCount?'\n🔒 Privadas: '+privateCount:'')+(unverified?'\nNo disponibles: '+unverified:'')
     const body=summary+'\n\n'+(shown.map((r,i)=>
-      '*'+(i+1)+'.* '+tag(r.a)+' 🤝 '+tag(r.b)+'\n'+(r.stats?'🎮 '+r.stats.interacciones+' interacciones del vínculo · '+r.stats.puntos+' pts conjuntos':'📊 Sin historial por vínculo desde V3.0')).join('\n\n')||'No hay vínculos para mostrar.')
-    const ids=shown.flatMap(r=>[r.a,r.b]).filter(k=>participante(miembros,clavesRegistro(db,[k]).ids)).map(idOf)
+      '*'+(i+1)+'.* '+tag(r.a)+' 🤝 '+tag(r.b)+'\n'+(r.stats?'🎮 '+r.stats.interacciones+' interacciones · '+r.stats.puntos+' pts conjuntos':'📊 Todavía sin historial compartido')).join('\n\n')||'Todavía no hay hermandades para mostrar.')
+    const ids=shown.flatMap(r=>[r.a,r.b]).map(idOf)
     return async()=>{
       const perfil=await perfilFresco()
-      if(!perfil.valido||shown.some(r=>privado(db,r.a,'relaciones',perfil)||privado(db,r.b,'relaciones',perfil)))return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+      if(!perfil.valido||shown.some(r=>privado(db,r.a,'relaciones',perfil)||privado(db,r.b,'relaciones',perfil)))return reply('🔒 Algo cambió en la privacidad. Volvé a consultar.')()
       if(body.length>3800)return sendSafe(conn,m.chat,{document:Buffer.from(body.replace(/\*/g,'')),mimetype:'text/plain',fileName:'hermandades.txt',caption:'🤝 *HERMANDADES*\n\n'+summary})
-      return enviar(conn,m.chat,top?'🏆 TOP HERMANDADES':'🤝 HERMANDADES',body,ids)
+      return enviar(conn,m.chat,top?'🏆 Hermandades más activas':'🤝 Hermandades',body,ids)
     }
   }
   const refs=['mishermanos','propuestashermano'].includes(cmd)?[]:refsObjetivo(m)
@@ -1110,29 +1019,29 @@ async function ejecutar(m,extra,preflight) {
   if(tr.row)recordar(db,migrar(tr.row),idsUnicos(tr.key,tr.ids,who.ids))
   const target=tr.key
   if(cmd==='mishermanos'||cmd==='verhermano'||cmd==='relacionhermano'){
-    if(cmd!=='mishermanos'&&refs.length&&!quotedBot&&!target)return reply('Esa persona no tiene registro de hermandad.')
+    if(cmd!=='mishermanos'&&refs.length&&!quotedBot&&!target)return reply('Esa persona todavía no tiene hermanos.')
     const key=cmd==='mishermanos'?uid:target||uid
-    if(!key)return reply('Todavía no hay hermanos registrados.')
+    if(!key)return reply('Todavía no tenés hermanos.')
     const u=migrar(db[key]),rows=hermanos(db,key)
-    if(privado(db,key,'relaciones'))return reply('🔒 Los datos de hermandad son privados.')
+    if(privado(db,key,'relaciones'))return reply('🔒 Esta historia es privada.')
     const visible=rows.filter(r=>!privado(db,r.key,'relaciones'))
     const rank=rango(u.nivel)
     const lines=[
       '👤 '+tag(key),'💪 *Nivel personal:* '+u.nivel+' pts','🏅 '+rank.titulo,
       '🎮 *Interacciones totales:* '+u.interacciones,
       '📅 Desde: '+fechaTexto(u.hermandadFecha),
-      '👥 Hermanos registrados: '+rows.length+'/'+CONFIG.maxHermanos,
-      ...(rank.next?['📈 Próximo rango: '+rank.next[1]+' · faltan '+Math.max(0,rank.next[0]-u.nivel)+' pts']:['👑 Rango máximo alcanzado']),
+      '👥 Hermanos: '+rows.length+'/'+CONFIG.maxHermanos,
+      ...(rank.next?['📈 Próximo nivel: '+rank.next[1]+' · faltan '+Math.max(0,rank.next[0]-u.nivel)+' pts']:['👑 Nivel máximo alcanzado']),
       '\n*Hermanos*',
       ...visible.map((r,i)=>{
         const st=r.reciprocal?linkStats(db,key,r.key):null
-        return (i+1)+'. '+tag(r.key)+'\n'+(r.reciprocal?(st?'   🎮 '+st.interacciones+' interacciones · '+st.puntos+' pts del vínculo\n   🔥 Racha: '+st.racha+'d · Récord: '+st.mejorRacha+'d':'   Sin historial por vínculo'):'   ⚠️ Vínculo sin verificar')
+        return (i+1)+'. '+tag(r.key)+'\n'+(r.reciprocal?(st?'   🎮 '+st.interacciones+' interacciones · '+st.puntos+' pts compartidos\n   🔥 Racha: '+st.racha+'d · Récord: '+st.mejorRacha+'d':'   Todavía sin historial compartido'):'   No disponible por ahora')
       }),
-      ...(rows.length&&!visible.length?['🔒 Vínculos privados.']:[]),
+      ...(rows.length&&!visible.length?['🔒 Hermandades privadas.']:[]),
       ...(rows.length===0?['Todavía no tiene hermanos.']:[]),
-      ...(rows.length>visible.length?['🔒 '+(rows.length-visible.length)+' vínculo(s) privado(s)']:[]),
+      ...(rows.length>visible.length?['🔒 '+(rows.length-visible.length)+' hermandad(es) privada(s)']:[]),
       ...(u.logrosHermandad.length?['\n🏆 '+u.logrosHermandad.slice(-4).join(' · ')]:[]),
-      '\n_El nivel y las interacciones totales incluyen la actividad anterior. El historial de cada vínculo se registra desde la V3.0._'
+      '\n_Los buenos amigos hacen grandes recuerdos._'
     ]
     const body=lines.join('\n')
     await commit()
@@ -1142,37 +1051,37 @@ async function ejecutar(m,extra,preflight) {
         return {perfil,ok:!privado(db,key,'relaciones',perfil)&&visible.every(r=>!privado(db,r.key,'relaciones',perfil))}
       }
       const antes=await verifica()
-      if(!antes.ok)return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+      if(!antes.ok)return reply('🔒 Algo cambió en la privacidad. Volvé a consultar.')()
       if(cmd==='relacionhermano'&&!/^texto(?:\s|$)/i.test(text)){
         try{
           const photoHidden=privado(db,key,'foto',antes.perfil)
           const image=await tarjetaHermandad(conn,db,key,visible,miembros,photoHidden)
           const despues=await verifica()
-          if(!despues.ok)return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
-          if(image&&privado(db,key,'foto',despues.perfil)===photoHidden)return sendSafe(conn,m.chat,{image,caption:'🤝 *HERMANDAD ULTRA*\n\n'+body,mentions:visibleMentions(body,[idOf(key),...visible.map(r=>idOf(r.key))])})
+          if(!despues.ok)return reply('🔒 Algo cambió en la privacidad. Volvé a consultar.')()
+          if(image&&privado(db,key,'foto',despues.perfil)===photoHidden)return sendSafe(conn,m.chat,{image,caption:'🤝 *Nuestra hermandad*\n\n'+body,mentions:visibleMentions(body,[idOf(key),...visible.map(r=>idOf(r.key))])})
         }catch(e){log('tarjeta',e)}
-        if(!(await verifica()).ok)return reply('🔒 La privacidad cambió. Consultá nuevamente.')()
+        if(!(await verifica()).ok)return reply('🔒 Algo cambió en la privacidad. Volvé a consultar.')()
       }
-      return send('🤝 HERMANDAD ULTRA',body,[key,...visible.map(r=>r.key)])()
+      return send('🤝 Nuestra hermandad',body,[key,...visible.map(r=>r.key)])()
     }
   }
   if(cmd==='hermano'){
-    if(!who?.miembro||quotedBot||intersecta(who.ids,botIds))return reply('Mencioná o citá a un miembro del grupo (no al bot).')
+    if(!who?.miembro||quotedBot||intersecta(who.ids,botIds))return reply('Mencioná o citá a alguien de este grupo.')
     if(intersecta(s.ids,who.ids))return reply('😂 Necesitás otra persona.')
     const a=registro(db,s,true),b=registro(db,who,true)
     if(a.key===b.key)return reply('No podés ser tu propio hermano.')
     const u=migrar(a.row),v=migrar(b.row)
     recordar(db,u,idsUnicos(a.key,a.ids,s.ids));recordar(db,v,idsUnicos(b.key,b.ids,who.ids))
-    if(hermanos(db,a.key).some(r=>equivalentes(db,r.key,b.key))||hermanos(db,b.key).some(r=>equivalentes(db,r.key,a.key)))return reply('Ya existe un vínculo registrado entre ustedes.')
+    if(hermanos(db,a.key).some(r=>equivalentes(db,r.key,b.key))||hermanos(db,b.key).some(r=>equivalentes(db,r.key,a.key)))return reply('💙 ¡Ya son hermanos!')
     if(hermanos(db,a.key).length>=CONFIG.maxHermanos||hermanos(db,b.key).length>=CONFIG.maxHermanos)return reply('Uno de los dos ya tiene tres hermanos.')
     v.propuestas=propuestasVigentes(v,now)
-    if(v.propuestas.some(x=>equivalentes(db,x.de,a.key)))return reply('⏳ Ya le enviaste una propuesta.')
-    if(v.propuestas.length>=CONFIG.maxPropuestas)return reply('Esa persona tiene demasiadas propuestas pendientes.')
+    if(v.propuestas.some(x=>equivalentes(db,x.de,a.key)))return reply('💌 Ya le hiciste una propuesta. Dale tiempo para responder.')
+    if(v.propuestas.length>=CONFIG.maxPropuestas)return reply('Esa persona tiene varias propuestas pendientes. Intentá más tarde.')
     const proposal={de:a.key,fecha:now,grupo:m.chat,idPropuesta:randomUUID()}
     v.propuestas.push(proposal);await guardarDB(db)
     const [title,body]=variar(ESCENAS.hermano,m.chat+':hermano')
     const message='*'+title+'*\n\n'+body.replace(/\{([ab])\}/g,(_,k)=>k==='a'?tag(a.key):tag(b.key))+
-      '\n\n✅ *'+p+'aceptarhermano*\n🤍 *'+p+'rechazarhermano*\n⏳ Vence en 3 días.'
+      '\n\n💙 *'+p+'aceptarhermano* — Sí, quiero\n🤍 *'+p+'rechazarhermano* — No, gracias\n_Tenés 3 días para responder._'
     const mentions=visibleMentions(message,[idOf(a.key),idOf(b.key)])
     const destinatario=b.key, idPropuesta=proposal.idPropuesta
     return async()=>{
@@ -1201,25 +1110,25 @@ async function ejecutar(m,extra,preflight) {
   if(previous!==u.propuestas.length)await guardarDB(db)
   const available=u.propuestas.filter(x=>!x.grupo||x.grupo===m.chat)
   if(cmd==='propuestashermano'){
-    if(!available.length)return reply('📭 No tenés propuestas vigentes en este grupo.')
+    if(!available.length)return reply('📭 No tenés propuestas pendientes en este grupo.')
     const body=available.map((x,i)=>(i+1)+'. '+tag(x.de)+' · '+fechaTexto(x.fecha)).join('\n')
-    return send('💌 TUS PROPUESTAS',body+'\n\n'+p+'aceptarhermano @usuario\n'+p+'rechazarhermano @usuario',available.map(x=>x.de))
+    return send('💌 Tus propuestas',body+'\n\n'+p+'aceptarhermano @usuario\n'+p+'rechazarhermano @usuario',available.map(x=>x.de))
   }
   if(cmd==='aceptarhermano'||cmd==='rechazarhermano'){
-    if(!available.length)return reply('📭 No tenés propuestas vigentes en este grupo.')
+    if(!available.length)return reply('📭 No tenés propuestas pendientes en este grupo.')
     let proposal
     if(quotedBot&&qid)proposal=available.find(x=>x.mensajeId===qid)
     if(!proposal&&!quotedBot&&who)proposal=available.find(x=>intersecta(clavesRegistro(db,[x.de]).ids,who.ids))
     if(!proposal&&!refs.length&&!qid&&available.length===1)proposal=available[0]
-    if(!proposal)return send('💌 ELEGÍ UNA PROPUESTA',
+    if(!proposal)return send('💌 Elegí una propuesta',
       available.map((x,i)=>(i+1)+'. '+tag(x.de)).join('\n')+'\n\nMencioná o citá a la persona correcta.',available.map(x=>x.de))
     const ir=await identidadSocial(conn,miembros,db,[proposal.de]),a=registro(db,ir,false)
-    if(!ir.miembro||!a.key||a.key===uid)return reply('No pude verificar al autor de la propuesta en este grupo.')
+    if(!ir.miembro||!a.key||a.key===uid)return reply('No encuentro a quien te hizo la propuesta en este grupo.')
     const v=migrar(a.row);recordar(db,v,idsUnicos(a.key,a.ids,ir.ids))
     if(cmd==='rechazarhermano'){quitarPropuesta(db,u,a.key);await guardarDB(db);return scene(cmd,uid,a.key)}
     const rows=hermanos(db,uid),otherRows=hermanos(db,a.key)
-    if(rows.some(r=>equivalentes(db,r.key,a.key))||otherRows.some(r=>equivalentes(db,r.key,uid)))return reply('Ya existe una hermandad registrada. No se duplicó.')
-    if(rows.length>=CONFIG.maxHermanos||otherRows.length>=CONFIG.maxHermanos)return reply('Uno de los dos alcanzó el máximo de tres hermanos.')
+    if(rows.some(r=>equivalentes(db,r.key,a.key))||otherRows.some(r=>equivalentes(db,r.key,uid)))return reply('💙 ¡Ya son hermanos!')
+    if(rows.length>=CONFIG.maxHermanos||otherRows.length>=CONFIG.maxHermanos)return reply('Uno de los dos ya tiene tres hermanos.')
     u.hermanos.push(a.key);v.hermanos.push(uid)
     if(!u.hermandadFecha)u.hermandadFecha=now
     if(!v.hermandadFecha)v.hermandadFecha=now
@@ -1232,8 +1141,8 @@ async function ejecutar(m,extra,preflight) {
     const rows=hermanos(db,uid)
     if(!rows.length)return reply('Todavía no tenés hermanos. Usá '+p+'hermano @usuario.')
     const r=who&&!quotedBot?rows.find(r=>intersecta(r.ids,who.ids)):!refs.length&&!qid&&rows.length===1?rows[0]:null
-    if(!r)return send('🤝 ELEGÍ A TU HERMANO',rows.map((r,i)=>(i+1)+'. '+tag(r.key)).join('\n')+'\n\nMencioná o citá a uno de ellos.',rows.map(r=>r.key))
-    if(!r.reciprocal)return reply('⚠️ El vínculo no es recíproco. Los registros no fueron modificados.')
+    if(!r)return send('🤝 Elegí a tu hermano',rows.map((r,i)=>(i+1)+'. '+tag(r.key)).join('\n')+'\n\nMencioná o citá a uno de ellos.',rows.map(r=>r.key))
+    if(!r.reciprocal)return reply('No pude confirmar esta hermandad. No cambié nada.')
     const v=migrar(db[r.key])
     if(cmd==='romperhermandad'){
       u.hermanos=u.hermanos.filter(k=>!equivalentes(db,k,r.key))
@@ -1247,7 +1156,7 @@ async function ejecutar(m,extra,preflight) {
     if(!participante(miembros,r.ids))return reply('Tu hermano no está en este grupo.')
     // Mantener cooldown original de 60 segundos.
     const remaining=CONFIG.cooldown-(now-u.cooldown)
-    if(remaining>0)return reply('⏳ Esperá '+Math.ceil(remaining/1000)+' segundos.')
+    if(remaining>0)return reply('⏳ Tranqui, hermano. Esperá '+Math.ceil(remaining/1000)+' s para otro detalle.')
     const points=PUNTOS[cmd],half=Math.floor(points/2)
     const oldRank=rango(u.nivel).titulo,oldRankOther=rango(v.nivel).titulo
     u.cooldown=now;u.nivel=add(u.nivel,points);v.nivel=add(v.nivel,half)
@@ -1257,10 +1166,10 @@ async function ejecutar(m,extra,preflight) {
     const logros=actualizarLogros(u),logrosOther=actualizarLogros(v)
     const rank=rango(u.nivel).titulo,rankOther=rango(v.nivel).titulo
     await guardarDB(db)
-    return scene(cmd,uid,r.key,'💪 '+tag(uid)+': +'+points+' puntos\n💙 '+tag(r.key)+': +'+half+' puntos\n\n'+
-      '🏅 Nivel personal: '+u.nivel+' pts · '+rank+'\n🎮 Interacciones totales: '+u.interacciones+
-      '\n🤝 Este vínculo: '+stats.interacciones+' interacciones · '+stats.puntos+' pts'+
-      '\n🔥 Racha: '+stats.racha+'d · Récord: '+stats.mejorRacha+'d'+
+    return scene(cmd,uid,r.key,'💙 '+tag(uid)+' +'+points+' pts · '+tag(r.key)+' +'+half+' pts\n'+
+      '🏅 '+u.nivel+' pts personales · '+rank+'\n'+
+      '🤝 '+stats.interacciones+' interacciones juntos · '+stats.puntos+' pts compartidos\n'+
+      '🔥 Racha: '+stats.racha+'d · Récord: '+stats.mejorRacha+'d'+
       (rank!==oldRank?'\n🎉 '+tag(uid)+' alcanzó '+rank:'')+
       (rankOther!==oldRankOther?'\n🎉 '+tag(r.key)+' alcanzó '+rankOther:'')+
       (logros.length?'\n🏆 '+tag(uid)+': '+logros.join(' · '):'')+
@@ -1299,9 +1208,9 @@ const handler=async(m,extra={})=>{
     log(cmd,e)
     const detail=String(e?.message||'')
     const message=/duplicados/i.test(detail)
-      ? 'Encontré dos registros PN/LID de una misma identidad. No los fusioné ni modifiqué para evitar perder hermanos o estadísticas.'
-      : 'No pude verificar los registros o completar la acción. No se fusionan identidades automáticamente. Revisá la consola.'
-    await enviar(conn,m.chat,'⚠️ Hermandad',message).catch(err=>log('respuesta',err))
+      ? 'No pude confirmar de quién se trata. Tu hermandad sigue igual.'
+      : 'Ups, no pude completar eso. Intentá de nuevo.'
+    await enviar(conn,m.chat,'',message).catch(err=>log('respuesta',err))
   }finally{
     runtime.pendingJobs=Math.max(0,runtime.pendingJobs-1)
     if(runtime.chatJobs.get(m.chat)===tarea)runtime.chatJobs.delete(m.chat)
@@ -1311,5 +1220,5 @@ handler.command=/^(hermano|aceptarhermano|rechazarhermano|romperhermandad|verher
 handler.help=COMANDOS
 handler.tags=['fun','juegos','owner']
 handler.group=true
-logger.info('HERMANDAD ULTRA V3.3 cargado')
+logger.info('HERMANDAD ULTRA V3.4 cargado')
 export default handler

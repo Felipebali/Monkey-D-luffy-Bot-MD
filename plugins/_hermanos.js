@@ -1,5 +1,5 @@
 // 📂 plugins/hermanos.js
-// 🤝 HERMANDAD ULTRA V3.2 — SOCIAL PERFORMANCE / IDENTITY SAFE
+// 🤝 HERMANDAD ULTRA V3.3 — IDENTITY SYNC
 // Node.js 24 · ESM · Baileys
 
 import fs from 'node:fs'
@@ -37,7 +37,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const logger = pino({ name: 'HERMANOS V3.2', level: 'info' })
+const logger = pino({ name: 'HERMANOS V3.3', level: 'info' })
 const log = (ctx, e) => logger.warn({
   operacion: ctx, tipo: e?.name || 'Error',
   detalle: String(e?.message || e || '').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').replace(/https?:\/\/\S+/gi,'[URL]').slice(0,220)
@@ -115,9 +115,10 @@ function comprobar(ids) {
 }
 const idsParticipante = p => idsUnicos(
   typeof p === 'string' ? p : null, p?.id, p?.jid,
-  normalizarId(p?.lid, 'lid'), p?.phoneNumber, p?.pn
+  normalizarId(p?.lid, 'lid'), p?.phoneNumber, p?.pn, p?.phoneJid
 )
-const jidParticipante = p => normalizarId(typeof p === 'string' ? p : p?.id || p?.jid)
+const jidParticipante = p => normalizarId(typeof p === 'string' ? p : p?.id) ||
+  normalizarId(p?.jid) || idsParticipante(p)[0] || ''
 function participante(miembros, ids) {
   const found = miembros.filter(p => intersecta(idsParticipante(p), ids))
   if (found.length > 1) throw new Error('Identidad ambigua en el grupo')
@@ -132,13 +133,38 @@ function ctxs(m) {
     if (!next) break
     node = next
   }
-  return [m.msg?.contextInfo, node.extendedTextMessage?.contextInfo,
+  const direct = [node.extendedTextMessage?.contextInfo,
     node.imageMessage?.contextInfo, node.videoMessage?.contextInfo,
-    node.documentMessage?.contextInfo, node.stickerMessage?.contextInfo, m.contextInfo].filter(Boolean)
+    node.documentMessage?.contextInfo, node.stickerMessage?.contextInfo,
+    node.audioMessage?.contextInfo].filter(Boolean)
+  // Si existe contexto de la carga original, no mezclarlo con el contexto
+  // simulado o heredado de la cita por algunos serializadores.
+  return direct.length ? direct : [m.msg?.contextInfo, m.contextInfo].filter(Boolean)
+}
+function mencionesRaw(m) {
+  return idsUnicos(ctxs(m).flatMap(c => c.mentionedJid || []))
+}
+function mencionesSerializadas(m) {
+  return idsUnicos(m.mentionedJid || [], m.mentions || [])
 }
 function menciones(m) {
-  const raw = idsUnicos(ctxs(m).flatMap(c => c.mentionedJid || []))
-  return raw.length ? raw : idsUnicos(m.mentionedJid || [], m.mentions || [])
+  const raw = mencionesRaw(m)
+  if (raw.length) return raw
+  // Una cita no equivale a mencionar a todas las personas del mensaje citado.
+  if (m.quoted || ctxs(m).some(c => c.quotedMessage || c.stanzaId)) return []
+  return mencionesSerializadas(m)
+}
+function refsMencion(m, index = 0) {
+  const raw = mencionesRaw(m), serialized = mencionesSerializadas(m)
+  const primary = menciones(m)[index]
+  if (!primary) return []
+  // Sólo una mención explícita y su representación alternativa; con varias
+  // no emparejar por posición, porque el serializador puede reordenarlas.
+  if (raw.length === 1 && (serialized.length === 1 ||
+      (serialized.length === 2 && serialized.includes(primary)))) {
+    return comprobar(idsUnicos(primary, serialized))
+  }
+  return [primary]
 }
 function citar(m) {
   const q = m.quoted
@@ -147,25 +173,28 @@ function citar(m) {
   if ([q?.chat, q?.key?.remoteJid, c?.remoteJid].filter(x => String(x || '').endsWith('@g.us')).some(x => x !== m.chat)) {
     throw new Error('Cita de otro grupo')
   }
-  if (c?.stanzaId && (q?.key?.id || q?.id) && c.stanzaId !== (q.key?.id || q.id)) {
+  const quoteId = q?.key?.id || q?.id
+  if (c?.stanzaId && quoteId && c.stanzaId !== quoteId) {
     throw new Error('Cita contradictoria')
   }
-  const p = normalizarId(c?.participant) || normalizarId(q?.key?.participant) || normalizarId(q?.sender)
-  if (!p) return []
-  // Los campos alternativos se admiten únicamente cuando pertenecen al JID principal.
-  return comprobar(idsUnicos(p,
-    igual(c?.participant, p) ? c?.participantAlt : null,
-    igual(q?.key?.participant, p) ? q?.key?.participantAlt : null,
-    igual(q?.sender, p) ? q?.senderAlt : null))
+  // PN serializado y LID del contexto pueden pertenecer a la misma cita.
+  // Resolver juntos y comprobar contra metadatos/mapeo antes de guardar.
+  return comprobar(idsUnicos(
+    c?.participant, c?.participantAlt,
+    q?.key?.participant, q?.key?.participantAlt,
+    q?.participant, q?.sender, q?.senderAlt
+  ))
 }
 function refsAutor(m) {
-  const p = normalizarId(m.key?.participant) || normalizarId(m.sender)
-  if (!p) return []
-  return comprobar(idsUnicos(p, m.key?.participantAlt, igual(m.sender, p) ? m.senderAlt : null))
+  // Son representaciones del autor del mismo mensaje entrante, no de la cita.
+  return comprobar(idsUnicos(
+    m.key?.participant, m.key?.participantAlt,
+    m.sender, m.senderAlt, (!m.key?.participant && !m.sender) ? m.participant : null
+  ))
 }
 function refsObjetivo(m) {
   const ms = menciones(m)
-  return ms.length ? [ms[0]] : citar(m)
+  return ms.length ? refsMencion(m) : citar(m)
 }
 
 const modulos = new Map()
@@ -208,30 +237,47 @@ function mappingCache(conn) {
   if (!runtime.mapping.has(conn)) runtime.mapping.set(conn, new LRUCache({ max: 5000, ttl: 60000 }))
   return runtime.mapping.get(conn)
 }
+function cacheVinculo(cache, ids) {
+  const pn=ids.find(j=>j.endsWith('@s.whatsapp.net'))
+  const lid=ids.find(j=>j.endsWith('@lid'))
+  if(pn&&lid){cache.set(pn,lid);cache.set(lid,pn)}
+}
+async function buscarAlias(conn, id, cache) {
+  const lid=id.endsWith('@lid')
+  const dominio=lid?'s.whatsapp.net':'lid'
+  const map=conn.signalRepository?.lidMapping
+  const method=lid?'getPNForLID':'getLIDForPN'
+  let alt=cache.get(id)
+  if(!alt&&typeof map?.[method]==='function'){
+    alt=normalizarId(await limitado(()=>map[method](id),1500),dominio)
+    if(alt?.endsWith('@'+dominio))cacheVinculo(cache,[id,alt])
+  }
+  return alt?.endsWith('@'+dominio)?alt:''
+}
 async function identidad(conn, miembros, refs) {
   let ids = comprobar(refs)
   if (!ids.length) return { ids: [], jid: null, miembro: null }
   let p = participante(miembros, ids)
-  ids = comprobar(idsUnicos(ids, idsParticipante(p)))
-  if (ids.length === 1) {
-    const id = ids[0], lid = id.endsWith('@lid')
-    const dominio = lid ? 's.whatsapp.net' : 'lid'
-    const map = conn.signalRepository?.lidMapping
-    const method = lid ? 'getPNForLID' : 'getLIDForPN'
-    const cache = mappingCache(conn)
-    let alt = cache.get(id)
-    if (!alt && typeof map?.[method] === 'function') {
-      alt = normalizarId(await limitado(() => map[method](id), 1500), dominio)
-    }
-    if (alt?.endsWith('@' + dominio)) {
-      ids = comprobar(idsUnicos(ids, alt))
-      p = participante(miembros, ids) || p
-      ids = comprobar(idsUnicos(ids, idsParticipante(p)))
-      cache.set(id, alt)
+  const cache = mappingCache(conn)
+  const metadataIds = comprobar(idsParticipante(p))
+  ids = comprobar(idsUnicos(ids, metadataIds))
+  // El mapeo de un miembro es una evidencia más fuerte que el cache.
+  if(metadataIds.length===2)cacheVinculo(cache,metadataIds)
+  else {
+    // Aun si llegaron dos alias en un mensaje, contrastarlos si Baileys
+    // dispone de un mapeo. Nunca crear una relación por similitud de números.
+    for(const id of [...ids]){
+      const alt=await buscarAlias(conn,id,cache)
+      if(alt){
+        ids=comprobar(idsUnicos(ids,alt))
+        if(ids.length===2)break
+      }
     }
   }
   p = participante(miembros, ids) || p
-  ids = comprobar(idsUnicos(ids, idsParticipante(p)))
+  const verified= comprobar(idsParticipante(p))
+  ids = comprobar(idsUnicos(ids, verified))
+  if(verified.length===2)cacheVinculo(cache,verified)
   return { ids, jid: jidParticipante(p) || ids[0], miembro: p }
 }
 // ============================================================
@@ -360,7 +406,9 @@ function recordar(db,row, refs) {
 function propietarios() {
   return idsUnicos((Array.isArray(global.owner) ? global.owner : [global.owner]).map(o => {
     const v = String(Array.isArray(o) ? o[0] : o || '').trim()
-    return /^\+?[\d\s()-]+$/.test(v) ? v.replace(/\D/g, '') : v
+    const label = Array.isArray(o) ? String(o[1]||'') : ''
+    const dominio = /lid$/i.test(label) ? 'lid' : 's.whatsapp.net'
+    return normalizarId(/^\+?[\d\s()-]+$/.test(v) ? v.replace(/\D/g, '') : v, dominio)
   }))
 }
 
@@ -995,11 +1043,12 @@ async function ejecutar(m,extra,preflight) {
   const conn=extra.conn,cmd=String(extra.command||'').toLowerCase(),p=extra.usedPrefix||'.'
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
   const reply=body=>()=>enviar(conn,m.chat,'🤝 Hermandad',body)
-  const {miembros,s}=preflight
-  if(!s.jid)return reply('No pude identificarte.')
-  const owner=extra.isOwner===true||extra.isROwner===true||s.ids.some(x=>propietarios().includes(x))
+  const {miembros,s:autorVerificado}=preflight
+  if(!autorVerificado.jid)return reply('No pude identificarte.')
+  const owner=extra.isOwner===true||extra.isROwner===true||autorVerificado.ids.some(x=>propietarios().includes(x))
   if(ADMIN.includes(cmd)&&!owner)return reply('🔒 Comando exclusivo de los dueños.')
   const db=await leerHermanos(),initial=JSON.stringify(db),now=Date.now()
+  const s=await identidadSocial(conn,miembros,db,autorVerificado.ids)
   const userRecord=registro(db,s,false)
   let uid=userRecord.key
   if(uid)recordar(db,migrar(db[uid]),idsUnicos(uid,userRecord.ids,s.ids))
@@ -1049,8 +1098,12 @@ async function ejecutar(m,extra,preflight) {
   const who=refs.length?await identidadSocial(conn,miembros,db,refs):null
   const botIds=idsUnicos(conn.user?.id,normalizarId(conn.user?.lid,'lid'))
   const qid=m.quoted?.key?.id||m.quoted?.id||ctxs(m).find(c=>c.stanzaId)?.stanzaId
+  // El ID persistido identifica el anuncio de una propuesta vigente,
+  // incluso cuando el bot llega citado por el otro dominio PN/LID.
+  const receiptMatch=Boolean(qid&&uid&&['aceptarhermano','rechazarhermano'].includes(cmd)&&
+    propuestasVigentes(migrar(db[uid]),now).some(x=>x.mensajeId===qid&&(!x.grupo||x.grupo===m.chat)))
   const quotedBot=Boolean(qid&&menciones(m).length===0&&(
-    m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||
+    receiptMatch||m.quoted?.key?.fromMe===true||m.quoted?.fromMe===true||
     (who&&intersecta(who.ids,botIds))
   ))
   const tr=who&&!quotedBot?registro(db,who,false):{key:null,row:null,ids:[]}
@@ -1225,8 +1278,17 @@ const handler=async(m,extra={})=>{
   const anterior=runtime.chatJobs.get(m.chat)||Promise.resolve()
   const tarea=anterior.catch(()=>{}).then(()=>runtime.queue.add(async()=>{
     // Red y metadatos fuera del mutex; los cambios de BD siguen siendo atómicos.
-    const miembros=await miembrosDe(conn,m.chat,extra)
-    const s=await identidad(conn,miembros,refsAutor(m))
+    let miembros=await miembrosDe(conn,m.chat,extra)
+    const authorRefs=refsAutor(m)
+    const needsTarget=['hermano','aceptarhermano','rechazarhermano','romperhermandad','verhermano','relacionhermano'].includes(cmd)||own(PUNTOS,cmd)
+    const targetRefs=needsTarget?refsObjetivo(m):[]
+    // Una sola actualización de metadata si los datos previos no
+    // identifican al autor o al objetivo de la mención/cita.
+    if(miembros.length&&(!participante(miembros,authorRefs)||(targetRefs.length&&!participante(miembros,targetRefs)))){
+      const fresh=await miembrosDe(conn,m.chat,{},true)
+      if(fresh.length)miembros=fresh
+    }
+    const s=await identidad(conn,miembros,authorRefs)
     const responder=await runtime.dbMutex.runExclusive(()=>ejecutar(m,extra,{miembros,s}))
     if(typeof responder==='function')await responder()
   }))
@@ -1235,7 +1297,11 @@ const handler=async(m,extra={})=>{
     await tarea
   }catch(e){
     log(cmd,e)
-    await enviar(conn,m.chat,'⚠️ Hermandad','No pude verificar los registros o completar la acción. No se fusionan identidades automáticamente. Revisá la consola.').catch(err=>log('respuesta',err))
+    const detail=String(e?.message||'')
+    const message=/duplicados/i.test(detail)
+      ? 'Encontré dos registros PN/LID de una misma identidad. No los fusioné ni modifiqué para evitar perder hermanos o estadísticas.'
+      : 'No pude verificar los registros o completar la acción. No se fusionan identidades automáticamente. Revisá la consola.'
+    await enviar(conn,m.chat,'⚠️ Hermandad',message).catch(err=>log('respuesta',err))
   }finally{
     runtime.pendingJobs=Math.max(0,runtime.pendingJobs-1)
     if(runtime.chatJobs.get(m.chat)===tarea)runtime.chatJobs.delete(m.chat)
@@ -1245,5 +1311,5 @@ handler.command=/^(hermano|aceptarhermano|rechazarhermano|romperhermandad|verher
 handler.help=COMANDOS
 handler.tags=['fun','juegos','owner']
 handler.group=true
-logger.info('HERMANDAD ULTRA V3.2 cargado')
+logger.info('HERMANDAD ULTRA V3.3 cargado')
 export default handler

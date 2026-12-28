@@ -1,8 +1,9 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.4 — CLEAN EDITION
+// 🤖 WHATSAPP-BOT — KICKLID V3.5 — STARTUP RECOVERY
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
-// Revisión automática al ingresar el bot, con alcance guardado y confirmación de permisos.
+// Revisión automática al arrancar, reconectar, ingresar y recuperar administración.
+// Solo se analizan los bloqueos activos en sus grupos guardados.
 // Base independiente: database/kicklids.json
 // Basado en BLACKLIST V3.7 — bloqueo por alcance
 
@@ -36,7 +37,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.4]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.5]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -666,8 +667,8 @@ function permitirAuto(chat, r) {
 function contexto(conn, m = null) {
   const cache = new Map()
   aprender(cache, ALIAS_PROTEGIDOS)
-  aprender(cache, [pids(conn.user), pids(conn.authState?.creds?.me)])
-  const bot = checked(pids(conn.user))
+  const bot = checked(refsBot(conn))
+  aprender(cache, [bot])
   const protegidos = [
     { nombre: 'bot', refs: bot },
     ...ownersConfigurados().map((refs, i) => ({ nombre: 'owner #' + (i + 1), refs }))
@@ -920,6 +921,7 @@ function formatoAnalisis(stats,total,detalle){
 // ============================================================
 
 const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
+  activarEventoIngresoBot(conn)
   if (!conn || !m.isGroup || !isGroup(m.chat)) return
   const cmd = String(command || '').toLowerCase()
   if (!['kc', 'ls', 'unls', 'vls', 'analizar2'].includes(cmd)) return
@@ -1214,6 +1216,7 @@ async function auto(conn, m, refs, entrada = false) {
 }
 
 handler.all = async function (m) {
+  if (m?.isGroup) activarEventoIngresoBot(this)
   if (!m?.isGroup || m.fromMe || m.key?.fromMe || m.messageStubType) return
   await auto(this, m, ids(m.sender, m.senderAlt, m.key?.participant, m.key?.participantAlt))
 }
@@ -1226,13 +1229,151 @@ const ingresoBot=globalThis[JOIN_KEY]||(globalThis[JOIN_KEY]={
   tareas:new Map(),vistos:new Map(),fallidos:new Set(),listeners:new WeakMap(),
   timer:null,timerConexion:null,activo:false
 })
-const INSTANCIA=Symbol('kicklid.v34.join')
+const INSTANCIA=Symbol('kicklid.v35.join')
 ingresoBot.instancia=INSTANCIA
 if(ingresoBot.timer)clearTimeout(ingresoBot.timer)
 if(ingresoBot.timerConexion)clearInterval(ingresoBot.timerConexion)
 ingresoBot.timer=null
+// Limpiar tareas antiguas al recargar. Una revisión ya en curso conserva
+// su bloqueo hasta finalizar; no se inicia una expulsión paralela.
+ingresoBot.tareas.clear()
+ingresoBot.vistos.clear()
+ingresoBot.fallidos.clear()
+ingresoBot.estadoGrupos=new Map()
 const RETRASOS_BOT=[2500,10000,30000,60000]
 const COOLDOWN_BOT=10*60*1000
+const DEMORA_ARRANQUE=3000
+const INTERVALO_CONCILIACION=5*60*1000
+const arranqueBot={
+  conn:null,ev:null,abierto:false,pendiente:true,siguiente:0,
+  proximaConciliacion:0,arrancando:false,conciliando:false,epoch:0
+}
+
+function conexionListaBot(conn){
+  return Boolean(conn?.user&&valid(refsBot(conn))&&
+    typeof conn.groupMetadata==='function'&&conn.ws?.isOpen!==false&&
+    (typeof conn.ws?.readyState!=='number'||conn.ws.readyState===1))
+}
+
+function gruposActivos(db){
+  return [...new Set(activeRows(db).flatMap(r=>
+    Object.keys(r.groups).filter(g=>activeIn(r,g))))]
+}
+
+function accesoDenegado(e){
+  return [e?.status,e?.statusCode,e?.output?.statusCode].some(x=>[403,404].includes(Number(x)))||
+    /item-not-found|not-authorized|forbidden|not.participant/i.test(String(e?.message||''))
+}
+
+// Solo para lecturas, nunca para una expulsión cuyo resultado podría
+// resultar ambiguo. Evita bloquear toda la cola por metadata sin respuesta.
+async function lecturaLimitada(fn,ms=12000){
+  let timer
+  try{
+    return await Promise.race([
+      Promise.resolve().then(fn),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Tiempo de consulta agotado')),ms)})
+    ])
+  }finally{clearTimeout(timer)}
+}
+
+function observarConexionRevision(conn,cambio=null){
+  if(!conn?.ev||ingresoBot.instancia!==INSTANCIA)return
+  const principal=global.conn
+  if(principal?.ev&&principal.ev!==conn.ev)return
+  if(arranqueBot.ev!==conn.ev){
+    arranqueBot.ev=conn.ev
+    arranqueBot.abierto=false
+    arranqueBot.pendiente=true
+    arranqueBot.proximaConciliacion=0
+    arranqueBot.epoch++
+    ingresoBot.estadoGrupos.clear()
+    ingresoBot.tareas.clear()
+    ingresoBot.vistos.clear()
+    ingresoBot.fallidos.clear()
+    programarRelojIngreso()
+  }
+  arranqueBot.conn=conn
+  if(cambio==='close'||cambio==='connecting'||!conexionListaBot(conn)){
+    if(arranqueBot.abierto)arranqueBot.epoch++
+    arranqueBot.abierto=false
+    arranqueBot.pendiente=true
+    return
+  }
+  if(!arranqueBot.abierto){
+    arranqueBot.abierto=true
+    arranqueBot.pendiente=true
+    arranqueBot.siguiente=Date.now()+DEMORA_ARRANQUE
+    ingresoBot.estadoGrupos.clear()
+  }
+}
+
+async function revisarArranqueBot(){
+  if(ingresoBot.instancia!==INSTANCIA||arranqueBot.arrancando||
+     !arranqueBot.pendiente||!arranqueBot.abierto||paused()||
+     Date.now()<arranqueBot.siguiente||!conexionListaBot(arranqueBot.conn))return
+  const {conn,epoch}=arranqueBot
+  arranqueBot.arrancando=true
+  try{
+    const db=await readDB()
+    if(ingresoBot.instancia!==INSTANCIA||arranqueBot.epoch!==epoch||!arranqueBot.abierto)return
+    const grupos=gruposActivos(db)
+    arranqueBot.pendiente=false
+    arranqueBot.proximaConciliacion=Date.now()+INTERVALO_CONCILIACION
+    console.log('[KICKLID ARRANQUE V3.5] Grupos con bloqueos activos:',grupos.length)
+    for(const chat of grupos){
+      if(ingresoBot.instancia!==INSTANCIA||arranqueBot.epoch!==epoch||!arranqueBot.abierto)break
+      await agendarIngresoBot(conn,chat,'arranque',db)
+    }
+  }catch(e){
+    arranqueBot.pendiente=true
+    arranqueBot.siguiente=Date.now()+30000
+    log('Arranque:',e.message)
+  }finally{arranqueBot.arrancando=false}
+}
+
+async function conciliarGruposBot(){
+  if(ingresoBot.instancia!==INSTANCIA||arranqueBot.conciliando||
+    arranqueBot.arrancando||arranqueBot.pendiente||!arranqueBot.abierto||
+    ingresoBot.activo||mem.busy||paused()||
+    Date.now()<arranqueBot.proximaConciliacion||!conexionListaBot(arranqueBot.conn))return
+  const {conn,epoch}=arranqueBot
+  arranqueBot.conciliando=true
+  arranqueBot.proximaConciliacion=Date.now()+INTERVALO_CONCILIACION
+  try{
+    const db=await readDB()
+    const grupos=gruposActivos(db)
+    if(!grupos.length)return
+    const activos=new Set(grupos)
+    for(const g of ingresoBot.estadoGrupos.keys())if(!activos.has(g))ingresoBot.estadoGrupos.delete(g)
+    let presentes=null
+    if(typeof conn.groupFetchAllParticipating==='function'){
+      try{
+        const roster=await api(()=>lecturaLimitada(()=>conn.groupFetchAllParticipating()))
+        const keys=roster&&typeof roster==='object'&&!Array.isArray(roster)?Object.keys(roster).filter(isGroup):[]
+        if(keys.length)presentes=new Set(keys)
+      }catch(e){if(rate(e))pause();log('Conciliación de grupos:',e.message)}
+    }
+    if(paused()||ingresoBot.instancia!==INSTANCIA||arranqueBot.epoch!==epoch||!arranqueBot.abierto)return
+    let n=0
+    for(const chat of grupos){
+      if(ingresoBot.instancia!==INSTANCIA||arranqueBot.epoch!==epoch||!arranqueBot.abierto)break
+      if(presentes&&!presentes.has(chat)){
+        if(!ingresoBot.tareas.has(chat)){
+          ingresoBot.estadoGrupos.delete(chat)
+          ingresoBot.vistos.delete(chat)
+          ingresoBot.fallidos.delete(chat)
+        }
+        continue
+      }
+      if(ingresoBot.estadoGrupos.get(chat)==='verificado'||ingresoBot.tareas.has(chat))continue
+      await agendarIngresoBot(conn,chat,'conciliacion',db)
+      n++
+    }
+    if(n)console.log('[KICKLID CONCILIACIÓN V3.5] Grupos pendientes:',n)
+  }catch(e){if(rate(e))pause();log('Conciliación:',e.message)}
+  finally{arranqueBot.conciliando=false}
+}
 
 function refsIngreso(raw){
   let value=raw
@@ -1247,16 +1388,20 @@ function refsIngreso(raw){
     typeof value.participant==='object'?pids(value.participant):[])
 }
 
-function esBotEvento(conn,refs){
+function refsBot(conn){
   const base=pids(conn?.user)
   const cred=pids(conn?.authState?.creds?.me)
-  // Solo incorporar aliases de credenciales si pertenecen al mismo bot.
-  const bot=valid(base)&&valid(cred)&&same(base,cred)?ids(base,cred):base
-  if(!valid(bot)||!valid(refs))return false
-  return same(bot,refs)&&valid(ids(bot,refs))
+  // Nunca vincular PN/LID por coincidencia de dígitos ni por credenciales contradictorias.
+  const all=ids(base,cred)
+  return valid(base)&&valid(cred)&&same(base,cred)&&valid(all)?all:base
+}
+function esBotEvento(conn,refs){
+  const bot=refsBot(conn)
+  return valid(bot)&&valid(refs)&&same(bot,refs)&&valid(ids(bot,refs))
 }
 
 function programarRelojIngreso(){
+  if(ingresoBot.instancia!==INSTANCIA)return
   if(ingresoBot.timer)clearTimeout(ingresoBot.timer)
   ingresoBot.timer=null
   if(ingresoBot.instancia!==INSTANCIA||ingresoBot.activo||!ingresoBot.tareas.size)return
@@ -1271,31 +1416,41 @@ function programarRelojIngreso(){
   ingresoBot.timer.unref?.()
 }
 
-async function agendarIngresoBot(conn,chat,accion='add'){
+async function agendarIngresoBot(conn,chat,accion='add',dbInicial=null){
   if(!conn?.user||!isGroup(chat)||ingresoBot.instancia!==INSTANCIA)return
   try{
     // No ampliar alcance: revisar solo los bloqueos activos del grupo.
-    const db=await readDB()
-    if(ingresoBot.instancia!==INSTANCIA||!activeRows(db).some(r=>activeIn(r,chat)))return
+    const db=dbInicial||await readDB()
+    if(ingresoBot.instancia!==INSTANCIA||
+      (arranqueBot.ev&&conn.ev!==arranqueBot.ev)||
+      !activeRows(db).some(r=>activeIn(r,chat)))return
+    const recuperacion=['arranque','conciliacion'].includes(accion)
     const ahora=Date.now()
     for(const [k,v] of ingresoBot.vistos){
       if(v<=ahora){ingresoBot.vistos.delete(k);ingresoBot.fallidos.delete(k)}
     }
     const anterior=ingresoBot.tareas.get(chat)
-    if(anterior){
+    if(anterior&&anterior.epoch===arranqueBot.epoch){
       anterior.conn=conn
-      if(accion==='promote'&&!anterior.enCurso)anterior.proximo=ahora+RETRASOS_BOT[0]
+      if((accion==='promote'||recuperacion)&&!anterior.enCurso){
+        anterior.proximo=ahora+RETRASOS_BOT[0]
+        anterior.intentos=0
+        anterior.epoch=arranqueBot.epoch
+      }else if(accion==='promote'&&anterior.enCurso)anterior.revisarOtraVez=true
       programarRelojIngreso()
       return
     }
     const visto=ingresoBot.vistos.get(chat)
-    if(visto){
+    if(visto&&!recuperacion){
       const altaNueva=accion==='add'&&ahora>visto-COOLDOWN_BOT+30000
-      if(!altaNueva&&!(accion==='promote'&&ingresoBot.fallidos.has(chat)))return
+      const reincorporado=['add','upsert'].includes(accion)&&
+        ['sin_acceso','membresia_pendiente'].includes(ingresoBot.estadoGrupos.get(chat))
+      if(!altaNueva&&!reincorporado&&!(accion==='promote'&&ingresoBot.fallidos.has(chat)))return
     }
     if(ingresoBot.tareas.size>=100)return
     ingresoBot.fallidos.delete(chat)
-    ingresoBot.tareas.set(chat,{conn,chat,intentos:0,proximo:ahora+RETRASOS_BOT[0],enCurso:false})
+    ingresoBot.estadoGrupos.set(chat,'en_cola')
+    ingresoBot.tareas.set(chat,{conn,chat,epoch:arranqueBot.epoch,intentos:0,proximo:ahora+RETRASOS_BOT[0],enCurso:false})
     programarRelojIngreso()
   }catch(e){log('Ingreso del bot:',e.message)}
 }
@@ -1309,43 +1464,58 @@ async function procesarRevisionIngreso(){
   tarea.enCurso=true
   mem.busy=true
   const {chat}=tarea
-  let terminar=false,exito=false
+  let terminar=false,exito=false,estadoFinal=null
   try{
     const db=await readDB()
-    if(!activeRows(db).some(r=>activeIn(r,chat))){terminar=true;return}
+    if(!activeRows(db).some(r=>activeIn(r,chat))){terminar=true;estadoFinal='sin_bloqueos';return}
     const conn=global.conn?.user&&global.conn?.groupMetadata&&
       esBotEvento(global.conn,pids(tarea.conn?.user))?global.conn:tarea.conn
-    if(!conn?.user||conn.ws?.isOpen===false||
-      (typeof conn.ws?.readyState==='number'&&conn.ws.readyState!==1))return
+    if(!conexionListaBot(conn)||!arranqueBot.abierto||tarea.epoch!==arranqueBot.epoch){
+      terminar=true;estadoFinal='pendiente';return
+    }
     const ctx=contexto(conn)
-    const meta=await api(()=>conn.groupMetadata(chat))
+    const meta=await api(()=>lecturaLimitada(()=>conn.groupMetadata(chat)))
     aprenderGrupo(ctx.cache,meta)
     const yo=persona(meta,await resolver(conn,ctx.cache,ctx.bot))
     if(!yo||!admin(yo)){
-      console.log('[KICKLID INGRESO BOT] Esperando membresía y administración:',chat)
+      estadoFinal=yo?'sin_admin':'membresia_pendiente'
+      // Una sola consulta por revisión cuando faltan permisos. La promoción
+      // y la conciliación se encargan de volver a revisar.
+      terminar=true
+      console.log('[KICKLID REVISIÓN AUTO]',chat,'|',yo?'Sin administrador':'Membresía no verificada')
       return
     }
-    if(paused()||ingresoBot.instancia!==INSTANCIA||ingresoBot.tareas.get(chat)!==tarea)return
+    if(paused()||ingresoBot.instancia!==INSTANCIA||ingresoBot.tareas.get(chat)!==tarea||tarea.epoch!==arranqueBot.epoch||!arranqueBot.abierto)return
     const informe=await analizar2(conn,null,db,ctx,{automatico:true,soloGrupo:chat,metadataInicial:meta})
     if(!informe||paused())return
     const {stats}=informe
-    console.log('[KICKLID INGRESO BOT]',chat,'| Coincidencias:',stats.coincidencias,
+    console.log('[KICKLID REVISIÓN AUTO]',chat,'| Coincidencias:',stats.coincidencias,
       '| Expulsiones:',stats.expulsado,'| Identidades por verificar:',stats.noverificado,'| Fallos:',stats.error)
     terminar=informe.total===0||(stats.revisados===1&&!stats.error&&!stats.sinadmin&&!stats.pendientes&&
       informe.detalle[0]?.admin==='sí')
-    exito=terminar
+    exito=terminar&&!stats.noverificado
+    if(terminar)estadoFinal=exito?'verificado':'identidades_pendientes'
   }catch(e){
     if(rate(e))pause()
-    log('Revisión al ingresar:',e.message)
+    if(accesoDenegado(e)){terminar=true;estadoFinal='sin_acceso'}
+    log('Revisión automática:',e.message)
   }finally{
     tarea.enCurso=false
-    if(ingresoBot.tareas.get(chat)===tarea){
-      if(terminar){
+    if(ingresoBot.instancia===INSTANCIA&&ingresoBot.tareas.get(chat)===tarea){
+      if(tarea.epoch!==arranqueBot.epoch){
         ingresoBot.tareas.delete(chat)
-        if(exito){
-          ingresoBot.fallidos.delete(chat)
-          ingresoBot.vistos.set(chat,Date.now()+COOLDOWN_BOT)
-        }
+        ingresoBot.estadoGrupos.set(chat,'pendiente')
+      }else if(tarea.revisarOtraVez&&!exito){
+        tarea.revisarOtraVez=false
+        tarea.intentos=0
+        tarea.proximo=Date.now()+RETRASOS_BOT[0]
+        ingresoBot.estadoGrupos.set(chat,'en_cola')
+      }else if(terminar){
+        ingresoBot.tareas.delete(chat)
+        ingresoBot.estadoGrupos.set(chat,estadoFinal||'pendiente')
+        ingresoBot.vistos.set(chat,Date.now()+COOLDOWN_BOT)
+        if(exito)ingresoBot.fallidos.delete(chat)
+        else ingresoBot.fallidos.add(chat)
       }else if(!paused()){
         tarea.intentos++
         const espera=RETRASOS_BOT[tarea.intentos]
@@ -1353,7 +1523,8 @@ async function procesarRevisionIngreso(){
           ingresoBot.tareas.delete(chat)
           ingresoBot.fallidos.add(chat)
           ingresoBot.vistos.set(chat,Date.now()+COOLDOWN_BOT)
-          log('Revisión de ingreso pospuesta:',chat)
+          ingresoBot.estadoGrupos.set(chat,'pendiente')
+          log('Revisión automática pospuesta:',chat)
         }else tarea.proximo=Date.now()+espera
       }
     }
@@ -1366,6 +1537,8 @@ async function procesarRevisionIngreso(){
 function activarEventoIngresoBot(conn){
   const ev=conn?.ev
   if(!ev||typeof ev.on!=='function'||ingresoBot.instancia!==INSTANCIA)return
+  observarConexionRevision(conn)
+  if(arranqueBot.ev!==ev)return
   const anterior=ingresoBot.listeners.get(ev)
   if(anterior?.instancia===INSTANCIA)return
   if(anterior){
@@ -1373,34 +1546,41 @@ function activarEventoIngresoBot(conn){
     if(typeof quitar==='function'){
       quitar.call(ev,'group-participants.update',anterior.participantes)
       quitar.call(ev,'groups.upsert',anterior.upsert)
+      if(anterior.conexion)quitar.call(ev,'connection.update',anterior.conexion)
     }
   }
   const participantes=dato=>{
-    if(ingresoBot.instancia!==INSTANCIA||!isGroup(dato?.id))return
+    if(ingresoBot.instancia!==INSTANCIA||arranqueBot.ev!==ev||!isGroup(dato?.id))return
     const accion=String(dato.action||'').toLowerCase()
     if(!Array.isArray(dato.participants)||!dato.participants.some(p=>esBotEvento(conn,refsIngreso(p))))return
     if(accion==='remove'||accion==='demote'){
       ingresoBot.tareas.delete(dato.id)
       ingresoBot.vistos.delete(dato.id)
       ingresoBot.fallidos.delete(dato.id)
+      ingresoBot.estadoGrupos.set(dato.id,accion==='demote'?'sin_admin':'sin_acceso')
       programarRelojIngreso()
     }else if(accion==='add'||accion==='promote')void agendarIngresoBot(conn,dato.id,accion)
   }
   // Respaldo para las versiones de Baileys que notifican grupos nuevos vía upsert.
   // La pertenencia y los permisos siempre se confirman con metadatos frescos.
   const upsert=grupos=>{
-    if(ingresoBot.instancia!==INSTANCIA||!Array.isArray(grupos))return
+    if(ingresoBot.instancia!==INSTANCIA||arranqueBot.ev!==ev||!Array.isArray(grupos))return
     void (async()=>{
       try{
         const db=await readDB()
-        const activos=new Set(activeRows(db).flatMap(r=>Object.keys(r.groups).filter(g=>activeIn(r,g))))
-        for(const grupo of grupos)if(activos.has(grupo?.id))await agendarIngresoBot(conn,grupo.id,'upsert')
+        const activos=new Set(gruposActivos(db))
+        for(const grupo of grupos)if(activos.has(grupo?.id))await agendarIngresoBot(conn,grupo.id,'upsert',db)
       }catch(e){log('Grupos nuevos:',e.message)}
     })()
   }
+  const conexion=update=>{
+    if(ingresoBot.instancia!==INSTANCIA||arranqueBot.ev!==ev)return
+    if(['open','close','connecting'].includes(update?.connection))observarConexionRevision(conn,update.connection)
+  }
   ev.on('group-participants.update',participantes)
   ev.on('groups.upsert',upsert)
-  ingresoBot.listeners.set(ev,{instancia:INSTANCIA,participantes,upsert})
+  ev.on('connection.update',conexion)
+  ingresoBot.listeners.set(ev,{instancia:INSTANCIA,participantes,upsert,conexion})
 }
 
 handler.before = async function (m, { conn } = {}) {
@@ -1439,13 +1619,26 @@ ingresoBot.timerConexion=setInterval(()=>{
       ingresoBot.tareas.clear()
       ingresoBot.vistos.clear()
       ingresoBot.fallidos.clear()
+      ingresoBot.estadoGrupos.clear()
+      const ev=arranqueBot.ev,registro=ev&&ingresoBot.listeners.get(ev)
+      const quitar=ev?.off||ev?.removeListener
+      if(registro?.instancia===INSTANCIA&&typeof quitar==='function'){
+        quitar.call(ev,'group-participants.update',registro.participantes)
+        quitar.call(ev,'groups.upsert',registro.upsert)
+        quitar.call(ev,'connection.update',registro.conexion)
+        ingresoBot.listeners.delete(ev)
+      }
       return
     }
   }
-  if(global.conn?.ev)activarEventoIngresoBot(global.conn)
+  const conn=global.conn?.ev?global.conn:arranqueBot.conn
+  if(conn?.ev)activarEventoIngresoBot(conn)
+  void revisarArranqueBot()
+  void conciliarGruposBot()
   if(ingresoBot.tareas.size&&!ingresoBot.timer&&!ingresoBot.activo)programarRelojIngreso()
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
+console.log('[KICKLID V3.5] Recuperación de arranque y reconexión preparada.')
 
 export default handler

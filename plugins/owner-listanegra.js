@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.2 — MINIMALIST EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.3 — CLEAN EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -15,6 +15,7 @@
 // 🔄 Reintentos de ingreso sin esperar a que el usuario hable
 // 📋 Informe de todos los grupos con JID y LID pendientes
 // 📨 Confirmación real de avisos por ACK/recibos, sin envíos duplicados
+// 🔎 Revisión automática del grupo al incorporarse el bot
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -71,7 +72,10 @@ const CONFIG = {
     cacheIdentidad: 60 * 60 * 1000,
     cacheNegativa: 120000,
     reintentosIngreso: [0, 1500, 4000, 9000, 18000],
-    maxIngresos: 500
+    maxIngresos: 500,
+    // Esperar a que WhatsApp actualice los participantes y permisos.
+    reintentosIngresoBot: [2500, 10000, 30000, 60000],
+    cooldownIngresoBot: 10 * 60 * 1000
 }
 
 const KEY = Symbol.for(
@@ -144,8 +148,11 @@ if (!(mem.pendientesAuto instanceof Map)) mem.pendientesAuto = new Map()
 if (!(mem.listenersIdentidad instanceof WeakMap)) mem.listenersIdentidad = new WeakMap()
 const INSTANCIA_IDENTIDAD = Symbol('blacklist.v58.listener')
 if (!(mem.ingresos instanceof Map)) mem.ingresos = new Map()
+if (!(mem.revisionesIngresoBot instanceof Map)) mem.revisionesIngresoBot = new Map()
+if (!(mem.ingresosBotVistos instanceof Map)) mem.ingresosBotVistos = new Map()
+if (!(mem.ingresosBotFallidos instanceof Set)) mem.ingresosBotFallidos = new Set()
 if (!(mem.listenersIngreso instanceof WeakMap)) mem.listenersIngreso = new WeakMap()
-const INSTANCIA_INGRESO = Symbol('blacklist.v58.join')
+const INSTANCIA_INGRESO = Symbol('blacklist.v63.join')
 mem.instanciaIngreso = INSTANCIA_INGRESO
 if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
 if (mem.timerConexionIngreso) clearInterval(mem.timerConexionIngreso)
@@ -235,9 +242,12 @@ const tiposTelefono = {
 function detalleTelefono(refs) {
     const pn = ids(refs).find(j => j.endsWith('@s.whatsapp.net'))
     const info = informacionNumero(pn)
-    if (!info) return '🌎 País y tipo: no disponibles'
-    const pais = info.pais ? nombresPaises.of(info.pais) : 'Desconocido'
-    return `🌎 ${pais} (${info.prefijo}) · ${tiposTelefono[info.tipo] || 'Tipo desconocido'}\n🛡️ Formato: ${info.valido ? 'Válido' : 'No validado'}`
+    if (!info?.pais || !info.valido) return '🌐 País no disponible'
+    const pais = nombresPaises.of(info.pais)
+    const bandera = /^[A-Z]{2}$/.test(info.pais)
+        ? String.fromCodePoint(...[...info.pais].map(c => 127397 + c.charCodeAt(0)))
+        : '🌐'
+    return `${bandera} ${pais} (${info.prefijo})`
 }
 
 function ids(...values) {
@@ -843,11 +853,11 @@ const panel = (titulo, cuerpo) =>
 function formatoAvisoExpulsion(usuarios) {
     const varios = usuarios.length > 1
     const cuerpo = usuarios.map((u, i) =>
-        (varios ? (i + 1) + '. ' : '') + tag(u.jid) +
+        (varios ? '*' + (i + 1) + '.* ' : '👤 ') + tag(u.jid) +
         '\n📝 Motivo: ' + motivo(u.reason)
     ).join('\n\n')
-    return panel(varios ? '🚫 *Usuarios eliminados*' : '🚫 *Usuario eliminado*',
-        cuerpo + '\n\n' + (varios ? '🔒 ' + usuarios.length + ' expulsiones por bloqueo global.' : '🔒 Expulsado por bloqueo global.'))
+    return panel(varios ? '🚫 *Expulsiones confirmadas*' : '🚫 *Expulsado del grupo*',
+        cuerpo + '\n\n' + (varios ? '🔒 Total: ' + usuarios.length + ' usuarios expulsados.' : '_Bloqueo global vigente._'))
 }
 
 function permitir(map, key, ms) {
@@ -947,7 +957,7 @@ function observarAviso(conn, chat, messageId, item) {
     const removers = []
     let resolver
     const resultado = new Promise(resolve => { resolver = resolve })
-    const log = detail => console.log('[BLACKLIST AVISOS V6.2]', detail, '| grupo:', chat)
+    const log = detail => console.log('[BLACKLIST AVISOS V6.3]', detail, '| grupo:', chat)
     const resolverUnaVez = value => {
         if (resuelto) return
         resuelto = true
@@ -1083,7 +1093,7 @@ async function intentoAviso(item, mentions) {
         if (tracker.rechazado) return await tracker.resultado
         tracker.cerrar()
         const codigo = codigoAviso(error)
-        console.warn('[BLACKLIST AVISOS V6.2] Fallo de envío | estado:', codigo || 'sin código',
+        console.warn('[BLACKLIST AVISOS V6.3] Fallo de envío | estado:', codigo || 'sin código',
             '| error:', detalleErrorAviso(error))
         if (rate(error)) { pause(); return { estado: 'pausa' } }
         // Rechazos explícitos, no cortes ni timeouts de resultado incierto.
@@ -1108,7 +1118,7 @@ async function enviarAvisoVerificado(item) {
         if ([400, 404, 406].includes(resultado.codigo) && mentions.length &&
             !item.sinMencion && !paused() && autorizado(item.chat)) {
             item.sinMencion = true
-            console.warn('[BLACKLIST AVISOS V6.2] Rechazo explícito; un único intento sin mención activa.')
+            console.warn('[BLACKLIST AVISOS V6.3] Rechazo explícito; un único intento sin mención activa.')
             resultado = await intentoAviso(item, [])
         }
         if (resultado.estado === 'rechazado' && resultado.codigo === 429) return { estado: 'pausa' }
@@ -1190,12 +1200,12 @@ function procesarAvisos() {
             : resultado.estado === 'sin_confirmar' ? 'sin_confirmar'
             : resultado.estado === 'cancelado' ? 'cancelado' : 'fallido')
         if (resultado.estado === 'sin_confirmar') {
-            console.warn('[BLACKLIST AVISOS V6.2] Aviso sin confirmación; no se duplica:', item.chat)
+            console.warn('[BLACKLIST AVISOS V6.3] Aviso sin confirmación; no se duplica:', item.chat)
         }
     }).catch(error => {
         // Un error inesperado no demuestra que el aviso no haya llegado.
         finalizar(item, 'sin_confirmar')
-        console.warn('[BLACKLIST AVISOS V6.2]', detalleErrorAviso(error))
+        console.warn('[BLACKLIST AVISOS V6.3]', detalleErrorAviso(error))
     }).finally(() => {
         mem.enviandoAvisos = false
         if (mem.avisosPendientes.length) esperar(1000)
@@ -1254,8 +1264,8 @@ function fecha(value) {
         return 'Sin fecha'
     }
 
-    return date.toLocaleString('es-UY', {
-        timeZone: 'America/Montevideo'
+    return date.toLocaleDateString('es-UY', {
+        timeZone: 'America/Montevideo', day: '2-digit', month: '2-digit', year: 'numeric'
     })
 }
 
@@ -1423,16 +1433,15 @@ async function verLista(
     const registros = list
 
     const cuerpo =
-        `👥 ${list.length} ${list.length === 1 ? 'usuario bloqueado' : 'usuarios bloqueados'}\n\n` +
+        `🔒 ${list.length} ${list.length === 1 ? 'usuario bloqueado' : 'usuarios bloqueados'}\n\n` +
 
         registros.map(([jid, data], i) =>
-`*${i + 1}.* ${tag(jid)}
+`*${String(i + 1).padStart(2, '0')}.* ${tag(jid)}
 📝 ${motivo(data.reason)}
-${detalleTelefono(rids(jid, data))}
-📅 ${fecha(data.addedAt)}`
-        ).join('\n\n') +
+${detalleTelefono(rids(jid, data))} · ${fecha(data.addedAt)}`
+        ).join('\n──────────────\n') +
 
-        '\n\n💡 *.unln número* · *.motivo número texto*'
+        '\n\n💡 *.unln 1* — Liberar usuario\n*.motivo 1 texto* — Editar motivo'
 
     await enviar(
         conn,
@@ -1473,15 +1482,15 @@ function cancelarPendientes(refs) {
 // ============================================================
 
 async function actualizarMotivo(conn, m, input) {
-    const match = input.match(/^([1-9]\d{0,5})\s+([\s\S]+)$/)
-    if (!match || !match[2].trim()) {
-        return enviar(conn, m.chat, '💡 Uso: *.motivo 21 nuevo motivo*')
+    const match = input.match(/^(\d{1,6})\s+([\s\S]+)$/)
+    if (!match || Number(match[1]) < 1 || !match[2].trim()) {
+        return enviar(conn, m.chat, '💡 Uso: *.motivo 1 nuevo motivo*')
     }
 
     // Capturar la identidad de la fila antes de esperar el mutex.
     // Si otra liberación renumera la lista, no editar a otra persona.
     const item = lista(readDB())[Number(match[1]) - 1]
-    if (!item) return enviar(conn, m.chat, '⚠️ No encontré ese registro. Consultá *.vln*.')
+    if (!item) return enviar(conn, m.chat, '🔍 Registro no encontrado. Usá *.vln*.')
     const objetivo = rids(...item)
     const actualizado = await transaccion(async () => {
         const db = readDB()
@@ -1502,12 +1511,12 @@ async function actualizarMotivo(conn, m, input) {
 
         return { jid, anterior, nuevo }
     })
-    if (!actualizado) return enviar(conn, m.chat, '⚠️ No encontré ese registro. Consultá *.vln*.')
+    if (!actualizado) return enviar(conn, m.chat, '🔍 Registro no encontrado. Usá *.vln*.')
     const { jid, anterior, nuevo } = actualizado
 
     await enviar(conn, m.chat, panel(
         '📝 *Motivo actualizado*',
-        `#${match[1]} · ${tag(jid)}\n\nAnterior: ${anterior}\nNuevo: ${nuevo}\n\n🔒 El bloqueo sigue activo.`
+        `👤 ${tag(jid)} · Registro ${String(Number(match[1])).padStart(2, '0')}\n\n*Anterior:* ${anterior}\n*Nuevo:* ${nuevo}\n\n🔒 Bloqueo vigente.`
     ), [jid])
 }
 
@@ -1530,7 +1539,7 @@ async function liberar(
         await enviar(
             conn,
             m.chat,
-            '⚠️ Indicá un número, una mención o citá un mensaje.'
+            '👤 Mencioná, citá o indicá un número.'
         )
 
         return
@@ -1643,8 +1652,8 @@ async function liberar(
 
     if (!liberado) {
         await enviar(conn, m.chat, paused()
-            ? '⚠️ No encontré esa identidad. Consultá *.vln* y liberá por número de lista.'
-            : 'ℹ️ No hay bloqueo activo. Se cancelaron las altas anteriores de esta identidad.')
+            ? '🔍 Identidad no encontrada. Usá *.vln* y liberá por número de lista.'
+            : 'ℹ️ Este usuario no tiene un bloqueo activo.')
         return
     }
     const { jid } = liberado
@@ -1654,8 +1663,8 @@ async function liberar(
         conn,
         m.chat,
         panel(
-            '🕊️ *Usuario liberado*',
-            `${tag(jid)}\n\n✅ Bloqueo retirado en los grupos autorizados.`
+            '🕊️ *Bloqueo retirado*',
+            `${tag(jid)}\n\n✅ Ya no está bloqueado en los grupos autorizados.`
         ),
         [jid]
     )
@@ -1717,8 +1726,8 @@ async function limpiarLista(conn, m) {
         conn,
         m.chat,
         panel(
-            '🧹 *Lista vaciada*',
-            `🕊️ Registros liberados: ${list.length}\n✅ Bloqueos activos: 0`
+            '🧹 *Lista negra restablecida*',
+            `🕊️ Usuarios liberados: ${list.length}\n✅ No quedan bloqueos activos.`
         )
     )
 
@@ -2151,7 +2160,7 @@ async function ejecutarRevision(tarea) {
                 : resultado.fallos || resultado.sinAdmin ? '⚠️ Revisión finalizada con incidencias.'
                 : '✅ Revisión finalizada.'
         ]
-        await enviar(conn, chat, panel('🚫 *Lista negra*', lineas.join('\n')), [jid])
+        await enviar(conn, chat, panel('🚫 *Usuario bloqueado*', lineas.join('\n')), [jid])
         return
     }
 
@@ -2173,32 +2182,32 @@ async function ejecutarRevision(tarea) {
         resultado.estadoOrigen === 'sin_admin'
     ) {
         estado =
-            '⚠️ Bloqueo activo. Sin permisos de administrador en este grupo.'
+            '⚠️ Bloqueado, pero sin permisos para expulsarlo en este grupo.'
 
     } else if (
         resultado.estadoOrigen === 'protegido'
     ) {
         estado =
-            '🛡️ Bloqueo activo. Usuario protegido en este grupo.'
+            '🛡️ Bloqueado, con protección en este grupo.'
 
     } else if (
         resultado.estadoOrigen === 'fallo' ||
         resultado.incompleto
     ) {
         estado =
-            '⚠️ Bloqueo activo. Expulsión sin confirmar.'
+            '⏳ Bloqueo activo. Expulsión aún sin confirmar.'
 
     } else if (resultado.expulsados > 0) {
         estado =
-            '🔒 Bloqueado y expulsado de otros grupos autorizados.'
+            '🚫 Bloqueado. Expulsiones confirmadas en otros grupos.'
     }
 
     await enviar(
         conn,
         chat,
         panel(
-            '🚫 *Lista negra*',
-            `${tag(jid)}\n📝 Motivo: ${motivo(buscar(readDB(), refs).hits[0]?.[1]?.reason || reason)}\n\n${estado}`
+            '🔒 *Bloqueo global*',
+            `👤 ${tag(jid)}\n📝 Motivo: ${motivo(buscar(readDB(), refs).hits[0]?.[1]?.reason || reason)}\n\n${estado}`
         ),
         [jid]
     )
@@ -2217,7 +2226,7 @@ async function bloquear(
         await enviar(
             conn,
             m.chat,
-            '⏳ WhatsApp limitó las consultas. Todavía podés usar *.unln*, *.vln* y *.clrn*.'
+            '⏸️ Consultas temporalmente limitadas por WhatsApp. Podés usar *.unln*, *.vln* y *.clrn*.'
         )
 
         return
@@ -2234,14 +2243,14 @@ async function bloquear(
         await enviar(
             conn,
             m.chat,
-            '⚠️ Indicá un número, una mención o citá un mensaje.'
+            '👤 Mencioná, citá o indicá un número.'
         )
 
         return
     }
 
     if (mem.preparacionesLN.size >= CONFIG.maxCola) {
-        return enviar(conn, m.chat, '⏳ Hay varias solicitudes en curso. Probá más tarde.')
+        return enviar(conn, m.chat, '⏳ Hay operaciones en curso. Probá nuevamente en unos instantes.')
     }
     const prep = { orden: ++mem.ordenLN, refs: selected.refs, cancelada: false }
     mem.preparacionesLN.add(prep)
@@ -2252,7 +2261,7 @@ async function bloquear(
         )
 
         if (altaCancelada(prep, refs)) {
-            return enviar(conn, m.chat, '🕊️ Bloqueo cancelado por una liberación posterior.')
+            return enviar(conn, m.chat, '🕊️ La solicitud de bloqueo fue cancelada.')
         }
 
         const meta = await metadata(
@@ -2270,7 +2279,7 @@ async function bloquear(
         }
 
         if (altaCancelada(prep, refs)) {
-            return enviar(conn, m.chat, '🕊️ Bloqueo cancelado por una liberación posterior.')
+            return enviar(conn, m.chat, '🕊️ La solicitud de bloqueo fue cancelada.')
         }
 
         const actor = await resolver(
@@ -2299,7 +2308,7 @@ async function bloquear(
             await enviar(
                 conn,
                 m.chat,
-                '⛔ Usuario protegido.'
+                '🛡️ Este usuario está protegido.'
             )
 
             return
@@ -2394,13 +2403,13 @@ async function bloquear(
         })
 
         if (resultado.estado === 'cancelada') {
-            return enviar(conn, m.chat, '🕊️ Bloqueo cancelado por una liberación posterior.')
+            return enviar(conn, m.chat, '🕊️ La solicitud de bloqueo fue cancelada.')
         }
         if (resultado.estado === 'existente') {
-            return enviar(conn, m.chat, 'ℹ️ Ya está bloqueado y en revisión.')
+            return enviar(conn, m.chat, '🔒 Ya está bloqueado. Revisión en curso.')
         }
         if (resultado.estado === 'llena') {
-            return enviar(conn, m.chat, '⚠️ Bloqueo activo. Hay revisiones en espera; la expulsión automática sigue activa.')
+            return enviar(conn, m.chat, '🔒 Bloqueo activo. Revisión en espera.')
         }
         const { jid, reason, found, tarea } = resultado
         if (tarea.cancelado || altaCancelada(prep, found.a) || !buscar(readDB(), found.a).hits.length) {
@@ -2411,8 +2420,8 @@ async function bloquear(
         // La mención no tiene informe final: conservar una confirmación breve.
         // Número/JID y cita solo reciben la reacción de alta y el informe final.
         if (selected.tipo === 'mencion') {
-            await enviar(conn, m.chat, panel('🚫 *Lista negra*',
-                `${tag(jid)}\n📝 Motivo: ${reason}\n\n🔒 Usuario bloqueado.`), [jid])
+            await enviar(conn, m.chat, panel('🔒 *Bloqueo global*',
+                `👤 ${tag(jid)}\n📝 Motivo: ${reason}\n\n_Bloqueo activo en los grupos autorizados._`), [jid])
         }
 
         if (!tarea.cancelado) {
@@ -2763,6 +2772,20 @@ function lidsInforme(refs) {
     return ids(refs).filter(id => id.endsWith('@lid'))
 }
 
+function motivoVisible(razon) {
+    const texto = String(razon || '')
+    if (/no tiene permisos de administrador/i.test(texto)) return 'Coincidencia confirmada. Sin permisos para expulsar.'
+    if (/contradictori|ambigua/i.test(texto)) return 'Los identificadores no coinciden o son insuficientes.'
+    if (/falta una relación PN\/LID|datos comparables/i.test(texto)) return 'WhatsApp todavía no proporcionó información suficiente para verificar esta identidad.'
+    if (/señal PN\/LID/i.test(texto)) return 'Nueva información recibida. Pendiente de confirmación.'
+    if (/sin identificador|identificador válido/i.test(texto)) return 'Identidad no disponible.'
+    if (/limitó/i.test(texto)) return 'Consultas temporalmente pausadas.'
+    if (/presencia|incorporación/i.test(texto)) return 'No se pudo confirmar su presencia.'
+    if (/protegida|protección/i.test(texto)) return 'Se requiere una comprobación adicional.'
+    if (/expulsión|completar la acción/i.test(texto)) return 'Expulsión pendiente de verificación.'
+    return 'No se pudo verificar al participante.'
+}
+
 function detallePendientes() {
     const items = [...mem.pendientesIdentidad.values()]
     const visibles = items.slice(0, CONFIG.maxDetallePendientes)
@@ -2786,7 +2809,7 @@ function detallePendientes() {
             const ident = lids.length
                 ? lids.map(id => '`' + id + '`').join(' / ')
                 : item.refs.length ? 'PN disponible; LID no proporcionado.' : 'Sin JID válido.'
-            lineas.push(`${i + 1}. ${ident}\n⚠️ ${item.motivo}`)
+            lineas.push(`${i + 1}. ${ident}\n⚠️ ${motivoVisible(item.motivo)}`)
         }
         if (total > registros.length) lineas.push(`… ${total - registros.length} registros adicionales de este grupo.`)
         return lineas.join('\n')
@@ -2795,7 +2818,7 @@ function detallePendientes() {
     const extra = items.length - visibles.length
     return (listado || '✅ No quedan identidades pendientes registradas.') +
         (extra ? '\n\n… ' + extra + ' registros no mostrados en este informe.' : '') +
-        (mem.pendientesSaturados ? '\n⚠️ Límite de registro alcanzado. Repetí .analizar cuando reduzcas los pendientes.' : '')
+        (mem.pendientesSaturados ? '\n⚠️ Hay identidades adicionales por revisar. Repetí .analizar más tarde.' : '')
 }
 
 async function diagnosticarPendientes(conn, origen) {
@@ -2813,7 +2836,7 @@ async function diagnosticarPendientes(conn, origen) {
     }
     if (!mem.pendientesIdentidad.size) mem.pendientesSaturados = false
 
-    await enviar(conn, origen, panel('🆔 *Identidades pendientes*',
+    await enviar(conn, origen, panel('🪪 *Identidades por verificar*',
         [
             `🔄 Revisadas: ${revisados}/${items.length}`,
             '✅ Resueltas: ' + resueltos,
@@ -2821,6 +2844,7 @@ async function diagnosticarPendientes(conn, origen) {
             ...(protegidos ? ['🛡️ Protegidos: ' + protegidos] : []),
             '⏳ Restantes: ' + mem.pendientesIdentidad.size,
             '', detallePendientes(),
+            ...(mem.pendientesIdentidad.size ? ['', '🛡️ La protección automática sigue activa.'] : []),
             ...(paused() ? ['', '⏳ Consultas pausadas temporalmente.'] : [])
         ].join('\n')))
 }
@@ -2828,16 +2852,16 @@ async function diagnosticarPendientes(conn, origen) {
 async function solicitarPendientes(conn, m) {
     if (mem.diagnosticoPendiente) {
         if (permitir(mem.avisos, 'pendientes:' + m.chat, CONFIG.antispam)) {
-            await enviar(conn, m.chat, '⏳ Ya se están revisando los pendientes.')
+            await enviar(conn, m.chat, '⏳ Las identidades pendientes están siendo revisadas.')
         }
         return
     }
 
     if (!mem.pendientesIdentidad.size) {
-        return enviar(conn, m.chat, '✅ No hay identidades pendientes. Usá *.analizar* para revisar nuevamente.')
+        return enviar(conn, m.chat, '✅ No hay identidades pendientes registradas. Usá *.analizar* si querés una nueva revisión.')
     }
     if (paused()) {
-        return enviar(conn, m.chat, panel('🆔 *Identidades pendientes*',
+        return enviar(conn, m.chat, panel('🪪 *Identidades por verificar*',
             detallePendientes() + '\n\n⏳ Consultas pausadas temporalmente.'))
     }
 
@@ -2869,6 +2893,11 @@ function iniciarProcesador() {
                     await procesarIngreso(ingreso)
                     continue
                 }
+                const ingresoBot = [...mem.revisionesIngresoBot.values()].find(item => item.proximo <= Date.now())
+                if (ingresoBot) {
+                    await procesarIngresoBot(ingresoBot)
+                    continue
+                }
                 if (mem.analisis) {
                     const tarea = mem.analisis
                     try {
@@ -2876,7 +2905,7 @@ function iniciarProcesador() {
                     } catch (error) {
                         if (rate(error)) pause()
                         console.warn('[BLACKLIST ANALIZAR]', error.message)
-                        await enviar(tarea.conn, tarea.chat, '⚠️ Análisis interrumpido. Repetí *.analizar*.')
+                        await enviar(tarea.conn, tarea.chat, '⚠️ Revisión interrumpida. Probá nuevamente con *.analizar*.')
                     } finally {
                         if (mem.analisis === tarea) mem.analisis = null
                     }
@@ -2932,7 +2961,7 @@ function iniciarProcesador() {
                             await enviar(
                                 tarea.conn,
                                 tarea.chat,
-                                '⚠️ Bloqueo registrado. No se pudo completar la revisión global.'
+                                '⚠️ Usuario bloqueado. Revisión incompleta.'
                             )
                         }
 
@@ -3044,7 +3073,7 @@ function iniciarProcesador() {
             if (paused() && mem.analisis) {
                 const tarea = mem.analisis
                 mem.analisis = null
-                await enviar(tarea.conn, tarea.chat, '⏳ Análisis cancelado por un límite de WhatsApp. Repetí *.analizar* más tarde.')
+                await enviar(tarea.conn, tarea.chat, '⏸️ Revisión interrumpida por un límite de WhatsApp. Probá *.analizar* más tarde.')
             }
             mem.procesando = false
             programarIngresos()
@@ -3054,6 +3083,7 @@ function iniciarProcesador() {
                 !paused() &&
                 (
                     mem.analisis ||
+                    [...mem.revisionesIngresoBot.values()].some(item => item.proximo <= Date.now()) ||
                     mem.diagnosticoPendiente ||
                     mem.pendientesAuto.size ||
                     mem.cola.size ||
@@ -3253,12 +3283,13 @@ function limpiarPendientesIngreso(chat, refs) {
 function programarIngresos() {
     if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
     mem.timerIngreso = null
-    if (!mem.ingresos.size) return
+    const tareas = [...mem.ingresos.values(), ...mem.revisionesIngresoBot.values()]
+    if (!tareas.length) return
     if (paused()) {
         programarReanudacion()
         return
     }
-    const siguiente = Math.min(...[...mem.ingresos.values()].map(item => item.proximo))
+    const siguiente = Math.min(...tareas.map(item => item.proximo))
     // El finally del procesador vuelve a programar si ya hay trabajo activo.
     if (mem.procesando && siguiente <= Date.now()) return
     mem.timerIngreso = setTimeout(() => {
@@ -3446,6 +3477,140 @@ async function procesarIngreso(item) {
     }
 }
 
+// ============================================================
+// 🔎 REVISIÓN AL INGRESAR EL BOT (cola compartida y permisos reales)
+// ============================================================
+// No tomar al autor del evento como participante. No comparar dígitos PN/LID.
+function esBotEvento(conn, refs) {
+    const base = pids(conn?.user)
+    if (!valid(base) || !valid(refs)) return false
+    const aliases = base.map(id => {
+        const item = mem.identidades.get(id)
+        return item && item.expira > Date.now() && !item.conflicto ? item.value : ''
+    })
+    const bot = ids(base, aliases)
+    return valid(bot) && same(bot, refs) && valid(ids(bot, refs))
+}
+
+function programarRevisionIngresoBot(conn, chat, evento = 'add') {
+    if (!conn?.user || !autorizado(chat) || mem.instanciaIngreso !== INSTANCIA_INGRESO) return
+    try {
+        if (!lista(readDB()).length) return
+        const ahora = Date.now()
+        for (const [id, vence] of mem.ingresosBotVistos) {
+            if (vence <= ahora || !autorizado(id)) {
+                mem.ingresosBotVistos.delete(id)
+                mem.ingresosBotFallidos.delete(id)
+            }
+        }
+        const anterior = mem.revisionesIngresoBot.get(chat)
+        if (anterior) {
+            anterior.conn = conn
+            // Una promoción real permite reintentar tan pronto como se refleje.
+            if (evento === 'promote' && !anterior.enCurso) anterior.proximo = ahora + CONFIG.reintentosIngresoBot[0]
+            programarIngresos()
+            return
+        }
+        const visto = mem.ingresosBotVistos.get(chat)
+        if (visto) {
+            // Un alta explícita nueva no depende de haber recibido el evento de salida.
+            const altaNueva = evento === 'add' && ahora > visto - CONFIG.cooldownIngresoBot + 30000
+            if (!altaNueva && !(evento === 'promote' && mem.ingresosBotFallidos.has(chat))) return
+        }
+        mem.ingresosBotFallidos.delete(chat)
+        if (mem.revisionesIngresoBot.size >= CONFIG.maxIngresos) return
+        mem.revisionesIngresoBot.set(chat, {
+            conn, chat, intentos: 0, enCurso: false, proximo: ahora + CONFIG.reintentosIngresoBot[0]
+        })
+        programarIngresos()
+    } catch (error) {
+        console.warn('[BLACKLIST INGRESO BOT]', error.message)
+    }
+}
+
+async function procesarIngresoBot(tarea) {
+    const { chat } = tarea
+    if (mem.revisionesIngresoBot.get(chat) !== tarea) return
+    tarea.enCurso = true
+    let terminar = false
+    let guardarCooldown = false
+    try {
+        if (!autorizado(chat) || !lista(readDB()).length) { terminar = true; return }
+        // Después de una reconexión, preferir la conexión actual del bot.
+        const conn = global.conn?.user && global.conn?.groupMetadata &&
+            esBotEvento(global.conn, pids(tarea.conn?.user)) ? global.conn : tarea.conn
+        if (!conn?.user || conn.ws?.isOpen === false ||
+            (typeof conn.ws?.readyState === 'number' && conn.ws.readyState !== 1)) return
+        const meta = await metadata(conn, chat)
+        if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
+        const bot = persona(meta, await resolver(conn, pids(conn.user), true))
+        if (!bot || !(['admin', 'superadmin'].includes(bot.admin) ||
+            bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true)) {
+            console.log('[BLACKLIST INGRESO BOT] Esperando membresía y permisos confirmados:', chat)
+            return
+        }
+        if (paused() || mem.revisionesIngresoBot.get(chat) !== tarea) return
+        const informe = await analizarGrupos(conn, chat, {
+            grupos: [chat], automatico: true, primeraMetadata: meta
+        })
+        if (!informe || paused()) return
+        const r = informe.r
+        console.log('[BLACKLIST INGRESO BOT]', chat, '| Coincidencias:', r.coincidencias,
+            '| Expulsiones:', r.expulsados, '| Identidades pendientes:', r.sinResolver,
+            '| Fallos:', r.fallos)
+        // Las identidades pendientes se resuelven por el mecanismo habitual.
+        // Si se perdió la administración o hubo un fallo, se limita el reintento.
+        terminar = r.grupos === 1 && !r.fallos && !r.sinAdmin &&
+            informe.detalles[0]?.admin === 'sí'
+        guardarCooldown = terminar
+    } catch (error) {
+        if (rate(error)) pause()
+        console.warn('[BLACKLIST INGRESO BOT]', error.message)
+    } finally {
+        tarea.enCurso = false
+        if (mem.revisionesIngresoBot.get(chat) === tarea) {
+            if (terminar) {
+                mem.revisionesIngresoBot.delete(chat)
+                if (guardarCooldown) {
+                    mem.ingresosBotFallidos.delete(chat)
+                    mem.ingresosBotVistos.set(chat, Date.now() + CONFIG.cooldownIngresoBot)
+                }
+            } else if (!paused()) {
+                tarea.intentos++
+                const espera = CONFIG.reintentosIngresoBot[tarea.intentos]
+                if (espera == null) {
+                    mem.revisionesIngresoBot.delete(chat)
+                    // Una nueva promoción del bot puede volver a activar la revisión.
+                    mem.ingresosBotFallidos.add(chat)
+                    mem.ingresosBotVistos.set(chat, Date.now() + CONFIG.cooldownIngresoBot)
+                    console.warn('[BLACKLIST INGRESO BOT] Revisión pospuesta:', chat)
+                } else tarea.proximo = Date.now() + espera
+            }
+        }
+    }
+}
+
+function procesarEventoParticipantes(conn, chat, accion, participantes) {
+    if (!autorizado(chat)) return
+    const listaEvento = Array.isArray(participantes) ? participantes : []
+    const propio = listaEvento.some(p => esBotEvento(conn, refsIngreso(p)))
+    if ((accion === 'remove' || accion === 'demote') && propio) {
+        mem.revisionesIngresoBot.delete(chat)
+        mem.ingresosBotVistos.delete(chat)
+        mem.ingresosBotFallidos.delete(chat)
+        programarIngresos()
+        return
+    }
+    if ((accion === 'add' || accion === 'promote') && propio) {
+        // Si hubo salida comprobada, el cooldown se limpió antes.
+        programarRevisionIngresoBot(conn, chat, accion)
+    }
+    if (accion === 'add') {
+        const otros = listaEvento.filter(p => !esBotEvento(conn, refsIngreso(p)))
+        if (otros.length || !listaEvento.length) registrarIngreso(conn, chat, otros)
+    }
+}
+
 function activarEventoIngreso(conn) {
     const ev = conn?.ev
     if (!ev || typeof ev.on !== 'function') return
@@ -3453,16 +3618,29 @@ function activarEventoIngreso(conn) {
     if (anterior?.instancia === INSTANCIA_INGRESO) return
     if (anterior) {
         const quitar = ev.off || ev.removeListener
-        if (typeof quitar === 'function') quitar.call(ev, 'group-participants.update', anterior.listener)
+        if (typeof quitar === 'function') {
+            quitar.call(ev, 'group-participants.update', anterior.listener)
+            if (anterior.upsert) quitar.call(ev, 'groups.upsert', anterior.upsert)
+        }
     }
     const listener = dato => {
-        // Incluso si el emisor no permite off(), las recargas inutilizan el callback viejo.
+        // Los callbacks viejos se desactivan incluso si el emisor no ofrece off().
         if (mem.instanciaIngreso !== INSTANCIA_INGRESO) return
-        if (String(dato?.action || '').toLowerCase() !== 'add') return
-        registrarIngreso(conn, dato.id, Array.isArray(dato.participants) ? dato.participants : [])
+        const accion = String(dato?.action || '').toLowerCase()
+        if (!['add', 'remove', 'promote', 'demote'].includes(accion)) return
+        procesarEventoParticipantes(conn, dato.id, accion, dato.participants)
+    }
+    // Algunas versiones notifican la incorporación propia con groups.upsert.
+    // Verificar siempre membresía y administración con metadatos frescos.
+    const upsert = grupos => {
+        if (mem.instanciaIngreso !== INSTANCIA_INGRESO || !Array.isArray(grupos)) return
+        for (const grupo of grupos) {
+            if (autorizado(grupo?.id)) programarRevisionIngresoBot(conn, grupo.id, 'upsert')
+        }
     }
     ev.on('group-participants.update', listener)
-    mem.listenersIngreso.set(ev, { instancia: INSTANCIA_INGRESO, listener })
+    ev.on('groups.upsert', upsert)
+    mem.listenersIngreso.set(ev, { instancia: INSTANCIA_INGRESO, listener, upsert })
 }
 
 function activarEventos(conn) {
@@ -3529,19 +3707,21 @@ function detalleGrupoAnalisis(d, i) {
     return lineas.join('\n')
 }
 
-async function analizarGrupos(conn, origen) {
+async function analizarGrupos(conn, origen, {
+    grupos = [...GRUPOS_AUTORIZADOS], automatico = false, primeraMetadata = null
+} = {}) {
     const r = { grupos: 0, coincidencias: 0, expulsados: 0,
         sinAdmin: 0, protegidos: 0, fallos: 0, sinResolver: 0,
         liberados: 0, reintentos: 0, incompleto: false }
 
-    const detalles = [...GRUPOS_AUTORIZADOS].map(chat => ({
+    const detalles = [...new Set(grupos)].filter(autorizado).map(chat => ({
         chat, nombre: 'Grupo sin identificar', admin: 'sin verificar',
         intentado: false, consultado: false, total: 0,
         verificados: 0, pendientes: 0, fallos: 0, completo: false,
         coincidencias: 0, expulsados: 0, lidsPendientes: [], pendientesSinLid: 0
     }))
     const avisos = []
-    mem.pendientesSaturados = false
+    if (!automatico) mem.pendientesSaturados = false
 
     for (const d of detalles) {
         if (paused()) { r.incompleto = true; break }
@@ -3551,7 +3731,8 @@ async function analizarGrupos(conn, origen) {
         const confirmados = []
 
         try {
-            let meta = await metadata(conn, chat)
+            let meta = automatico && primeraMetadata && detalles.length === 1
+                ? primeraMetadata : await metadata(conn, chat)
             if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
             const originales = meta.participants.slice()
             d.consultado = true
@@ -3738,12 +3919,15 @@ async function analizarGrupos(conn, origen) {
     const gruposSinAdmin = detalles.filter(d => d.admin === 'no').length
     const permisosPendientes = detalles.filter(d => d.admin === 'sin verificar').length
     const verificados = detalles.filter(d => d.completo && !d.fallos && !d.pendientes && d.admin === 'sí').length
-    // Mostrar los ocho grupos, incluso los verificados y los no consultados.
+    // Mostrar todos los grupos elegidos, incluso los no consultados.
     const detalle = detalles.map(detalleGrupoAnalisis).join('\n\n')
 
-    if (gruposSinAdmin || permisosPendientes || verificados !== GRUPOS_AUTORIZADOS.size) r.incompleto = true
-    if (paused() || r.grupos < GRUPOS_AUTORIZADOS.size || r.fallos || r.sinResolver || r.sinAdmin) r.incompleto = true
+    if (gruposSinAdmin || permisosPendientes || verificados !== detalles.length) r.incompleto = true
+    if (paused() || r.grupos < detalles.length || r.fallos || r.sinResolver || r.sinAdmin) r.incompleto = true
 
+    // La revisión al entrar solo publica expulsiones confirmadas.
+    // No exponer diagnósticos ni LID por iniciativa automática en el grupo.
+    if (automatico) return { r, detalles }
     // Dar tiempo al primer envío; no frenar el análisis por un aviso en backoff.
     const estado = await estadoAvisos(avisos)
     await enviar(conn, origen, formatoAnalisis(r, estado, verificados, gruposSinAdmin, permisosPendientes, detalle, detalles.length))
@@ -3752,7 +3936,7 @@ async function analizarGrupos(conn, origen) {
 function formatoAnalisis(r, estado, verificados, gruposSinAdmin, permisosPendientes, detalle, total) {
     const lineas = [
         `👥 Grupos revisados: ${r.grupos}/${total}`,
-        `🟢 Verificados: ${verificados}/${total}`,
+        `🟢 Grupos verificados: ${verificados}/${total}`,
         `🔍 Coincidencias: ${r.coincidencias}`,
         `🚫 Expulsiones: ${r.expulsados}`,
         ...(r.protegidos ? ['🛡️ Protegidos: ' + r.protegidos] : []),
@@ -3767,38 +3951,51 @@ function formatoAnalisis(r, estado, verificados, gruposSinAdmin, permisosPendien
     // El ACK del servidor no equivale a entrega al dispositivo.
     const avisosTotal = estado.enviados + estado.sinConfirmar + estado.pendientes + estado.fallidos
     if (avisosTotal || estado.recibidos) {
-        lineas.push('', '📨 *Avisos*',
+        lineas.push('', '📨 *Notificaciones*',
             '✅ Aceptados o recibidos: ' + estado.enviados + '/' + avisosTotal,
             ...(estado.recibidos ? ['📬 Con recibo observado: ' + estado.recibidos] : []),
             ...(estado.sinConfirmar ? ['❔ Sin confirmación: ' + estado.sinConfirmar] : []),
             ...(estado.pendientes ? ['⏳ Pendientes: ' + estado.pendientes] : []),
             ...(estado.fallidos ? ['❌ No enviados: ' + estado.fallidos] : []))
     }
-    lineas.push('', '📋 *Grupos (' + total + ')*', detalle, '',
-        r.incompleto ? '⚠️ Análisis incompleto. No se expulsaron identidades dudosas.' : '✅ Análisis finalizado.')
+    lineas.push('', '📋 *Grupos revisados (' + total + ')*', detalle, '',
+        r.incompleto ? '⚠️ Revisión incompleta. Las identidades dudosas no fueron expulsadas.' : '✅ Revisión completada.')
+    if (r.incompleto) lineas.push('🛡️ La protección automática sigue activa.')
     if (r.sinResolver) lineas.push('💡 *.pendientes* — revisar identidades.')
     if (estado.pendientes) lineas.push('⏳ Los avisos pendientes se procesarán cuando sea posible.')
-    return panel('🔎 *Análisis global*', lineas.join('\n'))
+    return panel('🔎 *ANÁLISIS GLOBAL*', lineas.join('\n'))
 }
 
 async function solicitarAnalisis(conn, m) {
     if (paused()) {
-        await enviar(conn, m.chat, '⏳ WhatsApp limitó las consultas. Probá más tarde.')
+        await enviar(conn, m.chat, '⏸️ Consultas temporalmente limitadas por WhatsApp. Probá más tarde.')
         return
     }
     if (mem.analisis) {
         if (permitir(mem.avisos, 'analizar:' + m.chat, CONFIG.antispam)) {
-            await enviar(conn, m.chat, '⏳ Ya hay un análisis en curso o en espera.')
+            await enviar(conn, m.chat, '🔎 Ya hay una revisión en curso o en espera.')
         }
         return
     }
     mem.analisis = { conn, chat: m.chat }
-    await enviar(conn, m.chat, panel('🔎 *Análisis global*', `⏳ Revisando ${GRUPOS_AUTORIZADOS.size} grupos…`))
+    await enviar(conn, m.chat, panel('🛡️ *Revisión global iniciada*', `🔍 Comprobando los participantes de los ${GRUPOS_AUTORIZADOS.size} grupos.`))
     if (paused() && !mem.procesando) {
         mem.analisis = null
         return
     }
     iniciarProcesador()
+}
+
+function mensajeErrorComando(error) {
+    const texto = String(error?.message || '')
+    if (/Consultá \.vln/i.test(texto)) return '🔍 Registro no encontrado. Usá *.vln*.'
+    if (/Número internacional inválido/i.test(texto)) return '📱 Indicá un número válido con su prefijo internacional.'
+    if (/Usá el número sin citar/i.test(texto)) return '⚠️ Seleccioná un solo usuario, sin combinar número y cita.'
+    if (/Citá un mensaje de este grupo/i.test(texto)) return '💬 Respondé a un mensaje de este grupo.'
+    if (/Cita contradictoria/i.test(texto)) return '⚠️ No pude verificar el mensaje citado.'
+    if (/identidad|alias|mapeo PN\/LID/i.test(texto)) return '🪪 No pude confirmar la identidad del usuario.'
+    if (rate(error) || paused()) return '⏸️ Consultas temporalmente limitadas por WhatsApp.'
+    return '⚠️ No pude completar la operación.'
 }
 
 const handler = async (
@@ -3842,7 +4039,7 @@ const handler = async (
             await enviar(
                 conn,
                 m.chat,
-                '🔒 No tenés permiso para usar este comando.'
+                '🔒 Acceso restringido.'
             )
         }
 
@@ -3923,8 +4120,7 @@ const handler = async (
         await enviar(
             conn,
             m.chat,
-            '⚠️ Operación no completada: ' +
-            motivo(error.message)
+            mensajeErrorComando(error)
         )
     }
 }
@@ -3964,7 +4160,7 @@ handler.before = async function (m, { conn } = {}) {
     const chat = m?.chat || m?.key?.remoteJid
     const tipo = Number(m?.messageStubType)
     if (autorizado(chat) && [27, 31].includes(tipo)) {
-        registrarIngreso(conexion, chat, m.messageStubParameters || [])
+        procesarEventoParticipantes(conexion, chat, 'add', m.messageStubParameters || [])
     }
     return false
 }
@@ -4008,11 +4204,16 @@ mem.timerConexionIngreso = setInterval(() => {
             mem.timerConexionIngreso = null
             mem.instanciaIngreso = null
             mem.ingresos.clear()
+            mem.revisionesIngresoBot.clear()
+            mem.ingresosBotVistos.clear()
+            mem.ingresosBotFallidos.clear()
             programarIngresos()
             return
         }
     }
     if (global.conn?.ev) activarEventos(global.conn)
+    // Recuperar tareas tras recargar mientras la versión anterior procesaba.
+    if (mem.revisionesIngresoBot.size && !mem.procesando && !mem.timerIngreso && !paused()) programarIngresos()
 }, 2000)
 mem.timerConexionIngreso.unref?.()
 programarIngresos()

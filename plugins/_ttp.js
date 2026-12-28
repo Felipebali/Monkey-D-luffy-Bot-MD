@@ -1,6 +1,6 @@
 // 📂 plugins/ttp.js
 // ============================================================
-// 🤖 WHATSAPP-BOT — TTP V2.5 EMOJI EDITION
+// 🤖 WHATSAPP-BOT — TTP V2.6 LOCAL FONTS EDITION
 // ============================================================
 // ✅ 12 estilos personalizados
 // ✅ Emojis a color con fuente compatible
@@ -16,12 +16,10 @@
 // ============================================================
 
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import sharp from 'sharp'
-
-const require = createRequire(import.meta.url)
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -46,69 +44,81 @@ const processing = globalThis[PROCESS_KEY] || (globalThis[PROCESS_KEY] = new Set
 // 🔤 FUENTE PRINCIPAL
 // ============================================================
 
-let FONT = 'sans-serif'
+// Las fuentes se cargan desde el repositorio, no desde node_modules.
+// Anclar al directorio del plugin y permitir el directorio habitual del bot.
+const ROOT_FONTS = fileURLToPath(new URL('../fonts/', import.meta.url))
+const LOCAL_FONT_CACHE_KEY = Symbol.for('whatsapp-bot.fonts.local.v1')
+const localFontCache = globalThis[LOCAL_FONT_CACHE_KEY] ||
+    (globalThis[LOCAL_FONT_CACHE_KEY] = new Map())
+const fontDirs = [...new Set([ROOT_FONTS, resolve(process.cwd(), 'fonts')])]
 
-try {
-    const fontPath = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-900-normal.woff'
-    )
-
-    if (GlobalFonts.registerFromPath(fontPath, 'TTPCard')) {
-        FONT = 'TTPCard'
-    }
-
-    console.log('[TTP] Fuente:', FONT)
-
-} catch (error) {
-    console.warn('[TTP] Fuente alternativa:', error.message)
+const textCandidates = [
+    ['Roboto-Black.ttf', 900],
+    ['Roboto_900Black.ttf', 900],
+    ['roboto-latin-900-normal.woff2', 900],
+    ['roboto-latin-900-normal.woff', 900],
+    ['Roboto-Bold.ttf', 700],
+    ['Roboto_700Bold.ttf', 700],
+    ['roboto-latin-700-normal.woff2', 700],
+    ['Roboto-Regular.ttf', 400],
+    ['Roboto_400Regular.ttf', 400],
+    ['roboto-latin-400-normal.woff2', 400]
+]
+function cargarFuenteLocal(ruta, alias) {
+    try {
+        if (!existsSync(ruta)) return false
+        const clave = ruta + '|' + alias
+        if (localFontCache.get(clave) && (typeof GlobalFonts.has !== 'function' || GlobalFonts.has(alias))) return true
+        if (GlobalFonts.registerFromPath(ruta, alias)) {
+            localFontCache.set(clave, true)
+            return true
+        }
+    } catch {}
+    return false
 }
 
-// ============================================================
-// 😂 FUENTE DE EMOJIS
-// ============================================================
+let FONT = 'sans-serif'
+let FONT_WEIGHT = 900
+buscarTexto: for (const [archivo, peso] of textCandidates) {
+    for (const dir of fontDirs) {
+        const alias = 'WBLocalRoboto' + peso
+        if (cargarFuenteLocal(resolve(dir, archivo), alias)) {
+            FONT = alias
+            FONT_WEIGHT = peso
+            console.log('[TTP] Fuente local:', archivo)
+            break buscarTexto
+        }
+    }
+}
+if (FONT === 'sans-serif') console.warn('[TTP] Sin Roboto local; se utilizará la fuente del sistema.')
 
 let EMOJI_FONT = 'Noto Color Emoji'
-
+const emojisLocales = [
+    'NotoColorEmoji9.ttf',
+    'notocoloremoji9.ttf',
+    'NotoColorEmoji.ttf',
+    'notocoloremoji.ttf'
+]
 const rutasEmoji = [
-    resolve(process.cwd(), 'fonts/NotoColorEmoji.ttf'),
-    resolve(process.cwd(), 'assets/fonts/NotoColorEmoji.ttf'),
-    resolve(process.cwd(), 'media/fonts/NotoColorEmoji.ttf'),
-    resolve(process.cwd(), 'src/fonts/NotoColorEmoji.ttf'),
-
+    ...fontDirs.flatMap(dir => emojisLocales.map(f => resolve(dir,f))),
+    ...emojisLocales.map(f => resolve(process.cwd(),f)),
+    ...['assets/fonts', 'media/fonts', 'src/fonts'].flatMap(dir =>
+        emojisLocales.map(f => resolve(process.cwd(),dir,f))),
     '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
     '/usr/share/fonts/noto/NotoColorEmoji.ttf',
     '/usr/local/share/fonts/NotoColorEmoji.ttf',
-
     'C:/Windows/Fonts/seguiemj.ttf'
 ]
-
 let emojiCargado = false
-
-for (const ruta of rutasEmoji) {
-    try {
-        if (!existsSync(ruta)) continue
-
-        if (
-            GlobalFonts.registerFromPath(
-                ruta,
-                'TTPEmoji'
-            )
-        ) {
-            EMOJI_FONT = 'TTPEmoji'
-            emojiCargado = true
-            break
-        }
-
-    } catch {}
+for (const ruta of [...new Set(rutasEmoji)]) {
+    if (cargarFuenteLocal(ruta, 'WBLocalEmoji')) {
+        EMOJI_FONT = 'WBLocalEmoji'
+        emojiCargado = true
+        console.log('[TTP] Fuente emoji cargada:', ruta.split(/[\\/]/).pop())
+        break
+    }
 }
-
-if (emojiCargado) {
-    console.log('[TTP] Fuente de emojis cargada.')
-} else {
-    console.warn(
-        '[TTP] Usando fuentes de emojis del sistema.'
-    )
-}
+if (!emojiCargado) console.warn('[TTP] Sin fuente emoji local; se utilizarán las del sistema.')
 
 // ============================================================
 // 🔗 SEGMENTACIÓN UNICODE
@@ -126,7 +136,7 @@ function caracteres(texto) {
 }
 
 function esEmoji(texto) {
-    return /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u
+    return /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u20E3]/u
         .test(texto)
 }
 
@@ -138,7 +148,7 @@ function contieneEmoji(texto) {
 // 🔤 SISTEMA DE FUENTES
 // ============================================================
 
-function fuenteTexto(tam, fuente, peso = 900) {
+function fuenteTexto(tam, fuente, peso = FONT_WEIGHT) {
     return `${peso} ${tam}px ${fuente}`
 }
 
@@ -186,7 +196,7 @@ function dividirSegmentos(texto) {
 // 📏 MEDIR TEXTO CON EMOJIS
 // ============================================================
 
-function medirTexto(ctx, texto, tam, fuente, peso = 900) {
+function medirTexto(ctx, texto, tam, fuente, peso = FONT_WEIGHT) {
     ctx.save()
 
     let ancho = 0
@@ -220,7 +230,7 @@ function dibujarTexto(
     opciones = {}
 ) {
     const {
-        peso = 900,
+        peso = FONT_WEIGHT,
         alineacion = 'center',
         contorno = false
     } = opciones
@@ -628,7 +638,7 @@ function dividirTexto(
     maxWidth,
     tam,
     fuente,
-    peso = 900
+    peso = FONT_WEIGHT
 ) {
     const lineas = []
 
@@ -1214,7 +1224,7 @@ function generarTarjeta(texto, nombre) {
 
     // 🏷️ ETIQUETA SUPERIOR
 
-    ctx.font = `900 17px "${FONT}"`
+    ctx.font = `${FONT_WEIGHT} 17px ${FONT === "sans-serif" ? FONT : `"${FONT}"`}`
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -1287,7 +1297,7 @@ function generarTarjeta(texto, nombre) {
 
     // 🐾 FIRMA INFERIOR
 
-    ctx.font = `900 14px "${FONT}"`
+    ctx.font = `${FONT_WEIGHT} 14px ${FONT === "sans-serif" ? FONT : `"${FONT}"`}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillStyle = estilo.texto

@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.3 — CLEAN EDITION
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.4 — STARTUP RECOVERY EDITION
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -15,7 +15,8 @@
 // 🔄 Reintentos de ingreso sin esperar a que el usuario hable
 // 📋 Informe de todos los grupos con JID y LID pendientes
 // 📨 Confirmación real de avisos por ACK/recibos, sin envíos duplicados
-// 🔎 Revisión automática del grupo al incorporarse el bot
+// 🔎 Revisión automática al incorporarse, cargar el plugin y reconectar
+// 🔄 Conciliación de pertenencia cada 5 minutos, sin repetir grupos ya revisados
 // 👥 Solo grupos
 
 import fs from 'node:fs'
@@ -75,7 +76,11 @@ const CONFIG = {
     maxIngresos: 500,
     // Esperar a que WhatsApp actualice los participantes y permisos.
     reintentosIngresoBot: [2500, 10000, 30000, 60000],
-    cooldownIngresoBot: 10 * 60 * 1000
+    cooldownIngresoBot: 10 * 60 * 1000,
+    // Una revisión al cargar/reconectar, incluso si los eventos previos ya pasaron.
+    revisionArranqueBot: true,
+    intervaloConciliacionBot: 5 * 60 * 1000,
+    demoraArranqueBot: 2500
 }
 
 const KEY = Symbol.for(
@@ -152,7 +157,13 @@ if (!(mem.revisionesIngresoBot instanceof Map)) mem.revisionesIngresoBot = new M
 if (!(mem.ingresosBotVistos instanceof Map)) mem.ingresosBotVistos = new Map()
 if (!(mem.ingresosBotFallidos instanceof Set)) mem.ingresosBotFallidos = new Set()
 if (!(mem.listenersIngreso instanceof WeakMap)) mem.listenersIngreso = new WeakMap()
-const INSTANCIA_INGRESO = Symbol('blacklist.v63.join')
+if (!(mem.estadoRevisionBot instanceof Map)) mem.estadoRevisionBot = new Map()
+const INSTANCIA_INGRESO = Symbol('blacklist.v64.join')
+// Estado local de esta carga del plugin, no persiste una conexión antigua.
+const arranqueBot = {
+    conn: null, ev: null, pendiente: true, abierto: false,
+    siguiente: 0, conciliando: false, proximaConciliacion: 0
+}
 mem.instanciaIngreso = INSTANCIA_INGRESO
 if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
 if (mem.timerConexionIngreso) clearInterval(mem.timerConexionIngreso)
@@ -281,6 +292,13 @@ function senderIds(m) {
         m.key?.participantPn,
         normalize(m.key?.participantLid, 'lid')
     )
+}
+
+function refsBot(conn) {
+    const base=pids(conn?.user)
+    const cred=pids(conn?.authState?.creds?.me)
+    if(valid(base)&&valid(cred)&&same(base,cred)&&valid(ids(base,cred)))return ids(base,cred)
+    return base
 }
 
 const same = (a, b) =>
@@ -541,7 +559,7 @@ async function protegido(
     reintento = false
 ) {
     const propietarios = owners()
-    const bot = pids(conn.user)
+    const bot = refsBot(conn)
 
     if (
         !propietarios.length ||
@@ -552,7 +570,7 @@ async function protegido(
     }
 
     if (
-        ['admin', 'superadmin'].includes(p?.admin) ||
+        ['admin', 'superadmin', 'creator'].includes(p?.admin) ||
         p?.admin === true ||
         p?.isAdmin === true ||
         p?.isSuperAdmin === true
@@ -957,7 +975,7 @@ function observarAviso(conn, chat, messageId, item) {
     const removers = []
     let resolver
     const resultado = new Promise(resolve => { resolver = resolve })
-    const log = detail => console.log('[BLACKLIST AVISOS V6.3]', detail, '| grupo:', chat)
+    const log = detail => console.log('[BLACKLIST AVISOS V6.4]', detail, '| grupo:', chat)
     const resolverUnaVez = value => {
         if (resuelto) return
         resuelto = true
@@ -1093,7 +1111,7 @@ async function intentoAviso(item, mentions) {
         if (tracker.rechazado) return await tracker.resultado
         tracker.cerrar()
         const codigo = codigoAviso(error)
-        console.warn('[BLACKLIST AVISOS V6.3] Fallo de envío | estado:', codigo || 'sin código',
+        console.warn('[BLACKLIST AVISOS V6.4] Fallo de envío | estado:', codigo || 'sin código',
             '| error:', detalleErrorAviso(error))
         if (rate(error)) { pause(); return { estado: 'pausa' } }
         // Rechazos explícitos, no cortes ni timeouts de resultado incierto.
@@ -1118,7 +1136,7 @@ async function enviarAvisoVerificado(item) {
         if ([400, 404, 406].includes(resultado.codigo) && mentions.length &&
             !item.sinMencion && !paused() && autorizado(item.chat)) {
             item.sinMencion = true
-            console.warn('[BLACKLIST AVISOS V6.3] Rechazo explícito; un único intento sin mención activa.')
+            console.warn('[BLACKLIST AVISOS V6.4] Rechazo explícito; un único intento sin mención activa.')
             resultado = await intentoAviso(item, [])
         }
         if (resultado.estado === 'rechazado' && resultado.codigo === 429) return { estado: 'pausa' }
@@ -1200,12 +1218,12 @@ function procesarAvisos() {
             : resultado.estado === 'sin_confirmar' ? 'sin_confirmar'
             : resultado.estado === 'cancelado' ? 'cancelado' : 'fallido')
         if (resultado.estado === 'sin_confirmar') {
-            console.warn('[BLACKLIST AVISOS V6.3] Aviso sin confirmación; no se duplica:', item.chat)
+            console.warn('[BLACKLIST AVISOS V6.4] Aviso sin confirmación; no se duplica:', item.chat)
         }
     }).catch(error => {
         // Un error inesperado no demuestra que el aviso no haya llegado.
         finalizar(item, 'sin_confirmar')
-        console.warn('[BLACKLIST AVISOS V6.3]', detalleErrorAviso(error))
+        console.warn('[BLACKLIST AVISOS V6.4]', detalleErrorAviso(error))
     }).finally(() => {
         mem.enviandoAvisos = false
         if (mem.avisosPendientes.length) esperar(1000)
@@ -1802,14 +1820,14 @@ async function kickUser(
 
         const botRefs = await resolver(
             conn,
-            pids(conn.user),
+            refsBot(conn),
             reintento
         )
 
         const bot = persona(meta, botRefs)
 
         if (
-            !['admin', 'superadmin']
+            !['admin', 'superadmin', 'creator']
                 .includes(bot?.admin) &&
             bot?.admin !== true &&
             bot?.isAdmin !== true &&
@@ -3482,7 +3500,7 @@ async function procesarIngreso(item) {
 // ============================================================
 // No tomar al autor del evento como participante. No comparar dígitos PN/LID.
 function esBotEvento(conn, refs) {
-    const base = pids(conn?.user)
+    const base = refsBot(conn)
     if (!valid(base) || !valid(refs)) return false
     const aliases = base.map(id => {
         const item = mem.identidades.get(id)
@@ -3507,21 +3525,28 @@ function programarRevisionIngresoBot(conn, chat, evento = 'add') {
         if (anterior) {
             anterior.conn = conn
             // Una promoción real permite reintentar tan pronto como se refleje.
-            if (evento === 'promote' && !anterior.enCurso) anterior.proximo = ahora + CONFIG.reintentosIngresoBot[0]
+            if (['promote','arranque','reconexion'].includes(evento) && !anterior.enCurso) {
+                anterior.proximo = ahora + CONFIG.reintentosIngresoBot[0]
+                anterior.intentos = 0
+            }
             programarIngresos()
             return
         }
         const visto = mem.ingresosBotVistos.get(chat)
         if (visto) {
-            // Un alta explícita nueva no depende de haber recibido el evento de salida.
+            // Al arrancar o reconectar se comprueba la membresía actual, una sola vez.
+            // Para los reintentos de recuperación se mantiene el cooldown.
             const altaNueva = evento === 'add' && ahora > visto - CONFIG.cooldownIngresoBot + 30000
-            if (!altaNueva && !(evento === 'promote' && mem.ingresosBotFallidos.has(chat))) return
+            if (evento !== 'arranque' && evento !== 'reconexion' &&
+                !altaNueva && !(['promote','conciliacion'].includes(evento) && mem.ingresosBotFallidos.has(chat))) return
         }
         mem.ingresosBotFallidos.delete(chat)
         if (mem.revisionesIngresoBot.size >= CONFIG.maxIngresos) return
         mem.revisionesIngresoBot.set(chat, {
-            conn, chat, intentos: 0, enCurso: false, proximo: ahora + CONFIG.reintentosIngresoBot[0]
+            conn, chat, evento, intentos: 0, enCurso: false, proximo: ahora + CONFIG.reintentosIngresoBot[0]
         })
+        mem.estadoRevisionBot.set(chat, 'en_cola')
+        console.log('[BLACKLIST V6.4] Revisión en cola:', chat, '| Motivo:', evento)
         programarIngresos()
     } catch (error) {
         console.warn('[BLACKLIST INGRESO BOT]', error.message)
@@ -3537,18 +3562,28 @@ async function procesarIngresoBot(tarea) {
     try {
         if (!autorizado(chat) || !lista(readDB()).length) { terminar = true; return }
         // Después de una reconexión, preferir la conexión actual del bot.
-        const conn = global.conn?.user && global.conn?.groupMetadata &&
-            esBotEvento(global.conn, pids(tarea.conn?.user)) ? global.conn : tarea.conn
-        if (!conn?.user || conn.ws?.isOpen === false ||
-            (typeof conn.ws?.readyState === 'number' && conn.ws.readyState !== 1)) return
-        const meta = await metadata(conn, chat)
-        if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
-        const bot = persona(meta, await resolver(conn, pids(conn.user), true))
-        if (!bot || !(['admin', 'superadmin'].includes(bot.admin) ||
-            bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true)) {
-            console.log('[BLACKLIST INGRESO BOT] Esperando membresía y permisos confirmados:', chat)
+        const reciente = arranqueBot.conn || global.conn
+        const conn = reciente?.user && reciente?.groupMetadata &&
+            esBotEvento(reciente, pids(tarea.conn?.user)) ? reciente : tarea.conn
+        if (!conexionListaBot(conn)) {
+            mem.estadoRevisionBot.set(chat, 'sin_conexion')
             return
         }
+        const meta = await metadata(conn, chat)
+        if (!Array.isArray(meta?.participants)) throw Error('Participantes no disponibles')
+        const bot = persona(meta, await resolver(conn, refsBot(conn), true))
+        if (!bot) {
+            mem.estadoRevisionBot.set(chat, 'membresia_sin_verificar')
+            console.log('[BLACKLIST INGRESO BOT] No se pudo confirmar la presencia del bot:', chat)
+            return
+        }
+        if (!(['admin', 'superadmin', 'creator'].includes(bot.admin) ||
+            bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true)) {
+            mem.estadoRevisionBot.set(chat, 'sin_admin')
+            console.log('[BLACKLIST INGRESO BOT] El bot está en el grupo, pero no es administrador:', chat)
+            return
+        }
+        console.log('[BLACKLIST INGRESO BOT] Analizando participantes:', chat)
         if (paused() || mem.revisionesIngresoBot.get(chat) !== tarea) return
         const informe = await analizarGrupos(conn, chat, {
             grupos: [chat], automatico: true, primeraMetadata: meta
@@ -3560,17 +3595,27 @@ async function procesarIngresoBot(tarea) {
             '| Fallos:', r.fallos)
         // Las identidades pendientes se resuelven por el mecanismo habitual.
         // Si se perdió la administración o hubo un fallo, se limita el reintento.
-        terminar = r.grupos === 1 && !r.fallos && !r.sinAdmin &&
+        terminar = autorizado(chat) && r.grupos === 1 && !r.fallos && !r.sinAdmin &&
             informe.detalles[0]?.admin === 'sí'
         guardarCooldown = terminar
+        mem.estadoRevisionBot.set(chat, terminar ? 'verificado' : 'incompleto')
     } catch (error) {
         if (rate(error)) pause()
-        console.warn('[BLACKLIST INGRESO BOT]', error.message)
+        const status = Number(error?.output?.statusCode || error?.statusCode || error?.status)
+        const mensaje = String(error?.message || '')
+        if (!paused() && ([403,404].includes(status) || /not-authorized|not-participant|item-not-found|forbidden/i.test(mensaje))) {
+            // En un grupo inaccesible no insistir en ráfaga. La próxima conciliación
+            // o un evento de incorporación puede volver a comprobarlo.
+            mem.estadoRevisionBot.set(chat,'sin_acceso')
+            tarea.intentos = CONFIG.reintentosIngresoBot.length - 1
+        } else mem.estadoRevisionBot.set(chat,'error')
+        console.warn('[BLACKLIST INGRESO BOT]', chat, '|', mensaje)
     } finally {
         tarea.enCurso = false
         if (mem.revisionesIngresoBot.get(chat) === tarea) {
             if (terminar) {
                 mem.revisionesIngresoBot.delete(chat)
+                if (!guardarCooldown) mem.estadoRevisionBot.delete(chat)
                 if (guardarCooldown) {
                     mem.ingresosBotFallidos.delete(chat)
                     mem.ingresosBotVistos.set(chat, Date.now() + CONFIG.cooldownIngresoBot)
@@ -3598,6 +3643,7 @@ function procesarEventoParticipantes(conn, chat, accion, participantes) {
         mem.revisionesIngresoBot.delete(chat)
         mem.ingresosBotVistos.delete(chat)
         mem.ingresosBotFallidos.delete(chat)
+        mem.estadoRevisionBot.delete(chat)
         programarIngresos()
         return
     }
@@ -3611,6 +3657,133 @@ function procesarEventoParticipantes(conn, chat, accion, participantes) {
     }
 }
 
+function conexionListaBot(conn) {
+    if (!conn?.user || !valid(refsBot(conn)) || typeof conn.groupMetadata !== 'function') return false
+    if (conn.ws?.isOpen === false) return false
+    if (typeof conn.ws?.readyState === 'number' && conn.ws.readyState !== 1) return false
+    return true
+}
+
+function gruposAutorizadosActuales() {
+    const adicionales = Object.keys(global.db?.data?.chats || {}).filter(autorizado)
+    return [...new Set([...GRUPOS_AUTORIZADOS,...adicionales])].filter(autorizado).slice(0,CONFIG.maxIngresos)
+}
+
+function observarConexionRevision(conn, cambio = null) {
+    if (!conn?.ev || mem.instanciaIngreso !== INSTANCIA_INGRESO) return
+    const principal=global.conn
+    if(principal?.ev && principal.ev!==conn.ev) return
+    const nueva = arranqueBot.ev !== conn.ev
+    if (nueva) {
+        arranqueBot.ev = conn.ev
+        arranqueBot.conn = conn
+        arranqueBot.pendiente = true
+        arranqueBot.abierto = false
+        arranqueBot.siguiente = Date.now() + CONFIG.demoraArranqueBot
+        arranqueBot.proximaConciliacion = 0
+        // No suprimir una revisión de la conexión nueva por estados de la anterior.
+        mem.estadoRevisionBot.clear()
+    } else arranqueBot.conn = conn
+    if (cambio === 'close' || cambio === 'connecting') {
+        arranqueBot.abierto = false
+        arranqueBot.pendiente = true
+        arranqueBot.siguiente = Date.now() + CONFIG.demoraArranqueBot
+        return
+    }
+    if (cambio === 'open' && !arranqueBot.abierto) {
+        arranqueBot.pendiente = true
+        arranqueBot.siguiente = Date.now() + CONFIG.demoraArranqueBot
+        if (conexionListaBot(conn)) arranqueBot.abierto = true
+    }
+    if (conexionListaBot(conn)) {
+        if (!arranqueBot.abierto) {
+            arranqueBot.abierto = true
+            arranqueBot.pendiente = true
+            arranqueBot.siguiente = Date.now() + CONFIG.demoraArranqueBot
+        }
+    } else if (conn.ws?.isOpen === false ||
+               (typeof conn.ws?.readyState === 'number' && conn.ws.readyState !== 1)) {
+        arranqueBot.abierto = false
+        arranqueBot.pendiente = true
+    }
+}
+
+function revisarArranqueBot() {
+    if (!CONFIG.revisionArranqueBot || mem.instanciaIngreso !== INSTANCIA_INGRESO) return
+    const conn = arranqueBot.conn
+    const ahora = Date.now()
+    if (!arranqueBot.pendiente || !arranqueBot.abierto || ahora < arranqueBot.siguiente ||
+        !conexionListaBot(conn) || paused()) return
+    try {
+        const grupos = gruposAutorizadosActuales()
+        const activos = lista(readDB()).length
+        arranqueBot.pendiente = false
+        arranqueBot.proximaConciliacion = ahora + CONFIG.intervaloConciliacionBot
+        if (!activos) {
+            console.log('[BLACKLIST ARRANQUE V6.4] Sin bloqueos activos; no se requieren consultas.')
+            return
+        }
+        // No depender de groupFetchAllParticipating al arrancar: puede llegar
+        // incompleto durante la sincronización. Cada tarea verifica membresía fresca.
+        console.log('[BLACKLIST ARRANQUE V6.4] Revisando', grupos.length,
+            'grupos autorizados | Bloqueos activos:', activos)
+        for (const chat of grupos) programarRevisionIngresoBot(conn,chat,'arranque')
+    } catch(error) {
+        arranqueBot.pendiente=true
+        arranqueBot.siguiente=ahora+30000
+        console.warn('[BLACKLIST ARRANQUE V6.4]',error.message)
+    }
+}
+
+async function conciliarGruposBot() {
+    if (!CONFIG.revisionArranqueBot || mem.instanciaIngreso !== INSTANCIA_INGRESO ||
+        arranqueBot.pendiente || arranqueBot.conciliando || !arranqueBot.abierto ||
+        mem.procesando || paused() || Date.now() < arranqueBot.proximaConciliacion) return
+    const conn = arranqueBot.conn
+    const ev = arranqueBot.ev
+    if (!conexionListaBot(conn)) return
+    arranqueBot.proximaConciliacion=Date.now()+CONFIG.intervaloConciliacionBot
+    arranqueBot.conciliando=true
+    try {
+        if (!lista(readDB()).length) return
+        const grupos = gruposAutorizadosActuales()
+        // En versiones sin API de roster, reintentar solo grupos no verificados.
+        let presentes=null
+        if (typeof conn.groupFetchAllParticipating==='function') {
+            try {
+                const roster=await api(()=>timeout(()=>conn.groupFetchAllParticipating(),CONFIG.timeoutMetadata))
+                if (roster && typeof roster==='object' && !Array.isArray(roster)) {
+                    const idsGrupo=Object.keys(roster).filter(grupo)
+                    // Un roster vacío durante la sincronización no invalida revisiones previas.
+                    if(idsGrupo.length)presentes=new Set(idsGrupo)
+                }
+            } catch(e) {
+                if(rate(e))pause()
+                console.warn('[BLACKLIST CONCILIACIÓN]',e.message)
+            }
+        }
+        // No encolar trabajo de una conexión reemplazada o de un plugin eliminado.
+        if (paused() || mem.instanciaIngreso!==INSTANCIA_INGRESO || arranqueBot.ev!==ev) return
+        for (const chat of grupos) {
+            if (presentes && !presentes.has(chat)) {
+                // Ausencia en el roster no demuestra expulsión de una persona.
+                // Solo habilita una futura revisión si reaparece el grupo.
+                if(!mem.revisionesIngresoBot.has(chat)) {
+                    mem.estadoRevisionBot.delete(chat)
+                    mem.ingresosBotVistos.delete(chat)
+                    mem.ingresosBotFallidos.delete(chat)
+                }
+                continue
+            }
+            if(mem.estadoRevisionBot.get(chat)==='verificado')continue
+            programarRevisionIngresoBot(conn,chat,'conciliacion')
+        }
+    } catch(error) {
+        if(rate(error))pause()
+        console.warn('[BLACKLIST CONCILIACIÓN]',error.message)
+    } finally { arranqueBot.conciliando=false }
+}
+
 function activarEventoIngreso(conn) {
     const ev = conn?.ev
     if (!ev || typeof ev.on !== 'function') return
@@ -3621,6 +3794,7 @@ function activarEventoIngreso(conn) {
         if (typeof quitar === 'function') {
             quitar.call(ev, 'group-participants.update', anterior.listener)
             if (anterior.upsert) quitar.call(ev, 'groups.upsert', anterior.upsert)
+            if (anterior.conexion) quitar.call(ev, 'connection.update', anterior.conexion)
         }
     }
     const listener = dato => {
@@ -3638,14 +3812,23 @@ function activarEventoIngreso(conn) {
             if (autorizado(grupo?.id)) programarRevisionIngresoBot(conn, grupo.id, 'upsert')
         }
     }
+    const conexion = update => {
+        if (mem.instanciaIngreso !== INSTANCIA_INGRESO ||
+            (arranqueBot.ev && arranqueBot.ev !== ev)) return
+        if (['open','close','connecting'].includes(update?.connection)) {
+            observarConexionRevision(conn,update.connection)
+        }
+    }
     ev.on('group-participants.update', listener)
     ev.on('groups.upsert', upsert)
-    mem.listenersIngreso.set(ev, { instancia: INSTANCIA_INGRESO, listener, upsert })
+    ev.on('connection.update', conexion)
+    mem.listenersIngreso.set(ev, { instancia: INSTANCIA_INGRESO, listener, upsert, conexion })
 }
 
 function activarEventos(conn) {
     activarEventoIdentidad(conn)
     activarEventoIngreso(conn)
+    observarConexionRevision(conn)
 }
 
 
@@ -3743,9 +3926,9 @@ async function analizarGrupos(conn, origen, {
             const verificarPermisos = async (forzar = false) => {
                 d.admin = 'sin verificar'
                 try {
-                    const botRefs = await resolver(conn, pids(conn.user), forzar)
+                    const botRefs = await resolver(conn, refsBot(conn), forzar)
                     const bot = persona(meta, botRefs)
-                    if (bot) d.admin = (['admin', 'superadmin'].includes(bot.admin) ||
+                    if (bot) d.admin = (['admin', 'superadmin', 'creator'].includes(bot.admin) ||
                         bot.admin === true || bot.isAdmin === true || bot.isSuperAdmin === true) ? 'sí' : 'no'
                 } catch (error) {
                     if (rate(error)) pause()
@@ -4207,11 +4390,17 @@ mem.timerConexionIngreso = setInterval(() => {
             mem.revisionesIngresoBot.clear()
             mem.ingresosBotVistos.clear()
             mem.ingresosBotFallidos.clear()
+            mem.estadoRevisionBot.clear()
+            arranqueBot.conn=null
             programarIngresos()
             return
         }
     }
+    // También funciona si el handler nos entregó la conexión y no existe global.conn.
     if (global.conn?.ev) activarEventos(global.conn)
+    else if (arranqueBot.conn?.ev) observarConexionRevision(arranqueBot.conn)
+    revisarArranqueBot()
+    void conciliarGruposBot()
     // Recuperar tareas tras recargar mientras la versión anterior procesaba.
     if (mem.revisionesIngresoBot.size && !mem.procesando && !mem.timerIngreso && !paused()) programarIngresos()
 }, 2000)

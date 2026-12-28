@@ -1,5 +1,5 @@
 // 📂 plugins/_links.js
-// 🔗 WHATSAPP-BOT — LINKS V1.2 MULTIGROUP EDITION
+// 🔗 WHATSAPP-BOT — LINKS V1.3
 // Node.js 24 · Baileys ESM
 
 import {
@@ -7,24 +7,17 @@ import {
     proto
 } from '@whiskeysockets/baileys'
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
 const GRUPOS = [
-    '120363416936369807@g.us',
-    '120363407332966093@g.us',
     '120363411879032168@g.us',
-    '120363412111933069@g.us',
-    '120363413008834967@g.us',
-    '120363412762075984@g.us',
-    '120363432410973678@g.us',
     '120363431552029002@g.us',
-    '120363414746978056@g.us'
+    '120363414746978056@g.us',
+    '120363433317962849@g.us',
+    '120363415687056340@g.us',
+    '120363415105402232@g.us'
 ]
 
 const ENLACE =
-    'https://whatsapp.com/channel/0029Vb9KN896LwHk6U9IXx41'
+    'https://chat.whatsapp.com/LIIDtqnNHUWBAHWsByfgI4'
 
 const CONFIG = {
     intervalo: 3000,
@@ -34,21 +27,17 @@ const CONFIG = {
 
 const KEY = Symbol.for('whatsapp-bot.links.v12')
 
-if (!globalThis[KEY]) {
-    globalThis[KEY] = {
-        ejecutando: false,
-        ultimoEnvio: 0,
-        pausaHasta: 0
-    }
-}
-
-const memoria = globalThis[KEY]
+const memoria = globalThis[KEY] || (globalThis[KEY] = {
+    ejecutando: false,
+    ultimoEnvio: 0,
+    pausaHasta: 0
+})
 
 const sleep = ms =>
     new Promise(resolve => setTimeout(resolve, ms))
 
 // ============================================================
-// 🛡️ DETECCIÓN DE ERRORES 429
+// 🛡️ CONTROL DE ERRORES
 // ============================================================
 
 function es429(error) {
@@ -78,7 +67,7 @@ function crearMensaje(conn, chat) {
                         proto.Message.InteractiveMessage.create({
 
                             body: {
-                                text: '✨ ¡Formá parte de nuestro canal!'
+                                text: '✨ *¡Sumate a nuestro grupo!*\n\n' + ENLACE
                             },
 
                             nativeFlowMessage: {
@@ -86,13 +75,10 @@ function crearMensaje(conn, chat) {
                                     {
                                         name: 'cta_url',
 
-                                        buttonParamsJson:
-                                            JSON.stringify({
-                                                display_text:
-                                                    'Seguinos en nuestro canal',
-
-                                                url: ENLACE
-                                            })
+                                        buttonParamsJson: JSON.stringify({
+                                            display_text: 'Unirme al grupo',
+                                            url: ENLACE
+                                        })
                                     }
                                 ]
                             }
@@ -118,9 +104,7 @@ const handler = async (m, {
 
     if (!conn || !m.isGroup) return
 
-    if (!isOwner && !isROwner && !m.fromMe) {
-        return
-    }
+    if (!isOwner && !isROwner && !m.fromMe) return
 
     if (memoria.ejecutando) return
 
@@ -129,9 +113,7 @@ const handler = async (m, {
     if (
         Date.now() - memoria.ultimoEnvio <
         CONFIG.cooldown
-    ) {
-        return
-    }
+    ) return
 
     memoria.ejecutando = true
     memoria.ultimoEnvio = Date.now()
@@ -145,18 +127,13 @@ const handler = async (m, {
 
         for (let i = 0; i < grupos.length; i++) {
 
-            if (Date.now() < memoria.pausaHasta) {
-                break
-            }
+            if (Date.now() < memoria.pausaHasta) break
 
             const chat = grupos[i]
 
             try {
 
-                const mensaje = crearMensaje(
-                    conn,
-                    chat
-                )
+                const mensaje = crearMensaje(conn, chat)
 
                 await conn.relayMessage(
                     chat,
@@ -192,7 +169,6 @@ const handler = async (m, {
             }
 
             if (i + 1 < grupos.length) {
-
                 await sleep(CONFIG.intervalo)
             }
         }
@@ -200,7 +176,6 @@ const handler = async (m, {
     } catch (error) {
 
         if (es429(error)) {
-
             memoria.pausaHasta =
                 Date.now() + CONFIG.pausa429
         }
@@ -221,7 +196,7 @@ const handler = async (m, {
 }
 
 // ============================================================
-// ⚙️ HANDLER
+// ⚙️ CONFIGURACIÓN
 // ============================================================
 
 handler.help = ['links']

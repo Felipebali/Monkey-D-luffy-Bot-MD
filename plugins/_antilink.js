@@ -2,8 +2,9 @@
 /**
  * 📂 plugins/antilink.js
  * 🛡️ WHATSAPP-BOT
- * ANTILINK V3.1 — SMART PROTECTION FIX
+ * ANTILINK V3.2 — ACTIVADO POR DEFECTO
  *
+ * • Activado por defecto; respeta desactivaciones guardadas.
  * • Elimina el mensaje.
  * • Advierte al infractor.
  * • Espera 2 segundos.
@@ -79,6 +80,11 @@ function cargarConfig() {
   }
 
   return data
+}
+
+// Grupo sin configuración: activo. Un false guardado sigue desactivado.
+function estaActivo(config, chat) {
+  return !Object.hasOwn(config.grupos, chat) || config.grupos[chat] === true
 }
 
 function guardarConfig(data) {
@@ -472,7 +478,7 @@ const handler = async (m, { conn }) => {
     const config = cargarConfig()
 
     const nuevoEstado =
-      config.grupos[chat] !== true
+      !estaActivo(config, chat)
 
     if (
       nuevoEstado &&
@@ -530,7 +536,7 @@ handler.before = async function (m, contexto = {}) {
   try {
     const config = cargarConfig()
 
-    if (config.grupos[chat] !== true) {
+    if (!estaActivo(config, chat)) {
       return
     }
 
@@ -553,7 +559,7 @@ handler.before = async function (m, contexto = {}) {
     if (memoria.cola.size >= 100) return
     memoria.vistos.set(evento, true)
     await memoria.cola.add(async () => {
-    if (Date.now() < memoria.pausa || cargarConfig().grupos[chat] !== true) return
+    if (Date.now() < memoria.pausa || !estaActivo(cargarConfig(), chat)) return
     if (contexto.isOwner || contexto.isROwner || contexto.isAdmin) return
     const permisos = await verificar(conn, chat, m)
 
@@ -607,7 +613,7 @@ handler.before = async function (m, contexto = {}) {
     if (!enlacesExternos.length) return
 
     if (
-      cargarConfig().grupos[chat] !== true
+      !estaActivo(cargarConfig(), chat)
     ) {
       return
     }
@@ -666,7 +672,7 @@ handler.before = async function (m, contexto = {}) {
     if (Date.now() < memoria.pausa) return
 
     if (
-      cargarConfig().grupos[chat] !== true
+      !estaActivo(cargarConfig(), chat)
     ) {
       return
     }
@@ -693,7 +699,7 @@ handler.before = async function (m, contexto = {}) {
     if (!objetivo) return
     const codigoFinal = await timeout(conn.groupInviteCode(chat), 5000)
     if (!codigoFinal || enlaces.every(codigo => codigo === codigoFinal)) return
-    if (cargarConfig().grupos[chat] !== true || Date.now() < memoria.pausa) return
+    if (!estaActivo(cargarConfig(), chat) || Date.now() < memoria.pausa) return
 
     // ========================================================
     // ⛔ PASO 4 — EXPULSAR

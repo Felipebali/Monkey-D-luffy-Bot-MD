@@ -1,6 +1,6 @@
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V3.6 — SOCIAL PERFORMANCE
+// 👑 PERFIL ULTRA V4.0 — SOCIAL & GAMING
 
 import fs from 'fs'
 import path from 'path'
@@ -12,6 +12,7 @@ import { Mutex } from 'async-mutex'
 import pino from 'pino'
 import emojiRegex from 'emoji-regex'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
 const logger = pino({ name: 'PERFIL', level: 'info' })
 const logError = (scope, error) => logger.warn({
@@ -1390,7 +1391,7 @@ function getBrotherStats(db, target, conn, isPrivate = () => false) {
     const found = brotherRecord(db, target, conn)
     const result = {
         brothers: [], total: 0, privados: 0, nivel: null, interacciones: null, fecha: null,
-        conflict: found.conflict
+        conflict: found.conflict, unverified: 0
     }
     const record = found.record
     if (!record || found.conflict) return result
@@ -1421,15 +1422,13 @@ function getBrotherStats(db, target, conn, isPrivate = () => false) {
         )
         const visible = normalizeJid(member?.id || member?.jid, conn) ||
             normalizeJid(jid, conn)
-        result.total++
-        if(isPrivate(ids,visible)) {
-            result.privados++
-            continue
-        }
         const details = entry && typeof entry === 'object' ? entry : {}
         const reverse=link.record ? (Array.isArray(link.record.hermanos) ? link.record.hermanos :
             link.record.hermano ? [link.record.hermano] : []) : []
         const reciprocal=!link.conflict && reverse.some(ref=>brotherRefs([ref],conn).some(x=>found.ids.includes(x)))
+        if (!reciprocal) { result.unverified++; continue }
+        result.total++
+        if(isPrivate(ids,visible)) { result.privados++; continue }
         const localRows = (owner, otherIds) => {
             const entries=owner?.vinculos && typeof owner.vinculos==='object' && !Array.isArray(owner.vinculos)
                 ? Object.entries(owner.vinculos).filter(([id,v])=>v&&typeof v==='object'&&!Array.isArray(v)&&brotherRefs([id],conn).some(x=>otherIds.includes(x)))
@@ -1469,8 +1468,8 @@ function brotherRank(level) {
 }
 
 function brotherText(stats, conn) {
-    if (stats.unavailable) return '⚠️ No pude consultar la base de hermandad.'
-    if (stats.conflict) return '⚠️ Hay registros de hermandad duplicados o contradictorios.'
+    if (stats.unavailable) return 'No pude consultar los datos de hermandad.'
+    if (stats.conflict) return 'No pude verificar todos los vínculos de hermandad.'
     const lines = []
     if (stats.nivel !== null) {
         lines.push('💪 *Nivel personal:* ' + stats.nivel)
@@ -1495,7 +1494,7 @@ function brotherText(stats, conn) {
         lines.push('👥 *Hermanos registrados:*')
         stats.brothers.forEach((b, i) => {
             lines.push(`${i + 1}. 🤝 ${tag(mentionId(b.jid, conn))}`)
-            if (!b.reciprocal) { lines.push('   ⚠️ Vínculo sin verificar'); return }
+            if (!b.reciprocal) { lines.push('   Vínculo pendiente de verificar'); return }
             // Compatibilidad con registros antiguos con información por vínculo.
             if (b.nivel !== null) lines.push('   💪 Nivel del vínculo: ' + b.nivel)
             if (b.interacciones !== null) lines.push('   🎮 Interacciones del vínculo: ' + b.interacciones)
@@ -1507,10 +1506,11 @@ function brotherText(stats, conn) {
         })
         if (stats.nivel === null && stats.interacciones === null &&
             stats.brothers.every(b => b.nivel === null && b.interacciones === null)) {
-            lines.push('', '📊 Nivel e interacciones no disponibles.')
+            lines.push('', '📊 Aún no hay nivel e interacciones registrados.')
         }
     }
     if (stats.privados) lines.push('🔒 ' + stats.privados + ' vínculo(s) privado(s)')
+    if (stats.unverified) lines.push('Vínculos sin confirmar: ' + stats.unverified)
     return lines.join('\n')
 }
 
@@ -1537,88 +1537,247 @@ function brotherCardRank(stats) {
 // 🎮 ESTADÍSTICAS DE MINIJUEGOS
 // ============================================================
 
-function gameStats(chat, id, conn, knownIds = aliases(id, conn)) {
-
-    const data =
-        global.db &&
-        global.db.data || {}
-
-    const games = [
-        ['flagWorld', 'Banderas'],
-        ['capitalWorld', 'Capitales'],
-        ['triviaWorld', 'Trivia'],
-        ['riddleWorld', 'Adivinanzas'],
-        ['mayorMenorWorld', 'Mayor o menor']
-    ]
-
-    const result = {
-        points: 0,
-        wins: 0,
-        streak: 0,
-        rows: []
-    }
-
-    const num = v =>
-
-        Number.isFinite(Number(v))
-
-            ? Math.max(0, Number(v))
-
-            : 0
-
-    for (const [key, label] of games) {
-
-        const users =
-            data[key] &&
-            data[key][chat] &&
-            data[key][chat].usuarios
-
-        if (!users || typeof users !== 'object') {
-            continue
-        }
-
-        const matches = Object.entries(users)
-            .filter(([jid]) =>
-                knownIds.some(alias => sameUser(jid, alias, conn))
-            )
-            .map(([, value]) => value)
-            .filter(value =>
-                value && typeof value === 'object'
-            )
-
-        if (!matches.length) continue
-
-        const row = {
-
-            label,
-
-            points: Math.max(
-                ...matches.map(v => num(v.puntos))
-            ),
-
-            wins: Math.max(
-                ...matches.map(v => num(v.victorias))
-            ),
-
-            streak: Math.max(
-                ...matches.map(v => num(v.mejorRacha))
-            )
-        }
-
+// Estadísticas de juegos con esquema personal verificado. Sólo lectura.
+const SCORE_GAMES = [
+    ['flagWorld','🌍 Banderas','aciertos'],
+    ['capitalWorld','🏛️ Capitales','aciertos'],
+    ['triviaWorld','🧠 Trivia','aciertos'],
+    ['riddleWorld','🧩 Adivinanzas','aciertos'],
+    ['mayorMenorWorld','🔢 Mayor o menor','aciertos'],
+    ['optionWorld','🎲 Opciones','aciertos'],
+    ['truthDareWorld','🎭 Verdad o reto','desafíos']
+]
+const GAME_ALIASES = [
+    ['bandera','Banderas','bandera banderas flag flags mundialbandera'],
+    ['capital','Capitales','capital capitales mundialcapital'],
+    ['trivia','Trivia','trivia quiz trivias mundialtrivia'],
+    ['adivinanza','Adivinanzas','adivinanza adivinanzas riddle enigma enigmas'],
+    ['mayormenor','Mayor o menor','mayormenor mm mayor menor higherlower higher lower'],
+    ['opcion','Opciones','opcion opción opciones plato varios'],
+    ['ppt','Piedra, papel o tijera','ppt'],
+    ['vor','Verdad o reto','vor verdad reto verdadoreto'],
+    ['aura','Aura','aura aurapro testaura energia energy'],
+    ['pensar','Bola mágica','pensar'],
+    ['pregunta','Preguntas','pregunta preguntar quien quién'],
+    ['fortuna','Fortuna','fortuna galleta galletafortuna fortunacookie'],
+    ['numero','Número mágico','numero número num'],
+    ['consejo','Consejos','consejo consejos sabiduria sabiduría tip'],
+    ['top10','Top 10','top10 top ranking'],
+    ['dance','Baile','dance bailar'],
+    ['match','Match','match macht'],
+    ['enemigos','Rivalidad','enemigos enemigo rival rivales duelo'],
+    ['lindo','Belleza','lindo linda belleza'],
+    ['feo','Feo o fea','feo fea'],
+    ['cornudo','Cornudo o cornuda','cornudo cornuda'],
+    ['fiel','Fidelidad','fiel fidelidad testfiel'],
+    ['infiel','Infidelidad','infiel'],
+    ['zorro','Astucia','zorro zorra astucia'],
+    ['rainbow','Rainbow','gay trolo rainbow'],
+    ['picardia','Picardía','puto puta picardia picardía'],
+    ['brillo','Brillo','brillo']
+]
+const GAME_COMMANDS = new Map()
+const GAME_LABELS = new Map()
+for (const [key,name,commands] of GAME_ALIASES) {
+    GAME_LABELS.set(key,name)
+    for (const command of commands.split(' ')) GAME_COMMANDS.set(command,key)
+}
+const GAME_TAGS = new Set(['game','games','juego','juegos','minijuegos','casino'])
+const GAME_READ_ONLY = /^(?:menu|ayuda|help|ranking|rank|top|perfil|profile|stats|estadisticas|estadísticas|historial|estado|categorias|categorías|jugadores|ronda|puntos|reglas|info|cancelar|salir|pasar|reset|reiniciar)(?:\s|$)/i
+const GAME_ACTIVITY_KEY = 'perfilGameActivityV1'
+const plainGame = v => v && typeof v === 'object' && !Array.isArray(v)
+const gameCount = v => (typeof v === 'number' || typeof v === 'string') &&
+    String(v).trim() !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null
+const plusCount = (a,b) => Math.min(Number.MAX_SAFE_INTEGER,(a || 0)+(b || 0))
+const gameMaximum = (rows,field) => {
+    const n = rows.map(v=>gameCount(v[field])).filter(v=>v!==null)
+    return n.length ? Math.max(...n) : null
+}
+function matchingGameRows(users,ids,conn) {
+    if(!plainGame(users))return []
+    const known=new Set(ids.map(x=>normalizeJid(x,conn)).filter(Boolean))
+    if(!known.size||!compatibleIds([...known]))return []
+    return Object.entries(users).filter(([key,value])=>
+        plainGame(value)&&known.has(normalizeJid(key,conn))).map(([,value])=>value)
+}
+function gameStats(chat,id,conn,knownIds=aliases(id,conn)) {
+    const data=global.db?.data||{}
+    const ids=[...new Set([...knownIds,...aliases(id,conn)].map(x=>normalizeJid(x,conn)).filter(Boolean))]
+    if(!compatibleIds(ids))throw new Error('Identidades de juego contradictorias')
+    const result={points:0,wins:0,challenges:0,streak:0,rows:[],ppt:null,requests:0,activity:[]}
+    for(const [key,label,unit] of SCORE_GAMES) {
+        const matches=matchingGameRows(data[key]?.[chat]?.usuarios,ids,conn)
+        if(!matches.length)continue
+        // Máximo por campo: no sumar copias históricas bajo PN y LID.
+        const row={label,unit,points:gameMaximum(matches,'puntos'),
+            wins:gameMaximum(matches,'victorias'),streak:gameMaximum(matches,'mejorRacha'),
+            losses:gameMaximum(matches,key==='mayorMenorWorld'?'derrotas':'errores')}
+        if([row.points,row.wins,row.streak,row.losses].every(x=>x===null))continue
         result.rows.push(row)
-
-        result.points += row.points
-
-        result.wins += row.wins
-
-        result.streak = Math.max(
-            result.streak,
-            row.streak
-        )
+        result.points=plusCount(result.points,row.points)
+        if(unit==='desafíos')result.challenges=plusCount(result.challenges,row.wins)
+        else result.wins=plusCount(result.wins,row.wins)
+        result.streak=Math.max(result.streak,row.streak||0)
     }
-
+    const ppt=matchingGameRows(data.users,ids,conn).map(x=>x.pptStats).filter(plainGame)
+    if(ppt.length){
+        const fields=['partidas','victorias','derrotas','empates','mejorRacha']
+        const values=Object.fromEntries(fields.map(k=>[k,gameMaximum(ppt,k)]))
+        if(Object.values(values).some(v=>v!==null))result.ppt=values
+    }
+    // Cada nueva solicitud se contabiliza una sola vez. No replicamos alias.
+    const counts=new Map()
+    for(const row of matchingGameRows(data[GAME_ACTIVITY_KEY]?.[chat],ids,conn)){
+        for(const [key,n] of Object.entries(row)){
+            if(!/^[a-z0-9_-]{1,64}$/.test(key)||gameCount(n)===null||!Number(n))continue
+            counts.set(key,plusCount(counts.get(key),Number(n)))
+        }
+    }
+    for(const [key,count] of counts){
+        const label=GAME_LABELS.get(key)||key.replace(/^extra-/,'').replace(/[-_]+/g,' ')
+        result.activity.push({label,count})
+        result.requests=plusCount(result.requests,count)
+    }
+    result.activity.sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'es'))
     return result
 }
+function formatGameNumber(n){
+    return n===null?'—':Number(n||0).toLocaleString('es-UY')
+}
+function gameDetail(stats){
+    if(!stats)return 'Sin actividad registrada.'
+    const rows=stats.rows.map(r=>'• '+r.label+': '+formatGameNumber(r.points)+' pts · '+formatGameNumber(r.wins)+' '+r.unit+
+        (r.streak!==null?' · récord '+formatGameNumber(r.streak):''))
+    let body=rows.length?rows.join('\n'):'Todavía no hay resultados competitivos en este grupo.'
+    if(stats.ppt){
+        const p=stats.ppt
+        body+='\n\n✊ *Piedra, papel o tijera · global*\n'+
+            'Partidas: '+formatGameNumber(p.partidas)+' · Victorias: '+formatGameNumber(p.victorias)+'\n'+
+            'Derrotas: '+formatGameNumber(p.derrotas)+' · Empates: '+formatGameNumber(p.empates)+' · Récord: '+formatGameNumber(p.mejorRacha)
+    }
+    if(stats.activity.length){
+        body+='\n\n🎮 *Actividad de comandos · este grupo*\n'+
+            stats.activity.slice(0,40).map(r=>'• '+r.label+': '+formatGameNumber(r.count)).join('\n')
+        if(stats.activity.length>40)body+='\n• '+(stats.activity.length-40)+' juegos más'
+        body+='\n_Solicitudes registradas desde esta versión; no equivalen a partidas ganadas._'
+    }else body+='\n\n🎮 Actividad de comandos: aún sin registros nuevos.'
+    return body
+}
+function gameSummary(stats){
+    if(!stats)return 'Consultá desde un grupo'
+    if(!stats.rows.length)return stats.requests?'Actividad registrada · sin resultados competitivos':'Sin actividad en este grupo'
+    return formatGameNumber(stats.points)+' pts · '+formatGameNumber(stats.wins)+' aciertos · '+formatGameNumber(stats.challenges)+' retos'
+}
+
+// OBSERVADOR DE ACTIVIDAD: mensajes reales, sin modificar handler.js.
+// No almacena textos, menciones, resultados aleatorios ni respuestas.
+if(!runtime.gameSeen)runtime.gameSeen=new LRUCache({max:20000,ttl:30*60000})
+const GAME_LISTENER=Symbol.for('whatsapp-bot.perfil.gameActivity.v1')
+function matchPrefix(prefix,text){
+    for(const p of (Array.isArray(prefix)?prefix:[prefix])){
+        if(typeof p==='string'&&p&&text.startsWith(p))return p
+        if(p instanceof RegExp){
+            const found=new RegExp(p.source,p.flags.replace(/[gy]/g,'')).exec(text)
+            if(found?.index===0&&found[0])return found[0]
+        }
+    }
+    return null
+}
+function matchesGameCommand(pattern,command){
+    return (Array.isArray(pattern)?pattern:[pattern]).some(p=>
+        typeof p==='string'?p.toLowerCase()===command:
+            p instanceof RegExp?new RegExp(p.source,p.flags.replace(/[gy]/g,'')).test(command):false)
+}
+function classifyGame(conn,text){
+    if(typeof text!=='string'||!text||text.length>4096)return null
+    const common=matchPrefix(conn?.prefix??global.prefix??'.',text)
+    if(!common)return null
+    const first=text.slice(common.length).trim().match(/^([\p{L}\p{N}_-]{1,40})(?:\s+([\s\S]*))?$/u)
+    if(!first)return null
+    const command=first[1].toLowerCase(),args=(first[2]||'').trim()
+    if(/^(?:menu|help|admin|clear|reset|ban(?:user)?$|unban|kick|juegos$|mj$)/i.test(command)||
+        ['sortear','sorteo','rifar','ultimosorteo','ruletaban'].includes(command)||GAME_READ_ONLY.test(args))return null
+    for(const [file,plugin] of Object.entries(global.plugins||{})){
+        if(typeof plugin!=='function'||plugin.disabled||!plugin.command||
+            plugin.owner||plugin.rowner||plugin.admin||plugin.botAdmin||plugin.mods||
+            !matchesGameCommand(plugin.command,command))continue
+        const tags=Array.isArray(plugin.tags)?plugin.tags:[]
+        if(!tags.some(t=>GAME_TAGS.has(String(t).toLowerCase()))&&
+            !(GAME_COMMANDS.has(command)&&tags.includes('fun')))continue
+        if(plugin.customPrefix&&!matchPrefix(plugin.customPrefix,text))continue
+        const game=GAME_COMMANDS.get(command)
+        if(game)return game
+        const slug=path.basename(file,'.js').toLowerCase().replace(/^_+/,'')
+            .replace(/^(?:juegos?|games?)[-_]/,'').replace(/[^a-z0-9_-]/g,'').slice(0,55)
+        return slug?'extra-'+slug:null
+    }
+    return null
+}
+function trackGameMessage(conn,raw){
+    const k=raw?.key,data=global.db?.data
+    if(!k||k.fromMe||typeof k.remoteJid!=='string'||!/^\d+(?:-\d+)?@g\.us$/.test(k.remoteJid)||
+        typeof k.id!=='string'||!k.id||k.id.length>120||!data)return
+    const chat=data.chats?.[k.remoteJid]
+    if(!chat?.games||chat.juegos===false||chat.isBanned||chat.modoadmin)return
+    const stamp=Number(raw.messageTimestamp)
+    if(!Number.isFinite(stamp)||stamp<=0||Math.abs(Date.now()-stamp*1000)>300000)return
+    let node=raw.message
+    for(let i=0;i<4&&node?.ephemeralMessage?.message;i++)node=node.ephemeralMessage.message
+    const text=node?.conversation||node?.extendedTextMessage?.text
+    const game=classifyGame(conn,text)
+    if(!game)return
+    const sender=normalizeJid(k.participant,conn)
+    if(!sender)return
+    const alt=normalizeJid(k.participantAlt,conn)
+    if(alt&&!compatibleIds([sender,alt]))return
+    const refs=[sender,alt].filter(Boolean)
+    const userRows=refs.map(j=>data.users?.[j]).filter(Boolean)
+    if(userRows.some(u=>u.banned||u.muto||Number(u.antispam)>2))return
+    const messageKey=k.remoteJid+'|'+k.id
+    if(runtime.gameSeen.has(messageKey))return
+    // Alias alternativo explícito del mismo sobre, nunca por dígitos.
+    const id=refs.find(j=>j.endsWith('@s.whatsapp.net'))||sender
+    if(!plainGame(data[GAME_ACTIVITY_KEY]))data[GAME_ACTIVITY_KEY]={}
+    const root=data[GAME_ACTIVITY_KEY]
+    if(!plainGame(root[k.remoteJid]))root[k.remoteJid]={}
+    const group=root[k.remoteJid]
+    if(!plainGame(group[id]))group[id]={}
+    const row=group[id]
+    if(!own(row,game)&&Object.keys(row).length>=100)return
+    row[game]=plusCount(gameCount(row[game]),1)
+    runtime.gameSeen.set(messageKey,true)
+}
+function installGameObserver(conn){
+    if(!conn?.ev?.on)return
+    const previous=globalThis[GAME_LISTENER]
+    if(previous?.conn===conn&&previous?.handler===handler)return
+    if(previous){
+        const ev=previous.conn?.ev
+        if(typeof ev?.off==='function')ev.off('messages.upsert',previous.listener)
+        else ev?.removeListener?.('messages.upsert',previous.listener)
+    }
+    const listener=update=>{
+        if(update?.type!=='notify'||!Array.isArray(update.messages))return
+        if(globalThis[GAME_LISTENER]?.listener!==listener)return
+        try{
+            if(global.plugins&&typeof global.plugins==='object'){
+                const active=Object.values(global.plugins).includes(handler)
+                if(active)state.seen=true
+                else if(state.seen){
+                    if(typeof conn.ev.off==='function')conn.ev.off('messages.upsert',listener)
+                    else conn.ev.removeListener?.('messages.upsert',listener)
+                    if(globalThis[GAME_LISTENER]?.listener===listener)delete globalThis[GAME_LISTENER]
+                    return
+                }
+            }
+            for(const raw of update.messages)trackGameMessage(conn,raw)
+        }catch(e){logError('actividad de juegos',e)}
+    }
+    const state={conn,handler,listener,seen:false}
+    globalThis[GAME_LISTENER]=state
+    conn.ev.on('messages.upsert',listener)
+}
+
 
 // ============================================================
 // 🎨 CARGAR CANVAS
@@ -1740,7 +1899,10 @@ async function downloadPhoto(url, ms) {
     }
 }
 
+if (!runtime.photoBackoff) runtime.photoBackoff = new WeakMap()
 async function photoOf(conn, id, lib) {
+    const root = Object.getPrototypeOf(conn) || conn
+    if ((runtime.photoBackoff.get(root)||0)>Date.now()) return null
 
     if (typeof conn.profilePictureUrl !== 'function') {
         return null
@@ -1757,7 +1919,15 @@ async function photoOf(conn, id, lib) {
 
             const url = await timed(
 
-                () => conn.profilePictureUrl(jid, 'image'),
+                async () => {
+                    try { return await conn.profilePictureUrl(jid, 'image') }
+                    catch (e) {
+                        if (Number(e?.output?.statusCode||e?.statusCode||e?.status)===429 || /429|rate[-_ ]?overlimit|too many requests/i.test(String(e?.message||''))) {
+                            runtime.photoBackoff.set(root,Date.now()+120000)
+                        }
+                        return null
+                    }
+                },
 
                 Math.min(
                     3500,
@@ -1765,6 +1935,7 @@ async function photoOf(conn, id, lib) {
                 )
             )
 
+            if ((runtime.photoBackoff.get(root)||0)>Date.now()) break
             const buf = await downloadPhoto(
 
                 url,
@@ -1874,56 +2045,56 @@ let fontsRegistered = false
 let emojiFont = false
 function registerFonts(lib) {
     if (fontsRegistered) return
-    let textFont = false
-    for (const weight of ['400', '700']) {
-        try {
-            textFont = Boolean(lib.GlobalFonts?.registerFromPath(require.resolve('@fontsource/roboto/files/roboto-latin-' + weight + '-normal.woff2'), 'Perfil Roboto')) || textFont
-        } catch {}
+    const dirs = [...new Set([fileURLToPath(new URL('../fonts/', import.meta.url)), path.resolve('fonts')])]
+    const register = (file, alias) => {
+        try { return !!(fs.existsSync(file) && lib.GlobalFonts?.registerFromPath(file, alias)) }
+        catch { return false }
     }
-    if (!textFont) {
-        for (const files of [
-            ['fonts/Roboto-Regular.ttf', 'fonts/Roboto-Bold.ttf'],
-            ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'],
-            ['/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf'],
-            ['/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf']
-        ]) {
-            try {
-                if (!fs.existsSync(files[0])) continue
-                if (lib.GlobalFonts?.registerFromPath(path.resolve(files[0]), 'Perfil Roboto')) {
-                    if (fs.existsSync(files[1])) lib.GlobalFonts?.registerFromPath(path.resolve(files[1]), 'Perfil Roboto')
-                    textFont = true
-                    break
-                }
-            } catch {}
+    const faces = [
+        ['400','Perfil Roboto',['Roboto-Regular.ttf','Roboto_400Regular.ttf','Roboto.ttf']],
+        ['700','Perfil Roboto Bold',['Roboto-Bold.ttf','Roboto_700Bold.ttf','Roboto-Black.ttf','Roboto_900Black.ttf']]
+    ]
+    const status = {}
+    for (const [weight, alias, names] of faces) {
+        let ok = dirs.some(dir => names.some(file => register(path.join(dir,file),alias)))
+        if (!ok) {
+            try { ok = register(require.resolve('@fontsource/roboto/files/roboto-latin-'+weight+'-normal.woff2'),alias) }
+            catch {}
         }
+        if (!ok) {
+            const system = weight==='400' ? 'DejaVuSans.ttf' : 'DejaVuSans-Bold.ttf'
+            ok = register('/usr/share/fonts/truetype/dejavu/'+system,alias)
+            const libFile = weight==='400'?'LiberationSans-Regular.ttf':'LiberationSans-Bold.ttf'
+            if (!ok) ok = register('/usr/share/fonts/truetype/liberation2/'+libFile,alias)
+        }
+        status[weight]=ok
     }
-    if (!textFont) throw new Error('No hay una fuente de texto disponible para la tarjeta')
-    fontsRegistered = true
-    for (const file of [
-        'NotoColorEmoji.ttf', 'NotoColorEmoji9.ttf', 'notocoloremoji9.ttf',
-        'fonts/NotoColorEmoji.ttf', 'fonts/NotoColorEmoji9.ttf', 'fonts/notocoloremoji9.ttf',
-        'src/fonts/NotoColorEmoji.ttf', 'src/NotoColorEmoji.ttf', 'lib/NotoColorEmoji.ttf',
-        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+    if(!status['400']&&!status['700']) throw new Error('No hay una fuente de texto disponible para la tarjeta')
+    for(const file of [
+        ...dirs.flatMap(dir=>['NotoColorEmoji9.ttf','notocoloremoji9.ttf','NotoColorEmoji.ttf','NotoColorEmoji-Regular.ttf'].map(f=>path.join(dir,f))),
+        'NotoColorEmoji.ttf','NotoColorEmoji9.ttf','notocoloremoji9.ttf',
+        'src/fonts/NotoColorEmoji.ttf','src/NotoColorEmoji.ttf','lib/NotoColorEmoji.ttf',
+        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
+        '/usr/share/fonts/noto/NotoColorEmoji.ttf',
+        '/usr/local/share/fonts/NotoColorEmoji.ttf'
     ]) {
-        try {
-            if (fs.existsSync(file) && lib.GlobalFonts?.registerFromPath(path.resolve(file), 'Perfil Emoji')) {
-                emojiFont = true
-                break
-            }
-        } catch {}
+        if(register(path.resolve(file),'Perfil Emoji')){emojiFont=true;break}
     }
-    if (!emojiFont) {
-        try { emojiFont = /Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(lib.GlobalFonts?.families || '')) }
+    if(!emojiFont) {
+        try { emojiFont=/Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(lib.GlobalFonts?.families||'')) }
         catch {}
     }
+    fontsRegistered=true
+    logger.info({texto:status['400']||status['700'],emoji:emojiFont},'Fuentes de perfil preparadas')
 }
 function canvasText(value) {
     const text = clean(value)
     return emojiFont ? text : text.replace(emojiRegex(), '').trim()
 }
-const fontStack = '"Perfil Roboto", sans-serif'
+const fontStack = '"Perfil Roboto", "Perfil Roboto Bold", sans-serif'
+const boldFontStack = '"Perfil Roboto Bold", "Perfil Roboto", sans-serif'
 function emojiRuns(ctx, text, size, bold = false) {
-    const textFont = `${bold ? 'bold ' : ''}${size}px ${fontStack}`
+    const textFont = `${size}px ${bold ? boldFontStack : fontStack}`
     const emojiFace = `${size}px "Perfil Emoji", "Noto Color Emoji"`
     const runs = []
     for (const part of chars(text)) {
@@ -1986,7 +2157,7 @@ function txt(
 ) {
 
     ctx.font =
-        `${bold ? 'bold ' : ''}${size}px ${fontStack}`
+        `${size}px ${bold ? boldFontStack : fontStack}`
 
     ctx.fillStyle = color
 
@@ -2365,7 +2536,7 @@ async function renderCard(lib, v, photo) {
 
     txt(
         ctx,
-        'PERFIL ULTRA / V3.6',
+        'PERFIL ULTRA / V4.0',
         500, 99, 19,
         '#D4DCE8', false, 880, 'center'
     )
@@ -2547,17 +2718,19 @@ async function renderCard(lib, v, photo) {
 
     txt(
         ctx,
-        'ESTADÍSTICAS DEL GRUPO',
-        78, 1283, 21,
+        'JUEGOS · ESTE GRUPO',
+        78, 1277, 19,
         accent, true
     )
 
     txt(
         ctx,
         v.gameText,
-        78, 1329, 27,
+        78, 1312, 27,
         '#FFFFFF', true, 840
     )
+    if (v.gameSecondary) txt(ctx, v.gameSecondary, 78, 1352, 21,
+        '#E1E7E5', false, 840)
 
     // Registro.
 
@@ -2582,7 +2755,7 @@ async function renderCard(lib, v, photo) {
         accent, false, 880, 'center'
     )
 
-    return canvas.toBuffer('image/png')
+    return typeof canvas.encode === 'function' ? await canvas.encode('png') : canvas.toBuffer('image/png')
 }
 
 // ============================================================
@@ -2667,7 +2840,7 @@ const runHandler = async (m, extra = {}) => {
 
     try {
 
-        conn = await identityContext(raw, m, extra)
+        installGameObserver(raw)
 
         // ====================================================
         // 📋 MENÚ
@@ -2688,6 +2861,7 @@ const runHandler = async (m, extra = {}) => {
             )
         }
 
+        conn = await identityContext(raw, m, extra)
         const perfiles = conn.socialData.get(PERFIL_FILE)
 
         const sender = senderId(m, conn)
@@ -2890,32 +3064,22 @@ Consultá tu perfil con *${p}perfil*.
             if (effectivePrivacy(fresh.data.get(PERFIL_FILE), target, conn).juegos) {
                 return await replyMention(conn, m, '🔐 Las estadísticas de este usuario son privadas.')
             }
-            const rows = stats.rows.length
-
-                ? stats.rows.map(v =>
-                    `• ${v.label}: ${v.points} pts | ${v.wins} aciertos`
-                ).join('\n')
-
-                : 'Sin estadísticas registradas.'
-
+            const detail = gameDetail(stats)
             return await replyMention(
                 conn,
                 m,
-                `╭━━〔 🏆 *LOGROS* 〕━━╮
+                `╭─〔 🏆 *LOGROS* 〕
+│ 👤 ${tag(mentionId(target, conn))}
+╰───────────────
 
-👤 ${tag(mentionId(target, conn))}
+🎮 *En este grupo*
+⭐ Puntos: ${formatGameNumber(stats.points)}
+🎯 Aciertos: ${formatGameNumber(stats.wins)}
+🎭 Desafíos: ${formatGameNumber(stats.challenges)}
+🔥 Mejor racha: ${formatGameNumber(stats.streak)}
+📩 Solicitudes de juego: ${formatGameNumber(stats.requests)}
 
-⭐ Puntos acumulados: ${stats.points}
-🎯 Victorias/aciertos: ${stats.wins}
-🔥 Mejor racha: ${stats.streak}
-
-━━━━━━━━━━━━━━━━━━
-
-${rows}
-
-╰━━━━━━━━━━━━━━━━━━╯
-
-> WHATSAPP-BOT`,
+${detail}`,
                 [target]
             )
         }
@@ -3633,15 +3797,11 @@ Volvé a usar *${p}perfil*.`
                         privacyKeys(perfiles, target, conn).ids
                     )
 
-            const gameText = hidden('juegos')
-
-                ? '🔒 Privadas'
-
-                : stats
-
-                    ? stats.rows.length ? `${stats.points} pts | ${stats.wins} aciertos | Racha ${stats.streak}` : 'Sin actividad registrada'
-
-                    : 'Consultá desde un grupo'
+            const gameText = hidden('juegos') ? '🔒 Privadas' : gameSummary(stats)
+            const gameSecondary = hidden('juegos') || !stats ? '' :
+                'Récord: '+formatGameNumber(stats.streak)+' · Solicitudes: '+formatGameNumber(stats.requests)
+            const gameBody = gameText + (gameSecondary ? '\n'+gameSecondary : '') +
+                (stats && !hidden('juegos') ? '\n📊 '+p+'logros — detalle por juego' : '')
 
             const registered = hidden('registro')
 
@@ -3697,13 +3857,11 @@ ${allBadges}
 
 🎮 *ESTADÍSTICAS DEL GRUPO*
 
-${gameText}
+${gameBody}
 
 ━━━━━━━━━━━━━━━━━━
 
-> 📚 ${p}menuperfil
-> 🐾 WHATSAPP-BOT
-> 👑 Auto Role Edition`
+_📚 ${p}menuperfil · ${p}logros_`
 
             // Tarjeta original, con diseño automático según el rol.
             // Todos los campos provienen del mismo snapshot de privacidad.
@@ -3736,6 +3894,7 @@ ${gameText}
                             badgeText: hidden('insignias') ? 'Privadas'
                                 : list.length ? list.length + ' • ' + list.slice(0, 2).join(' / ') : 'Sin insignias',
                             gameText,
+                            gameSecondary,
                             registered
                         }
                         const image = await renderCard(lib, view, photo)
@@ -3783,7 +3942,7 @@ ${gameText}
                 m,
                 `❌ Error al ejecutar *${p}${cmd}*.
 
-Revisá la consola del bot.`
+Probá nuevamente en un ratito.`
             )
 
         } catch (sendError) {
@@ -3831,6 +3990,10 @@ const handler = async (m, extra = {}) => {
 // ⚙️ CONFIGURACIÓN DEL PLUGIN
 // ============================================================
 
+handler.before = function (m, extra = {}) {
+    installGameObserver(extra.conn || this)
+}
+
 handler.help = COMMANDS
 
 handler.tags = [
@@ -3840,6 +4003,8 @@ handler.tags = [
 
 handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros|insignias|otorgar|quitar|clearinsignias)$/i
 
-logger.info('PERFIL ULTRA V3.6 — SOCIAL PERFORMANCE cargado')
+logger.info('PERFIL ULTRA V4.0 — SOCIAL & GAMING cargado')
+
+if (global.conn?.ev) installGameObserver(global.conn)
 
 export default handler

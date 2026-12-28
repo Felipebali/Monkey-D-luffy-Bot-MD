@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.2 — ANALIZAR2 / BLOQUEO POR ALCANCE
+// 🤖 WHATSAPP-BOT — KICKLID V3.3 — MINIMALIST EDITION
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Base independiente: database/kicklids.json
@@ -33,7 +33,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.2]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.3]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -392,6 +392,38 @@ function seleccionar(m, text) {
 
 const panel = (titulo, cuerpo) => titulo + '\n\n' + cuerpo
 
+// Igual que BLACKLIST V6.2, con alcance local o global según el registro.
+function formatoExpulsion(jid, motivo) {
+  return panel('🚫 *Usuario eliminado*',
+    '@' + normalize(jid).split('@')[0] +
+    '\n📝 Motivo: ' + motivo + '\n\n🔒 Expulsado por bloqueo activo.')
+}
+
+function formatoBloqueo(registro, motivo, resumen, revisados, total) {
+  const incompleto = revisados < total || resumen.sinadmin || resumen.noverificado || resumen.error
+  return panel('🚫 *Lista KICKLID*', [
+    identidadTexto(registro),
+    '📝 Motivo: ' + motivo,
+    '',
+    '🔒 Bloqueo activo.',
+    '👥 Grupos revisados: ' + revisados + '/' + total,
+    '🔒 Bloqueos guardados: ' + resumen.guardados,
+    '🚫 Expulsiones: ' + resumen.expulsado,
+    ...(resumen.ausente ? ['🔎 No localizado: ' + resumen.ausente] : []),
+    ...(resumen.sinadmin ? ['⚠️ Sin administrador: ' + resumen.sinadmin] : []),
+    ...(resumen.protegido ? ['🛡️ Protegidos: ' + resumen.protegido] : []),
+    ...(resumen.noverificado ? ['🪪 Sin verificar: ' + resumen.noverificado] : []),
+    ...(resumen.error ? ['❌ Fallos: ' + resumen.error] : []),
+    '',
+    incompleto ? '⚠️ Revisión incompleta.' : '✅ Revisión finalizada.'
+  ].join('\n'))
+}
+
+function formatoLiberacion(registro, total) {
+  return panel('🕊️ *Usuario liberado*', identidadTexto(registro) +
+    '\n\n🌐 Grupos liberados: ' + total + '\n✅ Bloqueo retirado.')
+}
+
 async function enviar(conn, chat, text, mentions = []) {
   if (paused()) return false
   try {
@@ -555,7 +587,7 @@ function textoLista(db, pagina = 1) {
   const desde = (pagina - 1) * porPagina
   const lista = rows.slice(desde, desde + porPagina)
 
-  if (!rows.length) return panel('📋 *LISTA KICKLID*', '✅ No hay bloqueos activos.')
+  if (!rows.length) return panel('📋 *Lista KICKLID*', '✅ No hay bloqueos activos.')
 
   const cuerpo = lista.map((r, i) => {
     const scope = Object.entries(r.groups).filter(([, g]) => g.active)
@@ -564,17 +596,17 @@ function textoLista(db, pagina = 1) {
     const n = desde + i + 1
 
     return '*' + n + '.* ' + identidadTexto(r) + '\n' +
+      '📝 ' + (reciente.reason || 'No especificado') + '\n' +
       '🪪 ' + r.id + '\n' +
       '🌐 Grupos: ' + scope.length + '\n' +
-      '📝 Motivo: ' + (reciente.reason || 'No especificado') + '\n' +
-      '📅 ' + fecha(reciente.addedAt) + '\n' +
-      '☠️ Última expulsión: ' + fecha(ultimo)
+      '📅 ' + fecha(reciente.addedAt) +
+      (ultimo ? '\n🚫 Última expulsión: ' + fecha(ultimo) : '')
   }).join('\n\n')
 
-  return panel('📋 *LISTA KICKLID*',
-    '👥 Bloqueados: ' + rows.length + ' | Página ' + pagina + '/' + paginas +
-    '\n\n' + cuerpo + '\n\n💡 Liberar: *.unls número*' +
-    (paginas > 1 ? '\n📄 Consultar otra página: *.vls número*' : ''))
+  return panel('📋 *Lista KICKLID*',
+    '👥 ' + rows.length + (rows.length === 1 ? ' usuario bloqueado' : ' usuarios bloqueados') +
+    '\n\n' + cuerpo + '\n\n💡 *.unls número*' +
+    (paginas > 1 ? '\n📄 Página ' + pagina + '/' + paginas + ' · *.vls número*' : ''))
 }
 
 async function liberar(db, r, actor) {
@@ -708,12 +740,7 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
     console.error('[KICKLID] Expulsión confirmada, historial no guardado:', e.message)
   }
 
-  const avisado=await enviar(conn, chat, panel('☠️ *LISTA KICKLID*',
-    '👤 Usuario: @' + normalize(jid).split('@')[0] + '\n' +
-    '📝 Motivo: ' + motivo + '\n\n' +
-    (guardado.automatico
-      ? '🔒 Expulsado por bloqueo activo.'
-      : '✅ Expulsión confirmada.')), [normalize(jid)])
+  const avisado=await enviar(conn, chat, formatoExpulsion(jid, motivo), [normalize(jid)])
 
   guardado?.onNotice?.(avisado)
   return 'expulsado'
@@ -724,7 +751,7 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
 // ============================================================
 async function analizar2(conn,m,db,{cache,estado,protegidos,bot}){
   const rows=activeRows(db)
-  if(!rows.length)return enviar(conn,m.chat,panel('🔎 *ANÁLISIS KICKLID*','✅ No hay bloqueos activos.'))
+  if(!rows.length)return enviar(conn,m.chat,panel('🔎 *Análisis KICKLID*','✅ No hay bloqueos activos.'))
   aprender(cache,rows.map(r=>r.aliases))
   const porGrupo=new Map()
   for(const r of rows)for(const [g,data] of Object.entries(r.groups)){
@@ -784,13 +811,17 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot}){
     // No intentar mandar mensajes de WhatsApp durante un 429.
     return
   }
-  const incompleto=stats.revisados<grupos.length||stats.noverificado||stats.sinadmin||stats.error||stats.pendientes
+  await enviar(conn,m.chat,formatoAnalisis(stats,grupos.length,detalle))
+}
+
+function formatoAnalisis(stats,total,detalle){
+  const incompleto=stats.revisados<total||stats.noverificado||stats.sinadmin||stats.error||stats.pendientes
   const body=[
-    '👥 Grupos revisados: '+stats.revisados+'/'+grupos.length,
+    '👥 Grupos revisados: '+stats.revisados+'/'+total,
     '🔍 Coincidencias: '+stats.coincidencias,
     '🚫 Expulsiones: '+stats.expulsado,
-    '🛡️ Protegidos: '+stats.protegido,
-    '🕊️ Ausentes: '+stats.ausente,
+    ...(stats.protegido?['🛡️ Protegidos: '+stats.protegido]:[]),
+    ...(stats.ausente?['🕊️ Ausentes: '+stats.ausente]:[]),
     ...(stats.sinadmin?['⚠️ Sin administrador: '+stats.sinadmin]:[]),
     ...(stats.noverificado?['🪪 Sin verificar: '+stats.noverificado]:[]),
     ...(stats.error?['❌ Fallos: '+stats.error]:[]),
@@ -801,9 +832,9 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot}){
         [d.sinadmin?'sin admin':null,d.noverificado?d.noverificado+' sin verificar':null,d.error?d.error+' fallos':null].filter(Boolean).join(' · ').replace(/^/,' — '))),
         ...(detalle.length>15?['… y '+(detalle.length-15)+' grupos más.']:[])]:[]),
     '',
-    incompleto?'⚠️ Análisis parcial. No se expulsaron identidades dudosas.':'🟢 Análisis completado.'
+    incompleto?'⚠️ Análisis incompleto. No se expulsaron identidades dudosas.':'✅ Análisis finalizado.'
   ].join('\n')
-  await enviar(conn,m.chat,panel('🔎 *ANÁLISIS GLOBAL — KICKLID*',body))
+  return panel('🔎 *Análisis KICKLID*',body)
 }
 
 // ============================================================
@@ -905,19 +936,16 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
         return
       }
 
-      return await enviar(conn, m.chat, panel('🕊️ *USUARIO LIBERADO*',
-        '👤 Usuario: ' + identidadTexto(r) + '\n' +
-        '🌐 Grupos liberados: ' + total + '\n\n✅ Bloqueo retirado.'),[r.id])
+      return await enviar(conn, m.chat, formatoLiberacion(r,total),[r.id])
     }
 
     let objetivo
     try { objetivo = seleccionar(m, text) } catch (e) {
-      return await enviar(conn, m.chat, panel('☠️ *KICKLID*',
-        'Usá un solo usuario: LID, número, mención o cita.\n\n' +
-        '*.kc LID [motivo]* — Bloquear en el grupo actual.\n' +
-        '*.ls LID [motivo]* — Bloquear en grupos configurados.\n' +
-        '*.unls número* — Liberar por número de lista.\n' +
-        '*.vls* — Ver la lista.\n*.analizar2* — Revisar bloqueos activos.\n\n⚠️ ' + e.message))
+      return await enviar(conn, m.chat, panel('💡 *KICKLID*',
+        'Indicá un usuario por LID, número, mención o cita.\n\n' +
+        '*.kc LID [motivo]* — Grupo actual.\n' +
+        '*.ls LID [motivo]* — Grupos configurados.\n' +
+        '*.unls número* · *.vls* · *.analizar2*\n\n⚠️ ' + e.message))
     }
 
     const { motivo } = objetivo
@@ -927,9 +955,8 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
       guardados: 0, expulsado: 0, ausente: 0, sinadmin: 0,
       protegido: 0, noverificado: 0, error: 0
     }
-    let revisados = 0
 
-    await reaccionar(conn, m, '☠️')
+    await reaccionar(conn, m, '🚫')
 
     // Aprender PN/LID en todos los grupos del alcance.
     for (const g of grupos) {
@@ -963,7 +990,6 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     const permitidos = []
 
     for (const g of grupos) {
-      revisados++
       const meta = metas.get(g)
       const p = meta ? persona(meta, refs) : null
       const creador = meta ? ids(meta.owner, meta.ownerPn) : []
@@ -1017,18 +1043,8 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 
     if (cmd === 'kc' && resumen.expulsado) return
 
-    await enviar(conn, m.chat, panel('☠️ *LISTA KICKLID*',
-      '👤 Usuario: ' + identidadTexto(registro) + '\n' +
-      '📝 Motivo: ' + motivo + '\n\n' +
-      '🌐 Grupos revisados: ' + revisados + '/' + grupos.length + '\n' +
-      '🔒 Bloqueos guardados: ' + resumen.guardados + '\n' +
-      '✅ Expulsiones: ' + resumen.expulsado + '\n' +
-      '🔎 No localizado: ' + resumen.ausente + '\n' +
-      '⚠️ Sin administrador: ' + resumen.sinadmin + '\n' +
-      '🛡️ Protegidos: ' + resumen.protegido + '\n' +
-      '🪪 No verificados: ' + resumen.noverificado + '\n' +
-      '❌ Fallos: ' + resumen.error + '\n\n' +
-      '🔒 Volverá a ser expulsado si ingresa a los grupos bloqueados.'))
+    // Mostrar solo metadatos consultados con éxito, no grupos meramente recorridos.
+    await enviar(conn, m.chat, formatoBloqueo(registro,motivo,resumen,metas.size,grupos.length), [registro.id])
 
   } catch (e) {
     if (rate(e)) pause()

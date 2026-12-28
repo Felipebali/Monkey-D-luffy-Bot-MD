@@ -1,7 +1,8 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.3 — MINIMALIST EDITION
+// 🤖 WHATSAPP-BOT — KICKLID V3.4 — CLEAN EDITION
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
+// Revisión automática al ingresar el bot, con alcance guardado y confirmación de permisos.
 // Base independiente: database/kicklids.json
 // Basado en BLACKLIST V3.7 — bloqueo por alcance
 
@@ -35,7 +36,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.3]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.4]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -394,22 +395,33 @@ function seleccionar(m, text) {
 
 const panel = (titulo, cuerpo) => titulo + '\n\n' + cuerpo
 
-// Igual que BLACKLIST V6.2, con alcance local o global según el registro.
+const tag = jid => normalize(jid) ? '@' + normalize(jid).split('@')[0] : 'Usuario sin identificar'
+const motivoVisible = v => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0,160) || 'No especificado'
+
+// Avisos del mismo estilo que BLACKLIST V6.3, sin confundir los alcances.
+function formatoExpulsiones(confirmados) {
+  const varios = confirmados.length > 1
+  const cuerpo = confirmados.map((u,i) =>
+    (varios ? '*' + (i+1) + '.* ' : '👤 ') + tag(u.jid) +
+    '\n📝 Motivo: ' + motivoVisible(u.motivo)).join('\n\n')
+  return panel(varios ? '🚫 *Expulsiones confirmadas*' : '🚫 *Expulsado del grupo*',
+    cuerpo + '\n\n' + (varios
+      ? '🔒 Total: ' + confirmados.length + ' usuarios expulsados.'
+      : '_Bloqueo vigente en este grupo._'))
+}
 function formatoExpulsion(jid, motivo) {
-  return panel('🚫 *Usuario eliminado*',
-    '@' + normalize(jid).split('@')[0] +
-    '\n📝 Motivo: ' + motivo + '\n\n🔒 Expulsado por bloqueo activo.')
+  return formatoExpulsiones([{jid,motivo}])
 }
 
 function formatoBloqueo(registro, motivo, resumen, revisados, total) {
   const incompleto = revisados < total || resumen.sinadmin || resumen.noverificado || resumen.error
-  return panel('🚫 *Lista KICKLID*', [
-    identidadTexto(registro),
-    '📝 Motivo: ' + motivo,
+  return panel('🚫 *Usuario bloqueado*', [
+    '👤 ' + identidadTexto(registro),
+    '📝 Motivo: ' + motivoVisible(motivo),
     '',
-    '🔒 Bloqueo activo.',
+    '🔒 Bloqueo activo en los grupos indicados.',
     '👥 Grupos revisados: ' + revisados + '/' + total,
-    '🔒 Bloqueos guardados: ' + resumen.guardados,
+    '🔒 Grupos con bloqueo activo: ' + resumen.guardados,
     '🚫 Expulsiones: ' + resumen.expulsado,
     ...(resumen.ausente ? ['🔎 No localizado: ' + resumen.ausente] : []),
     ...(resumen.sinadmin ? ['⚠️ Sin administrador: ' + resumen.sinadmin] : []),
@@ -417,13 +429,13 @@ function formatoBloqueo(registro, motivo, resumen, revisados, total) {
     ...(resumen.noverificado ? ['🪪 Sin verificar: ' + resumen.noverificado] : []),
     ...(resumen.error ? ['❌ Fallos: ' + resumen.error] : []),
     '',
-    incompleto ? '⚠️ Revisión incompleta.' : '✅ Revisión finalizada.'
+    incompleto ? '⚠️ Revisión incompleta. El bloqueo sigue activo.' : '✅ Revisión completada.'
   ].join('\n'))
 }
 
 function formatoLiberacion(registro, total) {
-  return panel('🕊️ *Usuario liberado*', identidadTexto(registro) +
-    '\n\n🌐 Grupos liberados: ' + total + '\n✅ Bloqueo retirado.')
+  return panel('🕊️ *Bloqueo retirado*', '👤 ' + identidadTexto(registro) +
+    '\n\n✅ Ya no está bloqueado en ' + total + (total===1?' grupo.':' grupos.'))
 }
 
 async function enviar(conn, chat, text, mentions = []) {
@@ -568,15 +580,15 @@ async function registrarKick(db, r, grupo, a, automatico) {
 }
 
 function identidadTexto(r) {
-  return '@' + r.id.split('@')[0]
+  return tag(r.id)
 }
 
 function fecha(v) {
-  if (!v) return 'Sin fecha'
-  return new Date(v).toLocaleString('es-UY', {
+  const d = new Date(v)
+  if (!v || !Number.isFinite(d.getTime())) return 'Sin fecha'
+  return d.toLocaleDateString('es-UY', {
     timeZone: 'America/Montevideo',
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', hour12: false
+    day: '2-digit', month: '2-digit', year: 'numeric'
   })
 }
 
@@ -589,7 +601,7 @@ function textoLista(db, pagina = 1) {
   const desde = (pagina - 1) * porPagina
   const lista = rows.slice(desde, desde + porPagina)
 
-  if (!rows.length) return panel('📋 *Lista KICKLID*', '✅ No hay bloqueos activos.')
+  if (!rows.length) return panel('📋 *Lista KICKLID*', '✅ No hay usuarios bloqueados.')
 
   const cuerpo = lista.map((r, i) => {
     const scope = Object.entries(r.groups).filter(([, g]) => g.active)
@@ -597,17 +609,24 @@ function textoLista(db, pagina = 1) {
     const ultimo = Math.max(...scope.map(([, g]) => g.lastKickAt || 0))
     const n = desde + i + 1
 
-    return '*' + n + '.* ' + identidadTexto(r) + '\n' +
-      '📝 ' + (reciente.reason || 'No especificado') + '\n' +
-      '🪪 ' + r.id + '\n' +
-      '🌐 Grupos: ' + scope.length + '\n' +
-      '📅 ' + fecha(reciente.addedAt) +
+    const lid = r.aliases.find(j => j.endsWith('@lid'))
+    // Mantener los motivos por alcance; si difieren, no ocultarlos.
+    const razones = new Map()
+    for (const [,g] of scope) {
+      const razon = motivoVisible(g.reason)
+      razones.set(razon,(razones.get(razon)||0)+1)
+    }
+    return '*' + String(n).padStart(2,'0') + '.* ' + identidadTexto(r) + '\n' +
+      [...razones].map(([razon,cantidad])=>'📝 '+razon+
+        (razones.size>1?' ('+cantidad+(cantidad===1?' grupo)':' grupos)'):'')).join('\n') + '\n' +
+      (lid ? '🪪 ' + lid + '\n' : '') +
+      '🔒 ' + scope.length + (scope.length===1?' grupo':' grupos') + ' · ' + fecha(reciente.addedAt) +
       (ultimo ? '\n🚫 Última expulsión: ' + fecha(ultimo) : '')
-  }).join('\n\n')
+  }).join('\n──────────────\n')
 
   return panel('📋 *Lista KICKLID*',
-    '👥 ' + rows.length + (rows.length === 1 ? ' usuario bloqueado' : ' usuarios bloqueados') +
-    '\n\n' + cuerpo + '\n\n💡 *.unls número*' +
+    '🔒 ' + rows.length + (rows.length === 1 ? ' usuario bloqueado' : ' usuarios bloqueados') +
+    '\n\n' + cuerpo + '\n\n💡 *.unls 1* — Liberar usuario' +
     (paginas > 1 ? '\n📄 Página ' + pagina + '/' + paginas + ' · *.vls número*' : ''))
 }
 
@@ -715,7 +734,16 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
     throw Error('El bloqueo cambió durante la revisión; repetí el comando')
   }
 
-  const result = await api(() => conn.groupParticipantsUpdate(chat, [jid], 'remove'))
+  const result = await api(async () => {
+    const dbActual = await readDB()
+    const vigente = buscar(dbActual, final)
+    if (!vigente || !activeIn(vigente, chat) ||
+        snapshots.get(dbActual) !== snapshots.get(guardado.db)) {
+      throw Error('El bloqueo cambió durante la revisión; repetí el comando')
+    }
+    // Un timeout/rechazo de WhatsApp no se presentará como expulsión confirmada.
+    return conn.groupParticipantsUpdate(chat, [jid], 'remove')
+  })
   const fila = Array.isArray(result)
     ? result.find(x => same(ids(x?.jid,x?.id,x?.participant),ids(jid,final))) ||
       (result.length===1 && !ids(result[0]?.jid,result[0]?.id,result[0]?.participant).length ? result[0] : null)
@@ -742,101 +770,149 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
     console.error('[KICKLID] Expulsión confirmada, historial no guardado:', e.message)
   }
 
-  const avisado=await enviar(conn, chat, formatoExpulsion(jid, motivo), [normalize(jid)])
-
-  guardado?.onNotice?.(avisado)
+  if (Array.isArray(guardado?.confirmados)) {
+    guardado.confirmados.push({ jid: normalize(jid), motivo: motivoVisible(motivo) })
+  } else {
+    const avisado=await enviar(conn, chat, formatoExpulsion(jid, motivo), [normalize(jid)])
+    guardado?.onNotice?.(avisado)
+  }
   return 'expulsado'
 }
 
 // ============================================================
 // 🔎 ANALIZAR2 — SOLO BLOQUEOS KICKLID ACTIVOS
 // ============================================================
-async function analizar2(conn,m,db,{cache,estado,protegidos,bot}){
+async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
+  automatico=false, soloGrupo=null, metadataInicial=null
+}={}){
   const rows=activeRows(db)
-  if(!rows.length)return enviar(conn,m.chat,panel('🔎 *Análisis KICKLID*','✅ No hay bloqueos activos.'))
   aprender(cache,rows.map(r=>r.aliases))
   const porGrupo=new Map()
   for(const r of rows)for(const [g,data] of Object.entries(r.groups)){
-    if(!data.active)continue
+    if(!data.active||(soloGrupo&&g!==soloGrupo))continue
     if(!porGrupo.has(g))porGrupo.set(g,[])
     porGrupo.get(g).push(r)
   }
-  // Configurados primero; los bloqueos locales ya guardados conservan su alcance.
+  // Solo revisar grupos con bloqueos registrados; .kc puede ser un grupo fuera de GRUPOS.
   const grupos=[...new Set([...GRUPOS.filter(g=>porGrupo.has(g)),...porGrupo.keys()])]
-  const stats={revisados:0,coincidencias:0,expulsado:0,ausente:0,sinadmin:0,
-    protegido:0,noverificado:0,error:0,pendientes:0,avisosFallidos:0}
-  const metas=new Map(),detalle=[]
-  await reaccionar(conn,m,'🔎')
+  const stats={revisados:0,verificados:0,coincidencias:0,expulsado:0,ausente:0,sinadmin:0,
+    protegido:0,noverificado:0,error:0,pendientes:0,avisosAceptados:0,avisosFallidos:0}
+  if(!grupos.length){
+    if(!automatico)await enviar(conn,m.chat,panel('🔎 *ANÁLISIS KICKLID*','✅ No hay usuarios bloqueados.'))
+    return {stats,detalle:[],total:0}
+  }
+  const metas=new Map()
+  const detalle=grupos.map(id=>({
+    id,name:id,consultado:false,intentado:false,admin:'sin verificar',
+    total:porGrupo.get(id).length,revisados:0,coincidencias:0,
+    expulsado:0,protegido:0,ausente:0,sinadmin:0,noverificado:0,error:0,pendientes:0
+  }))
+  if(!automatico){
+    await reaccionar(conn,m,'🔎')
+    await enviar(conn,m.chat,panel('🛡️ *Revisión KICKLID iniciada*',
+      '🔍 Comprobando los bloqueos activos de '+grupos.length+(grupos.length===1?' grupo.':' grupos.')))
+  }
   // Una lectura inicial por grupo. Aprender equivalencias verificadas antes de analizar.
-  for(const g of grupos){
+  for(const d of detalle){
     if(paused())break
+    const g=d.id
+    d.intentado=true
     try{
-      const meta=await api(()=>conn.groupMetadata(g))
+      const meta=automatico&&g===soloGrupo&&metadataInicial?metadataInicial:await api(()=>conn.groupMetadata(g))
       aprenderGrupo(cache,meta)
       metas.set(g,meta)
+      d.consultado=true
+      d.name=String(meta.subject||g).replace(/[\x00-\x1f*_~`]/g,' ').slice(0,80)
       stats.revisados++
+      try {
+        const yo=persona(meta,await resolver(conn,cache,bot))
+        if(yo)d.admin=admin(yo)?'sí':'no'
+      } catch(e){if(rate(e))pause()}
     }catch(e){
       if(rate(e))pause()
       stats.error++
-      detalle.push({name:g,metaError:true})
+      d.error++
       log('Metadata:',g,e?.message)
     }
   }
-  for(const g of grupos){
-    const meta=metas.get(g)
-    const targets=porGrupo.get(g)
-    if(!meta||paused()){stats.pendientes+=targets.length;continue}
-    const group={name:String(meta.subject||g).replace(/[\x00-\x1f]/g,' ').slice(0,80),
-      expulsado:0,protegido:0,sinadmin:0,noverificado:0,error:0}
+  for(const d of detalle){
+    const g=d.id,meta=metas.get(g),targets=porGrupo.get(g),confirmados=[]
+    if(!meta||paused()){d.pendientes=targets.length;stats.pendientes+=targets.length;continue}
     for(const r of targets){
-      if(paused()){stats.pendientes++;continue}
+      if(paused()){stats.pendientes++;d.pendientes++;continue}
       if(!activeIn(r,g))continue
+      d.revisados++
       try{
         const status=await expulsar(conn,cache,estado,g,meta,r.aliases,protegidos,bot,
           r.groups[g].reason||'No especificado',
-          {db,registro:r,automatico:false,onMatch:()=>{stats.coincidencias++},onNotice:ok=>{if(!ok)stats.avisosFallidos++}})
+          {db,registro:r,automatico,confirmados,onMatch:()=>{stats.coincidencias++;d.coincidencias++}})
         stats[status]++
-        if(Object.hasOwn(group,status))group[status]++
+        if(Object.hasOwn(d,status))d[status]++
       }catch(e){
         if(rate(e))pause()
         const code=e?.code==='VINCULO_PNLID'||/contradictori|identidad|PN\/LID/i.test(e?.message||'')
           ? 'noverificado' : 'error'
         stats[code]++
-        group[code]++
+        d[code]++
         log('Análisis:',g,e?.message)
       }
     }
-    if(group.sinadmin||group.noverificado||group.error)detalle.push(group)
+    if(confirmados.length){
+      const unicos=[...new Map(confirmados.map(u=>[u.jid,u])).values()]
+      const ok=await enviar(conn,g,formatoExpulsiones(unicos),unicos.map(u=>u.jid))
+      if(ok)stats.avisosAceptados++
+      else stats.avisosFallidos++
+    }
   }
+  stats.verificados=detalle.filter(d=>d.consultado&&d.admin==='sí'&&!d.noverificado&&!d.sinadmin&&!d.error&&!d.pendientes).length
+  const informe={stats,detalle,total:grupos.length}
+  if(automatico)return informe
   if(paused()){
     log('Análisis parcial por límite de WhatsApp:',stats)
-    // No intentar mandar mensajes de WhatsApp durante un 429.
-    return
+    return informe
   }
   await enviar(conn,m.chat,formatoAnalisis(stats,grupos.length,detalle))
+  return informe
 }
 
 function formatoAnalisis(stats,total,detalle){
-  const incompleto=stats.revisados<total||stats.noverificado||stats.sinadmin||stats.error||stats.pendientes
+  const incompleto=stats.verificados<total||stats.noverificado||stats.sinadmin||stats.error||stats.pendientes
   const body=[
     '👥 Grupos revisados: '+stats.revisados+'/'+total,
+    '🟢 Grupos verificados: '+stats.verificados+'/'+total,
     '🔍 Coincidencias: '+stats.coincidencias,
     '🚫 Expulsiones: '+stats.expulsado,
     ...(stats.protegido?['🛡️ Protegidos: '+stats.protegido]:[]),
     ...(stats.ausente?['🕊️ Ausentes: '+stats.ausente]:[]),
-    ...(stats.sinadmin?['⚠️ Sin administrador: '+stats.sinadmin]:[]),
-    ...(stats.noverificado?['🪪 Sin verificar: '+stats.noverificado]:[]),
+    ...(stats.sinadmin?['⚠️ Sin permisos de expulsión: '+stats.sinadmin]:[]),
+    ...(stats.noverificado?['🪪 Identidades por verificar: '+stats.noverificado]:[]),
     ...(stats.error?['❌ Fallos: '+stats.error]:[]),
-    ...(stats.pendientes?['⏳ Pendientes: '+stats.pendientes]:[]),
-    ...(stats.avisosFallidos?['📨 Avisos no enviados: '+stats.avisosFallidos]:[]),
-    ...(detalle.length?['','*Grupos que requieren revisión*',...detalle.slice(0,15).map(d=>
-      '• '+d.name+(d.metaError?' — Sin metadatos':
-        [d.sinadmin?'sin admin':null,d.noverificado?d.noverificado+' sin verificar':null,d.error?d.error+' fallos':null].filter(Boolean).join(' · ').replace(/^/,' — '))),
-        ...(detalle.length>15?['… y '+(detalle.length-15)+' grupos más.']:[])]:[]),
+    ...(stats.pendientes?['⏳ Bloqueos por revisar: '+stats.pendientes]:[]),
+    ...(stats.avisosAceptados||stats.avisosFallidos?['','📨 *Notificaciones*',
+      ...(stats.avisosAceptados?['✅ Solicitudes aceptadas: '+stats.avisosAceptados]:[]),
+      ...(stats.avisosFallidos?['⚠️ Avisos sin confirmar: '+stats.avisosFallidos]:[])]:[]),
     '',
-    incompleto?'⚠️ Análisis incompleto. No se expulsaron identidades dudosas.':'✅ Análisis finalizado.'
+    '📋 *Grupos revisados*',
+    ...detalle.map((d,i)=>{
+      const bien=d.consultado&&d.admin==='sí'&&!d.sinadmin&&!d.noverificado&&!d.error&&!d.pendientes
+      const icono=!d.intentado?'⚪':!d.consultado?'🔴':bien?'🟢':'🟡'
+      const lineas=[icono+' *'+String(i+1).padStart(2,'0')+'. '+d.name+'*',
+        '`'+d.id+'`']
+      if(!d.consultado)lineas.push(d.intentado?'No se pudo consultar el grupo.':'Sin revisar.')
+      else {
+        lineas.push('🔒 Bloqueos revisados: '+d.revisados+'/'+d.total,
+          '🔍 Coincidencias: '+d.coincidencias+' · 🚫 Expulsiones: '+d.expulsado)
+        if(d.admin!=='sí')lineas.push(d.admin==='no'?'⚠️ Sin administración.':'⚠️ Permisos por verificar.')
+        if(d.noverificado)lineas.push('🪪 Identidades por verificar: '+d.noverificado)
+        if(d.error)lineas.push('❌ Fallos: '+d.error)
+        if(d.pendientes)lineas.push('⏳ Pendientes: '+d.pendientes)
+      }
+      return lineas.join('\n')+'\n'
+    }),
+    incompleto?'⚠️ Revisión incompleta. No se expulsaron identidades dudosas.':'✅ Revisión completada.',
+    ...(incompleto?['🛡️ La protección automática sigue activa.']:[])
   ].join('\n')
-  return panel('🔎 *Análisis KICKLID*',body)
+  return panel('🔎 *ANÁLISIS KICKLID*',body)
 }
 
 // ============================================================
@@ -872,7 +948,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     const { cache, estado, protegidos, bot, actor } = contexto(conn, m)
 
     if (cmd === 'analizar2') {
-      if (input) return await enviar(conn,m.chat,'Usá *.analizar2* sin argumentos.')
+      if (input) return await enviar(conn,m.chat,'💡 Usá *.analizar2* sin argumentos.')
       return await analizar2(conn,m,db,{cache,estado,protegidos,bot})
     }
 
@@ -898,12 +974,12 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
         const anterior=listas.get(claveLista(m,actor))
         const ref=Number.isSafeInteger(n)&&n>=1 ? anterior?.[n-1] : null
         if(!ref){ 
-          if(!paused())await enviar(conn,m.chat,'⚠️ Consultá *.vls* antes de liberar un número de lista.')
+          if(!paused())await enviar(conn,m.chat,'📋 Consultá *.vls* y elegí el número que querés liberar.')
           return
         }
         r=buscar(db,ref)
         if(!r||!Object.values(r.groups).some(g=>g.active)){
-          if(!paused())await enviar(conn,m.chat,'ℹ️ Esa persona ya no está bloqueada. Actualizá con *.vls*.')
+          if(!paused())await enviar(conn,m.chat,'ℹ️ Este usuario ya no está bloqueado. Actualizá con *.vls*.')
           return
         }
 
@@ -925,7 +1001,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
       }
 
       if (!r || !Object.values(r.groups).some(g => g.active)) {
-        if (!paused()) await enviar(conn, m.chat, 'ℹ️ Ese usuario no tiene bloqueos activos.')
+        if (!paused()) await enviar(conn, m.chat, 'ℹ️ Este usuario no tiene bloqueos activos.')
         else console.log('[KICKLID] Liberación: registro activo no localizado.')
         return
       }
@@ -947,7 +1023,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
         'Indicá un usuario por LID, número, mención o cita.\n\n' +
         '*.kc LID [motivo]* — Grupo actual.\n' +
         '*.ls LID [motivo]* — Grupos configurados.\n' +
-        '*.unls número* · *.vls* · *.analizar2*\n\n⚠️ ' + e.message))
+        '*.unls número* · *.vls* · *.analizar2*'))
     }
 
     const { motivo } = objetivo
@@ -982,7 +1058,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 
     // Proteger owners, autor y bot incluso si no están en los grupos.
     if (await protegido(conn, cache, estado, { participants: [] }, null, refs, protegidos)) {
-      return await enviar(conn, m.chat, '🛡️ Usuario protegido o intento de autobloqueo.')
+      return await enviar(conn, m.chat, '🛡️ Este usuario está protegido.')
     }
 
     refs = await resolver(conn, cache, refs)
@@ -1005,7 +1081,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     }
 
     if (!permitidos.length) {
-      return await enviar(conn, m.chat, '🛡️ Usuario protegido en todos los grupos solicitados.')
+      return await enviar(conn, m.chat, '🛡️ Este usuario está protegido en los grupos indicados.')
     }
 
     // Persistir antes de cualquier expulsión: aunque esté ausente,
@@ -1051,7 +1127,15 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
   } catch (e) {
     if (rate(e)) pause()
     console.warn('[KICKLID]', e.message)
-    if (!paused()) await enviar(conn, m.chat, '⚠️ No se pudo completar la operación. Revisá que la lista y las identidades estén disponibles.')
+    if (!paused()) {
+      const error=String(e?.message||'')
+      const aviso=/Página inválida|Usá \.vls/i.test(error)
+        ? '📋 Página no disponible. Usá *.vls*.'
+        : /identidad|PN\/LID|vínculo|contradictori/i.test(error)
+          ? '🪪 No pude confirmar la identidad del usuario.'
+          : '⚠️ No pude completar la operación. Probá nuevamente.'
+      await enviar(conn,m.chat,aviso)
+    }
   } finally {
     mem.busy = false
   }
@@ -1134,22 +1218,203 @@ handler.all = async function (m) {
   await auto(this, m, ids(m.sender, m.senderAlt, m.key?.participant, m.key?.participantAlt))
 }
 
-handler.before = async function (m, { conn } = {}) {
-  if (!m?.isGroup || ![27, 31].includes(Number(m.messageStubType))) return false
+// ============================================================
+// 🔎 ANÁLISIS AUTOMÁTICO AL INGRESAR EL BOT
+// ============================================================
+const JOIN_KEY=Symbol.for('whatsapp-bot.kicklids.join.v34')
+const ingresoBot=globalThis[JOIN_KEY]||(globalThis[JOIN_KEY]={
+  tareas:new Map(),vistos:new Map(),fallidos:new Set(),listeners:new WeakMap(),
+  timer:null,timerConexion:null,activo:false
+})
+const INSTANCIA=Symbol('kicklid.v34.join')
+ingresoBot.instancia=INSTANCIA
+if(ingresoBot.timer)clearTimeout(ingresoBot.timer)
+if(ingresoBot.timerConexion)clearInterval(ingresoBot.timerConexion)
+ingresoBot.timer=null
+const RETRASOS_BOT=[2500,10000,30000,60000]
+const COOLDOWN_BOT=10*60*1000
 
-  for (const raw of m.messageStubParameters || []) {
-    if (paused()) break
-    let value = raw
+function refsIngreso(raw){
+  let value=raw
+  if(typeof value==='string'&&value.trim().startsWith('{')){
+    try{value=JSON.parse(value)}catch{return []}
+  }
+  if(typeof value==='string')return /@/.test(value)?ids(value):[]
+  if(!value||typeof value!=='object'||Array.isArray(value))return []
+  return ids(pids(value),value.participant,value.participantAlt,
+    value.participantPn,normalize(value.participantLid,'lid'),
+    typeof value.id==='object'?pids(value.id):[],
+    typeof value.participant==='object'?pids(value.participant):[])
+}
 
-    if (typeof raw === 'string' && raw.trim().startsWith('{')) {
-      try { value = JSON.parse(raw) } catch { continue }
+function esBotEvento(conn,refs){
+  const base=pids(conn?.user)
+  const cred=pids(conn?.authState?.creds?.me)
+  // Solo incorporar aliases de credenciales si pertenecen al mismo bot.
+  const bot=valid(base)&&valid(cred)&&same(base,cred)?ids(base,cred):base
+  if(!valid(bot)||!valid(refs))return false
+  return same(bot,refs)&&valid(ids(bot,refs))
+}
+
+function programarRelojIngreso(){
+  if(ingresoBot.timer)clearTimeout(ingresoBot.timer)
+  ingresoBot.timer=null
+  if(ingresoBot.instancia!==INSTANCIA||ingresoBot.activo||!ingresoBot.tareas.size)return
+  const ahora=Date.now()
+  const pausa=Math.max(mem.pausa||0,blacklistActual()?.pausa||0)
+  const siguiente=Math.min(...[...ingresoBot.tareas.values()].map(t=>t.proximo))
+  const espera=Math.max(30,siguiente-ahora,pausa>ahora?Math.min(30000,pausa-ahora+100):0,mem.busy?1000:0)
+  ingresoBot.timer=setTimeout(()=>{
+    ingresoBot.timer=null
+    void procesarRevisionIngreso()
+  },espera)
+  ingresoBot.timer.unref?.()
+}
+
+async function agendarIngresoBot(conn,chat,accion='add'){
+  if(!conn?.user||!isGroup(chat)||ingresoBot.instancia!==INSTANCIA)return
+  try{
+    // No ampliar alcance: revisar solo los bloqueos activos del grupo.
+    const db=await readDB()
+    if(ingresoBot.instancia!==INSTANCIA||!activeRows(db).some(r=>activeIn(r,chat)))return
+    const ahora=Date.now()
+    for(const [k,v] of ingresoBot.vistos){
+      if(v<=ahora){ingresoBot.vistos.delete(k);ingresoBot.fallidos.delete(k)}
     }
+    const anterior=ingresoBot.tareas.get(chat)
+    if(anterior){
+      anterior.conn=conn
+      if(accion==='promote'&&!anterior.enCurso)anterior.proximo=ahora+RETRASOS_BOT[0]
+      programarRelojIngreso()
+      return
+    }
+    const visto=ingresoBot.vistos.get(chat)
+    if(visto){
+      const altaNueva=accion==='add'&&ahora>visto-COOLDOWN_BOT+30000
+      if(!altaNueva&&!(accion==='promote'&&ingresoBot.fallidos.has(chat)))return
+    }
+    if(ingresoBot.tareas.size>=100)return
+    ingresoBot.fallidos.delete(chat)
+    ingresoBot.tareas.set(chat,{conn,chat,intentos:0,proximo:ahora+RETRASOS_BOT[0],enCurso:false})
+    programarRelojIngreso()
+  }catch(e){log('Ingreso del bot:',e.message)}
+}
 
-    const refs = typeof value === 'string'
-      ? (/@/.test(value) ? ids(value) : [])
-      : pids(value)
+async function procesarRevisionIngreso(){
+  if(ingresoBot.instancia!==INSTANCIA||ingresoBot.activo)return
+  if(mem.busy||paused()){programarRelojIngreso();return}
+  const tarea=[...ingresoBot.tareas.values()].find(t=>t.proximo<=Date.now())
+  if(!tarea){programarRelojIngreso();return}
+  ingresoBot.activo=true
+  tarea.enCurso=true
+  mem.busy=true
+  const {chat}=tarea
+  let terminar=false,exito=false
+  try{
+    const db=await readDB()
+    if(!activeRows(db).some(r=>activeIn(r,chat))){terminar=true;return}
+    const conn=global.conn?.user&&global.conn?.groupMetadata&&
+      esBotEvento(global.conn,pids(tarea.conn?.user))?global.conn:tarea.conn
+    if(!conn?.user||conn.ws?.isOpen===false||
+      (typeof conn.ws?.readyState==='number'&&conn.ws.readyState!==1))return
+    const ctx=contexto(conn)
+    const meta=await api(()=>conn.groupMetadata(chat))
+    aprenderGrupo(ctx.cache,meta)
+    const yo=persona(meta,await resolver(conn,ctx.cache,ctx.bot))
+    if(!yo||!admin(yo)){
+      console.log('[KICKLID INGRESO BOT] Esperando membresía y administración:',chat)
+      return
+    }
+    if(paused()||ingresoBot.instancia!==INSTANCIA||ingresoBot.tareas.get(chat)!==tarea)return
+    const informe=await analizar2(conn,null,db,ctx,{automatico:true,soloGrupo:chat,metadataInicial:meta})
+    if(!informe||paused())return
+    const {stats}=informe
+    console.log('[KICKLID INGRESO BOT]',chat,'| Coincidencias:',stats.coincidencias,
+      '| Expulsiones:',stats.expulsado,'| Identidades por verificar:',stats.noverificado,'| Fallos:',stats.error)
+    terminar=informe.total===0||(stats.revisados===1&&!stats.error&&!stats.sinadmin&&!stats.pendientes&&
+      informe.detalle[0]?.admin==='sí')
+    exito=terminar
+  }catch(e){
+    if(rate(e))pause()
+    log('Revisión al ingresar:',e.message)
+  }finally{
+    tarea.enCurso=false
+    if(ingresoBot.tareas.get(chat)===tarea){
+      if(terminar){
+        ingresoBot.tareas.delete(chat)
+        if(exito){
+          ingresoBot.fallidos.delete(chat)
+          ingresoBot.vistos.set(chat,Date.now()+COOLDOWN_BOT)
+        }
+      }else if(!paused()){
+        tarea.intentos++
+        const espera=RETRASOS_BOT[tarea.intentos]
+        if(espera==null){
+          ingresoBot.tareas.delete(chat)
+          ingresoBot.fallidos.add(chat)
+          ingresoBot.vistos.set(chat,Date.now()+COOLDOWN_BOT)
+          log('Revisión de ingreso pospuesta:',chat)
+        }else tarea.proximo=Date.now()+espera
+      }
+    }
+    mem.busy=false
+    ingresoBot.activo=false
+    programarRelojIngreso()
+  }
+}
 
-    await auto(conn || this, m, refs, true)
+function activarEventoIngresoBot(conn){
+  const ev=conn?.ev
+  if(!ev||typeof ev.on!=='function'||ingresoBot.instancia!==INSTANCIA)return
+  const anterior=ingresoBot.listeners.get(ev)
+  if(anterior?.instancia===INSTANCIA)return
+  if(anterior){
+    const quitar=ev.off||ev.removeListener
+    if(typeof quitar==='function'){
+      quitar.call(ev,'group-participants.update',anterior.participantes)
+      quitar.call(ev,'groups.upsert',anterior.upsert)
+    }
+  }
+  const participantes=dato=>{
+    if(ingresoBot.instancia!==INSTANCIA||!isGroup(dato?.id))return
+    const accion=String(dato.action||'').toLowerCase()
+    if(!Array.isArray(dato.participants)||!dato.participants.some(p=>esBotEvento(conn,refsIngreso(p))))return
+    if(accion==='remove'||accion==='demote'){
+      ingresoBot.tareas.delete(dato.id)
+      ingresoBot.vistos.delete(dato.id)
+      ingresoBot.fallidos.delete(dato.id)
+      programarRelojIngreso()
+    }else if(accion==='add'||accion==='promote')void agendarIngresoBot(conn,dato.id,accion)
+  }
+  // Respaldo para las versiones de Baileys que notifican grupos nuevos vía upsert.
+  // La pertenencia y los permisos siempre se confirman con metadatos frescos.
+  const upsert=grupos=>{
+    if(ingresoBot.instancia!==INSTANCIA||!Array.isArray(grupos))return
+    void (async()=>{
+      try{
+        const db=await readDB()
+        const activos=new Set(activeRows(db).flatMap(r=>Object.keys(r.groups).filter(g=>activeIn(r,g))))
+        for(const grupo of grupos)if(activos.has(grupo?.id))await agendarIngresoBot(conn,grupo.id,'upsert')
+      }catch(e){log('Grupos nuevos:',e.message)}
+    })()
+  }
+  ev.on('group-participants.update',participantes)
+  ev.on('groups.upsert',upsert)
+  ingresoBot.listeners.set(ev,{instancia:INSTANCIA,participantes,upsert})
+}
+
+handler.before = async function (m, { conn } = {}) {
+  const conexion=conn||this
+  activarEventoIngresoBot(conexion)
+  if (!m?.isGroup || ![27, 31].includes(Number(m.messageStubType))) return false
+  for (const raw of m.messageStubParameters || []) {
+    const refs=refsIngreso(raw)
+    if(esBotEvento(conexion,refs)){
+      void agendarIngresoBot(conexion,m.chat)
+      continue
+    }
+    if(paused())continue
+    await auto(conexion,m,refs,true)
   }
   return false
 }
@@ -1158,5 +1423,29 @@ handler.command = /^(kc|ls|unls|vls|analizar2)$/i
 handler.help = ['kc LID [motivo]', 'ls LID [motivo]', 'unls número', 'vls', 'analizar2']
 handler.tags = ['owner']
 handler.group = true
+
+if(global.conn?.ev)activarEventoIngresoBot(global.conn)
+let vistoEnPlugins=false
+ingresoBot.timerConexion=setInterval(()=>{
+  if(ingresoBot.instancia!==INSTANCIA)return
+  if(global.plugins&&typeof global.plugins==='object'){
+    const activo=Object.values(global.plugins).includes(handler)
+    if(activo)vistoEnPlugins=true
+    else if(vistoEnPlugins){
+      ingresoBot.instancia=null
+      clearInterval(ingresoBot.timerConexion)
+      clearTimeout(ingresoBot.timer)
+      ingresoBot.timer=null
+      ingresoBot.tareas.clear()
+      ingresoBot.vistos.clear()
+      ingresoBot.fallidos.clear()
+      return
+    }
+  }
+  if(global.conn?.ev)activarEventoIngresoBot(global.conn)
+  if(ingresoBot.tareas.size&&!ingresoBot.timer&&!ingresoBot.activo)programarRelojIngreso()
+},2000)
+ingresoBot.timerConexion.unref?.()
+programarRelojIngreso()
 
 export default handler

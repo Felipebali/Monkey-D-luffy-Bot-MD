@@ -1,7 +1,7 @@
 
 /**
  * 📂 plugins/sticker.js
- * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.2 COLOR FIX
+ * 🤖 WHATSAPP-BOT — STICKER SYSTEM V2.3 LOCAL FONTS
  *
  * 📚 .ss — Menú de stickers
  * ✂️ .s — Sticker normal
@@ -19,7 +19,8 @@
 import { sticker } from '../lib/sticker.js'
 import { downloadMediaMessage } from '@whiskeysockets/baileys'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
 
 import sharp from 'sharp'
 import ffmpeg from 'ffmpeg-static'
@@ -33,7 +34,6 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
-const require = createRequire(import.meta.url)
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN
@@ -76,25 +76,81 @@ const POSICIONES = [
 // 🔤 CARGAR FUENTE
 // ============================================================
 
-let FONT = 'sans-serif'
+// Las fuentes se cargan desde el repositorio, no desde node_modules.
+// Anclar al directorio del plugin y permitir el directorio habitual del bot.
+const ROOT_FONTS = fileURLToPath(new URL('../fonts/', import.meta.url))
+const LOCAL_FONT_CACHE_KEY = Symbol.for('whatsapp-bot.fonts.local.v1')
+const localFontCache = globalThis[LOCAL_FONT_CACHE_KEY] ||
+    (globalThis[LOCAL_FONT_CACHE_KEY] = new Map())
+const fontDirs = [...new Set([ROOT_FONTS, path.resolve(process.cwd(), 'fonts')])]
 
-try {
-
-    const fontPath = require.resolve(
-        '@fontsource/roboto/files/roboto-latin-900-normal.woff'
-    )
-
-    if (GlobalFonts.registerFromPath(fontPath, 'StickerText')) {
-        FONT = 'StickerText'
-    }
-
-} catch (error) {
-
-    console.warn(
-        '[STICKER] Fuente alternativa:',
-        error.message
-    )
+const textCandidates = [
+    ['Roboto-Black.ttf', 900],
+    ['Roboto_900Black.ttf', 900],
+    ['roboto-latin-900-normal.woff2', 900],
+    ['roboto-latin-900-normal.woff', 900],
+    ['Roboto-Bold.ttf', 700],
+    ['Roboto_700Bold.ttf', 700],
+    ['roboto-latin-700-normal.woff2', 700],
+    ['Roboto-Regular.ttf', 400],
+    ['Roboto_400Regular.ttf', 400],
+    ['roboto-latin-400-normal.woff2', 400]
+]
+function cargarFuenteLocal(ruta, alias) {
+    try {
+        if (!existsSync(ruta)) return false
+        const clave = ruta + '|' + alias
+        if (localFontCache.get(clave) && (typeof GlobalFonts.has !== 'function' || GlobalFonts.has(alias))) return true
+        if (GlobalFonts.registerFromPath(ruta, alias)) {
+            localFontCache.set(clave, true)
+            return true
+        }
+    } catch {}
+    return false
 }
+
+let FONT = 'sans-serif'
+let FONT_WEIGHT = 900
+buscarTexto: for (const [archivo, peso] of textCandidates) {
+    for (const dir of fontDirs) {
+        const alias = 'WBLocalRoboto' + peso
+        if (cargarFuenteLocal(path.resolve(dir, archivo), alias)) {
+            FONT = alias
+            FONT_WEIGHT = peso
+            console.log('[STICKER] Fuente local:', archivo)
+            break buscarTexto
+        }
+    }
+}
+if (FONT === 'sans-serif') console.warn('[STICKER] Sin Roboto local; se utilizará la fuente del sistema.')
+
+let EMOJI_FONT = 'Noto Color Emoji'
+const emojisLocales = [
+    'NotoColorEmoji9.ttf',
+    'notocoloremoji9.ttf',
+    'NotoColorEmoji.ttf',
+    'notocoloremoji.ttf'
+]
+const rutasEmoji = [
+    ...fontDirs.flatMap(dir => emojisLocales.map(f => path.resolve(dir,f))),
+    ...emojisLocales.map(f => path.resolve(process.cwd(),f)),
+    ...['assets/fonts', 'media/fonts', 'src/fonts'].flatMap(dir =>
+        emojisLocales.map(f => path.resolve(process.cwd(),dir,f))),
+    '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
+    '/usr/share/fonts/noto/NotoColorEmoji.ttf',
+    '/usr/local/share/fonts/NotoColorEmoji.ttf',
+    'C:/Windows/Fonts/seguiemj.ttf'
+]
+let emojiCargado = false
+for (const ruta of [...new Set(rutasEmoji)]) {
+    if (cargarFuenteLocal(ruta, 'WBLocalEmoji')) {
+        EMOJI_FONT = 'WBLocalEmoji'
+        emojiCargado = true
+        console.log('[STICKER] Fuente emoji cargada:', ruta.split(/[\\/]/).pop())
+        break
+    }
+}
+if (!emojiCargado) console.warn('[STICKER] Sin fuente emoji local; se utilizarán las del sistema.')
 
 // ============================================================
 // 📚 MENÚ DE STICKERS — .ss
@@ -471,7 +527,46 @@ function obtenerOpciones(input) {
 // 📝 DIVIDIR TEXTO EN LÍNEAS
 // ============================================================
 
-function dividirTexto(ctx, texto, maxWidth) {
+const segmentadorSticker = new Intl.Segmenter('es', { granularity: 'grapheme' })
+const grafemasSticker = texto => Array.from(segmentadorSticker.segment(String(texto)), x => x.segment)
+const esEmojiSticker = texto => /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u20E3]/u.test(texto)
+function partesSticker(texto) {
+    const partes = []
+    for (const g of grafemasSticker(texto)) {
+        const emoji = esEmojiSticker(g)
+        const anterior = partes.at(-1)
+        if (!emoji && anterior && !anterior.emoji) anterior.texto += g
+        else partes.push({ texto: g, emoji })
+    }
+    return partes
+}
+function fuenteSticker(tam, emoji) {
+    return emoji
+        ? `400 ${tam}px "${EMOJI_FONT}", "Noto Color Emoji", "Segoe UI Emoji", sans-serif`
+        : `${FONT_WEIGHT} ${tam}px ${FONT === 'sans-serif' ? FONT : `"${FONT}"`}`
+}
+function medirSticker(ctx, texto, tam) {
+    let width = 0
+    for (const parte of partesSticker(texto)) {
+        ctx.font = fuenteSticker(tam, parte.emoji)
+        width += ctx.measureText(parte.texto).width
+    }
+    return width
+}
+function dibujarSticker(ctx, texto, x, y, tam) {
+    let left = x - medirSticker(ctx, texto, tam) / 2
+    ctx.textAlign = 'left'
+    for (const parte of partesSticker(texto)) {
+        ctx.font = fuenteSticker(tam, parte.emoji)
+        const w = ctx.measureText(parte.texto).width
+        // No aplicar contorno a los glifos de color.
+        if (!parte.emoji) ctx.strokeText(parte.texto,left,y)
+        ctx.fillText(parte.texto,left,y)
+        left += w
+    }
+}
+
+function dividirTexto(ctx, texto, maxWidth, tam) {
 
     const lineas = []
 
@@ -485,7 +580,7 @@ function dividirTexto(ctx, texto, maxWidth) {
                 ? `${linea} ${palabra}`
                 : palabra
 
-            if (ctx.measureText(prueba).width <= maxWidth) {
+            if (medirSticker(ctx, prueba, tam) <= maxWidth) {
 
                 linea = prueba
                 continue
@@ -497,16 +592,16 @@ function dividirTexto(ctx, texto, maxWidth) {
                 linea = ''
             }
 
-            if (ctx.measureText(palabra).width <= maxWidth) {
+            if (medirSticker(ctx, palabra, tam) <= maxWidth) {
 
                 linea = palabra
 
             } else {
 
-                for (const letra of palabra) {
+                for (const letra of grafemasSticker(palabra)) {
 
                     if (
-                        ctx.measureText(linea + letra).width >
+                        medirSticker(ctx, linea + letra, tam) >
                         maxWidth
                     ) {
 
@@ -548,16 +643,16 @@ function crearTexto({ texto, color, posicion }) {
 
     while (fontSize >= 12) {
 
-        ctx.font = `900 ${fontSize}px "${FONT}"`
+        ctx.font = fuenteSticker(fontSize, false)
 
-        lineas = dividirTexto(ctx, texto, maxWidth)
+        lineas = dividirTexto(ctx, texto, maxWidth, fontSize)
 
         lineHeight = fontSize * 1.15
 
         if (
             lineas.length * lineHeight <= maxHeight &&
             lineas.every(linea =>
-                ctx.measureText(linea).width <= maxWidth
+                medirSticker(ctx, linea, fontSize) <= maxWidth
             )
         ) {
 
@@ -571,7 +666,7 @@ function crearTexto({ texto, color, posicion }) {
         throw new Error('MAX_TEXT')
     }
 
-    ctx.font = `900 ${fontSize}px "${FONT}"`
+    ctx.font = fuenteSticker(fontSize, false)
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -623,17 +718,7 @@ function crearTexto({ texto, color, posicion }) {
 
         const y = inicioY + i * lineHeight
 
-        ctx.strokeText(
-            lineas[i],
-            SIZE / 2,
-            y
-        )
-
-        ctx.fillText(
-            lineas[i],
-            SIZE / 2,
-            y
-        )
+        dibujarSticker(ctx, lineas[i], SIZE / 2, y, fontSize)
     }
 
     return canvas.toBuffer('image/png')

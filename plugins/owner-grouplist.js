@@ -1,947 +1,344 @@
-
 // 📂 plugins/owner-grouplist.js
-// ============================================================
-// 🤖 WHATSAPP-BOT — GROUPLIST V4.1 ULTRA
-// 👑 PN/LID FIX + ANTI 429
-// ============================================================
+// WHATSAPP-BOT — GROUPLIST V4.2 MINIMALIST
+// .listgroup | .listgroup links
+// Node.js 24 · ESM · Baileys · Solo root owners
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
+import { Mutex } from 'async-mutex'
+import { LRUCache } from 'lru-cache'
+import pino from 'pino'
 
-const CONFIG = {
-
+const CONFIG = Object.freeze({
+    // Equivalencia configurada en la versión anterior. Se utiliza solo
+    // si coincide con la identidad de la sesión actual.
     botNumero: '59898719147@s.whatsapp.net',
-
     botLid: '119069730668723@lid',
-
-    reacciones: true,
-
     intervalo: 1800,
-
-    cacheLinks: 24 * 60 * 60 * 1000,
-
+    cacheGrupos: 5 * 60 * 1000,
+    cacheLinks: 5 * 60 * 1000,
     pausa429: 15 * 60 * 1000,
-
     maxMensaje: 3500
+})
+
+const logger = pino({ name: 'GROUPLIST V4.2', level: 'info' })
+const KEY = Symbol.for('whatsapp-bot.grouplist.v42')
+const runtime = globalThis[KEY] || (globalThis[KEY] = {
+    mutex: new Mutex(),
+    sesiones: new WeakMap(),
+    ultimo: 0,
+    pausaDatos: 0,
+    pausaLinks: 0,
+    pausaEnvios: 0
+})
+const anterior = globalThis[Symbol.for('whatsapp-bot.grouplist.v4')]
+if (anterior) {
+    runtime.pausaDatos = Math.max(runtime.pausaDatos, Number(anterior.pausa) || 0)
+    runtime.pausaLinks = Math.max(runtime.pausaLinks, Number(anterior.pausaLinks) || 0)
 }
 
-// ============================================================
-// 🧠 MEMORIA GLOBAL
-// ============================================================
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const esGrupo = jid => typeof jid === 'string' && /^\d+(?:-\d+)?@g\.us$/.test(jid)
+const normalize = (value, domain = 's.whatsapp.net') => {
+    let jid = String(value ?? '').trim().toLowerCase()
+        .replace(/:\d+(?=@)/g, '').replace(/@c\.us$/, '@s.whatsapp.net')
+    if (/^\+?\d+$/.test(jid)) jid = jid.replace(/^\+/, '') + '@' + domain
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid) ? jid : ''
+}
+const ids = (...values) => [...new Set(values.flat(Infinity).map(v => normalize(v)).filter(Boolean))]
+const idsOf = p => ids(p?.id, p?.jid, normalize(p?.lid, 'lid'), p?.phoneNumber, p?.pn)
+const conflict = refs => refs.filter(j => j.endsWith('@lid')).length > 1 ||
+    refs.filter(j => j.endsWith('@s.whatsapp.net')).length > 1
+const esSuper = p => ['superadmin', 'creator'].includes(p?.admin) || p?.isSuperAdmin === true
+const esAdmin = p => esSuper(p) || p?.admin === 'admin' || p?.admin === true || p?.isAdmin === true
+const es429 = e => [e?.message, e?.status, e?.statusCode, e?.data?.status,
+    e?.data?.statusCode, e?.output?.statusCode, typeof e?.data === 'number' ? e.data : '',
+    typeof e?.data === 'string' ? e.data : '', e]
+    .some(v => /rate[-_ ]?overlimit|rate limit|too many requests|\b429\b/i.test(String(v ?? '')))
 
-const KEY = Symbol.for('whatsapp-bot.grouplist.v4')
+function advertir(operacion, error) {
+    // No registrar teléfonos, enlaces de invitación ni datos de grupos.
+    logger.warn({ operacion, tipo: error?.name || 'Error', limite: es429(error) }, 'Consulta no completada')
+}
 
-if (!globalThis[KEY]) {
+const pausa = tipo => Date.now() < runtime.pausaDatos ||
+    (tipo === 'links' && Date.now() < runtime.pausaLinks)
+const bloquear = tipo => {
+    const hasta = Date.now() + CONFIG.pausa429
+    if (tipo === 'links') runtime.pausaLinks = Math.max(runtime.pausaLinks, hasta)
+    else if (tipo === 'envio') runtime.pausaEnvios = Math.max(runtime.pausaEnvios, hasta)
+    else runtime.pausaDatos = Math.max(runtime.pausaDatos, hasta)
+}
+async function consulta(tipo, fn) {
+    if (pausa(tipo)) throw new Error('Consulta temporalmente limitada')
+    await sleep(Math.max(0, CONFIG.intervalo - (Date.now() - runtime.ultimo)))
+    if (pausa(tipo)) throw new Error('Consulta temporalmente limitada')
+    try { return await fn() }
+    catch (e) {
+        if (es429(e)) bloquear(tipo)
+        throw e
+    } finally { runtime.ultimo = Date.now() }
+}
+function sesion(conn) {
+    if (!runtime.sesiones.has(conn)) runtime.sesiones.set(conn, {
+        grupos: new LRUCache({ max: 1000, ttl: CONFIG.cacheGrupos }),
+        links: new LRUCache({ max: 1000, ttl: CONFIG.cacheLinks }),
+        inventario: null
+    })
+    return runtime.sesiones.get(conn)
+}
 
-    globalThis[KEY] = {
-
-        activo: false,
-
-        pausa: 0,
-
-        pausaLinks: 0,
-
-        links: new Map()
+async function identidadBot(conn) {
+    let refs = ids(idsOf(conn.user), idsOf(conn.authState?.creds?.me))
+    if (!refs.length || conflict(refs)) return []
+    const configurados = ids(CONFIG.botNumero, CONFIG.botLid)
+    if (refs.some(j => configurados.includes(j)) && !conflict(ids(refs, configurados))) {
+        refs = ids(refs, configurados)
     }
+    // El único mapeo consultado es el de la cuenta del propio bot.
+    if (refs.length === 1) {
+        const jid = refs[0], lid = jid.endsWith('@lid')
+        const map = conn.signalRepository?.lidMapping
+        const method = lid ? 'getPNForLID' : 'getLIDForPN'
+        if (!pausa('datos') && typeof map?.[method] === 'function') {
+            let timer
+            try {
+                const alt = await Promise.race([
+                    Promise.resolve().then(() => map[method](jid)),
+                    new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500) })
+                ])
+                const dominio = lid ? 's.whatsapp.net' : 'lid'
+                const valid = normalize(alt, dominio)
+                if (valid.endsWith('@' + dominio)) refs = ids(refs, valid)
+            } catch (e) {
+                if (es429(e)) bloquear('datos')
+                advertir('identidad de sesión', e)
+            }
+            finally { clearTimeout(timer) }
+        }
+    }
+    return conflict(refs) ? [] : refs
 }
 
-const memoria = globalThis[KEY]
-
-if (!(memoria.links instanceof Map)) {
-    memoria.links = new Map()
+function entradas(raw) {
+    if (raw instanceof Map) return [...raw]
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return Object.entries(raw)
+    return []
 }
-
-if (!Number.isFinite(memoria.pausaLinks)) {
-    memoria.pausaLinks = 0
-}
-
-const sleep = ms =>
-    new Promise(resolve => setTimeout(resolve, ms))
-
-// ============================================================
-// 🆔 NORMALIZAR IDENTIDADES PN / LID
-// ============================================================
-
-function normalizeJid(value, domain = 's.whatsapp.net') {
-
-    let jid = String(value || '')
+function nombre(value) {
+    const text = String(value || 'Sin nombre').replace(/[\x00-\x1f\x7f]/g, ' ')
+        .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069*_~`]/g, '')
         .trim()
-        .toLowerCase()
-        .replace(/:\d+(?=@)/g, '')
-        .replace(/@c\.us$/, '@s.whatsapp.net')
-
-    if (/^\+?\d+$/.test(jid)) {
-
-        jid = jid.replace(/^\+/, '') + '@' + domain
-    }
-
-    return /^\d+@(lid|s\.whatsapp\.net)$/.test(jid)
-        ? jid
-        : ''
+    return [...new Intl.Segmenter('es', { granularity: 'grapheme' }).segment(text)]
+        .slice(0, 85).map(x => x.segment).join('') || 'Sin nombre'
 }
-
-// ============================================================
-// 👤 OBTENER IDENTIFICADORES
-// ============================================================
-
-function obtenerIds(p) {
-
-    return [...new Set([
-
-        normalizeJid(p?.id),
-
-        normalizeJid(p?.jid),
-
-        normalizeJid(p?.lid, 'lid'),
-
-        normalizeJid(p?.phoneNumber),
-
-        normalizeJid(p?.pn)
-
-    ].filter(Boolean))]
+function metadataValida(meta, jid) {
+    return !!meta && typeof meta === 'object' && !Array.isArray(meta) &&
+        (!meta.id || meta.id === jid)
 }
-
-// ============================================================
-// 🤖 IDENTIDAD FIJA Y AUTOMÁTICA DEL BOT
-// ============================================================
-
-function obtenerBotIds(conn) {
-
-    return [...new Set([
-
-        normalizeJid(CONFIG.botNumero),
-
-        normalizeJid(CONFIG.botLid, 'lid'),
-
-        ...obtenerIds(conn.user),
-
-        ...obtenerIds(conn.authState?.creds?.me)
-
-    ].filter(Boolean))]
+function completa(meta) {
+    return Array.isArray(meta?.participants) && meta.participants.length > 0
 }
-
-// ============================================================
-// 🛡️ DETECTAR ADMINISTRADORES
-// ============================================================
-
-function esAdmin(p) {
-
-    return Boolean(
-
-        p?.admin === 'admin' ||
-
-        p?.admin === 'superadmin' ||
-
-        p?.isAdmin === true ||
-
-        p?.isSuperAdmin === true
-    )
+function candidatoCache(cache, jid, chat) {
+    const guardado = cache.grupos.get(jid)
+    if (guardado) return { meta: guardado, fuente: 'Caché', fresco: false, chat: chat || {} }
+    const meta = chat?.metadata || chat
+    return { meta: metadataValida(meta, jid) ? meta : {}, fuente: 'Caché', fresco: false, chat: chat || {} }
 }
-
-// ============================================================
-// 🚨 DETECTAR ERROR 429
-//
-// También detecta:
-// data: 429
-// output.statusCode: 500
-// message: rate-overlimit
-// ============================================================
-
-function es429(error) {
-
-    return [
-
-        error,
-
-        error?.message,
-
-        error?.data,
-
-        error?.status,
-
-        error?.statusCode,
-
-        error?.output?.statusCode
-
-    ].some(value =>
-
-        /rate[-_ ]?overlimit|rate limit|too many requests|^429$/i
-
-            .test(String(value || ''))
-    )
-}
-
-// ============================================================
-// ⏸️ PAUSAS DE SEGURIDAD
-// ============================================================
-
-function pausar() {
-
-    memoria.pausa = Date.now() + CONFIG.pausa429
-
-    console.warn(
-        '[GROUPLIST] Consultas limitadas por WhatsApp.'
-    )
-}
-
-function pausarLinks() {
-
-    memoria.pausaLinks = Date.now() + CONFIG.pausa429
-
-    console.warn(
-        '[GROUPLIST] Enlaces pausados durante 15 minutos.'
-    )
-}
-
-const pausado = () =>
-    Date.now() < memoria.pausa
-
-const linksPausados = () =>
-    Date.now() < memoria.pausaLinks
-
-// ============================================================
-// 🎭 REACCIONES
-// ============================================================
-
-async function reaccionar(conn, m, emoji) {
-
-    if (!CONFIG.reacciones || pausado()) return
-
-    try {
-
-        if (typeof m.react === 'function') {
-
-            await m.react(emoji)
-
-        } else if (m.key?.id) {
-
-            await conn.sendMessage(m.chat, {
-
-                react: {
-                    text: emoji,
-                    key: m.key
-                }
-            })
-        }
-
-    } catch (error) {
-
-        if (es429(error)) {
-
-            pausar()
-
-        } else {
-
-            console.warn(
-                '[GROUPLIST] No se pudo reaccionar.'
-            )
-        }
-    }
-}
-
-// ============================================================
-// 🔗 OBTENER ENLACES DE INVITACIÓN
-// ============================================================
-
-async function obtenerLink(conn, jid, consultarLinks) {
-
-    // No mostrar enlaces si no se solicitaron.
-
-    if (!consultarLinks) {
-
-        return '📌 Usá .listgroup links'
-    }
-
-    // Utilizar un enlace guardado.
-
-    const guardado = memoria.links.get(jid)
-
-    if (
-
-        guardado &&
-
-        Date.now() - guardado.fecha < CONFIG.cacheLinks
-
-    ) {
-
-        return guardado.link + ' (caché)'
-    }
-
-    // Respetar las limitaciones de WhatsApp.
-
-    if (pausado() || linksPausados()) {
-
-        return '⏸️ Consulta temporalmente limitada'
-    }
-
-    try {
-
-        await sleep(CONFIG.intervalo)
-
-        const code = await conn.groupInviteCode(jid)
-
-        if (
-
-            typeof code !== 'string' ||
-
-            !/^[A-Za-z0-9_-]+$/.test(code)
-
-        ) {
-
-            return '⚠️ Código no disponible'
-        }
-
-        const link = `https://chat.whatsapp.com/${code}`
-
-        memoria.links.set(jid, {
-
-            link,
-
-            fecha: Date.now()
-        })
-
-        return link
-
-    } catch (error) {
-
-        if (es429(error)) {
-
-            pausarLinks()
-
-            return '⏸️ WhatsApp limitó los enlaces'
-        }
-
-        return '⚠️ Enlace no disponible'
-    }
-}
-
-// ============================================================
-// 🎨 LIMPIAR NOMBRES
-// ============================================================
-
-function limpiarNombre(value) {
-
-    return String(value || 'Sin nombre')
-
-        .replace(/[\x00-\x1f]/g, ' ')
-
-        .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
-
-        .replace(/[*_~`]/g, '')
-
-        .trim()
-
-        .slice(0, 100) || 'Sin nombre'
-}
-
-// ============================================================
-// 📄 DIVIDIR MENSAJES LARGOS
-// ============================================================
-
-function dividirMensajes(resumen, bloques) {
-
-    const paginas = []
-
-    let actual = resumen
-
-    for (const bloque of bloques) {
-
-        if (
-
-            actual &&
-
-            actual.length + bloque.length + 2 >
-                CONFIG.maxMensaje
-
-        ) {
-
-            paginas.push(actual.trim())
-
-            actual = ''
-        }
-
-        actual += '\n\n' + bloque
-    }
-
-    if (actual.trim()) {
-
-        paginas.push(actual.trim())
-    }
-
-    return paginas
-}
-
-// ============================================================
-// 🚀 HANDLER PRINCIPAL
-// ============================================================
-
-const handler = async (
-    m,
-    {
-        conn,
-        text = ''
-    }
-) => {
-
-    if (!conn) return
-
-    // Evitar consultas simultáneas.
-
-    if (memoria.activo) {
-
-        return m.reply(
-            '⏳ Ya hay una consulta de grupos en proceso.'
-        )
-    }
-
-    memoria.activo = true
-
-    try {
-
-        // ====================================================
-        // 🎭 REACCIÓN INICIAL
-        // ====================================================
-
-        await reaccionar(conn, m, '📋')
-
-        // ====================================================
-        // ⚙️ OPCIONES DEL COMANDO
-        // ====================================================
-
-        const consultarLinks =
-
-            String(text)
-                .trim()
-                .toLowerCase() === 'links'
-
-        // ====================================================
-        // 🧹 LIMPIAR ENLACES VENCIDOS
-        // ====================================================
-
-        for (const [jid, data] of memoria.links) {
-
-            if (
-
-                Date.now() - data.fecha >= CONFIG.cacheLinks
-
-            ) {
-
-                memoria.links.delete(jid)
-            }
-        }
-
-        // ====================================================
-        // 🤖 OBTENER NÚMERO Y LID
-        // ====================================================
-
-        const botIds = obtenerBotIds(conn)
-
-        if (!botIds.length) {
-
-            return m.reply(
-                '⚠️ No pude identificar al bot.'
-            )
-        }
-
-        // ====================================================
-        // 🌐 OBTENER GRUPOS
-        //
-        // Utiliza conn.chats como el plugin original.
-        // ====================================================
-
-        const groups = Object.entries(conn.chats || {})
-
-            .filter(([jid, chat]) =>
-
-                jid.endsWith('@g.us') &&
-
-                chat?.isChats
-            )
-
-        if (!groups.length) {
-
-            return m.reply(
-                '📭 No se encontraron grupos registrados.'
-            )
-        }
-
-        // ====================================================
-        // 📊 ESTADÍSTICAS
-        // ====================================================
-
-        let totalAdmin = 0
-
-        let totalNoAdmin = 0
-
-        let totalDesconocido = 0
-
-        let totalParticipantes = 0
-
-        let totalSinDatos = 0
-
-        let totalLinks = 0
-
-        const registros = []
-
-        // ====================================================
-        // 🔎 CONSULTAR GRUPOS
-        // ====================================================
-
-        for (let i = 0; i < groups.length; i++) {
-
-            const [jid, chat] = groups[i]
-
-            // Recuperar información disponible.
-
-            let metadata = chat?.metadata || chat || {}
-
-            let fuente = 'Caché'
-
-            // Consultar metadata actualizada cuando sea posible.
-
-            if (!pausado()) {
-
-                try {
-
-                    await sleep(CONFIG.intervalo)
-
-                    const datos = await conn.groupMetadata(jid)
-
-                    if (datos) {
-
-                        metadata = datos
-
-                        fuente = 'Actualizada'
-                    }
-
-                } catch (error) {
-
-                    if (es429(error)) {
-
-                        pausar()
-                    }
-                }
-            }
-
-            // =================================================
-            // 👥 PARTICIPANTES
-            // =================================================
-
-            const tieneParticipantes = Array.isArray(
-                metadata?.participants
-            )
-
-            const participants = tieneParticipantes
-
-                ? metadata.participants
-
-                : []
-
-            // =================================================
-            // 🤖 IDENTIFICAR AL BOT POR NÚMERO O LID
-            // =================================================
-
-            const encontrados = participants.filter(p =>
-
-                obtenerIds(p).some(
-
-                    id => botIds.includes(id)
-                )
-            )
-
-            const bot = encontrados.length === 1
-
-                ? encontrados[0]
-
-                : null
-
-            const isBotAdmin = bot
-
-                ? esAdmin(bot)
-
-                : null
-
-            // =================================================
-            // 📊 CONTAR ADMINISTRADORES
-            // =================================================
-
-            const admins = tieneParticipantes
-
-                ? participants.filter(esAdmin).length
-
-                : null
-
-            if (isBotAdmin === true) {
-
-                totalAdmin++
-
-            } else if (isBotAdmin === false) {
-
-                totalNoAdmin++
-
-            } else {
-
-                totalDesconocido++
-            }
-
-            // =================================================
-            // 👥 CANTIDAD DE PARTICIPANTES
-            // =================================================
-
-            const cantidad = tieneParticipantes
-
-                ? participants.length
-
-                : Number.isInteger(metadata?.size) &&
-                  metadata.size >= 0
-
-                    ? metadata.size
-
-                    : null
-
-            if (cantidad !== null) {
-
-                totalParticipantes += cantidad
-
-            } else {
-
-                totalSinDatos++
-            }
-
-            // =================================================
-            // 🔎 IDENTIFICACIÓN DETECTADA
-            // =================================================
-
-            const coincidencias = bot
-
-                ? obtenerIds(bot).filter(
-                    id => botIds.includes(id)
-                )
-
-                : []
-
-            const detectadoPN = coincidencias.some(
-
-                id => id.endsWith('@s.whatsapp.net')
-            )
-
-            const detectadoLID = coincidencias.some(
-
-                id => id.endsWith('@lid')
-            )
-
-            const identidad =
-
-                detectadoPN && detectadoLID
-
-                    ? '✅ Número + LID'
-
-                    : detectadoLID
-
-                        ? '✅ LID'
-
-                        : detectadoPN
-
-                            ? '✅ Número'
-
-                            : '❔ Sin verificar'
-
-            // =================================================
-            // 👑 RANGO DEL BOT
-            // =================================================
-
-            const rango =
-
-                bot?.admin === 'superadmin' ||
-
-                bot?.isSuperAdmin === true
-
-                    ? '👑 Superadministrador'
-
-                    : isBotAdmin === true
-
-                        ? '🛡️ Administrador'
-
-                        : isBotAdmin === false
-
-                            ? '👤 Participante'
-
-                            : '❔ Sin verificar'
-
-            // =================================================
-            // 📡 ESTADO DEL BOT
-            // =================================================
-
-            const estado = bot
-
-                ? '🟢 Participando'
-
-                : '🟡 Sin verificar'
-
-            // =================================================
-            // 🔗 OBTENER ENLACE
-            // =================================================
-
-            let inviteLink = '❔ Permisos sin verificar'
-
-            if (isBotAdmin === true) {
-
-                inviteLink = await obtenerLink(
-
-                    conn,
-
-                    jid,
-
-                    consultarLinks
-                )
-
-            } else if (isBotAdmin === false) {
-
-                inviteLink = '🔒 Bot sin administrador'
-            }
-
-            if (
-                inviteLink.startsWith(
-                    'https://chat.whatsapp.com/'
-                )
-            ) {
-
-                totalLinks++
-            }
-
-            // =================================================
-            // 💾 GUARDAR RESULTADO
-            // =================================================
-
-            registros.push({
-
-                jid,
-
-                nombre: limpiarNombre(
-
-                    metadata?.subject ||
-
-                    chat?.subject ||
-
-                    chat?.name
-                ),
-
-                cantidad,
-
-                admins,
-
-                isBotAdmin,
-
-                rango,
-
-                estado,
-
-                identidad,
-
-                fuente,
-
-                inviteLink
-            })
-        }
-
-        // ====================================================
-        // 🏆 ORDENAR GRUPOS
-        //
-        // Primero donde el bot es administrador.
-        // ====================================================
-
-        const prioridad = g =>
-
-            g.isBotAdmin === true
-
-                ? 0
-
-                : g.isBotAdmin === false
-
-                    ? 1
-
-                    : 2
-
-        registros.sort((a, b) =>
-
-            prioridad(a) - prioridad(b) ||
-
-            (b.cantidad ?? -1) - (a.cantidad ?? -1) ||
-
-            a.nombre.localeCompare(b.nombre, 'es')
-        )
-
-        // ====================================================
-        // 🎨 DISEÑO DE LOS GRUPOS
-        // ====================================================
-
-        const bloques = registros.map((g, i) =>
-
-`╭━━〔 🌐 *GRUPO ${String(i + 1).padStart(2, '0')}* 〕━━╮
-
-🏷️ *Nombre:* ${g.nombre}
-
-🆔 *ID:*
-${g.jid}
-
-👥 *Participantes:* ${g.cantidad ?? 'Sin datos'}
-🛡️ *Administradores:* ${g.admins ?? 'Sin datos'}
-
-🤖 *Rango del bot:* ${g.rango}
-📡 *Estado:* ${g.estado}
-🔎 *Identificación:* ${g.identidad}
-📊 *Datos:* ${g.fuente}
-
-🔗 *Enlace de invitación:*
-${g.inviteLink}
-
-╰━━━━━━━━━━━━━━━━╯`
-        )
-
-        // ====================================================
-        // 📅 FECHA Y HORA DE URUGUAY
-        // ====================================================
-
-        const fecha = new Date().toLocaleString(
-
-            'es-UY',
-
-            {
-
-                timeZone: 'America/Montevideo',
-
-                hour12: false
-            }
-        )
-
-        // ====================================================
-        // 📊 RESUMEN GENERAL
-        // ====================================================
-
-        const resumen =
-
-`╭━━〔 🤖 *WHATSAPP-BOT* 〕━━╮
-
-📋 *LISTA GENERAL DE GRUPOS*
-
-━━━━━━━━━━━━━━━━━━
-
-🆔 *IDENTIDAD DEL BOT*
-
-📱 *Número:* ${CONFIG.botNumero.split('@')[0]}
-🔐 *LID:* ${CONFIG.botLid.split('@')[0]}
-
-━━━━━━━━━━━━━━━━━━
-
-📊 *ESTADÍSTICAS GENERALES*
-
-🌐 Grupos totales: *${groups.length}*
-👑 Bot administrador: *${totalAdmin}*
-👤 Bot participante: *${totalNoAdmin}*
-❔ Sin verificar: *${totalDesconocido}*
-
-👥 Participaciones registradas: *${totalParticipantes}*
-📊 Grupos sin cantidad: *${totalSinDatos}*
-🔗 Enlaces disponibles: *${totalLinks}*
-
-━━━━━━━━━━━━━━━━━━
-
-📡 *ESTADO DE CONSULTAS*
-
-${pausado()
-    ? '🟡 Metadata temporalmente limitada'
-    : '🟢 Consultas de grupos habilitadas'}
-
-${linksPausados()
-    ? '⏸️ Enlaces temporalmente limitados'
-    : consultarLinks
-        ? '🟢 Consulta de enlaces habilitada'
-        : '🔒 Consulta de enlaces desactivada'}
-
-━━━━━━━━━━━━━━━━━━
-
-📅 *Actualizado:* ${fecha}
-👑 *Acceso:* Owner exclusivo
-
-💡 *.listgroup links* para solicitar enlaces.
-
-╰━━━━━━━━━━━━━━━━╯`
-
-        // ====================================================
-        // 📄 DIVIDIR MENSAJES
-        // ====================================================
-
-        const paginas = dividirMensajes(
-
-            resumen,
-
-            bloques
-        )
-
-        // ====================================================
-        // 📢 ENVIAR RESULTADOS
-        // ====================================================
-
-        for (let i = 0; i < paginas.length; i++) {
-
-            if (i > 0) {
-
-                await sleep(CONFIG.intervalo)
-            }
-
-            await m.reply(
-
-                paginas[i] +
-
-                `\n\n📄 *Página ${i + 1}/${paginas.length}*` +
-
-                '\n⚙️ *WHATSAPP-BOT*'
-            )
-        }
-
-    } catch (error) {
-
-        if (es429(error)) {
-
-            pausar()
-
-            return
-        }
-
-        console.warn(
-
-            '[GROUPLIST]',
-
-            error?.message || 'Error desconocido'
-        )
-
+async function grupos(conn, cache) {
+    // Una consulta global evita pedir los metadatos uno por uno.
+    if (!pausa('datos') && typeof conn.groupFetchAllParticipating === 'function') {
         try {
-
-            await m.reply(
-
-                '❌ No se pudo completar la consulta de grupos.'
-            )
-
-        } catch {}
-
-    } finally {
-
-        memoria.activo = false
+            const raw = await consulta('datos', () => conn.groupFetchAllParticipating())
+            if (!(raw instanceof Map) && (!raw || typeof raw !== 'object' || Array.isArray(raw))) {
+                throw new Error('Inventario inválido')
+            }
+            const data = entradas(raw)
+            if (!data.every(([jid, meta]) => esGrupo(jid) && metadataValida(meta, jid))) {
+                throw new Error('Inventario incompleto')
+            }
+            const registros = new Map(data.map(([jid, meta]) => {
+                cache.grupos.set(jid, meta)
+                return [jid, { meta, fresco: true, fuente: 'Actualizado', chat: {} }]
+            }))
+            cache.inventario = { ids: [...registros.keys()], fecha: Date.now() }
+            // Invalidar enlaces de grupos que ya no aparecen en inventario actual.
+            for (const jid of cache.links.keys()) if (!registros.has(jid)) cache.links.delete(jid)
+            return { registros, inventarioActual: true }
+        } catch (e) { advertir('inventario global', e) }
+    }
+    // Si no hay inventario global, diferenciar claramente la información local.
+    const chats = new Map(entradas(conn.chats).filter(([jid, chat]) =>
+        esGrupo(jid) && chat && chat.isChats !== false))
+    const previo = cache.inventario
+    const reciente = previo && Date.now() - previo.fecha < CONFIG.cacheGrupos
+    const keys = reciente ? previo.ids : [...chats.keys()]
+    return {
+        registros: new Map(keys.map(jid => [jid, candidatoCache(cache, jid, chats.get(jid))])),
+        inventarioActual: false
+    }
+}
+async function actualizarFaltantes(conn, cache, registros) {
+    for (const [jid, row] of registros) {
+        if (pausa('datos')) break
+        if (row.fresco && completa(row.meta)) continue
+        if (typeof conn.groupMetadata !== 'function') break
+        try {
+            const meta = await consulta('datos', () => conn.groupMetadata(jid))
+            if (!metadataValida(meta, jid)) throw new Error('Metadatos inválidos')
+            cache.grupos.set(jid, meta)
+            registros.set(jid, { ...row, meta, fresco: true, fuente: 'Actualizado' })
+        } catch (e) {
+            advertir('metadatos', e)
+            // Conservar caché, nunca convertir un error en ausencia confirmada.
+        }
     }
 }
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
+function detalles(jid, row, refs) {
+    const meta = row.meta
+    const participantes = Array.isArray(meta?.participants) ? meta.participants : null
+    const matches = refs.length && participantes ? participantes.filter(p => {
+        const aliases = idsOf(p)
+        return aliases.some(id => refs.includes(id)) && !conflict(ids(refs, aliases))
+    }) : []
+    // Si hay algún participante contradictorio que también coincide, no elegir
+    // arbitrariamente otra fila como identidad correcta.
+    const ambiguo = participantes?.filter(p => idsOf(p).some(id => refs.includes(id))).length !== matches.length
+    const bot = matches.length === 1 && !ambiguo ? matches[0] : null
+    const rango = bot ? (esSuper(bot) ? 'Superadministrador' : esAdmin(bot) ? 'Administrador' : 'Participante') : 'Sin verificar'
+    const admin = bot ? esAdmin(bot) : null
+    const estado = row.fresco ? admin : null
+    const cuenta = participantes?.length || (Number.isSafeInteger(meta?.size) && meta.size >= 0 ? meta.size : null)
+    return {
+        jid, nombre: nombre(meta?.subject || row.chat?.subject || row.chat?.name),
+        cantidad: cuenta, admins: participantes?.length ? participantes.filter(esAdmin).length : null,
+        admin, estado, fresco: row.fresco, rango, enlace: null
+    }
+}
 
-handler.help = ['listgroup']
+async function obtenerLink(conn, cache, g) {
+    // No confiar en privilegios antiguos ni buscar enlaces para grupos dudosos.
+    if (g.estado !== true) {
+        cache.links.delete(g.jid)
+        return g.estado === false ? '🔒 Sin permiso de administrador' : '❔ Permiso sin verificar'
+    }
+    if (pausa('links')) return '⏸️ Consulta limitada'
+    const previo = cache.links.get(g.jid)
+    if (previo) return previo + ' (caché reciente)'
+    if (typeof conn.groupInviteCode !== 'function') return 'Enlace no disponible'
+    try {
+        const code = await consulta('links', () => conn.groupInviteCode(g.jid))
+        if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(code)) return 'Enlace no disponible'
+        const link = 'https://chat.whatsapp.com/' + code
+        cache.links.set(g.jid, link)
+        return link
+    } catch (e) {
+        advertir('invitación', e)
+        return es429(e) ? '⏸️ Consulta limitada' : 'Enlace no disponible'
+    }
+}
 
+function informe(registros, actual, links) {
+    const total = registros.length
+    const admins = registros.filter(g => g.estado === true).length
+    const miembros = registros.filter(g => g.estado === false).length
+    const pendientes = total - admins - miembros
+    const participaciones = registros.reduce((n,g) => n + (g.cantidad ?? 0), 0)
+    const sinCantidad = registros.filter(g => g.cantidad === null).length
+    const cache = registros.filter(g => !g.fresco).length
+    const linksOk = registros.filter(g => /^https:\/\/chat\.whatsapp\.com\//.test(g.enlace || '')).length
+    const fecha = new Intl.DateTimeFormat('es-UY', {
+        timeZone: 'America/Montevideo', dateStyle: 'short', timeStyle: 'short'
+    }).format(new Date())
+    const header = [
+        '📋 *Lista de grupos*',
+        '',
+        '🌐 Grupos: *' + total + '*',
+        '🟢 Administrador: ' + admins,
+        '⚪ Participante: ' + miembros,
+        ...(pendientes ? ['🟡 Sin verificar: ' + pendientes] : []),
+        '👥 Participaciones: ' + participaciones,
+        ...(sinCantidad ? ['❔ Grupos sin cantidad: ' + sinCantidad] : []),
+        ...(cache ? ['📂 Grupos con datos previos: ' + cache] : []),
+        ...(!actual ? ['ℹ️ Inventario local; puede estar incompleto.'] : []),
+        ...(links ? ['🔗 Enlaces disponibles: ' + linksOk + '/' + total] : []),
+        ...(pausa('datos') || (links && pausa('links')) ? ['⏸️ Consultas limitadas temporalmente.'] : []),
+        '📅 ' + fecha
+    ].join('\n')
+    const bloques = registros.map((g,i) => [
+        (g.estado === true ? '🟢' : g.estado === false ? '⚪' : '🟡') + ' *' + (i+1) + '. ' + g.nombre + '*',
+        '🆔 ' + g.jid,
+        '👥 ' + (g.cantidad ?? '—') + ' miembros · 🛡️ ' + (g.admins ?? '—') + ' admins',
+        '🤖 ' + (g.fresco ? g.rango : 'Sin verificar' + (g.admin !== null ? ' (antes: ' + g.rango + ')' : '')) +
+            (!g.fresco ? ' · Caché' : ''),
+        ...(links ? ['🔗 ' + g.enlace] : [])
+    ].join('\n'))
+    return header + (bloques.length ? '\n\n' + bloques.join('\n\n') : '\n\n📭 No hay grupos disponibles.') +
+        (links ? '' : '\n\n💡 *.listgroup links* — Invitaciones.')
+}
+
+function destinatarioPrivado(m) {
+    // La ruta procede del remitente del mensaje, nunca de una mención,
+    // argumento, número deducido de un LID ni usuario citado.
+    const ruta = v => typeof v === 'string' && /@(lid|s\.whatsapp\.net|c\.us)$/i.test(v.trim()) ? normalize(v) : ''
+    if (!esGrupo(m.chat)) return ruta(m.chat)
+    return ruta(m.key?.participant) || ruta(m.sender)
+}
+async function enviar(conn, chat, contenido, documento = false) {
+    if (Date.now() < runtime.pausaEnvios) return false
+    try {
+        const result = await conn.sendMessage(chat, documento ? {
+            document: Buffer.from(contenido, 'utf8'),
+            mimetype: 'text/plain',
+            fileName: 'lista-de-grupos.txt',
+            caption: '📋 *Lista de grupos*\nInforme completo.'
+        } : { text: contenido })
+        return Boolean(result?.key?.id)
+    } catch (e) {
+        if (es429(e)) bloquear('envio')
+        advertir('envío de informe', e)
+        return false
+    }
+}
+
+const handler = async (m, { conn, text = '', isROwner } = {}) => {
+    if (!conn?.sendMessage || !m?.chat || isROwner !== true) return
+    if (Date.now() < runtime.pausaEnvios) return
+    if (!esGrupo(m.chat) && !normalize(m.chat)) return
+    const input = String(text || '').trim().toLowerCase()
+    if (input && input !== 'links') return enviar(conn, m.chat, '💡 *.listgroup* · *.listgroup links*')
+    const links = input === 'links'
+    const destino = links ? destinatarioPrivado(m) : m.chat
+    if (!destino) return enviar(conn, m.chat, '⚠️ No pude verificar dónde enviarte las invitaciones.')
+    // El mutex se conserva entre recargas; no acumular consultas en espera.
+    if (runtime.mutex.isLocked() || anterior?.activo) return
+    await runtime.mutex.runExclusive(async () => {
+        try {
+            const cache = sesion(conn)
+            const refs = await identidadBot(conn)
+            const { registros, inventarioActual } = await grupos(conn, cache)
+            await actualizarFaltantes(conn, cache, registros)
+            const lista = [...registros].map(([jid,row]) => detalles(jid,row,refs))
+            const orden = g => g.estado === true ? 0 : g.estado === false ? 1 : 2
+            lista.sort((a,b) => orden(a)-orden(b) || (b.cantidad ?? -1)-(a.cantidad ?? -1) ||
+                a.nombre.localeCompare(b.nombre, 'es') || a.jid.localeCompare(b.jid))
+            if (links) for (const g of lista) g.enlace = await obtenerLink(conn,cache,g)
+            const mensaje = informe(lista,inventarioActual,links)
+            // Un informe largo equivale a un único documento: sin spam de páginas.
+            const ok = await enviar(conn,destino,mensaje,mensaje.length > CONFIG.maxMensaje)
+            if (links && esGrupo(m.chat)) {
+                await enviar(conn,m.chat,ok
+                    ? '✅ Te envié las invitaciones por privado.'
+                    : '⚠️ No pude enviar el informe por privado. No se publicaron enlaces en el grupo.')
+            }
+        } catch (e) {
+            advertir('comando',e)
+            if (!es429(e)) await enviar(conn,m.chat,'⚠️ No pude completar la lista de grupos.')
+        }
+    })
+}
+
+handler.help = ['listgroup', 'listgroup links']
 handler.tags = ['owner']
-
-handler.command =
-    /^(listgroup|gruposlista|grouplist|listagrupos|groups)$/i
-
+handler.command = /^(listgroup|gruposlista|grouplist|listagrupos|groups)$/i
 handler.rowner = true
-
 export default handler

@@ -1,5 +1,5 @@
 // 📂 plugins/_pareja.js
-// 💞 PAREJAS ULTRA V3.6 — HUMAN EDITION / IDENTITY SYNC
+// 💞 PAREJAS ULTRA V3.8 — HUMAN EDITION / AVISOS DE PAREJA
 // Node.js 24 · ESM · Baileys · Compatible con parejas.json y PERFIL ULTRA
 
 import fs from 'node:fs'
@@ -52,7 +52,7 @@ const timestamp = v => {
   return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null
 }
 const add = (n, delta) => Math.min(Number.MAX_SAFE_INTEGER, integer(n) + delta)
-const logger = pino({ name: 'PAREJAS V3.6', level: 'info' })
+const logger = pino({ name: 'PAREJAS V3.8', level: 'info' })
 const log = (ctx, e) => logger.warn({
   operacion: ctx, tipo: e?.name || 'Error',
   detalle: String(e?.message || e || '').replace(/\d{7,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').replace(/https?:\/\/\S+/gi,'[URL]').slice(0,220)
@@ -166,7 +166,8 @@ function ctxs(m) {
     node.audioMessage?.contextInfo].filter(Boolean)
   // Si existe contexto de la carga original, no mezclarlo con el contexto
   // simulado o heredado de la cita por algunos serializadores.
-  return direct.length ? direct : [m.msg?.contextInfo, m.contextInfo].filter(Boolean)
+  const tieneCarga=Object.keys(node||{}).some(k=>!['messageContextInfo','senderKeyDistributionMessage'].includes(k))
+  return direct.length||tieneCarga ? direct : [m.msg?.contextInfo, m.contextInfo].filter(Boolean)
 }
 function mencionesRaw(m) {
   return idsUnicos(ctxs(m).flatMap(c => c.mentionedJid || []))
@@ -182,16 +183,11 @@ function menciones(m) {
   return mencionesSerializadas(m)
 }
 function refsMencion(m, index = 0) {
-  const raw = mencionesRaw(m), serialized = mencionesSerializadas(m)
+  // La mención original es la fuente de verdad. Un PN serializado sólo
+  // se incorpora si metadatos o lidMapping lo relacionan con ese LID.
+  // No emparejar arrays por posición ni mezclar destinatarios.
   const primary = menciones(m)[index]
-  if (!primary) return []
-  // Sólo una mención explícita y su representación alternativa; con varias
-  // no emparejar por posición, porque el serializador puede reordenarlas.
-  if (raw.length === 1 && (serialized.length === 1 ||
-      (serialized.length === 2 && serialized.includes(primary)))) {
-    return comprobar(idsUnicos(primary, serialized))
-  }
-  return [primary]
+  return primary ? [primary] : []
 }
 function citar(m) {
   const q = m.quoted
@@ -204,20 +200,22 @@ function citar(m) {
   if (c?.stanzaId && quoteId && c.stanzaId !== quoteId) {
     throw new Error('Cita contradictoria')
   }
-  // PN serializado y LID del contexto pueden pertenecer a la misma cita.
-  // Resolver juntos y comprobar contra metadatos/mapeo antes de guardar.
-  return comprobar(idsUnicos(
-    c?.participant, c?.participantAlt,
-    q?.key?.participant, q?.key?.participantAlt,
-    q?.participant, q?.sender, q?.senderAlt
-  ))
+  // Priorizar la clave de la cita original. Los alternativos sólo se
+  // incorporan si corresponden a ese participante y al mismo mensaje.
+  const primary=normalizarId(c?.participant)||normalizarId(q?.key?.participant)||
+    normalizarId(q?.participant)||normalizarId(q?.sender)
+  if(!primary)return []
+  return comprobar(idsUnicos(primary,
+    igual(c?.participant,primary)?c?.participantAlt:null,
+    igual(q?.key?.participant,primary)?q?.key?.participantAlt:null,
+    igual(q?.sender,primary)?q?.senderAlt:null))
 }
 function refsAutor(m) {
-  // Son representaciones del autor del mismo mensaje entrante, no de la cita.
-  return comprobar(idsUnicos(
-    m.key?.participant, m.key?.participantAlt,
-    m.sender, m.senderAlt, (!m.key?.participant && !m.sender) ? m.participant : null
-  ))
+  const primary=normalizarId(m.key?.participant)||normalizarId(m.sender)||normalizarId(m.participant)
+  if(!primary)return []
+  return comprobar(idsUnicos(primary,
+    igual(m.key?.participant,primary)?m.key?.participantAlt:null,
+    igual(m.sender,primary)?m.senderAlt:null))
 }
 function refsObjetivo(m) {
   const ms = menciones(m)
@@ -267,7 +265,12 @@ function mappingCache(conn) {
 function cacheVinculo(cache, ids) {
   const pn=ids.find(j=>j.endsWith('@s.whatsapp.net'))
   const lid=ids.find(j=>j.endsWith('@lid'))
-  if(pn&&lid){cache.set(pn,lid);cache.set(lid,pn)}
+  if(pn&&lid){
+    const oldLid=cache.get(pn),oldPn=cache.get(lid)
+    if(oldLid&&oldLid!==lid)cache.delete(oldLid)
+    if(oldPn&&oldPn!==pn)cache.delete(oldPn)
+    cache.set(pn,lid);cache.set(lid,pn)
+  }
 }
 async function buscarAlias(conn, id, cache) {
   const lid=id.endsWith('@lid')
@@ -838,25 +841,37 @@ const RECORDATORIOS = {
 }
 
 
-// Avisos breves con picardía, sin revelar a una tercera persona.
-const TITULOS_NOVIOS = [
-  '👀 ¡Epa, epa!', '🤭 Ojo ahí', '🍿 Se viene el chisme', '💌 Corazón ocupado',
-  '😅 Un segundo', '💞 Primero lo primero', '🧉 Pausa para el mate'
-]
-const TITULOS_CASADOS = [
-  '💍 ¡Ojo con el anillo!', '🤭 Epa, despacito', '💐 Un segundo',
-  '👀 Hasta acá llegamos', '🍿 Pausa matrimonial', '💍 Los anillos siguen puestos'
-]
-const FRASES_ALERTA = [
-  'No me armes una novela. 🍿', 'Tranqui, cada cosa a su tiempo.',
-  'Primero el corazón, después los detalles.', 'Sin vueltas, respetemos las parejas.',
-  'Que no se arme el chisme. 🤭', 'Mejor dejar las cosas claras.'
-]
-const FRASES_CASADOS = [
-  'Que no se nos pierdan los anillos. 🤭', 'La torta puede esperar.',
-  'Primero resolvamos lo importante.', 'El ramo se queda en el florero.',
-  'Mejor sin tanto drama, ¿no?', 'No hace falta otro capítulo de novela.'
-]
+// Avisos del juego de pareja: todas las relaciones públicas implicadas,
+// con menciones reales y distintas frases sin repetir inmediatamente.
+const AVISOS_PAREJA = {
+  autor: [
+    ['👀 ¡Epa, epa!', '{a}, ¿y {pa}? Ustedes {estadoA}. {b}, mejor no armemos una novela. 🤭'],
+    ['🍿 Se viene el chisme', '{a}, acordate de que vos y {pa} {estadoA}. {b}, ese capítulo tendrá que esperar.'],
+    ['💌 Corazón ocupado', '{a}, tu historia es con {pa}; ustedes {estadoA}. {b}, mejor dejamos el corazón tranquilo.'],
+    ['🧉 Pará un poquito', '{a}, {pa} y vos {estadoA}. {b}, vamos a dejar los enredos para las novelas.'],
+    ['🤭 Un detalle nomás', '{a}, vos y {pa} {estadoA}. {b}, mejor que ese detalle quede para otro momento.'],
+    ['💞 Primero lo primero', '{a}, {pa} ya comparte una historia con vos: ustedes {estadoA}. {b}, todo a su tiempo.'],
+    ['😅 Casi, casi', '{a}, no te olvides de que con {pa} {estadoA}. {b}, acá no hace falta agregar otro capítulo.']
+  ],
+  objetivo: [
+    ['👀 Ojo por ahí', '{a}, {b} y {pb} {estadoB}. Mejor respetemos esa historia. 🤍'],
+    ['🍿 Hay una historia escrita', '{a}, el corazón de {b} ya comparte una historia con {pb}; los dos {estadoB}.'],
+    ['🤭 Epa, despacito', '{a}, antes de seguir: {b} y {pb} {estadoB}. Acá mejor dejamos las cosas como están.'],
+    ['💌 Corazón ocupado', '{a}, {b} está en una relación con {pb}. Los dos {estadoB}. Cada corazón tiene su historia.'],
+    ['🧉 Pausa para el mate', '{a}, {b} y {pb} {estadoB}. No hace falta que se arme una novela.'],
+    ['🌷 Todo a su tiempo', '{a}, {b} comparte esta etapa con {pb}; los dos {estadoB}. Mejor respetar sus tiempos.'],
+    ['🎬 Otro capítulo será', '{a}, {b} y {pb} {estadoB}. Esta escena no necesita otro protagonista.']
+  ],
+  ambos: [
+    ['🍿 ¡Dos historias, un chisme!', '{a} y {pa} {estadoA}, mientras que {b} y {pb} {estadoB}. Cada quien con su historia, ¿sí? 🤭'],
+    ['👀 ¡Epa, los dos!', '{a}, vos con {pa} {estadoA}. Y {b}, vos con {pb} {estadoB}. No me armen una novela de cuatro protagonistas.'],
+    ['🎬 Cambio de guion', '{a} ❤️ {pa}: {estadoA}.\n{b} ❤️ {pb}: {estadoB}.\nMejor seguimos cada historia por su lado.'],
+    ['🧉 Mucho movimiento', '{a} y {pa} {estadoA}; {b} y {pb} {estadoB}. Que alguien prepare el mate, pero sin enredos.'],
+    ['🤭 Corazones ocupados', '{a}, tu historia es con {pa} y {estadoA}. {b}, la tuya es con {pb} y {estadoB}. Vamos sin cruzar los capítulos.'],
+    ['💞 Cada historia a su ritmo', '{a} y {pa} {estadoA}. {b} y {pb} {estadoB}. Que cada pareja siga escribiendo su historia.'],
+    ['😅 ¡Un segundo!', '{a}, acordate de {pa}; ustedes {estadoA}. {b}, vos y {pb} {estadoB}. ¡Mejor sin enredos!']
+  ]
+}
 
 function variar(lista, key) {
   if (!Array.isArray(lista) || !lista.length) return ''
@@ -875,14 +890,48 @@ function escena(lista, key, a, b) {
   return { titulo, cuerpo: cuerpo.replace(/\{(a|b|dias)\}/g,(_,k)=>({a,b,dias:CONFIG.diasMatrimonio})[k]) }
 }
 const grupoValido = id => typeof id === 'string' && id.endsWith('@g.us')
-const tagGlobal = jid => '@'+String(jid || '').split('@')[0].split(':')[0]
-function jidVisible(db, key, miembros) {
-  const r = clavesRegistro(db,[key])
-  const p = participante(miembros,r.ids)
-  return jidParticipante(p) || normalizarId(key)
+// Las etiquetas y el arreglo mentions siempre nacen del MISMO JID.
+// En un grupo se utiliza su identidad real (LID o PN según metadata).
+// Fuera del grupo se prefiere el PN verificado; jamás se transforma un LID en PN.
+const tagGlobal = jid => {
+  const id=normalizarId(jid)
+  return id?'@'+id.split('@')[0]:'esa persona'
+}
+function modoGrupo(value){
+  const mode=String(value||'').toLowerCase()
+  return mode==='lid'?'lid':mode==='pn'?'s.whatsapp.net':''
+}
+function jidMencion(refs,member=null,mode=''){
+  const verified=comprobar(idsUnicos(refs,idsParticipante(member)))
+  const actual=jidParticipante(member)
+  if(member&&actual){
+    const domain=modoGrupo(mode)
+    // Si conocemos el modo de direccionamiento, elegir un alias confirmado
+    // del mismo participante; de lo contrario conservar su ID real.
+    return (domain&&verified.find(j=>j.endsWith('@'+domain)))||actual
+  }
+  return verified.find(j=>j.endsWith('@s.whatsapp.net'))||
+    verified.find(j=>j.endsWith('@lid'))||null
+}
+function jidVisible(db,key,miembros,mode=''){
+  const r=clavesRegistro(db,[key])
+  return jidMencion(r.ids,participante(miembros,r.ids),mode)
 }
 function visibleMentions(text, ids) {
-  return idsUnicos(ids).filter(j => new RegExp('@'+j.split('@')[0]+'(?!\\d)').test(text))
+  const all=idsUnicos(ids)
+  const byTag=new Map()
+  for(const jid of all){
+    const token=tagGlobal(jid)
+    if(!byTag.has(token))byTag.set(token,[])
+    byTag.get(token).push(jid)
+  }
+  const found=[]
+  for(const [token,jids] of byTag){
+    // Un mismo token numérico que identifica dos cuentas distintas es ambiguo.
+    // No enviar menciones equivocadas por coincidencia de dígitos.
+    if(jids.length===1&&new RegExp('(^|[^\\w@])'+token+'(?![0-9])').test(text))found.push(jids[0])
+  }
+  return found
 }
 async function sendSafe(conn, chat, data) {
   // No reintentar automáticamente un envío ambiguo: podría duplicar el mensaje.
@@ -939,6 +988,13 @@ function relacionGrupo(db,key,miembros) {
   }
   return relacion(db,key)
 }
+async function relacionResuelta(conn,db,key,miembros){
+  if(!key||!db[key]?.pareja)return null
+  const alt=await identidadSocial(conn,miembros,db,[db[key].pareja])
+  const partner=registro(db,alt,false)
+  if(partner.row)recordar(db,partner.row,idsUnicos(partner.key,partner.ids,alt.ids))
+  return relacionGrupo(db,key,miembros)
+}
 function expirada(row, campo, now) {
   const t = timestamp(row[campo])
   return t === null || now-t > CONFIG.duracionPropuesta
@@ -951,6 +1007,53 @@ function retirarPropuestasSalientes(db,keys) {
   for(const row of Object.values(db)){
     if(row.propuesta && intersecta(idsUnicos(row.propuesta),ids))limpiarNoviazgo(row)
     if(row.propuestaMatrimonio && intersecta(idsUnicos(row.propuestaMatrimonio),ids))limpiarMatrimonio(row)
+  }
+}
+// Se usa tanto para propuestas nuevas y detalles románticos como para
+// propuestas antiguas cuya aceptación ya no es posible.
+function avisoParejasOcupadas(conn,chat,mode,members,autor,objetivo){
+  const lock=chat+':'+(autor.ids.find(j=>j.endsWith('@s.whatsapp.net'))||autor.jid)
+  if(runtime.alerts.has(lock))return
+  runtime.alerts.set(lock,true)
+  const aId=jidMencion(autor.ids,autor.miembro,mode)
+  const bId=jidMencion(objetivo.ids,objetivo.miembro,mode)
+  const a=tagGlobal(aId),b=tagGlobal(bId)
+  return async()=>{
+    // Volver a leer las relaciones y su privacidad justo antes de notificar.
+    // Si cambiaron entre la orden y el envío, nunca etiquetar a una expareja.
+    const datos=await runtime.dbMutex.runExclusive(async()=>{
+      const live=await leerParejas()
+      const ra=registro(live,autor,false),rb=registro(live,objetivo,false)
+      const actual=await relacionResuelta(conn,live,ra.key,members)
+      const other=await relacionResuelta(conn,live,rb.key,members)
+      const ocupadoA=Boolean(actual&&actual.b!==rb.key)
+      const ocupadoB=Boolean(other&&other.b!==ra.key)
+      if(!ocupadoA&&!ocupadoB)return {cambio:true}
+      const obtener=async(r,ocupado)=>{
+        if(!ocupado||!r||parejaPrivada(live,r))return null
+        const p=await identidadSocial(conn,members,live,clavesRegistro(live,[r.b]).ids)
+        if(registro(live,p,false).key!==r.b)return null
+        const jid=jidMencion(p.ids,p.miembro,mode)
+        if(!jid||intersecta(p.ids,autor.ids)||intersecta(p.ids,objetivo.ids))return null
+        return {jid,refsA:clavesRegistro(live,[r.a]).ids,
+          refsB:clavesRegistro(live,[r.b]).ids,casados:r.casados}
+      }
+      const [pa,pb]=await Promise.all([obtener(actual,ocupadoA),obtener(other,ocupadoB)])
+      return {pa,pb}
+    })
+    if(datos.cambio)return enviar(conn,chat,'🤍 Un momento',a+' y '+b+', las cosas cambiaron. Intenten de nuevo.',[aId,bId])
+    // Revalidar privacidad después de recuperar alias, por si cambió en otro plugin.
+    const perfil=await perfilFresco()
+    const publico=p=>p&&!privacidad(p.refsA,'relaciones',perfil)&&!privacidad(p.refsB,'relaciones',perfil)?p:null
+    const pa=publico(datos.pa),pb=publico(datos.pb)
+    if(!pa&&!pb)return enviar(conn,chat,'🤍 Un momento',a+' y '+b+', ese detalle no está disponible entre ustedes.',[aId,bId])
+    const tipo=pa&&pb?'ambos':pa?'autor':'objetivo'
+    const [title,template]=variar(AVISOS_PAREJA[tipo],lock+':'+tipo)
+    const tags={a,b,pa:tagGlobal(pa?.jid),pb:tagGlobal(pb?.jid),
+      estadoA:pa?.casados?'están casados':'ya son pareja',
+      estadoB:pb?.casados?'están casados':'ya son pareja'}
+    const body=template.replace(/\{(a|b|pa|pb|estadoA|estadoB)\}/g,(_,k)=>tags[k])
+    return enviar(conn,chat,title,body,[aId,bId,pa?.jid,pb?.jid])
   }
 }
 function limpiarCaducadas(db,now) {
@@ -1233,12 +1336,18 @@ async function reservarAviso(c,members){
     const {turno,aniv,hoy}=elegibilidad(r,now)
     if(!turno&&!aniv)return null
     const aa=clavesRegistro(db,[r.a]),bb=clavesRegistro(db,[r.b])
-    const pa=participante(members,aa.ids),pb=participante(members,bb.ids)
-    if(!pa||!pb||pa===pb)return null
-    const a=jidParticipante(pa),b=jidParticipante(pb)
+    // Avisos automáticos también recuperan equivalencias si cambió el
+    // direccionamiento del grupo desde que se guardó la relación.
+    const [ia,ib]=await Promise.all([
+      identidadSocial(conn,members,db,aa.ids),identidadSocial(conn,members,db,bb.ids)
+    ])
+    const pa=ia.miembro,pb=ib.miembro
+    if(!pa||!pb||pa===pb||intersecta(ia.ids,ib.ids))return null
+    if(registro(db,ia,false).key!==r.a||registro(db,ib,false).key!==r.b)return null
+    const a=jidMencion(ia.ids,pa),b=jidMencion(ib.ids,pb)
     if(!a||!b)return null
-    recordar(db,r.u,idsUnicos(aa.ids,idsParticipante(pa)))
-    recordar(db,r.v,idsUnicos(bb.ids,idsParticipante(pb)))
+    recordar(db,r.u,idsUnicos(aa.ids,ia.ids))
+    recordar(db,r.v,idsUnicos(bb.ids,ib.ids))
     if(parejaPrivada(db,r))return null
     let title,body
     if(turno){
@@ -1380,6 +1489,7 @@ async function ejecutar(m,extra,preflight) {
   const text=String(extra.text??(Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
   const reply=(txt)=>()=>enviar(conn,m.chat,'',txt)
   const {members,s:autorVerificado}=preflight
+  const mode=extra.groupMetadata?.addressingMode||m.key?.addressingMode||''
   if(!autorVerificado.jid)return reply('No pude reconocerte. Intentá de nuevo.')
   const dueños=propietarios()
   // Privilegios sólo a partir de los datos del mensaje y metadatos, no el grafo social.
@@ -1394,19 +1504,20 @@ async function ejecutar(m,extra,preflight) {
   let sender=result.key
   // Para alias persistentes, sólo guardar correspondencias verificadas.
   if(sender)recordar(db,db[sender],idsUnicos(sender,result.ids,s.ids))
-  const idOf=(key)=>jidVisible(db,key,members)
+  const idOf=(key)=>jidVisible(db,key,members,mode)
   const tag=(key)=>tagGlobal(idOf(key))
   const responder=(title,body,keys=[])=>{
     const ids=keys.map(idOf)
     return ()=>enviar(conn,m.chat,title,body,ids)
   }
   const historia=(type,a,b,detail='')=>{
-    const h=escena(HISTORIAS[type],m.chat+':'+type,tag(a),tag(b))
-    return responder(h.titulo,h.cuerpo+(detail?'\n\n'+detail:''),[a,b])
+    const ids=[idOf(a),idOf(b)]
+    const h=escena(HISTORIAS[type],m.chat+':'+type,tagGlobal(ids[0]),tagGlobal(ids[1]))
+    return ()=>enviar(conn,m.chat,h.titulo,h.cuerpo+(detail?'\n\n'+detail:''),ids)
   }
   const propuesta=(type,a,b,kind,token,detail)=>{
-    const h=escena(HISTORIAS[type],m.chat+':'+type,tag(a),tag(b))
     const ids=[idOf(a),idOf(b)]
+    const h=escena(HISTORIAS[type],m.chat+':'+type,tagGlobal(ids[0]),tagGlobal(ids[1]))
     return ()=>responderPropuesta(conn,m.chat,db,b,kind,token,h.titulo,h.cuerpo+'\n\n'+detail,ids)
   }
   if(command==='menuparejas')return reply(
@@ -1425,21 +1536,24 @@ async function ejecutar(m,extra,preflight) {
   if(command==='listapareja'){
     const pairs=new Set(),rows=[]
     let novios=0,casados=0,privadas=0,dudosas=0
-    // Si está en el grupo, usar exactamente su JID de participante.
-    // Si no está, recuperar el PN verificado de los aliases sociales;
-    // conservar el LID si es el único identificador disponible.
-    // Nunca transformar los dígitos de un LID en un número de teléfono.
-    const jidLista = key => {
-      const refs=clavesRegistro(db,[key]).ids
-      const member=participante(members,refs)
-      if(member){
-        const verified=comprobar(idsUnicos(refs,idsParticipante(member)))
-        const jid=jidParticipante(member)
-        if(jid&&verified.includes(jid))return jid
-      }
-      return refs.find(id=>id.endsWith('@s.whatsapp.net')) ||
-        refs.find(id=>id.endsWith('@lid')) || null
+    // Obtener sólo equivalencias verificadas del repositorio local de Baileys.
+    // Limitar consultas paralelas para listados grandes; conservar LID si no hay PN.
+    const pendientes=[]
+    for(const [key,row] of Object.entries(db)){
+      if(!row.pareja)continue
+      try{
+        const refs=clavesRegistro(db,[key]).ids
+        if(refs.length===1&&!participante(members,refs))pendientes.push({key,refs})
+      }catch{}
     }
+    const resolverLista=new PQueue({concurrency:4})
+    await Promise.all(pendientes.slice(0,24).map(({key,refs})=>resolverLista.add(async()=>{
+      try{
+        const who=await identidadSocial(conn,members,db,refs)
+        if(who.ids.length>1&&registro(db,who,false).key===key)recordar(db,db[key],idsUnicos(key,who.ids))
+      }catch(e){log('mención de lista',e)}
+    })))
+    const jidLista=key=>jidVisible(db,key,members,mode)
     for(const key of Object.keys(db)){
       let r
       try{r=relacionGrupo(db,key,members)}catch{dudosas++;continue}
@@ -1512,15 +1626,8 @@ async function ejecutar(m,extra,preflight) {
     return historia('si',r.a,r.b)
   }
 
-  // Los comandos personales se sirven del vínculo persistido, incluso al citar.
-  let actual=null
-  if(sender&&db[sender]?.pareja){
-    const ref=db[sender].pareja
-    const alt=await identidadSocial(conn,members,db,[ref])
-    const partner=registro(db,alt,false)
-    if(partner.row)recordar(db,partner.row,idsUnicos(partner.key,partner.ids,alt.ids))
-    actual=relacionGrupo(db,sender,members)
-  }
+  // Resolver ambos extremos de la relación antes de comparar objetivos.
+  const actual=await relacionResuelta(conn,db,sender,members)
   if(command==='terminar'||command==='divorciar'){
     if(!actual)return reply('💔 Todavía no tenés pareja.')
     const refs=refsObjetivo(m)
@@ -1594,22 +1701,23 @@ async function ejecutar(m,extra,preflight) {
     const tr=registro(db,who,false)
     if(tr.row)recordar(db,tr.row,idsUnicos(tr.key,tr.ids,who.ids))
     const targetKey=tr.key
-    const other=targetKey&&db[targetKey]?.pareja?relacionGrupo(db,targetKey,members):null
-    const occupied=(actual&&actual.b!==targetKey)||(other&&other.b!==sender)
-    if(occupied){
+    const other=await relacionResuelta(conn,db,targetKey,members)
+    const autorOcupado=Boolean(actual&&actual.b!==targetKey)
+    const objetivoOcupado=Boolean(other&&other.b!==sender)
+    if(autorOcupado||objetivoOcupado){
       if(!CONFIG.alertasRomanticas)return reply('Ese corazón ya tiene pareja.')
-      const lock=m.chat+':'+(sender||s.jid)
-      if(runtime.alerts.has(lock))return
-      runtime.alerts.set(lock,true)
-      // Un aviso breve, sin etiquetar innecesariamente a terceros.
-      const casados=Boolean(actual?.casados||other?.casados)
-      const title=variar(casados?TITULOS_CASADOS:TITULOS_NOVIOS,lock)
-      const a=tagGlobal(s.jid), b=tagGlobal(who.jid)
-      const body=a+' y '+b+', alguno de los dos ya tiene pareja.\n\n_'+variar(casados?FRASES_CASADOS:FRASES_ALERTA,lock+':frase')+'_'
-      return ()=>enviar(conn,m.chat,title,body,[s.jid,who.jid])
+      return avisoParejasOcupadas(conn,m.chat,mode,members,s,who)
     }
     if(command==='pareja'){
-      if(actual||other)return reply('💞 Ya están en una relación.')
+      if(actual||other){
+        const aId=jidMencion(s.ids,s.miembro,mode),bId=jidMencion(who.ids,who.miembro,mode)
+        return async()=>{
+          const perfil=await perfilFresco()
+          const privado=(actual&&parejaPrivada(db,actual,perfil))||(other&&parejaPrivada(db,other,perfil))
+          return enviar(conn,m.chat,privado?'🤍 Un momento':'💞 Ya están juntos',
+            tagGlobal(aId)+' y '+tagGlobal(bId)+(privado?', ese detalle no está disponible.':', ya tienen una historia juntos.'),[aId,bId])
+        }
+      }
       const a=registro(db,s,true),b=registro(db,who,true)
       if(a.key===b.key)return reply('No podés enviarte una propuesta.')
       recordar(db,a.row,idsUnicos(a.key,a.ids,s.ids));recordar(db,b.row,idsUnicos(b.key,b.ids,who.ids))
@@ -1649,7 +1757,12 @@ async function ejecutar(m,extra,preflight) {
       return reply('💌 Esa respuesta no corresponde a tu propuesta. Citá la propuesta o mencioná a quien te la hizo.')
     }
     if(command==='rechazar'){limpiarNoviazgo(u);await guardarDB(db);return historia('rechazar',sender,pr.key)}
-    if(u.pareja||pr.row.pareja){limpiarNoviazgo(u);await guardarDB(db);return reply('Uno de los dos ya tiene pareja.')}
+    if(u.pareja||pr.row.pareja){
+      limpiarNoviazgo(u)
+      await guardarDB(db)
+      if(CONFIG.alertasRomanticas)return avisoParejasOcupadas(conn,m.chat,mode,members,s,proposer)
+      return reply('Uno de los dos ya tiene pareja.')
+    }
     // Crear relación nueva sin borrar aliases ni campos ajenos.
     retirarPropuestasSalientes(db,[sender,pr.key])
     for(const [row,ref] of [[u,pr.key],[pr.row,sender]]){
@@ -1716,7 +1829,7 @@ const handler=async(m,extra={})=>{
     const targetRefs=needsTarget?refsObjetivo(m):[]
     // Consultar metadata fresca sólo cuando una referencia no coincide con
     // los miembros en cache; no bloquear todas las acciones por cada mensaje.
-    if(command!=='casarlos'&&members.length&&
+    if(command!=='casarlos'&&
       (!participante(members,authorRefs)||(targetRefs.length&&!participante(members,targetRefs)))){
       const fresh=await miembrosDe(conn,m.chat,{},true)
       if(fresh.length)members=fresh
@@ -1730,7 +1843,7 @@ const handler=async(m,extra={})=>{
   catch(e){
     log(command,e)
     const detail=String(e?.message||'')
-    const identity=/identidad|duplicados|recíproca|contradictoria/i.test(detail)
+    const identity=/identidad|duplicados|recíproca|contradictoria|cita de otro grupo/i.test(detail)
     const message=/duplicados/i.test(detail)
       ? 'No pude confirmar de quién se trata. '+NO_CHANGE
       : identity?'No pude reconocer bien a las personas de esta relación. '+NO_CHANGE:'Ups, algo salió mal. Probá nuevamente.'
@@ -1747,6 +1860,6 @@ handler.help=COMMANDS
 handler.tags=['fun']
 handler.command=/^(pareja|aceptar|rechazar|terminar|casarse|casarlos|si|no|divorciar|relacion|amor|besar|abrazar|flores|regalo|cita|listapareja|clearship|menuparejas)$/i
 handler.group=true
-logger.info('PAREJAS ULTRA V3.6 cargado')
+logger.info('PAREJAS ULTRA V3.8 cargado')
 if(global.conn?.sendMessage)activarReloj(global.conn)
 export default handler

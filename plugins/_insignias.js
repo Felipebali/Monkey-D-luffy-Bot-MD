@@ -1,5 +1,5 @@
 // 📂 plugins/_insignias.js
-// 🏅 INSIGNIAS V2.1 — IDENTITY SYNC
+// 🏅 INSIGNIAS V2.2 — LISTA GLOBAL
 // Node.js 24 · ESM · PERFIL ULTRA V4.1
 // Los avisos, comandos y reglas de insignias viven aquí.
 // Handler propio; comparte perfiles.json y el bloqueo de escritura de Perfil.
@@ -13,10 +13,10 @@ import { Mutex } from 'async-mutex'
 import { z } from 'zod'
 import pino from 'pino'
 
-const logger = pino({name:'INSIGNIAS V2.1'})
+const logger = pino({name:'INSIGNIAS V2.2'})
 const logError = (scope, error) => logger.warn({scope, code:error?.code, kind:error?.name,
     detail:String(error?.message || '').replace(/\d{5,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').slice(0,180)}, 'Incidencia')
-const COMMANDS = ['insignias', 'otorgar', 'quitar', 'clearinsignias']
+const COMMANDS = ['insignias', 'otorgar', 'quitar', 'clearinsignias', 'listainsignias']
 const MUTATIONS = new Set(['otorgar', 'quitar', 'clearinsignias'])
 
 const CONFIG = Object.freeze({
@@ -322,6 +322,162 @@ async function mostrar(ctx, target, { title, change = '', privada = false, actio
 }
 
 // ────────────────────────────────────────────────────────────
+// LISTA GLOBAL — sólo lectura, sin consultas por participante.
+// Agrupar aliases por componentes, sin comparar dígitos entre dominios.
+// ────────────────────────────────────────────────────────────
+function coleccionesGlobales(ctx, fresh) {
+    const { conn, PERFIL_FILE } = ctx
+    const perfiles = fresh.data.get(PERFIL_FILE)
+    if (!perfiles) throw Error('Perfil no disponible')
+    const parent = new Map(), rank = new Map()
+    function root(id) {
+        if (!parent.has(id)) { parent.set(id, id); rank.set(id, 0) }
+        let r = id
+        while (parent.get(r) !== r) r = parent.get(r)
+        while (parent.get(id) !== id) {
+            const next = parent.get(id)
+            parent.set(id, r)
+            id = next
+        }
+        return r
+    }
+    function connect(ids) {
+        if (!ids.length) return
+        let a = root(ids[0])
+        for (const id of ids.slice(1)) {
+            let b = root(id)
+            if (a === b) continue
+            if (rank.get(a) < rank.get(b)) [a, b] = [b, a]
+            parent.set(b, a)
+            if (rank.get(a) === rank.get(b)) rank.set(a, rank.get(a) + 1)
+        }
+    }
+    const profileId = v => normalizeJid(v, conn) || ''
+    for (const [file, field] of [['parejas.json', 'aliases'], ['hermanos.json', 'aliases'], ['perfiles.json', 'privacyAliases']]) {
+        const data = fresh.data.get(path.join(DIR, file)) || {}
+        const norm = file === 'perfiles.json' ? profileId : normalizar
+        for (const [key, row] of Object.entries(data)) {
+            const id = norm(key)
+            if (!id) continue
+            const aliases = Array.isArray(row?.[field]) ? row[field] : []
+            connect([...new Set([id, ...aliases.map(norm)].filter(Boolean))])
+        }
+    }
+    const members = conn.profileMetadata?.participants || []
+    for (const member of members) connect(participantIds(member, conn))
+    // Alias del autor verificados durante esta misma ejecución.
+    for (const [id, refs] of conn.profileAliases || []) connect(idsUnicos(id, [...refs]))
+
+    const groups = new Map()
+    const group = id => {
+        const k = root(id)
+        if (!groups.has(k)) groups.set(k, { ids: [], rows: [], members: [] })
+        return groups.get(k)
+    }
+    for (const id of parent.keys()) group(id).ids.push(id)
+    for (const [key, row] of Object.entries(perfiles)) {
+        const id = profileId(key)
+        if (id) group(id).rows.push({ id, row })
+    }
+    for (const member of members) {
+        const ids = participantIds(member, conn)
+        if (ids.length) group(ids[0]).members.push(member)
+    }
+
+    const rows = []
+    for (const g of groups.values()) {
+        if (!g.rows.length || !compatibleIds(g.ids) || g.members.length > 1) continue
+        // Cualquier registro privado del mismo usuario protege toda la colección,
+        // aunque ese registro no contenga insignias.
+        if (g.rows.some(({ row }) => privateField(row, 'insignias'))) continue
+        // Misma prioridad de colección que el comando individual.
+        const canonical = g.rows.find(({ id }) => id.endsWith('@s.whatsapp.net')) || g.rows[0]
+        const orden = [canonical, ...g.rows.filter(row => row !== canonical)]
+        const seen = new Set(), list = []
+        for (const { row } of orden) {
+            for (const badge of badgesOf(row)) {
+                const k = clave(badge)
+                if (!k || seen.has(k)) continue
+                seen.add(k)
+                list.push(badge)
+            }
+        }
+        if (!list.length) continue
+        const mention = jidParticipante(g.members[0], conn) ||
+            g.ids.find(id => id.endsWith('@s.whatsapp.net')) ||
+            g.ids.find(id => id.endsWith('@lid'))
+        if (mention) rows.push({ mention, list })
+    }
+    return rows.sort((a, b) => b.list.length - a.list.length ||
+        a.mention.localeCompare(b.mention))
+}
+
+function paginasGlobales(rows) {
+    const pages = []
+    // Reservar espacio para título, resumen, pie y comando siguiente.
+    const cap = CONFIG.maxPagina - 300
+    let page = { lines: [], mentions: new Set(), size: 0 }
+    function append(line) { page.lines.push(line); page.size += line.length + 1 }
+    function flush() {
+        if (page.lines.length) pages.push(page)
+        page = { lines: [], mentions: new Set(), size: 0 }
+    }
+    for (let i = 0; i < rows.length; i++) {
+        const { mention, list } = rows[i]
+        const count = list.length
+        const heading = `*${i + 1}. ${tag(mention)}* · ${count} ${count === 1 ? 'insignia' : 'insignias'}`
+        const badgeLines = list.map(badge => '• ' + textoVisible(badge))
+        const full = heading.length + 2 + badgeLines.reduce((sum, line) => sum + line.length + 1, 0)
+        // Mantener junta una colección si cabe en una sola página.
+        if (page.size && page.size + Math.min(full, cap) > cap) flush()
+        if (page.size) append('')
+        append(heading)
+        page.mentions.add(mention)
+        for (const line of badgeLines) {
+            if (page.size + line.length + 1 > cap) {
+                flush()
+                append(`*${i + 1}. ${tag(mention)}* · continuación`)
+                page.mentions.add(mention)
+            }
+            append(line)
+        }
+    }
+    flush()
+    return pages.length ? pages : [{lines: ['Todavía no hay colecciones visibles.'], mentions: new Set()}]
+}
+
+async function mostrarListado(ctx) {
+    const { m, conn, text, p } = ctx
+    const requested = text ? (/^[1-9]\d*$/.test(text) ? Number(text) : NaN) : 1
+    if (!Number.isSafeInteger(requested)) {
+        return ctx.replyMention(conn, m, `🏅 Usá *${p}listainsignias* o *${p}listainsignias 2* para ver otra página.`)
+    }
+    // Un snapshot nuevo protege las preferencias de privacidad más recientes.
+    const fresh = await ctx.socialIndex()
+    const rows = coleccionesGlobales(ctx, fresh)
+    const pages = paginasGlobales(rows)
+    if (requested > pages.length) {
+        return ctx.replyMention(conn, m, `🏅 Hay ${pages.length} ${pages.length === 1 ? 'página disponible' : 'páginas disponibles'}.`)
+    }
+    const part = pages[requested - 1]
+    const total = rows.reduce((n, row) => n + row.list.length, 0)
+    const lines = [
+        '🏅 *INSIGNIAS DE LA COMUNIDAD*',
+        '',
+        `👥 Personas: *${rows.length}* · Insignias: *${total}*`,
+        '━━━━━━━━━━━━━━━━━━',
+        '',
+        ...part.lines,
+        '',
+        '━━━━━━━━━━━━━━━━━━',
+        ...(pages.length > 1 ? [`Página ${requested}/${pages.length}`, ...(requested < pages.length ? [`Siguiente: *${p}listainsignias ${requested + 1}*`] : [])] : [])
+    ]
+    // Ya se eligieron los JID exactos usando metadatos o aliases verificados.
+    // No intentar convertir LID a PN ni volver a resolver cada mención.
+    return conn.sendMessage(m.chat, { text: lines.join('\n'), mentions: [...part.mentions] }, { quoted: m })
+}
+
+// ────────────────────────────────────────────────────────────
 // COMANDOS
 // ────────────────────────────────────────────────────────────
 
@@ -332,6 +488,11 @@ async function ejecutarInsignias(ctx) {
     const reply = message => replyMention(conn, m, message)
     if (MUTATIONS.has(cmd) && !ownerAllowed(m, conn, extra)) {
         return reply('🔒 Solo los dueños pueden administrar insignias.')
+    }
+
+    if (cmd === 'listainsignias') {
+        if (!ownerAllowed(m, conn, extra)) return reply('🔒 Solo los dueños pueden consultar la lista global de insignias.')
+        return mostrarListado(ctx)
     }
 
     if (cmd === 'clearinsignias') {
@@ -945,10 +1106,11 @@ async function preparar(m,extra) {
     await asegurarBase()
     const social=await socialIndex()
     const members=await miembrosDe(raw,m,extra)
-    const ms=mencionesExplicitas(m)
+    const cmd=String(extra.command||'').replace(/^[.!#/]/,'').trim().toLowerCase()
+    const ms=cmd==='listainsignias'?[]:mencionesExplicitas(m)
     // Un objetivo explícito tiene prioridad. Una cita no arrastra menciones
     // heredadas de terceros. No combinar PN/LID usando sólo dígitos.
-    const selectedRefs=ms.length?[ms[0]]:citar(m)
+    const selectedRefs=cmd==='listainsignias'?[]:ms.length?[ms[0]]:citar(m)
     const [author,initialChosen]=await Promise.all([
         resolver(raw,members,social,refsAutor(m)),
         selectedRefs.length?resolver(raw,members,social,selectedRefs):Promise.resolve(null)
@@ -980,7 +1142,6 @@ async function preparar(m,extra) {
     const selected=chosen?.jid || null
     const target=selected || author.jid
     const perfiles=social.data.get(PERFIL_FILE)
-    const cmd=String(extra.command||'').replace(/^[.!#/]/,'').trim().toLowerCase()
     const text=String(extra.text ?? (Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
     return {m,extra,conn,cmd,text,p:extra.usedPrefix||'.',perfiles,selected,target,
         PERFIL_FILE,ownerAllowed,replyMention,badgesOf,profileKey,stamp,
@@ -1019,7 +1180,7 @@ const handler=async(m,extra={})=>{
 }
 handler.help=COMMANDS
 handler.tags=['perfil','owner']
-handler.command=/^(insignias|otorgar|quitar|clearinsignias)$/i
+handler.command=/^(insignias|otorgar|quitar|clearinsignias|listainsignias)$/i
 handler.group=true
-logger.info('INSIGNIAS V2.1 — HANDLER DIRECTO cargado')
+logger.info('INSIGNIAS V2.2 — LISTA GLOBAL cargada')
 export default handler

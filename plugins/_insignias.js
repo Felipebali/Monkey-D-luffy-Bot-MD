@@ -1,10 +1,21 @@
 // 📂 plugins/_insignias.js
-// 🏅 INSIGNIAS V2.0 — COLECCIÓN PERSONAL
+// 🏅 INSIGNIAS V2.1 — IDENTITY SYNC
 // Node.js 24 · ESM · PERFIL ULTRA V4.1
 // Los avisos, comandos y reglas de insignias viven aquí.
-// No crea otra base de datos ni otro mutex: usa el servicio de _perfil.js.
+// Handler propio; comparte perfiles.json y el bloqueo de escritura de Perfil.
 
-const SERVICE = Symbol.for('whatsapp-bot.perfil.insignias.v1')
+import fs from 'node:fs'
+import path from 'node:path'
+import writeFileAtomic from 'write-file-atomic'
+import { LRUCache } from 'lru-cache'
+import PQueue from 'p-queue'
+import { Mutex } from 'async-mutex'
+import { z } from 'zod'
+import pino from 'pino'
+
+const logger = pino({name:'INSIGNIAS V2.1'})
+const logError = (scope, error) => logger.warn({scope, code:error?.code, kind:error?.name,
+    detail:String(error?.message || '').replace(/\d{5,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').slice(0,180)}, 'Incidencia')
 const COMMANDS = ['insignias', 'otorgar', 'quitar', 'clearinsignias']
 const MUTATIONS = new Set(['otorgar', 'quitar', 'clearinsignias'])
 
@@ -76,23 +87,104 @@ function identidades(conn, id) {
 
 // Misma prioridad de selección que PERFIL: mención, luego cita.
 // Si el mensaje trae referencias a más de una persona, no adivinar.
-function mencionesExplicitas(m) {
+// Prioridad del sobre original de WhatsApp, como KISS V3.0.
+function contextos(m) {
     let node = m.message || {}
-    for (let i = 0; i < 5; i++) {
-        const next = node.ephemeralMessage?.message ||
-            node.viewOnceMessage?.message || node.viewOnceMessageV2?.message ||
-            node.viewOnceMessageV2Extension?.message || node.documentWithCaptionMessage?.message
+    for (let i = 0; i < 6; i++) {
+        const next = node.ephemeralMessage?.message || node.viewOnceMessage?.message ||
+            node.viewOnceMessageV2?.message || node.viewOnceMessageV2Extension?.message ||
+            node.documentWithCaptionMessage?.message
         if (!next) break
         node = next
     }
-    const contexts = [m.msg?.contextInfo, node.extendedTextMessage?.contextInfo,
+    const direct = [node.extendedTextMessage?.contextInfo,
         node.imageMessage?.contextInfo, node.videoMessage?.contextInfo,
-        node.documentMessage?.contextInfo, m.contextInfo]
-    return [...new Set([
-        ...(Array.isArray(m.mentionedJid) ? m.mentionedJid : []),
-        ...(Array.isArray(m.mentions) ? m.mentions : []),
-        ...contexts.flatMap(ctx => Array.isArray(ctx?.mentionedJid) ? ctx.mentionedJid : [])
-    ].map(normalizar).filter(Boolean))]
+        node.documentMessage?.contextInfo, node.stickerMessage?.contextInfo,
+        node.audioMessage?.contextInfo].filter(Boolean)
+    return direct.length ? direct : [m.msg?.contextInfo, m.contextInfo].filter(Boolean)
+}
+
+function idsUnicos(...values) {
+    return [...new Set(values.flat(Infinity).map(normalizar).filter(Boolean))]
+}
+
+function comprobar(values) {
+    const ids = idsUnicos(values)
+    if (ids.filter(id=>id.endsWith('@lid')).length>1 ||
+        ids.filter(id=>id.endsWith('@s.whatsapp.net')).length>1) {
+        throw Error('Identidades PN/LID contradictorias')
+    }
+    return ids
+}
+
+function mencionesExplicitas(m) {
+    const contexts = contextos(m)
+    const raw = idsUnicos(contexts.flatMap(c=>c.mentionedJid || []))
+    if (raw.length) return raw
+    if (m.quoted || contexts.some(c=>c.quotedMessage || c.stanzaId)) return []
+    return idsUnicos(m.mentionedJid || [], m.mentions || [])
+}
+
+function citar(m) {
+    const q=m.quoted
+    const c=contextos(m).find(x=>x.quotedMessage || x.stanzaId)
+    if (!q && !c) return []
+    if ([q?.chat,q?.key?.remoteJid,c?.remoteJid].filter(x=>String(x || '').endsWith('@g.us')).some(x=>x!==m.chat)) {
+        throw Error('Cita de otro grupo')
+    }
+    const quoteId=q?.key?.id || q?.id
+    if (c?.stanzaId && quoteId && c.stanzaId!==quoteId) throw Error('Cita contradictoria')
+    // La carga original prevalece sobre campos heredados del serializador.
+    const primary=normalizar(c?.participant) || normalizar(q?.key?.participant) ||
+        normalizar(q?.sender) || normalizar(q?.participant)
+    if (!primary) return []
+    return comprobar([primary,
+        normalizar(c?.participant)===primary ? c?.participantAlt : null,
+        normalizar(q?.key?.participant)===primary ? q?.key?.participantAlt : null,
+        normalizar(q?.sender)===primary ? q?.senderAlt : null
+    ])
+}
+
+// KISS admite una representación alternativa de una misma mención o cita.
+// Nunca inferir un PN copiando los dígitos de un LID. Si el primer
+// identificador ya pudo resolverse, los metadatos/mapeo tienen prioridad.
+function complemento(primary, candidates) {
+    const first=normalizar(primary)
+    if(!first)return ''
+    const [digits,domain]=first.split('@')
+    const list=idsUnicos(candidates).filter(id=>
+        id.split('@')[1]!==domain && id.split('@')[0]!==digits)
+    return list.length===1?list[0]:''
+}
+function aliasSerializado(m, primary, ms) {
+    const contexts=contextos(m)
+    if(ms.length){
+        const original=idsUnicos(contexts.flatMap(c=>c.mentionedJid || []))
+        // No usar menciones serializadas cuando la cita puede heredarlas.
+        if(original.length!==1 || m.quoted || contexts.some(c=>c.quotedMessage||c.stanzaId))return ''
+        const serialized=idsUnicos(m.mentionedJid||[],m.mentions||[])
+        if(serialized.length===1 || (serialized.length===2&&serialized.includes(normalizar(primary)))) {
+            return complemento(primary,serialized)
+        }
+        return ''
+    }
+    const q=m.quoted,c=contexts.find(x=>x.quotedMessage||x.stanzaId)
+    const qid=q?.key?.id||q?.id
+    // Una referencia alternativa del mismo ID de mensaje citado, no de
+    // otra persona mencionada en su contenido.
+    if(c?.stanzaId&&qid&&c.stanzaId===qid&&normalizar(c.participant)===normalizar(primary)){
+        return complemento(primary,[q?.key?.participant,q?.sender,q?.participant])
+    }
+    return ''
+}
+
+function refsAutor(m) {
+    const primary=normalizar(m.key?.participant) || normalizar(m.sender) ||
+        normalizar(m.participant) || (!String(m.chat||'').endsWith('@g.us')?normalizar(m.chat):'')
+    if (!primary) return []
+    return comprobar([primary,
+        normalizar(m.key?.participant)===primary ? m.key?.participantAlt : null,
+        normalizar(m.sender)===primary ? m.senderAlt : null])
 }
 
 function retirarMencion(text, ids) {
@@ -335,30 +427,599 @@ async function ejecutarInsignias(ctx) {
     }
 }
 
-const handler = async (m, extra = {}) => {
-    const command = String(extra.command || '').replace(/^[.!#/]/, '').trim().toLowerCase()
-    if (!COMMANDS.includes(command) || !extra.conn?.sendMessage) return
 
-    // La instancia activa se resuelve en cada llamada; funciona tras recargar
-    // cualquiera de los dos archivos sin importar el orden de carga.
-    const providers = [...new Set(Object.values(global.plugins || {}).filter(
-        plugin => typeof plugin === 'function' &&
-            !plugin.disabled && typeof plugin[SERVICE] === 'function'
-    ))]
 
-    if (providers.length !== 1) {
-        return extra.conn.sendMessage(m.chat, {
-            text: '⚠️ Las insignias no están disponibles. Verificá que PERFIL ULTRA V4.1 esté instalado y habilitado una sola vez.'
-        }, { quoted: m })
+// ============================================================
+// NÚCLEO COMPARTIDO — misma clave y mutex que Perfil Ultra V4.1
+// ============================================================
+const PROFILE_KEY = Symbol.for('whatsapp-bot.perfil.v36.runtime')
+function profileRuntime() {
+    if (!globalThis[PROFILE_KEY]) globalThis[PROFILE_KEY] = {
+        processing:new Set(), queue:new PQueue({concurrency:3}),
+        mutationMutex:new Mutex(), identityCaches:new WeakMap(), pendingWrites:0
     }
-    return providers[0][SERVICE](m, extra, {
-        mutation: MUTATIONS.has(command),
-        execute: ejecutarInsignias
+    const shared=globalThis[PROFILE_KEY]
+    if (!shared.mutationMutex?.runExclusive) throw Error('Mutex del perfil no disponible')
+    if (!Number.isSafeInteger(shared.pendingWrites)) shared.pendingWrites=0
+    return shared
+}
+const KEY=Symbol.for('whatsapp-bot.insignias.direct.v21')
+const runtime=globalThis[KEY] || (globalThis[KEY]={
+    queue:new PQueue({concurrency:3}), mapping:new WeakMap(),
+    messages:new LRUCache({max:10000,ttl:600000})
+})
+const DIR='./database'
+const PERFIL_FILE=path.join(DIR,'perfiles.json')
+const PRIVATE_FIELDS=['foto','bio','edad','genero','cumple','relaciones','insignias','juegos','registro']
+const snapshots=new WeakMap()
+const jsonSchema=z.record(z.string(),z.unknown())
+
+async function asegurarBase() {
+    await fs.promises.mkdir(DIR,{recursive:true})
+    try {
+        await fs.promises.access(PERFIL_FILE)
+    } catch(e) {
+        if(e.code!=='ENOENT')throw e
+        try { await fs.promises.writeFile(PERFIL_FILE,'{}',{encoding:'utf8',mode:0o600,flag:'wx'}) }
+        catch(error){if(error.code!=='EEXIST')throw error}
+    }
+}
+function parseDatabase(raw, file) {
+    const data = JSON.parse(raw)
+    if (!jsonSchema.safeParse(data).success) throw new Error('JSON inválido: ' + file)
+    if (file === PERFIL_FILE && !Object.entries(data).every(([key, value]) =>
+        !['__proto__', 'constructor', 'prototype'].includes(key) &&
+        value && typeof value === 'object' && !Array.isArray(value)
+    )) throw new Error('Registros de perfil inválidos: ' + file)
+    if (file === PERFIL_FILE) snapshots.set(data, raw)
+    return data
+}
+
+async function loadJSON(file) {
+    return parseDatabase(await fs.promises.readFile(file, 'utf8'), file)
+}
+
+async function saveJSON(file, data) {
+    // El mutex cubre la lectura y la escritura de cada mutación. Si otro
+    // proceso alteró la base, abortar antes de sobrescribir sus cambios.
+    const previous = await fs.promises.readFile(file, 'utf8')
+    parseDatabase(previous, file)
+    if (snapshots.get(data) !== previous) {
+        const error = new Error('La base cambió durante la operación')
+        error.code = 'PROFILE_CONFLICT'
+        throw error
+    }
+    await writeFileAtomic(file + '.bak', previous, { mode: 0o600 })
+    const latest = await fs.promises.readFile(file, 'utf8')
+    if (latest !== previous) {
+        const error = new Error('La base cambió durante la operación')
+        error.code = 'PROFILE_CONFLICT'
+        throw error
+    }
+    const content = JSON.stringify(data, null, 2)
+    await writeFileAtomic(file, content, { mode: 0o600 })
+    snapshots.set(data, content)
+}
+
+function stamp(profile) {
+
+    if (!profile.registered && !profile.joinGroup) {
+
+        profile.registered = new Date().toISOString()
+    }
+
+    return profile
+}
+
+function timed(fn, ms = 3000) {
+
+    let timer
+
+    if (ms <= 0) {
+        return Promise.resolve(null)
+    }
+
+    return Promise.race([
+
+        Promise.resolve()
+            .then(fn)
+            .catch(() => null),
+
+        new Promise(resolve => {
+
+            timer = setTimeout(
+                () => resolve(null),
+                ms
+            )
+        })
+
+    ]).finally(() => {
+        clearTimeout(timer)
     })
 }
 
-handler.help = COMMANDS
-handler.tags = ['perfil', 'owner']
-handler.command = /^(insignias|otorgar|quitar|clearinsignias)$/i
+function normalizeJid(value, conn) {
 
+    if (!value) return null
+
+    if (typeof value === 'object') {
+
+        value =
+            value.jid ||
+            value.id ||
+            value.user ||
+            value.hermano ||
+            value.usuario ||
+            value.numero ||
+            value.number ||
+            value.phone ||
+            value.pareja ||
+            value.partner ||
+            value.partnerJid
+    }
+
+    if (!value) return null
+
+    let result = String(value)
+        .trim()
+        .replace(/^@/, '')
+
+    if (result.includes('@')) {
+
+        const parts = result.split('@')
+        if (parts.length !== 2 || !/^\d+(?::\d+)?$/.test(parts[0])) return null
+        const user = parts[0].split(':')[0]
+
+        const domain = parts[1] === 'c.us'
+            ? 's.whatsapp.net'
+            : parts[1]
+
+        if (
+            !/^\d+$/.test(user) ||
+            !['lid', 's.whatsapp.net'].includes(domain)
+        ) {
+            return null
+        }
+
+        return user + '@' + domain
+    }
+
+    if (!/^\+?[\d\s-]+$/.test(result)) {
+        return null
+    }
+
+    const number = result.replace(/\D/g, '')
+
+    return number
+        ? number + '@s.whatsapp.net'
+        : null
+}
+
+function sameUser(a, b, conn) {
+
+    const A = normalizeJid(a, conn)
+    const B = normalizeJid(b, conn)
+
+    return Boolean(
+        A &&
+        B &&
+        (
+            A === B ||
+            (
+                conn &&
+                conn.profileAliases &&
+                conn.profileAliases.get(A) &&
+                conn.profileAliases.get(A).has(B)
+            )
+        )
+    )
+}
+
+
+
+function tag(user) {
+
+    if (!user) return '@usuario'
+
+    return '@' + String(user)
+        .split('@')[0]
+        .split(':')[0]
+}
+
+function senderId(m, conn) {
+    return conn.verifiedSender || normalizeJid(m.key?.participant, conn) ||
+        normalizeJid(m.sender, conn)
+}
+
+async function socialIndex() {
+  const graph = new Map()
+  const normalize = value => {
+    const s = String(value || '').trim().toLowerCase()
+      .replace(/@c\.us$/, '@s.whatsapp.net')
+    if (/^\+?\d+$/.test(s)) return s.replace(/^\+/, '') + '@s.whatsapp.net'
+    if (!/^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(s)) return ''
+    return s.replace(/:\d+@/, '@')
+  }
+  const unique = values => [...new Set(values.flat(Infinity).map(normalize).filter(Boolean))]
+  const dataByFile = new Map()
+  for (const [file, field] of [['parejas.json','aliases'],['hermanos.json','aliases'],['perfiles.json','privacyAliases']]) {
+    try {
+      const location = path.join(DIR, file)
+      const data = await loadJSON(location)
+      dataByFile.set(location, data)
+      for (const [key,row] of Object.entries(data)) {
+        if (!row || !Array.isArray(row[field])) continue
+        const ids = unique([key,row[field]])
+        if (!normalize(key) || ids.length<2) continue
+        for (const id of ids) {
+          if(!graph.has(id))graph.set(id,new Set())
+          for(const alias of ids)graph.get(id).add(alias)
+        }
+      }
+    } catch(e) {
+      if (e.code !== 'ENOENT' || file === 'perfiles.json') {
+        logError('snapshot social', e)
+        throw e // No revelar datos si no podemos verificar su privacidad.
+      }
+    }
+  }
+  const expand = refs => {
+    const all = new Set(unique([refs]))
+    for (const id of all) {
+      for (const alias of graph.get(id)||[]) all.add(alias)
+      if ([...all].filter(x=>x.endsWith('@lid')).length>1 ||
+          [...all].filter(x=>x.endsWith('@s.whatsapp.net')).length>1) {
+        throw new Error('Identidades PN/LID contradictorias entre sistemas sociales')
+      }
+    }
+    return [...all]
+  }
+  return { expand, data: dataByFile }
+}
+
+function aliases(id, conn) {
+
+    const normalized = normalizeJid(id, conn)
+
+    if (!normalized) return []
+
+    const linked =
+        conn.profileAliases &&
+        conn.profileAliases.get(normalized)
+
+    return [...(linked || [normalized])]
+        .filter(Boolean)
+}
+
+function mentionId(id, conn) {
+
+    if (!id) return null
+
+    const members =
+        conn.profileMetadata &&
+        conn.profileMetadata.participants || []
+
+    const member = members.find(p =>
+
+        participantIds(p, conn).some(v =>
+            sameUser(v, id, conn)
+        )
+    )
+
+    return member
+
+        ? normalizeJid(
+            jidParticipante(member, conn),
+            conn
+        ) || id
+
+        : normalizeJid(id, conn)
+}
+
+function ownerAllowed(m, conn, extra) {
+
+    if (
+        extra.isOwner ||
+        extra.isROwner ||
+        m.fromMe || m.key?.fromMe
+    ) {
+        return true
+    }
+
+    const owners = Array.isArray(global.owner)
+        ? global.owner
+        : []
+
+    return owners.some(owner => {
+
+        const value = Array.isArray(owner)
+            ? owner[0]
+            : owner
+
+        return sameUser(value, senderId(m, conn), conn)
+    })
+}
+
+function privateField(profile, field) {
+
+    return Boolean(
+        profile &&
+        profile.privacidad &&
+        profile.privacidad[field] === true
+    )
+}
+
+// Reconocer registros PN y LID vinculados.
+
+function privacyKeys(data, id, conn) {
+
+    const known = new Set(conn.socialExpand ? conn.socialExpand(aliases(id, conn)) : aliases(id,conn))
+    const keys = new Set()
+
+    let changed = true
+
+    while (changed) {
+
+        changed = false
+
+        for (const [key, record] of Object.entries(data)) {
+
+            if (
+                !record ||
+                typeof record !== 'object' ||
+                Array.isArray(record)
+            ) {
+                continue
+            }
+
+            const saved = Array.isArray(record.privacyAliases)
+                ? record.privacyAliases
+                : []
+
+            const ids = [key, ...saved]
+                .map(v => normalizeJid(v, conn))
+                .filter(Boolean)
+
+            if (!ids.some(v => known.has(v))) {
+
+                continue
+            }
+
+            const merged = [...known, ...ids.flatMap(v => aliases(v, conn))]
+            if (!compatibleIds(merged)) {
+                throw new Error('Privacidad con identidades contradictorias')
+            }
+            keys.add(key)
+            for (const v of ids) {
+
+                for (const alias of aliases(v, conn)) {
+
+                    if (!known.has(alias)) {
+
+                        known.add(alias)
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    return {
+        keys: [...keys],
+        ids: [...known]
+    }
+}
+
+// No fusionar ni borrar perfiles antiguos: elegir el existente, priorizando PN.
+function profileKey(data, id, conn) {
+    const linked = privacyKeys(data, id, conn)
+    return linked.keys.find(k => normalizeJid(k, conn)?.endsWith('@s.whatsapp.net')) ||
+        linked.keys[0] || linked.ids.find(k => k.endsWith('@s.whatsapp.net')) ||
+        normalizeJid(id, conn)
+}
+
+function rememberProfileAliases(data, key, id, conn) {
+    const linked = privacyKeys(data, id, conn)
+    data[key].privacyAliases = [...new Set([...linked.ids, normalizeJid(key, conn)].filter(Boolean))]
+}
+
+function effectivePrivacy(data, id, conn) {
+
+    const result = {}
+
+    const linked = privacyKeys(data, id, conn)
+
+    for (const field of PRIVATE_FIELDS) {
+
+        result[field] = linked.keys.some(key =>
+            privateField(data[key], field)
+        )
+    }
+
+    return result
+}
+
+function badgesOf(profile) {
+
+    if (
+        !profile ||
+        !Array.isArray(profile.insignias)
+    ) {
+        return []
+    }
+
+    return profile.insignias
+        .map(x => String(x || '').trim())
+        .filter(Boolean)
+}
+
+function visibleMentions(conn, text, mentions = []) {
+    return [...new Set(mentions.map(id => mentionId(id, conn))
+        .filter(id => id && new RegExp('@' + id.split('@')[0] + '(?!\\d)').test(text)))]
+}
+
+async function replyMention(conn, m, text, mentions = []) {
+    return conn.sendMessage(m.chat, {
+        text,
+        mentions: visibleMentions(conn, text, mentions)
+    }, { quoted: m })
+}
+
+
+
+// ============================================================
+// RESOLUCIÓN DIRECTA — KISS V3.0: metadata, mapeo local y alias sociales
+// ============================================================
+function participantIds(p, conn) {
+    if (!p) return []
+    if (typeof p === 'string') return idsUnicos(p)
+    const lid = /^\d+$/.test(String(p.lid || '')) ? String(p.lid)+'@lid' : p.lid
+    return idsUnicos(p.id,p.jid,lid,p.phoneNumber,p.pn,p.phoneJid)
+}
+function compatibleIds(ids) {
+    const list=[...new Set(ids)]
+    return list.filter(id=>id.endsWith('@lid')).length<=1 &&
+        list.filter(id=>id.endsWith('@s.whatsapp.net')).length<=1
+}
+function jidParticipante(p, conn) {
+    return normalizar(typeof p==='string'?p:p?.id) ||
+        normalizar(p?.jid) || participantIds(p,conn)[0] || ''
+}
+function participante(members, ids, conn) {
+    const found=members.filter(p=>participantIds(p,conn).some(jid=>ids.includes(jid)))
+    if(found.length>1)throw Error('Identidad ambigua en el grupo')
+    return found[0] || null
+}
+async function miembrosDe(raw,m,extra) {
+    if (!String(m.chat||'').endsWith('@g.us') && !m.isGroup) return []
+    // El handler real ya entrega participants y groupMetadata: no repetir consultas.
+    if (Array.isArray(extra.participants) && extra.participants.length) return extra.participants
+    if (Array.isArray(extra.groupMetadata?.participants) && extra.groupMetadata.participants.length) return extra.groupMetadata.participants
+    if (typeof raw.groupMetadata !== 'function')return []
+    const meta=await timed(()=>raw.groupMetadata(m.chat),3500)
+    return Array.isArray(meta?.participants)?meta.participants:[]
+}
+
+function mappingCache(raw) {
+    if(!runtime.mapping.has(raw))runtime.mapping.set(raw,new LRUCache({max:5000,ttl:60000}))
+    return runtime.mapping.get(raw)
+}
+function cacheVinculo(cache,ids) {
+    const pn=ids.find(j=>j.endsWith('@s.whatsapp.net')),lid=ids.find(j=>j.endsWith('@lid'))
+    if(pn&&lid){cache.set(pn,lid);cache.set(lid,pn)}
+}
+async function resolver(raw, members, social, refs) {
+    let ids=comprobar(refs)
+    if(!ids.length)return {ids:[],jid:null}
+    let member=participante(members,ids,raw)
+    const metadataIds=comprobar(participantIds(member,raw))
+    ids=comprobar([ids,metadataIds])
+    const cache=mappingCache(raw)
+    if(metadataIds.length===2)cacheVinculo(cache,metadataIds)
+    else {
+        for(const id of [...ids]) {
+            const lid=id.endsWith('@lid'), domain=lid?'s.whatsapp.net':'lid'
+            let alt=cache.get(id)
+            const map=raw.signalRepository?.lidMapping, method=lid?'getPNForLID':'getLIDForPN'
+            if(!alt&&typeof map?.[method]==='function'){
+                const value=await timed(()=>map[method](id),1500)
+                alt=normalizar(/^(?:\d+)$/.test(String(value ?? ''))?String(value)+'@'+domain:value)
+            }
+            if(alt?.endsWith('@'+domain)){
+                ids=comprobar([ids,alt])
+                cacheVinculo(cache,[id,alt])
+                break
+            }
+        }
+    }
+    ids=comprobar(social.expand(ids))
+    member=participante(members,ids,raw) || member
+    const verified=comprobar(participantIds(member,raw))
+    ids=comprobar([ids,verified])
+    if(verified.length===2)cacheVinculo(cache,verified)
+    return {ids,jid:jidParticipante(member,raw) || ids[0]}
+}
+
+async function preparar(m,extra) {
+    const raw=extra.conn
+    await asegurarBase()
+    const social=await socialIndex()
+    const members=await miembrosDe(raw,m,extra)
+    const ms=mencionesExplicitas(m)
+    // Un objetivo explícito tiene prioridad. Una cita no arrastra menciones
+    // heredadas de terceros. No combinar PN/LID usando sólo dígitos.
+    const selectedRefs=ms.length?[ms[0]]:citar(m)
+    const [author,initialChosen]=await Promise.all([
+        resolver(raw,members,social,refsAutor(m)),
+        selectedRefs.length?resolver(raw,members,social,selectedRefs):Promise.resolve(null)
+    ])
+    if(!author.jid)throw Error('Identidad del autor no disponible')
+    let chosen=initialChosen
+    if(chosen?.ids.length===1) {
+        const alternate=aliasSerializado(m,selectedRefs[0],ms)
+        if(alternate)chosen=await resolver(raw,members,social,[chosen.ids,alternate])
+    }
+    const conn=Object.create(raw)
+    for(const name of ['sendMessage','decodeJid','getName']){
+        if(typeof raw[name]==='function')Object.defineProperty(conn,name,{value:raw[name].bind(raw)})
+    }
+    conn.profileAliases=new Map()
+    conn.socialExpand=social.expand
+    conn.profileMetadata={participants:members}
+    conn.verifiedSender=author.jid
+    for(const who of [author,chosen]){
+        if(!who)continue
+        const linked=new Set(who.ids)
+        for(const id of linked){
+            const old=conn.profileAliases.get(id)
+            if(old)for(const other of old)linked.add(other)
+        }
+        comprobar([...linked])
+        for(const id of linked)conn.profileAliases.set(id,linked)
+    }
+    const selected=chosen?.jid || null
+    const target=selected || author.jid
+    const perfiles=social.data.get(PERFIL_FILE)
+    const cmd=String(extra.command||'').replace(/^[.!#/]/,'').trim().toLowerCase()
+    const text=String(extra.text ?? (Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
+    return {m,extra,conn,cmd,text,p:extra.usedPrefix||'.',perfiles,selected,target,
+        PERFIL_FILE,ownerAllowed,replyMention,badgesOf,profileKey,stamp,
+        rememberProfileAliases,saveJSON,tag,mentionId,socialIndex,effectivePrivacy}
+}
+
+const handler=async(m,extra={})=>{
+    const conn=extra.conn
+    const cmd=String(extra.command||'').replace(/^[.!#/]/,'').trim().toLowerCase()
+    if(!conn?.sendMessage || !String(m?.chat||'').endsWith('@g.us') || !COMMANDS.includes(cmd))return
+    const id=m.key?.id || m.id
+    const key=id?m.chat+'|'+id+'|'+cmd:null
+    if(key&&runtime.messages.has(key))return
+    if(runtime.queue.size+runtime.queue.pending>=40){
+        return conn.sendMessage(m.chat,{text:'⏳ Hay varias operaciones pendientes. Probá de nuevo en unos segundos.'},{quoted:m})
+    }
+    if(key)runtime.messages.set(key,true)
+    try{
+        return await runtime.queue.add(async()=>{
+            // El mismo bloqueo que Perfil: leer, modificar y escribir juntos.
+            if(!MUTATIONS.has(cmd))return ejecutarInsignias(await preparar(m,extra))
+            const shared=profileRuntime()
+            if(shared.pendingWrites>=15)return conn.sendMessage(m.chat,{text:'⏳ Hay varias operaciones pendientes. Probá en unos segundos.'},{quoted:m})
+            shared.pendingWrites++
+            try{
+                return await shared.mutationMutex.runExclusive(async()=>ejecutarInsignias(await preparar(m,extra)))
+            }finally{shared.pendingWrites--}
+        })
+    }catch(error){
+        logError(cmd,error)
+        const identity=/identidad|cita|PN\/LID/i.test(String(error?.message||''))
+        return conn.sendMessage(m.chat,{text:identity
+            ? '⚠️ No pude verificar a esa persona. Probá mencionándola o citando su mensaje nuevamente.'
+            : '⚠️ No pude completar la operación. Revisá la consola.'},{quoted:m}).catch(e=>logError('respuesta',e))
+    }
+}
+handler.help=COMMANDS
+handler.tags=['perfil','owner']
+handler.command=/^(insignias|otorgar|quitar|clearinsignias)$/i
+handler.group=true
+logger.info('INSIGNIAS V2.1 — HANDLER DIRECTO cargado')
 export default handler

@@ -1,121 +1,630 @@
-// 📂 plugins/_perfil.js
-// 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V4.1 — SOCIAL & GAMING / INSIGNIAS MODULAR
+// 📂 plugins/_insignias.js
+// 🏅 INSIGNIAS V2.2 — LISTA GLOBAL
+// Node.js 24 · ESM · PERFIL ULTRA V4.1
+// Los avisos, comandos y reglas de insignias viven aquí.
+// Handler propio; comparte perfiles.json y el bloqueo de escritura de Perfil.
 
-import fs from 'fs'
-import path from 'path'
+import fs from 'node:fs'
+import path from 'node:path'
 import writeFileAtomic from 'write-file-atomic'
 import { LRUCache } from 'lru-cache'
 import PQueue from 'p-queue'
-import { z } from 'zod'
 import { Mutex } from 'async-mutex'
+import { z } from 'zod'
 import pino from 'pino'
-import emojiRegex from 'emoji-regex'
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
 
-const logger = pino({ name: 'PERFIL', level: 'info' })
-const logError = (scope, error) => logger.warn({
-    scope, code: error?.code, kind: error?.name
-}, 'No se pudo completar la operación')
-const require = createRequire(import.meta.url)
+const logger = pino({name:'INSIGNIAS V2.2'})
+const logError = (scope, error) => logger.warn({scope, code:error?.code, kind:error?.name,
+    detail:String(error?.message || '').replace(/\d{5,}(?::\d+)?@(lid|s\.whatsapp\.net|g\.us)/gi,'[JID]').slice(0,180)}, 'Incidencia')
+const COMMANDS = ['insignias', 'otorgar', 'quitar', 'clearinsignias', 'listainsignias']
+const MUTATIONS = new Set(['otorgar', 'quitar', 'clearinsignias'])
 
-// ============================================================
-// ⚙️ CONFIGURACIÓN
-// ============================================================
-
-const CONFIG = {
-    maxConcurrent: 3,
-    maxQueued: 15,
-    identityTTL: 60000,
-    photoBudget: 8000,
-    maxPhoto: 3 * 1024 * 1024
-}
-
-// Compartir la cola y los bloqueos entre recargas del plugin.
-const runtimeKey = Symbol.for('whatsapp-bot.perfil.v36.runtime')
-const runtime = globalThis[runtimeKey] || (globalThis[runtimeKey] = {
-    processing: new Set(),
-    queue: new PQueue({ concurrency: CONFIG.maxConcurrent }),
-    mutationMutex: new Mutex(),
-    identityCaches: new WeakMap(),
-    pendingWrites: 0
+const CONFIG = Object.freeze({
+    maxInsignias: 30,
+    maxCaracteres: 100,
+    maxBytes: 800,
+    maxPagina: 3500
 })
-const { processing, queue, mutationMutex, identityCaches } = runtime
-const snapshots = new WeakMap()
-const MUTATIONS = new Set(['setbr','bio','genero','privacidad'])
-const jsonSchema = z.record(z.string(), z.unknown())
 
-function mappingCache(conn) {
-    if (!identityCaches.has(conn)) {
-        identityCaches.set(conn, new LRUCache({
-            max: 5000,
-            ttl: CONFIG.identityTTL
-        }))
+const segmenter = new Intl.Segmenter('es', { granularity: 'grapheme' })
+const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
+const normalizar = value => {
+    const raw = String(value ?? '').trim().toLowerCase()
+        .replace(/@c\.us$/, '@s.whatsapp.net')
+        .replace(/:\d+(?=@)/, '')
+    if (/^\+?\d+$/.test(raw)) return raw.replace(/^\+/, '') + '@s.whatsapp.net'
+    return /^\d+@(lid|s\.whatsapp\.net)$/.test(raw) ? raw : ''
+}
+
+// No eliminar ZWJ, selectores de variación ni tonos de piel de los emojis.
+// Quitar controles que pueden deformar una respuesta o introducir saltos.
+const limpiar = value => String(value ?? '').normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/gu, ' ').trim()
+
+const clave = value => limpiar(value).normalize('NFKC')
+    .replace(/[\uFE0E\uFE0F]/g, '')
+    .toLocaleLowerCase('es')
+
+function textoVisible(value) {
+    const str = limpiar(value)
+    if (str.length <= 350) return str || 'Insignia sin nombre'
+    const parts = []
+    let length = 0
+    for (const { segment } of segmenter.segment(str)) {
+        if (length + segment.length > 340) break
+        parts.push(segment)
+        length += segment.length
     }
-    return identityCaches.get(conn)
+    return parts.join('') + '…'
 }
 
-const DIR = './database'
+// ────────────────────────────────────────────────────────────
+// IDENTIDAD: utilizar únicamente alias que el núcleo del perfil verificó.
+// ────────────────────────────────────────────────────────────
 
-const PERFIL_FILE = path.join(DIR, 'perfiles.json')
-const PAREJAS_FILE = path.join(DIR, 'parejas.json')
-const HERMANOS_FILE = path.join(DIR, 'hermanos.json')
-
-// ============================================================
-// 🎨 TEMAS PREMIUM
-// ============================================================
-
-const THEMES = {
-    owner: ['Owner · Gold', '#17130E', '#302514', '#F4CE72'],
-    admin: ['Administración · Blue', '#071B30', '#133D58', '#70D5FA'],
-    user: ['Miembro · Emerald', '#0A211B', '#164035', '#75E5B3']
+function identidades(conn, id) {
+    const ids = new Set([normalizar(id)].filter(Boolean))
+    for (const principal of ids) {
+        for (const ref of conn.profileAliases?.get(principal) || []) {
+            const alias = normalizar(ref)
+            if (alias) ids.add(alias)
+        }
+        if (typeof conn.socialExpand === 'function') {
+            for (const ref of conn.socialExpand([...ids])) {
+                const alias = normalizar(ref)
+                if (alias) ids.add(alias)
+            }
+        }
+        const lista = [...ids]
+        if (lista.filter(jid => jid.endsWith('@lid')).length > 1 ||
+            lista.filter(jid => jid.endsWith('@s.whatsapp.net')).length > 1) {
+            throw new Error('Identidades PN/LID contradictorias')
+        }
+    }
+    return ids
 }
 
-const PRIVATE_FIELDS = [
-    'foto',
-    'bio',
-    'edad',
-    'genero',
-    'cumple',
-    'relaciones',
-    'insignias',
-    'juegos',
-    'registro'
-]
+// Misma prioridad de selección que PERFIL: mención, luego cita.
+// Si el mensaje trae referencias a más de una persona, no adivinar.
+// Prioridad del sobre original de WhatsApp, como KISS V3.0.
+function contextos(m) {
+    let node = m.message || {}
+    for (let i = 0; i < 6; i++) {
+        const next = node.ephemeralMessage?.message || node.viewOnceMessage?.message ||
+            node.viewOnceMessageV2?.message || node.viewOnceMessageV2Extension?.message ||
+            node.documentWithCaptionMessage?.message
+        if (!next) break
+        node = next
+    }
+    const direct = [node.extendedTextMessage?.contextInfo,
+        node.imageMessage?.contextInfo, node.videoMessage?.contextInfo,
+        node.documentMessage?.contextInfo, node.stickerMessage?.contextInfo,
+        node.audioMessage?.contextInfo].filter(Boolean)
+    return direct.length ? direct : [m.msg?.contextInfo, m.contextInfo].filter(Boolean)
+}
 
-const COMMANDS = [
-    'perfil',
-    'menuperfil',
-    'setbr',
-    'bio',
-    'genero',
-    'privacidad',
-    'logros'
-]
+function idsUnicos(...values) {
+    return [...new Set(values.flat(Infinity).map(normalizar).filter(Boolean))]
+}
 
-const own = (obj, key) =>
-    Object.prototype.hasOwnProperty.call(obj, key)
+function comprobar(values) {
+    const ids = idsUnicos(values)
+    if (ids.filter(id=>id.endsWith('@lid')).length>1 ||
+        ids.filter(id=>id.endsWith('@s.whatsapp.net')).length>1) {
+        throw Error('Identidades PN/LID contradictorias')
+    }
+    return ids
+}
 
-// ============================================================
-// 📁 ARCHIVOS
-// ============================================================
+function mencionesExplicitas(m) {
+    const contexts = contextos(m)
+    const raw = idsUnicos(contexts.flatMap(c=>c.mentionedJid || []))
+    if (raw.length) return raw
+    if (m.quoted || contexts.some(c=>c.quotedMessage || c.stanzaId)) return []
+    return idsUnicos(m.mentionedJid || [], m.mentions || [])
+}
 
-fs.mkdirSync(DIR, { recursive: true })
+function citar(m) {
+    const q=m.quoted
+    const c=contextos(m).find(x=>x.quotedMessage || x.stanzaId)
+    if (!q && !c) return []
+    if ([q?.chat,q?.key?.remoteJid,c?.remoteJid].filter(x=>String(x || '').endsWith('@g.us')).some(x=>x!==m.chat)) {
+        throw Error('Cita de otro grupo')
+    }
+    const quoteId=q?.key?.id || q?.id
+    if (c?.stanzaId && quoteId && c.stanzaId!==quoteId) throw Error('Cita contradictoria')
+    // La carga original prevalece sobre campos heredados del serializador.
+    const primary=normalizar(c?.participant) || normalizar(q?.key?.participant) ||
+        normalizar(q?.sender) || normalizar(q?.participant)
+    if (!primary) return []
+    return comprobar([primary,
+        normalizar(c?.participant)===primary ? c?.participantAlt : null,
+        normalizar(q?.key?.participant)===primary ? q?.key?.participantAlt : null,
+        normalizar(q?.sender)===primary ? q?.senderAlt : null
+    ])
+}
 
-// Solo crear nuestra propia base. Parejas y hermanos pertenecen a otros plugins.
-if (!fs.existsSync(PERFIL_FILE)) {
+// KISS admite una representación alternativa de una misma mención o cita.
+// Nunca inferir un PN copiando los dígitos de un LID. Si el primer
+// identificador ya pudo resolverse, los metadatos/mapeo tienen prioridad.
+function complemento(primary, candidates) {
+    const first=normalizar(primary)
+    if(!first)return ''
+    const [digits,domain]=first.split('@')
+    const list=idsUnicos(candidates).filter(id=>
+        id.split('@')[1]!==domain && id.split('@')[0]!==digits)
+    return list.length===1?list[0]:''
+}
+function aliasSerializado(m, primary, ms) {
+    const contexts=contextos(m)
+    if(ms.length){
+        const original=idsUnicos(contexts.flatMap(c=>c.mentionedJid || []))
+        // No usar menciones serializadas cuando la cita puede heredarlas.
+        if(original.length!==1 || m.quoted || contexts.some(c=>c.quotedMessage||c.stanzaId))return ''
+        const serialized=idsUnicos(m.mentionedJid||[],m.mentions||[])
+        if(serialized.length===1 || (serialized.length===2&&serialized.includes(normalizar(primary)))) {
+            return complemento(primary,serialized)
+        }
+        return ''
+    }
+    const q=m.quoted,c=contexts.find(x=>x.quotedMessage||x.stanzaId)
+    const qid=q?.key?.id||q?.id
+    // Una referencia alternativa del mismo ID de mensaje citado, no de
+    // otra persona mencionada en su contenido.
+    if(c?.stanzaId&&qid&&c.stanzaId===qid&&normalizar(c.participant)===normalizar(primary)){
+        return complemento(primary,[q?.key?.participant,q?.sender,q?.participant])
+    }
+    return ''
+}
+
+function refsAutor(m) {
+    const primary=normalizar(m.key?.participant) || normalizar(m.sender) ||
+        normalizar(m.participant) || (!String(m.chat||'').endsWith('@g.us')?normalizar(m.chat):'')
+    if (!primary) return []
+    return comprobar([primary,
+        normalizar(m.key?.participant)===primary ? m.key?.participantAlt : null,
+        normalizar(m.sender)===primary ? m.senderAlt : null])
+}
+
+function retirarMencion(text, ids) {
+    // Quitar solamente el @ de la persona seleccionada, no cualquier número.
+    const visibles = new Set([...ids].map(jid => jid.split('@')[0]))
+    const str = String(text || '').replace(/@([0-9]+)(?::\d+)?(?:@(?:s\.whatsapp\.net|c\.us|lid))?(?![\d@])/gi,
+        (match, number) => visibles.has(number) ? ' ' : match)
+    return limpiar(str)
+}
+
+// Unificar la colección de filas realmente vinculadas, sin tocar biografía,
+// cumpleaños, privacidad ni otros datos. Sólo se escribe en una mutación exitosa.
+// La posición original del registro preferido por PERFIL tiene prioridad.
+function coleccion(ctx, data, target) {
+    const { conn, profileKey, badgesOf } = ctx
+    const key = profileKey(data, target, conn)
+    if (!key || !normalizar(key)) throw new Error('No pude verificar al usuario')
+    const ids = identidades(conn, target)
+    const canonical = normalizar(key)
+    ids.add(canonical)
+    if ([...ids].filter(j => j.endsWith('@lid')).length > 1 ||
+        [...ids].filter(j => j.endsWith('@s.whatsapp.net')).length > 1) {
+        throw new Error('Identidades PN/LID contradictorias')
+    }
+    const extras = Object.keys(data).filter(k => k !== key &&
+        ids.has(normalizar(k)) && profileKey(data, k, conn) === key)
+    const list = badgesOf(data[key])
+    const known = new Set(list.map(clave))
+    let porSincronizar = false
+    for (const alias of extras) {
+        const badges = badgesOf(data[alias])
+        if (badges.length) porSincronizar = true
+        for (const badge of badges) {
+            const k = clave(badge)
+            if (!known.has(k)) {
+                list.push(badge)
+                known.add(k)
+            }
+        }
+    }
+    return { key, ids, extras, list, porSincronizar }
+}
+
+function guardarColeccion(ctx, data, collection, target) {
+    const { key, list, extras } = collection
+    data[key] = ctx.stamp(data[key] || {})
+    data[key].insignias = list
+    ctx.rememberProfileAliases(data, key, target, ctx.conn)
+    for (const alias of extras) {
+        if (own(data, alias) && Array.isArray(data[alias].insignias)) {
+            data[alias].insignias = []
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────
+// PRESENTACIÓN: conservar numeración completa, incluso en varias páginas.
+// ────────────────────────────────────────────────────────────
+
+function listaPaginas(list) {
+    const pages = []
+    let page = []
+    let size = 0
+    for (let i = 0; i < list.length; i++) {
+        const line = `${i + 1}. ${textoVisible(list[i])}`
+        if (size + line.length + 1 > CONFIG.maxPagina && page.length) {
+            pages.push(page.join('\n'))
+            page = []
+            size = 0
+        }
+        page.push(line)
+        size += line.length + 1
+    }
+    if (page.length) pages.push(page.join('\n'))
+    return pages.length ? pages : ['Todavía no tiene insignias.']
+}
+
+const ocultas = (ctx, data, target) => ctx.effectivePrivacy(data, target, ctx.conn).insignias === true
+
+async function datosFrescos(ctx) {
+    const fresh = await ctx.socialIndex()
+    ctx.conn.socialExpand = fresh.expand
+    const data = fresh.data.get(ctx.PERFIL_FILE)
+    if (!data) throw new Error('Perfil no disponible')
+    return data
+}
+
+async function mostrar(ctx, target, { title, change = '', privada = false, action = false } = {}) {
+    const { m, conn, replyMention, tag, mentionId, p } = ctx
+
+    // Leer de nuevo antes de mostrar, también después de guardar.
+    let data
+    let collection
     try {
-        fs.writeFileSync(PERFIL_FILE, '{}', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+        data = await datosFrescos(ctx)
+        if (privada || ocultas(ctx, data, target)) {
+            return replyMention(conn, m, action
+                ? `${title}\n\n🔒 Las insignias de esta persona son privadas.`
+                : '🔒 *Insignias privadas*\n\nEsta persona eligió mantenerlas en privado.')
+        }
+        collection = coleccion(ctx, data, target)
     } catch (error) {
-        if (error.code !== 'EEXIST') throw error
+        if (action) return replyMention(conn, m,
+            `${title}\n\n🔒 No pude verificar la privacidad de la lista actualizada.`)
+        throw error
+    }
+
+    const { list, porSincronizar } = collection
+    const mention = mentionId(target, conn)
+    const pages = listaPaginas(list)
+    for (let i = 0; i < pages.length; i++) {
+        // Una lista multipartes nunca debe seguir publicándose si cambió la privacidad.
+        if (i > 0) {
+            const latest = await datosFrescos(ctx)
+            if (ocultas(ctx, latest, target)) return
+            const now = coleccion(ctx, latest, target)
+            if (JSON.stringify(now.list) !== JSON.stringify(list)) {
+                return replyMention(conn, m, `ℹ️ La colección cambió. Consultá de nuevo con *${p}insignias*.`)
+            }
+        }
+        const parts = [
+            `*${title.replace(/\*/g, '')}*${pages.length > 1 ? ' · ' + (i + 1) + '/' + pages.length : ''}`,
+            `👤 ${tag(mention)}`,
+            ...(change && i === 0 ? ['', change] : []),
+            '',
+            '───────────────',
+            i === 0 && action ? '*Colección actualizada*' : '*Colección*',
+            pages[i],
+            '───────────────',
+            `🏅 Total: *${list.length}*`,
+            ...(porSincronizar && i === pages.length - 1 ? ['', '_Se sincronizará con el perfil al modificar la colección._'] : [])
+        ]
+        await replyMention(conn, m, parts.join('\n'), [mention])
     }
 }
 
-// ============================================================
-// 💾 BASE DE DATOS SEGURA
-// ============================================================
+// ────────────────────────────────────────────────────────────
+// LISTA GLOBAL — sólo lectura, sin consultas por participante.
+// Agrupar aliases por componentes, sin comparar dígitos entre dominios.
+// ────────────────────────────────────────────────────────────
+function coleccionesGlobales(ctx, fresh) {
+    const { conn, PERFIL_FILE } = ctx
+    const perfiles = fresh.data.get(PERFIL_FILE)
+    if (!perfiles) throw Error('Perfil no disponible')
+    const parent = new Map(), rank = new Map()
+    function root(id) {
+        if (!parent.has(id)) { parent.set(id, id); rank.set(id, 0) }
+        let r = id
+        while (parent.get(r) !== r) r = parent.get(r)
+        while (parent.get(id) !== id) {
+            const next = parent.get(id)
+            parent.set(id, r)
+            id = next
+        }
+        return r
+    }
+    function connect(ids) {
+        if (!ids.length) return
+        let a = root(ids[0])
+        for (const id of ids.slice(1)) {
+            let b = root(id)
+            if (a === b) continue
+            if (rank.get(a) < rank.get(b)) [a, b] = [b, a]
+            parent.set(b, a)
+            if (rank.get(a) === rank.get(b)) rank.set(a, rank.get(a) + 1)
+        }
+    }
+    const profileId = v => normalizeJid(v, conn) || ''
+    for (const [file, field] of [['parejas.json', 'aliases'], ['hermanos.json', 'aliases'], ['perfiles.json', 'privacyAliases']]) {
+        const data = fresh.data.get(path.join(DIR, file)) || {}
+        const norm = file === 'perfiles.json' ? profileId : normalizar
+        for (const [key, row] of Object.entries(data)) {
+            const id = norm(key)
+            if (!id) continue
+            const aliases = Array.isArray(row?.[field]) ? row[field] : []
+            connect([...new Set([id, ...aliases.map(norm)].filter(Boolean))])
+        }
+    }
+    const members = conn.profileMetadata?.participants || []
+    for (const member of members) connect(participantIds(member, conn))
+    // Alias del autor verificados durante esta misma ejecución.
+    for (const [id, refs] of conn.profileAliases || []) connect(idsUnicos(id, [...refs]))
 
+    const groups = new Map()
+    const group = id => {
+        const k = root(id)
+        if (!groups.has(k)) groups.set(k, { ids: [], rows: [], members: [] })
+        return groups.get(k)
+    }
+    for (const id of parent.keys()) group(id).ids.push(id)
+    for (const [key, row] of Object.entries(perfiles)) {
+        const id = profileId(key)
+        if (id) group(id).rows.push({ id, row })
+    }
+    for (const member of members) {
+        const ids = participantIds(member, conn)
+        if (ids.length) group(ids[0]).members.push(member)
+    }
+
+    const rows = []
+    for (const g of groups.values()) {
+        if (!g.rows.length || !compatibleIds(g.ids) || g.members.length > 1) continue
+        // Cualquier registro privado del mismo usuario protege toda la colección,
+        // aunque ese registro no contenga insignias.
+        if (g.rows.some(({ row }) => privateField(row, 'insignias'))) continue
+        // Misma prioridad de colección que el comando individual.
+        const canonical = g.rows.find(({ id }) => id.endsWith('@s.whatsapp.net')) || g.rows[0]
+        const orden = [canonical, ...g.rows.filter(row => row !== canonical)]
+        const seen = new Set(), list = []
+        for (const { row } of orden) {
+            for (const badge of badgesOf(row)) {
+                const k = clave(badge)
+                if (!k || seen.has(k)) continue
+                seen.add(k)
+                list.push(badge)
+            }
+        }
+        if (!list.length) continue
+        const mention = jidParticipante(g.members[0], conn) ||
+            g.ids.find(id => id.endsWith('@s.whatsapp.net')) ||
+            g.ids.find(id => id.endsWith('@lid'))
+        if (mention) rows.push({ mention, list })
+    }
+    return rows.sort((a, b) => b.list.length - a.list.length ||
+        a.mention.localeCompare(b.mention))
+}
+
+function paginasGlobales(rows) {
+    const pages = []
+    // Reservar espacio para título, resumen, pie y comando siguiente.
+    const cap = CONFIG.maxPagina - 300
+    let page = { lines: [], mentions: new Set(), size: 0 }
+    function append(line) { page.lines.push(line); page.size += line.length + 1 }
+    function flush() {
+        if (page.lines.length) pages.push(page)
+        page = { lines: [], mentions: new Set(), size: 0 }
+    }
+    for (let i = 0; i < rows.length; i++) {
+        const { mention, list } = rows[i]
+        const count = list.length
+        const heading = `*${i + 1}. ${tag(mention)}* · ${count} ${count === 1 ? 'insignia' : 'insignias'}`
+        const badgeLines = list.map(badge => '• ' + textoVisible(badge))
+        const full = heading.length + 2 + badgeLines.reduce((sum, line) => sum + line.length + 1, 0)
+        // Mantener junta una colección si cabe en una sola página.
+        if (page.size && page.size + Math.min(full, cap) > cap) flush()
+        if (page.size) append('')
+        append(heading)
+        page.mentions.add(mention)
+        for (const line of badgeLines) {
+            if (page.size + line.length + 1 > cap) {
+                flush()
+                append(`*${i + 1}. ${tag(mention)}* · continuación`)
+                page.mentions.add(mention)
+            }
+            append(line)
+        }
+    }
+    flush()
+    return pages.length ? pages : [{lines: ['Todavía no hay colecciones visibles.'], mentions: new Set()}]
+}
+
+async function mostrarListado(ctx) {
+    const { m, conn, text, p } = ctx
+    const requested = text ? (/^[1-9]\d*$/.test(text) ? Number(text) : NaN) : 1
+    if (!Number.isSafeInteger(requested)) {
+        return ctx.replyMention(conn, m, `🏅 Usá *${p}listainsignias* o *${p}listainsignias 2* para ver otra página.`)
+    }
+    // Un snapshot nuevo protege las preferencias de privacidad más recientes.
+    const fresh = await ctx.socialIndex()
+    const rows = coleccionesGlobales(ctx, fresh)
+    const pages = paginasGlobales(rows)
+    if (requested > pages.length) {
+        return ctx.replyMention(conn, m, `🏅 Hay ${pages.length} ${pages.length === 1 ? 'página disponible' : 'páginas disponibles'}.`)
+    }
+    const part = pages[requested - 1]
+    const total = rows.reduce((n, row) => n + row.list.length, 0)
+    const lines = [
+        '🏅 *INSIGNIAS DE LA COMUNIDAD*',
+        '',
+        `👥 Personas: *${rows.length}* · Insignias: *${total}*`,
+        '━━━━━━━━━━━━━━━━━━',
+        '',
+        ...part.lines,
+        '',
+        '━━━━━━━━━━━━━━━━━━',
+        ...(pages.length > 1 ? [`Página ${requested}/${pages.length}`, ...(requested < pages.length ? [`Siguiente: *${p}listainsignias ${requested + 1}*`] : [])] : [])
+    ]
+    // Ya se eligieron los JID exactos usando metadatos o aliases verificados.
+    // No intentar convertir LID a PN ni volver a resolver cada mención.
+    return conn.sendMessage(m.chat, { text: lines.join('\n'), mentions: [...part.mentions] }, { quoted: m })
+}
+
+// ────────────────────────────────────────────────────────────
+// COMANDOS
+// ────────────────────────────────────────────────────────────
+
+async function ejecutarInsignias(ctx) {
+    const { m, extra, conn, cmd, text, p, perfiles, selected, target,
+        PERFIL_FILE, ownerAllowed, replyMention, badgesOf, saveJSON } = ctx
+
+    const reply = message => replyMention(conn, m, message)
+    if (MUTATIONS.has(cmd) && !ownerAllowed(m, conn, extra)) {
+        return reply('🔒 Solo los dueños pueden administrar insignias.')
+    }
+
+    if (cmd === 'listainsignias') {
+        if (!ownerAllowed(m, conn, extra)) return reply('🔒 Solo los dueños pueden consultar la lista global de insignias.')
+        return mostrarListado(ctx)
+    }
+
+    if (cmd === 'clearinsignias') {
+        if (String(text).trim().toLowerCase() !== 'confirmar') {
+            return reply(`⚠️ *Limpiar insignias*\n\nSe eliminarán todas las insignias registradas. Los perfiles y demás datos quedarán intactos.\n\nConfirmá con *${p}clearinsignias confirmar*.`)
+        }
+
+        let total = 0
+        let afectados = 0
+        for (const profile of Object.values(perfiles)) {
+            if (!profile || typeof profile !== 'object' || Array.isArray(profile)) continue
+            const list = badgesOf(profile)
+            if (!list.length) continue
+            total += list.length
+            afectados++
+            profile.insignias = []
+        }
+        if (!total) return reply('🏅 No hay insignias para eliminar.')
+        await saveJSON(PERFIL_FILE, perfiles)
+        return reply(`🧹 *Insignias eliminadas*\n\n🏅 Total: ${total}\n👥 Registros actualizados: ${afectados}\n\n_Los demás datos permanecen intactos._`)
+    }
+
+    if (MUTATIONS.has(cmd) && !selected) {
+        const example = cmd === 'otorgar' ? '🏆 Mejor administrador' : '1'
+        return reply(`👤 Mencioná a una persona o citá su mensaje.\n\n*${p}${cmd} @usuario ${example}*\nO citá su mensaje y escribí *${p}${cmd} ${example}*.`)
+    }
+
+    const who = selected || target
+    if (!who) return reply('❕ No pude identificar a la persona.')
+    const collection = coleccion(ctx, perfiles, who)
+    const { ids, list } = collection
+    if (mencionesExplicitas(m).some(jid => !ids.has(jid))) {
+        return reply('⚠️ Elegí una sola persona. No se modificó ninguna insignia.')
+    }
+    const content = retirarMencion(text, ids)
+    if (cmd === 'insignias') {
+        if (content) return reply(`🏅 Consultá con *${p}insignias*, mencioná a alguien o citá su mensaje.`)
+        if (ocultas(ctx, perfiles, who)) {
+            return reply('🔒 *Insignias privadas*\n\nEsta persona eligió mantenerlas en privado.')
+        }
+        return mostrar(ctx, who, { title: '🏅 Insignias' })
+    }
+
+    const privada = ocultas(ctx, perfiles, who)
+
+    if (cmd === 'otorgar') {
+        const letras = [...segmenter.segment(content)].length
+        if (!content || !/[\p{L}\p{N}\p{S}\p{P}]/u.test(content) ||
+            letras > CONFIG.maxCaracteres || Buffer.byteLength(content, 'utf8') > CONFIG.maxBytes) {
+            return reply(`🏅 Escribí el nombre de la insignia (hasta ${CONFIG.maxCaracteres} caracteres visibles).\n\nEjemplo: *${p}otorgar 🏆 Mejor administrador @usuario*.`)
+        }
+        if (/@\d{5,}/.test(content)) {
+            return reply('⚠️ Hay una mención que no pude verificar. Citá o mencioná solo a la persona elegida.')
+        }
+        if (list.some(badge => clave(badge) === clave(content))) {
+            return reply(privada ? 'ℹ️ No se agregó otra insignia.' : '🏅 Esta persona ya tiene esa insignia.')
+        }
+        if (list.length >= CONFIG.maxInsignias) {
+            return reply(privada ? 'ℹ️ No se agregó otra insignia.' : `🏅 Esta colección alcanzó el máximo de ${CONFIG.maxInsignias} insignias.`)
+        }
+
+        list.push(content)
+        guardarColeccion(ctx, perfiles, collection, who)
+        await saveJSON(PERFIL_FILE, perfiles)
+        return mostrar(ctx, who, {
+            title: '✨ Insignia otorgada',
+            change: `+ ${textoVisible(content)}`,
+            privada,
+            action: true
+        })
+    }
+
+    if (cmd === 'quitar') {
+        // Nunca interpretar 1e1, +1, decimales o números de teléfono como índices.
+        const number = /^[1-9]\d*$/.test(content) ? Number(content) : NaN
+        if (!Number.isSafeInteger(number) || number > list.length) {
+            if (privada) return reply('🔒 Indicá un número de insignia válido. La colección es privada.')
+            if (!list.length) return reply('🏅 Esta persona todavía no tiene insignias.')
+            return mostrar(ctx, who, {
+                title: '🗑️ Elegí una insignia',
+                change: `Usá *${p}quitar número* citando o mencionando a la persona.`
+            })
+        }
+        const [removed] = list.splice(number - 1, 1)
+        guardarColeccion(ctx, perfiles, collection, who)
+        await saveJSON(PERFIL_FILE, perfiles)
+        return mostrar(ctx, who, {
+            title: '🗑️ Insignia retirada',
+            change: `− ${textoVisible(removed)}`,
+            privada,
+            action: true
+        })
+    }
+}
+
+
+
+// ============================================================
+// NÚCLEO COMPARTIDO — misma clave y mutex que Perfil Ultra V4.1
+// ============================================================
+const PROFILE_KEY = Symbol.for('whatsapp-bot.perfil.v36.runtime')
+function profileRuntime() {
+    if (!globalThis[PROFILE_KEY]) globalThis[PROFILE_KEY] = {
+        processing:new Set(), queue:new PQueue({concurrency:3}),
+        mutationMutex:new Mutex(), identityCaches:new WeakMap(), pendingWrites:0
+    }
+    const shared=globalThis[PROFILE_KEY]
+    if (!shared.mutationMutex?.runExclusive) throw Error('Mutex del perfil no disponible')
+    if (!Number.isSafeInteger(shared.pendingWrites)) shared.pendingWrites=0
+    return shared
+}
+const KEY=Symbol.for('whatsapp-bot.insignias.direct.v21')
+const runtime=globalThis[KEY] || (globalThis[KEY]={
+    queue:new PQueue({concurrency:3}), mapping:new WeakMap(),
+    messages:new LRUCache({max:10000,ttl:600000})
+})
+const DIR='./database'
+const PERFIL_FILE=path.join(DIR,'perfiles.json')
+const PRIVATE_FIELDS=['foto','bio','edad','genero','cumple','relaciones','insignias','juegos','registro']
+const snapshots=new WeakMap()
+const jsonSchema=z.record(z.string(),z.unknown())
+
+async function asegurarBase() {
+    await fs.promises.mkdir(DIR,{recursive:true})
+    try {
+        await fs.promises.access(PERFIL_FILE)
+    } catch(e) {
+        if(e.code!=='ENOENT')throw e
+        try { await fs.promises.writeFile(PERFIL_FILE,'{}',{encoding:'utf8',mode:0o600,flag:'wx'}) }
+        catch(error){if(error.code!=='EEXIST')throw error}
+    }
+}
 function parseDatabase(raw, file) {
     const data = JSON.parse(raw)
     if (!jsonSchema.safeParse(data).success) throw new Error('JSON inválido: ' + file)
@@ -129,15 +638,6 @@ function parseDatabase(raw, file) {
 
 async function loadJSON(file) {
     return parseDatabase(await fs.promises.readFile(file, 'utf8'), file)
-}
-
-function readRelationship(file, read, fallback, conn) {
-    try {
-        return read(conn.socialData.get(file) || {})
-    } catch (error) {
-        logError('base externa', error)
-        return fallback
-    }
 }
 
 async function saveJSON(file, data) {
@@ -172,10 +672,6 @@ function stamp(profile) {
     return profile
 }
 
-// ============================================================
-// ⏳ TIMEOUT
-// ============================================================
-
 function timed(fn, ms = 3000) {
 
     let timer
@@ -202,10 +698,6 @@ function timed(fn, ms = 3000) {
         clearTimeout(timer)
     })
 }
-
-// ============================================================
-// 👤 IDENTIFICADORES PN / LID
-// ============================================================
 
 function normalizeJid(value, conn) {
 
@@ -296,99 +788,10 @@ function tag(user) {
 }
 
 function senderId(m, conn) {
-    return normalizeJid(m.key?.participant, conn) ||
+    return conn.verifiedSender || normalizeJid(m.key?.participant, conn) ||
         normalizeJid(m.sender, conn)
 }
 
-function targetContexts(m) {
-    let contenido = m.message || {}
-    for (let i = 0; i < 5; i++) {
-        const interno =
-            contenido.ephemeralMessage?.message ||
-            contenido.viewOnceMessage?.message ||
-            contenido.viewOnceMessageV2?.message ||
-            contenido.viewOnceMessageV2Extension?.message ||
-            contenido.documentWithCaptionMessage?.message
-        if (!interno) break
-        contenido = interno
-    }
-    const contexts = [
-        m.msg?.contextInfo,
-        contenido.extendedTextMessage?.contextInfo,
-        contenido.imageMessage?.contextInfo,
-        contenido.videoMessage?.contextInfo,
-        contenido.documentMessage?.contextInfo,
-        m.contextInfo
-    ].filter(Boolean)
-
-    return contexts
-}
-
-function mentionedUsers(m, conn) {
-    const contexts = targetContexts(m)
-    const mentions = [
-        ...(Array.isArray(m.mentionedJid) ? m.mentionedJid : []),
-        ...(Array.isArray(m.mentions) ? m.mentions : []),
-        ...contexts.flatMap(ctx =>
-            Array.isArray(ctx.mentionedJid) ? ctx.mentionedJid : [])
-    ].map(id => normalizeJid(id, conn)).filter(Boolean)
-
-    return mentions
-}
-
-// El serializer puede cambiar el dominio de un LID. Solo vincular
-// identificadores alternativos cuando la fuente declara esa relación.
-function quotedIds(m, conn) {
-    const quoted = targetContexts(m).find(ctx => ctx.quotedMessage || ctx.stanzaId)
-    const normalized = v => normalizeJid(v, conn)
-    const chat = String(m.chat || m.key?.remoteJid || '')
-    const quoteChat = quoted?.remoteJid || m.quoted?.key?.remoteJid || m.quoted?.chat
-    if (quoteChat && String(quoteChat) !== chat) return []
-    const quotedId = m.quoted?.key?.id || m.quoted?.id
-    if (quoted?.stanzaId && quotedId && quoted.stanzaId !== quotedId) return []
-    const primary = normalized(quoted?.participant) ||
-        normalized(m.quoted?.key?.participant) || normalized(m.quoted?.sender)
-    if (!primary) return []
-    const refs = [primary]
-    if (normalized(quoted?.participant) === primary) refs.push(normalized(quoted?.participantAlt))
-    if (normalized(m.quoted?.key?.participant) === primary) refs.push(normalized(m.quoted?.key?.participantAlt))
-    if (normalized(m.quoted?.sender) === primary) refs.push(normalized(m.quoted?.senderAlt))
-    return [...new Set(refs.filter(Boolean))]
-}
-
-function getTarget(m, conn) {
-    return mentionedUsers(m, conn)[0] || quotedIds(m, conn)[0] || null
-}
-
-function participantIds(p, conn) {
-    if (!p) return []
-    const lid = /^\d+$/.test(String(p.lid || ''))
-        ? String(p.lid) + '@lid'
-        : p.lid
-    return [...new Set([
-        p.id,
-        p.jid,
-        lid,
-        p.phoneNumber,
-        p.pn
-    ].map(v => normalizeJid(v, conn)).filter(Boolean))]
-}
-
-function compatibleIds(ids) {
-    const list = [...new Set(ids)]
-    return list.filter(id => id.endsWith('@lid')).length <= 1 &&
-        list.filter(id => id.endsWith('@s.whatsapp.net')).length <= 1
-}
-
-// ============================================================
-// 🔗 RESOLUCIÓN DE IDENTIDADES
-// ============================================================
-
-// ============================================================
-// 🔗 SOCIAL SYNC — ALIASES COMPARTIDOS DE SOLO LECTURA
-// Cada plugin conserva su JSON y sólo escribe sus propios datos.
-// Jamás se vinculan dos dominios por coincidencia de dígitos.
-// ============================================================
 async function socialIndex() {
   const graph = new Map()
   const normalize = value => {
@@ -435,152 +838,6 @@ async function socialIndex() {
   return { expand, data: dataByFile }
 }
 
-async function identityContext(raw, m, extra) {
-
-    const conn = Object.create(raw)
-
-    for (const method of [
-        'decodeJid',
-        'sendMessage',
-        'profilePictureUrl',
-        'getName'
-    ]) {
-
-        if (typeof raw[method] === 'function') {
-
-            Object.defineProperty(conn, method, {
-                value: raw[method].bind(raw)
-            })
-        }
-    }
-
-    const groups = new Map()
-
-    conn.profileAliases = groups
-    const social = await socialIndex()
-    conn.socialExpand = social.expand
-    conn.socialData = social.data
-
-    function link(values) {
-
-        const ids = new Set(
-            values
-                .map(v => normalizeJid(v, conn))
-                .filter(Boolean)
-        )
-
-        for (const id of ids) {
-
-            for (const other of groups.get(id) || []) {
-
-                ids.add(other)
-            }
-        }
-
-        if (!compatibleIds([...ids])) {
-            throw new Error('Identidades PN/LID contradictorias')
-        }
-
-        for (const id of ids) {
-            groups.set(id, ids)
-        }
-    }
-
-    const primary = senderId(m, conn)
-    const senderRefs = [primary, m.key?.participantAlt]
-    if (normalizeJid(m.sender, conn) === primary) senderRefs.push(m.senderAlt)
-    if (primary) link(senderRefs)
-    if (!mentionedUsers(m, conn).length) link(quotedIds(m, conn))
-
-    const ids = [...new Set([
-        primary,
-        getTarget(m, conn)
-    ].filter(Boolean))]
-
-    const mapping =
-        raw.signalRepository &&
-        raw.signalRepository.lidMapping
-
-    const metadataPromise = m.isGroup
-
-        ? extra.groupMetadata &&
-          Array.isArray(extra.groupMetadata.participants)
-
-            ? Promise.resolve(extra.groupMetadata)
-
-            : typeof raw.groupMetadata === 'function'
-
-                ? timed(
-                    () => raw.groupMetadata(m.chat),
-                    3000
-                )
-
-                : Promise.resolve(null)
-
-        : Promise.resolve(null)
-
-    const [metadata] = await Promise.all([
-
-        metadataPromise,
-
-        Promise.all(ids.map(async id => {
-
-            const method = id.endsWith('@lid')
-                ? 'getPNForLID'
-                : 'getLIDForPN'
-
-            const cache = mappingCache(raw)
-            let alt = cache.get(id)
-            if (!alt && typeof mapping?.[method] === 'function') {
-                const resolved = await timed(
-                    () => mapping[method](id),
-                    1500
-                )
-                const domain = id.endsWith('@lid') ? 's.whatsapp.net' : 'lid'
-                const value = typeof resolved === 'string' && /^\d+$/.test(resolved)
-                    ? resolved + '@' + domain : resolved
-                alt = normalizeJid(value, conn)
-
-                // Solo almacenar correspondencias entre dominios distintos.
-                if (alt && alt.split('@')[1] !== id.split('@')[1]) {
-                    cache.set(id, alt)
-                    cache.set(alt, id)
-                } else {
-                    alt = null
-                }
-            }
-            link([id, alt])
-        }))
-    ])
-
-    for (
-        const member of
-        metadata && metadata.participants || []
-    ) {
-
-        if (member) {
-            const refs = participantIds(member, conn)
-            try {
-                link(refs)
-            } catch (error) {
-                // Una inconsistencia ajena no debe inutilizar todos los perfiles.
-                if (refs.some(v => ids.some(id => sameUser(id, v, conn)))) throw error
-                logger.warn('Participante con identidad contradictoria; se omitió')
-            }
-        }
-    }
-
-    conn.profileMetadata = metadata
-
-    Object.defineProperty(conn, 'groupMetadata', {
-        value: async () => metadata || {
-            participants: []
-        }
-    })
-
-    return conn
-}
-
 function aliases(id, conn) {
 
     const normalized = normalizeJid(id, conn)
@@ -613,82 +870,12 @@ function mentionId(id, conn) {
     return member
 
         ? normalizeJid(
-            member.id || member.jid || member.lid,
+            jidParticipante(member, conn),
             conn
         ) || id
 
         : normalizeJid(id, conn)
 }
-
-// ============================================================
-// 📝 NOMBRE DEL USUARIO
-// ============================================================
-
-function profileName(id, m, conn) {
-
-    const members =
-        conn.profileMetadata &&
-        conn.profileMetadata.participants || []
-
-    const member = members.find(p =>
-
-        participantIds(p, conn).some(v =>
-            sameUser(v, id, conn)
-        )
-    )
-
-    const contactNames = aliases(id, conn).map(v => {
-
-        const c = conn.contacts && conn.contacts[v]
-
-        return c && (
-            c.notify ||
-            c.name ||
-            c.verifiedName
-        )
-    })
-
-    const names = [
-
-        sameUser(id, senderId(m, conn), conn)
-            ? m.pushName
-            : '',
-
-        member && (
-            member.notify ||
-            member.name
-        ),
-
-        ...contactNames
-    ]
-
-    const valid = s =>
-
-        typeof s === 'string' &&
-        s.trim() &&
-        !/^\+?[\d\s-]+$/.test(s) &&
-        !/@(?:lid|s\.whatsapp\.net)/i.test(s)
-
-    return timed(async () => {
-
-        const found =
-            names.find(valid) ||
-            (
-                typeof conn.getName === 'function'
-                    ? await conn.getName(id)
-                    : ''
-            )
-
-        return valid(found)
-            ? found.trim()
-            : 'Usuario'
-
-    }, 1500).then(v => v || 'Usuario')
-}
-
-// ============================================================
-// 👑 OWNERS Y PERMISOS
-// ============================================================
 
 function ownerAllowed(m, conn, extra) {
 
@@ -713,304 +900,6 @@ function ownerAllowed(m, conn, extra) {
         return sameUser(value, senderId(m, conn), conn)
     })
 }
-
-async function roleOf(m, conn, target, extra) {
-
-    const owners = Array.isArray(global.owner)
-        ? global.owner
-        : []
-
-    const owner = owners.some(value => {
-
-        const user = Array.isArray(value)
-            ? value[0]
-            : value
-
-        return sameUser(user, target, conn)
-    })
-
-    if (
-        owner ||
-        (
-            sameUser(target, senderId(m, conn), conn) &&
-            ownerAllowed(m, conn, extra)
-        )
-    ) {
-        return '👑 Owner del bot'
-    }
-
-    if (!m.isGroup) {
-        return '👤 Usuario'
-    }
-
-    try {
-
-        const metadata = await conn.groupMetadata(m.chat)
-
-        const participant = metadata.participants.find(p =>
-
-            participantIds(p, conn).some(user =>
-                sameUser(user, target, conn)
-            )
-        )
-
-        if (
-            participant &&
-            participant.admin === 'superadmin'
-        ) {
-            return '🛡️ Creador del grupo'
-        }
-
-        if (participant && (participant.admin === 'admin' || participant.isAdmin === true || participant.isSuperAdmin === true)) {
-
-            return '🛡️ Administrador'
-        }
-
-    } catch {}
-
-    return '👤 Usuario'
-}
-
-// ============================================================
-// 📅 FECHAS — HORARIO URUGUAY
-// ============================================================
-
-function getDateParts(value) {
-
-    if (!value) return null
-
-    const match = String(value).match(
-        /^(\d{4})-(\d{2})-(\d{2})$/
-    )
-
-    if (!match) return null
-
-    const y = Number(match[1])
-    const m = Number(match[2])
-    const d = Number(match[3])
-
-    const date = new Date(Date.UTC(y, m - 1, d))
-
-    if (
-        date.getUTCFullYear() !== y ||
-        date.getUTCMonth() !== m - 1 ||
-        date.getUTCDate() !== d
-    ) {
-        return null
-    }
-
-    return { y, m, d }
-}
-
-function todayUY() {
-
-    const fields = new Intl.DateTimeFormat(
-        'en-US',
-        {
-            timeZone: 'America/Montevideo',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-        }
-    ).formatToParts(new Date())
-
-    const result = {}
-
-    for (const field of fields) {
-
-        result[field.type] = field.value
-    }
-
-    return {
-        y: Number(result.year),
-        m: Number(result.month),
-        d: Number(result.day)
-    }
-}
-
-function parseBirth(value) {
-
-    const match = String(value || '')
-        .trim()
-        .match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
-
-    if (!match) return null
-
-    const d = Number(match[1])
-    const m = Number(match[2])
-    const y = Number(match[3])
-
-    const now = todayUY()
-
-    if (y < 1900 || y > now.y) {
-        return null
-    }
-
-    const iso =
-        String(y).padStart(4, '0') + '-' +
-        String(m).padStart(2, '0') + '-' +
-        String(d).padStart(2, '0')
-
-    const today =
-        `${now.y}-` +
-        `${String(now.m).padStart(2, '0')}-` +
-        `${String(now.d).padStart(2, '0')}`
-
-    return getDateParts(iso) && iso <= today
-        ? iso
-        : null
-}
-
-function formatDate(value) {
-
-    const parts = getDateParts(value)
-
-    if (parts) {
-
-        return (
-            String(parts.d).padStart(2, '0') + '/' +
-            String(parts.m).padStart(2, '0') + '/' +
-            parts.y
-        )
-    }
-
-    if (!value) return 'No registrada'
-
-    if (typeof value === 'string' && /^\d{11,}$/.test(value)) value = Number(value)
-    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return 'No registrada'
-    const date = new Date(value)
-
-    if (isNaN(date.getTime())) {
-        return 'No registrada'
-    }
-
-    return date.toLocaleDateString('es-UY', {
-        timeZone: 'America/Montevideo'
-    })
-}
-
-function ageOf(value) {
-
-    const birth = getDateParts(value)
-
-    if (!birth) return null
-
-    const now = todayUY()
-
-    let age = now.y - birth.y
-
-    if (
-        now.m < birth.m ||
-        (
-            now.m === birth.m &&
-            now.d < birth.d
-        )
-    ) {
-        age--
-    }
-
-    return age >= 0 ? age : null
-}
-
-function birthdayIn(value) {
-
-    const birth = getDateParts(value)
-
-    if (!birth) return null
-
-    const now = todayUY()
-
-    const today = Date.UTC(
-        now.y,
-        now.m - 1,
-        now.d
-    )
-
-    for (let year = now.y; year <= now.y + 8; year++) {
-
-        const next = Date.UTC(
-            year,
-            birth.m - 1,
-            birth.d
-        )
-
-        const date = new Date(next)
-
-        if (
-            date.getUTCMonth() === birth.m - 1 &&
-            date.getUTCDate() === birth.d &&
-            next >= today
-        ) {
-
-            return Math.round(
-                (next - today) / 86400000
-            )
-        }
-    }
-
-    return null
-}
-
-function daysSince(value) {
-
-    if (!value) return 0
-
-    const date = new Date(value)
-
-    if (isNaN(date.getTime())) return 0
-
-    return Math.max(
-        0,
-        Math.floor(
-            (Date.now() - date.getTime()) / 86400000
-        )
-    )
-}
-
-// ============================================================
-// ♑ SIGNOS DEL ZODIACO
-// ============================================================
-
-function zodiac(value) {
-
-    const birth = getDateParts(value)
-
-    if (!birth) {
-        return '❔ Desconocido'
-    }
-
-    const signs = [
-        '♑ Capricornio',
-        '♒ Acuario',
-        '♓ Piscis',
-        '♈ Aries',
-        '♉ Tauro',
-        '♊ Géminis',
-        '♋ Cáncer',
-        '♌ Leo',
-        '♍ Virgo',
-        '♎ Libra',
-        '♏ Escorpio',
-        '♐ Sagitario'
-    ]
-
-    const limits = [
-        19, 18, 20, 19, 20, 20,
-        22, 22, 22, 22, 21, 21
-    ]
-
-    return birth.d <= limits[birth.m - 1]
-        ? signs[birth.m - 1]
-        : signs[birth.m % 12]
-}
-
-// ============================================================
-// 🔐 PRIVACIDAD ULTRA V2.2
-// ============================================================
-
-// IMPORTANTE:
-// No existe excepción para el titular,
-// administradores ni owners.
 
 function privateField(profile, field) {
 
@@ -1111,32 +1000,6 @@ function effectivePrivacy(data, id, conn) {
     return result
 }
 
-function privacyProfile(data, id, conn) {
-
-    return {
-        privacidad: effectivePrivacy(data, id, conn)
-    }
-}
-
-// Verificar nuevamente antes de enviar el perfil.
-
-function privacyStillCurrent(id, conn, snapshot, current) {
-
-    const latest = effectivePrivacy(
-        current,
-        id,
-        conn
-    )
-
-    return PRIVATE_FIELDS.every(field =>
-        latest[field] === snapshot[field]
-    )
-}
-
-// ============================================================
-// 🏅 INSIGNIAS
-// ============================================================
-
 function badgesOf(profile) {
 
     if (
@@ -1151,1613 +1014,6 @@ function badgesOf(profile) {
         .filter(Boolean)
 }
 
-function formatBadges(list) {
-
-    if (!list.length) {
-
-        return 'Sin insignias'
-    }
-
-    return list.map((value, index) =>
-        (index + 1) + '. ' + value
-    ).join('\n')
-}
-
-// ============================================================
-// ❤️ PAREJAS
-// ============================================================
-
-function partnerJid(value, conn) {
-
-    if (typeof value === 'string') {
-
-        return normalizeJid(value, conn)
-    }
-
-    if (!value || typeof value !== 'object') {
-        return null
-    }
-
-    return normalizeJid(
-        value.jid ||
-        value.id ||
-        value.user ||
-        value.numero ||
-        value.number ||
-        value.phone ||
-        value.pareja ||
-        value.partner ||
-        value.partnerJid,
-        conn
-    )
-}
-
-function getPartner(db, target, conn) {
-    const targetIds = brotherRefs([target], conn)
-    const related = (ids, ref) => brotherRefs([ref], conn).some(id => ids.includes(id))
-    const getRef = row => row && partnerJid(
-        row.pareja || row.partner || row.partnerJid || row.parejaJid, conn
-    )
-    const records = Object.entries(db).filter(([k, row]) =>
-        normalizeJid(k, conn) && row && typeof row === 'object' && !Array.isArray(row))
-    const find = (ids) => records.filter(([k,row]) => {
-        const refs = [k,...(Array.isArray(row.aliases)?row.aliases:[])]
-        try { return brotherRefs(refs,conn).some(x=>ids.includes(x)) }
-        catch(e) {
-            if(refs.map(x=>normalizeJid(x,conn)).some(x=>ids.includes(x)))throw e
-            return false
-        }
-    })
-    const rows = find(targetIds)
-    const active = rows.filter(([, row]) => getRef(row))
-    if (rows.length > 1 || active.length > 1) return { conflict: true }
-    if (!active.length) {
-        // No presentar como activa una referencia unilateral que pueda estar vencida.
-        return records.some(([k,row])=>{
-            try{return !related(targetIds,k)&&related(targetIds,getRef(row))}
-            catch{return false}
-        }) ? {conflict:true}:null
-    }
-    const [key, row] = active[0]
-    const selfIds = brotherRefs([targetIds, key, Array.isArray(row.aliases) ? row.aliases : []], conn)
-    const ref = getRef(row)
-    if (!compatibleIds(selfIds) || related(selfIds, ref) ||
-        String(row.estado || '').toLowerCase() === 'soltero') return { conflict: true }
-    const others = find(brotherRefs([ref], conn))
-    if (others.length !== 1 || !getRef(others[0][1]) || !related(selfIds, getRef(others[0][1])) ||
-        String(others[0][1].estado || '').toLowerCase() === 'soltero') return { conflict: true }
-    const otherIds = brotherRefs([ref, others[0][0], Array.isArray(others[0][1].aliases) ? others[0][1].aliases : []], conn)
-    if (!compatibleIds(otherIds) || otherIds.some(id => selfIds.includes(id))) return { conflict: true }
-    const other = others[0][1]
-    const shared = (field, rows = [row, other]) => sharedCounter(rows, field)
-    const dates = [row.ultimaActividadDia, other.ultimaActividadDia]
-        .filter(v => typeof v === 'string' && getDateParts(v)).sort()
-    const last = dates.at(-1)
-    const today = todayUY()
-    const lastParts = getDateParts(last)
-    const diff = lastParts ? (Date.UTC(today.y,today.m-1,today.d)-Date.UTC(lastParts.y,lastParts.m-1,lastParts.d))/86400000 : null
-    const member=(conn.profileMetadata?.participants||[]).find(p=>participantIds(p,conn).some(x=>otherIds.includes(x)))
-    return Object.assign({}, row, {
-        parejaJid: normalizeJid(member?.id||member?.jid,conn) || mentionId(others[0][0],conn) || ref,
-        estado: String(row.estado||'').toLowerCase()==='casados'||String(other.estado||'').toLowerCase()==='casados'||
-            brotherDate(row.matrimonioFecha)!==null||brotherDate(other.matrimonioFecha)!==null?'casados':row.estado,
-        relacionFecha: brotherDate(row.relacionFecha)||brotherDate(other.relacionFecha),
-        matrimonioFecha: brotherDate(row.matrimonioFecha)||brotherDate(other.matrimonioFecha),
-        amor: shared('amor'),
-        interaccionesPareja: shared('interaccionesPareja'),
-        rachaPareja: currentStreak([row, other], 'rachaPareja', last, diff),
-        mejorRachaPareja: (() => {
-            const best = [shared('mejorRachaPareja'), shared('rachaPareja')].filter(v => v !== null)
-            return best.length ? Math.max(...best) : null
-        })()
-    })
-}
-
-function loveRank(value) {
-    const n=brotherCounter(value)
-    if(n===null)return ''
-    if(n>=10000)return '🌌 Unión trascendental'
-    if(n>=5000)return '♾️ Amor eterno'
-    if(n>=2500)return '👑 Pareja legendaria'
-    if(n>=1000)return '🔥 Almas gemelas'
-    if(n>=500)return '💎 Amor inquebrantable'
-    if(n>=250)return '❤️ Amor verdadero'
-    if(n>=100)return '💕 Corazones unidos'
-    return '💌 Recién enamorados'
-}
-
-function relationshipStatus(value) {
-
-    const states = {
-        novios: '❤️ En pareja',
-        casados: '💍 Casados',
-        prometidos: '💎 Comprometidos',
-        comprometidos: '💎 Comprometidos',
-        enamorados: '💖 Enamorados',
-        pareja: '❤️ En pareja'
-    }
-
-    const state = String(value || '')
-        .toLowerCase()
-        .trim()
-
-    return own(states, state)
-        ? states[state]
-        : '❤️ En pareja'
-}
-
-// ============================================================
-// 🤝 HERMANDAD
-// ============================================================
-
-// Los contadores de hermanos.js son personales, no por cada vínculo.
-// Las versiones antiguas también pueden guardar un único "hermano".
-// Esta lectura no migra, reinicia ni escribe hermanos.json.
-
-function brotherCounter(value) {
-    if (value === null || value === undefined || (typeof value === 'string' && !value.trim()) ||
-        (typeof value !== 'number' && typeof value !== 'string')) return null
-    const n = Number(value)
-    return Number.isSafeInteger(n) && n >= 0 ? n : null
-}
-
-function sharedCounter(rows, field) {
-    const values = []
-    for (const row of rows) {
-        if (row[field] === undefined || row[field] === null) continue
-        const count = brotherCounter(row[field])
-        if (count === null) return null
-        values.push(count)
-    }
-    return values.length ? Math.max(...values) : null
-}
-
-function currentStreak(rows, field, last, diff) {
-    if (sharedCounter(rows, field) === null) return null
-    if (!last || diff === null || diff > 1 || diff < 0) return 0
-    return sharedCounter(rows.filter(r => r.ultimaActividadDia === last), field)
-}
-
-function brotherDate(value) {
-    if (value === null || value === undefined || value === '') return null
-    // hermanos.js guarda Date.now() (milisegundos); admitir cadenas numéricas.
-    if (typeof value === 'string' && /^\d{11,}$/.test(value)) {
-        value = Number(value)
-    }
-    if (typeof value !== 'number' && typeof value !== 'string') return null
-    if (typeof value === 'number' && value <= 0) return null
-    const time = new Date(value).getTime()
-    return Number.isFinite(time) && time <= Date.now() && time > 0 ? value : null
-}
-
-function brotherRefs(values, conn) {
-    return [...new Set(values.flat().flatMap(value => {
-        const jid = normalizeJid(value, conn)
-        return jid ? (conn.socialExpand ? conn.socialExpand(aliases(jid,conn)) : aliases(jid,conn)) : []
-    }))]
-}
-
-// Resolver solamente relaciones PN/LID respaldadas por metadata o aliases
-// guardados por el propio sistema de hermandad. Nunca unir por dígitos.
-function brotherRecord(db, target, conn) {
-    const ids = new Set(brotherRefs([target], conn))
-    if (!ids.size) return { record: null, ids: [], conflict: false }
-    const matches = new Set()
-    const rows = Object.entries(db).flatMap(([key, value]) => {
-        if (!normalizeJid(key, conn) || !value ||
-            typeof value !== 'object' || Array.isArray(value)) return []
-        const refs = [key, ...(Array.isArray(value.aliases) ? value.aliases : [])]
-        const raw = refs.map(x=>normalizeJid(x,conn)).filter(Boolean)
-        try { return [{key,value,ids:brotherRefs(refs,conn)}] }
-        catch(e) {
-            if (raw.some(x=>ids.has(x))) throw e
-            return [] // conflicto ajeno: no invalida el perfil consultado.
-        }
-    })
-
-    let changed = true
-    while (changed) {
-        changed = false
-        for (const row of rows) {
-            if (matches.has(row.key) || !row.ids.some(id => ids.has(id))) continue
-            const union = [...new Set([...ids, ...row.ids])]
-            if (!compatibleIds(union)) {
-                return { record: null, ids: [...ids], conflict: true }
-            }
-
-            matches.add(row.key)
-            if (matches.size > 1) {
-                // Igual que hermanos.js: no fusionar registros duplicados.
-                return { record: null, ids: [...ids], conflict: true }
-            }
-            for (const id of union) ids.add(id)
-            changed = true
-        }
-    }
-
-    const key = [...matches][0]
-    return {
-        record: key ? db[key] : null,
-        ids: [...ids],
-        conflict: false
-    }
-}
-
-function getBrotherStats(db, target, conn, isPrivate = () => false) {
-    const found = brotherRecord(db, target, conn)
-    const result = {
-        brothers: [], total: 0, privados: 0, nivel: null, interacciones: null, fecha: null,
-        conflict: found.conflict, unverified: 0
-    }
-    const record = found.record
-    if (!record || found.conflict) return result
-
-    result.nivel = brotherCounter(record.nivel)
-    result.interacciones = brotherCounter(record.interacciones)
-    result.fecha = brotherDate(record.hermandadFecha)
-
-    const entries = Array.isArray(record.hermanos)
-        ? record.hermanos
-        : record.hermano ? [record.hermano] : []
-
-    const seen = new Set(found.ids)
-    for (const entry of entries) {
-        const jid = normalizeJid(entry, conn)
-        if (!jid) continue
-
-        const link = brotherRecord(db, jid, conn)
-        // En conflictos, conservar la referencia original sin inferir aliases.
-        const ids = link.conflict ? [jid] : link.ids
-        if (ids.some(id => seen.has(id))) continue
-        for (const id of ids) seen.add(id)
-
-        // Utilizar el JID real del grupo cuando la correspondencia es verificable.
-        const members = conn.profileMetadata?.participants || []
-        const member = members.find(p =>
-            participantIds(p, conn).some(id => ids.includes(id))
-        )
-        const visible = normalizeJid(member?.id || member?.jid, conn) ||
-            normalizeJid(jid, conn)
-        const details = entry && typeof entry === 'object' ? entry : {}
-        const reverse=link.record ? (Array.isArray(link.record.hermanos) ? link.record.hermanos :
-            link.record.hermano ? [link.record.hermano] : []) : []
-        const reciprocal=!link.conflict && reverse.some(ref=>brotherRefs([ref],conn).some(x=>found.ids.includes(x)))
-        if (!reciprocal) { result.unverified++; continue }
-        result.total++
-        if(isPrivate(ids,visible)) { result.privados++; continue }
-        const localRows = (owner, otherIds) => {
-            const entries=owner?.vinculos && typeof owner.vinculos==='object' && !Array.isArray(owner.vinculos)
-                ? Object.entries(owner.vinculos).filter(([id,v])=>v&&typeof v==='object'&&!Array.isArray(v)&&brotherRefs([id],conn).some(x=>otherIds.includes(x)))
-                : []
-            if(entries.length>1)throw new Error('Estadísticas de vínculo duplicadas')
-            return entries.map(([,v])=>v)
-        }
-        const records=reciprocal?[...localRows(record,ids),...localRows(link.record,found.ids)]:[]
-        const maximum = field => sharedCounter(records, field)
-        const dates=records.map(v=>brotherDate(v.desde)).filter(v=>v!==null).sort((a,b)=>new Date(a)-new Date(b))
-        const last=records.map(v=>v.ultimaActividadDia).filter(v=>typeof v==='string'&&getDateParts(v)).sort().at(-1)
-        const dd=getDateParts(last), today=todayUY()
-        const diff=dd?(Date.UTC(today.y,today.m-1,today.d)-Date.UTC(dd.y,dd.m-1,dd.d))/86400000:null
-        const best = [maximum('mejorRacha'), maximum('racha')].filter(v => v !== null)
-        result.brothers.push({
-            jid:visible, ids, reciprocal,
-            nivel:brotherCounter(details.nivel),
-            interacciones:records.length?maximum('interacciones'):brotherCounter(details.interacciones),
-            fecha:dates[0]||brotherDate(details.fecha||details.hermandadFecha),
-            puntos:maximum('puntos'),
-            racha:currentStreak(records, 'racha', last, diff),
-            mejorRacha:best.length ? Math.max(...best) : null
-        })
-    }
-    return result
-}
-
-function brotherRank(level) {
-    if (level === null) return 'Rango no disponible'
-    // Mismos rangos que hermanos.js V2 (Supremos a partir de 300).
-    if (level >= 300) return '👑 Hermanos Supremos'
-    if (level >= 200) return '🔥 Hermanos Legendarios'
-    if (level >= 120) return '💪 Hermanos Fuertes'
-    if (level >= 60) return '🤝 Hermanos Reales'
-    if (level >= 30) return '🙂 Hermanos Cercanos'
-    return '👶 Hermanos Nuevos'
-}
-
-function brotherText(stats, conn) {
-    if (stats.unavailable) return 'No pude consultar los datos de hermandad.'
-    if (stats.conflict) return 'No pude verificar todos los vínculos de hermandad.'
-    const lines = []
-    if (stats.nivel !== null) {
-        lines.push('💪 *Nivel personal:* ' + stats.nivel)
-        lines.push('🏅 *Rango:* ' + brotherRank(stats.nivel))
-    }
-    if (stats.interacciones !== null) {
-        lines.push('🎮 *Interacciones totales:* ' + stats.interacciones)
-    } else if (stats.nivel !== null) {
-        lines.push('🎮 *Interacciones totales:* No registradas')
-    }
-    if (stats.nivel === null && stats.interacciones !== null) {
-        lines.unshift('💪 *Nivel personal:* No registrado')
-    }
-    if (stats.fecha !== null) {
-        lines.push('📅 *Hermandad desde:* ' + formatDate(stats.fecha))
-        lines.push('🕒 *Tiempo:* ' + daysSince(stats.fecha) + ' días')
-    }
-    if (lines.length) lines.push('')
-    if (!stats.brothers.length) {
-        lines.push(stats.privados ? '🔒 Vínculos privados.' : 'No tiene hermanos registrados.')
-    } else {
-        lines.push('👥 *Hermanos registrados:*')
-        stats.brothers.forEach((b, i) => {
-            lines.push(`${i + 1}. 🤝 ${tag(mentionId(b.jid, conn))}`)
-            if (!b.reciprocal) { lines.push('   Vínculo pendiente de verificar'); return }
-            // Compatibilidad con registros antiguos con información por vínculo.
-            if (b.nivel !== null) lines.push('   💪 Nivel del vínculo: ' + b.nivel)
-            if (b.interacciones !== null) lines.push('   🎮 Interacciones del vínculo: ' + b.interacciones)
-            if (b.puntos !== null) lines.push('   ⭐ Puntos del vínculo: ' + b.puntos)
-            if (b.fecha !== null) lines.push('   📅 Desde: ' + formatDate(b.fecha))
-            if (b.racha !== null) lines.push('   🔥 Racha del vínculo: ' + b.racha + ' días')
-            if (b.mejorRacha !== null) lines.push('   🏆 Récord: ' + b.mejorRacha + ' días')
-            if (b.interacciones === null && b.nivel === null) lines.push('   Sin historial por vínculo')
-        })
-        if (stats.nivel === null && stats.interacciones === null &&
-            stats.brothers.every(b => b.nivel === null && b.interacciones === null)) {
-            lines.push('', '📊 Aún no hay nivel e interacciones registrados.')
-        }
-    }
-    if (stats.privados) lines.push('🔒 ' + stats.privados + ' vínculo(s) privado(s)')
-    if (stats.unverified) lines.push('Vínculos sin confirmar: ' + stats.unverified)
-    return lines.join('\n')
-}
-
-function brotherCardDetail(stats) {
-    if (stats.unavailable) return 'Datos no disponibles'
-    if (stats.conflict) return 'Identidad pendiente de revisión'
-    const parts = []
-    if (stats.nivel !== null) parts.push('Nivel: ' + stats.nivel)
-    if (stats.interacciones !== null) parts.push(stats.interacciones + ' interacciones')
-    if (parts.length) return parts.join(' · ')
-    return (stats.total ?? stats.brothers.length) ? 'Nivel no disponible' : 'Sin hermanos registrados'
-}
-
-function brotherSummaryLabel(stats) {
-    return stats.unavailable ? 'No disponible' : stats.conflict ? 'Sin verificar' : (stats.total ?? stats.brothers.length) + '/3'
-}
-
-function brotherCardRank(stats) {
-    if (stats.unavailable || stats.conflict || stats.nivel === null) return ''
-    return brotherRank(stats.nivel).replace(/^\S+\s+/, '')
-}
-
-// ============================================================
-// 🎮 ESTADÍSTICAS DE MINIJUEGOS
-// ============================================================
-
-// Estadísticas de juegos con esquema personal verificado. Sólo lectura.
-const SCORE_GAMES = [
-    ['flagWorld','🌍 Banderas','aciertos'],
-    ['capitalWorld','🏛️ Capitales','aciertos'],
-    ['triviaWorld','🧠 Trivia','aciertos'],
-    ['riddleWorld','🧩 Adivinanzas','aciertos'],
-    ['mayorMenorWorld','🔢 Mayor o menor','aciertos'],
-    ['optionWorld','🎲 Opciones','aciertos'],
-    ['truthDareWorld','🎭 Verdad o reto','desafíos']
-]
-const GAME_ALIASES = [
-    ['bandera','Banderas','bandera banderas flag flags mundialbandera'],
-    ['capital','Capitales','capital capitales mundialcapital'],
-    ['trivia','Trivia','trivia quiz trivias mundialtrivia'],
-    ['adivinanza','Adivinanzas','adivinanza adivinanzas riddle enigma enigmas'],
-    ['mayormenor','Mayor o menor','mayormenor mm mayor menor higherlower higher lower'],
-    ['opcion','Opciones','opcion opción opciones plato varios'],
-    ['ppt','Piedra, papel o tijera','ppt'],
-    ['vor','Verdad o reto','vor verdad reto verdadoreto'],
-    ['aura','Aura','aura aurapro testaura energia energy'],
-    ['pensar','Bola mágica','pensar'],
-    ['pregunta','Preguntas','pregunta preguntar quien quién'],
-    ['fortuna','Fortuna','fortuna galleta galletafortuna fortunacookie'],
-    ['numero','Número mágico','numero número num'],
-    ['consejo','Consejos','consejo consejos sabiduria sabiduría tip'],
-    ['top10','Top 10','top10 top ranking'],
-    ['dance','Baile','dance bailar'],
-    ['match','Match','match macht'],
-    ['enemigos','Rivalidad','enemigos enemigo rival rivales duelo'],
-    ['lindo','Belleza','lindo linda belleza'],
-    ['feo','Feo o fea','feo fea'],
-    ['cornudo','Cornudo o cornuda','cornudo cornuda'],
-    ['fiel','Fidelidad','fiel fidelidad testfiel'],
-    ['infiel','Infidelidad','infiel'],
-    ['zorro','Astucia','zorro zorra astucia'],
-    ['rainbow','Rainbow','gay trolo rainbow'],
-    ['picardia','Picardía','puto puta picardia picardía'],
-    ['brillo','Brillo','brillo']
-]
-const GAME_COMMANDS = new Map()
-const GAME_LABELS = new Map()
-for (const [key,name,commands] of GAME_ALIASES) {
-    GAME_LABELS.set(key,name)
-    for (const command of commands.split(' ')) GAME_COMMANDS.set(command,key)
-}
-const GAME_TAGS = new Set(['game','games','juego','juegos','minijuegos','casino'])
-const GAME_READ_ONLY = /^(?:menu|ayuda|help|ranking|rank|top|perfil|profile|stats|estadisticas|estadísticas|historial|estado|categorias|categorías|jugadores|ronda|puntos|reglas|info|cancelar|salir|pasar|reset|reiniciar)(?:\s|$)/i
-const GAME_ACTIVITY_KEY = 'perfilGameActivityV1'
-const plainGame = v => v && typeof v === 'object' && !Array.isArray(v)
-const gameCount = v => (typeof v === 'number' || typeof v === 'string') &&
-    String(v).trim() !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null
-const plusCount = (a,b) => Math.min(Number.MAX_SAFE_INTEGER,(a || 0)+(b || 0))
-const gameMaximum = (rows,field) => {
-    const n = rows.map(v=>gameCount(v[field])).filter(v=>v!==null)
-    return n.length ? Math.max(...n) : null
-}
-function matchingGameRows(users,ids,conn) {
-    if(!plainGame(users))return []
-    const known=new Set(ids.map(x=>normalizeJid(x,conn)).filter(Boolean))
-    if(!known.size||!compatibleIds([...known]))return []
-    return Object.entries(users).filter(([key,value])=>
-        plainGame(value)&&known.has(normalizeJid(key,conn))).map(([,value])=>value)
-}
-function gameStats(chat,id,conn,knownIds=aliases(id,conn)) {
-    const data=global.db?.data||{}
-    const ids=[...new Set([...knownIds,...aliases(id,conn)].map(x=>normalizeJid(x,conn)).filter(Boolean))]
-    if(!compatibleIds(ids))throw new Error('Identidades de juego contradictorias')
-    const result={points:0,wins:0,challenges:0,streak:0,rows:[],ppt:null,requests:0,activity:[]}
-    for(const [key,label,unit] of SCORE_GAMES) {
-        const matches=matchingGameRows(data[key]?.[chat]?.usuarios,ids,conn)
-        if(!matches.length)continue
-        // Máximo por campo: no sumar copias históricas bajo PN y LID.
-        const row={label,unit,points:gameMaximum(matches,'puntos'),
-            wins:gameMaximum(matches,'victorias'),streak:gameMaximum(matches,'mejorRacha'),
-            losses:gameMaximum(matches,key==='mayorMenorWorld'?'derrotas':'errores')}
-        if([row.points,row.wins,row.streak,row.losses].every(x=>x===null))continue
-        result.rows.push(row)
-        result.points=plusCount(result.points,row.points)
-        if(unit==='desafíos')result.challenges=plusCount(result.challenges,row.wins)
-        else result.wins=plusCount(result.wins,row.wins)
-        result.streak=Math.max(result.streak,row.streak||0)
-    }
-    const ppt=matchingGameRows(data.users,ids,conn).map(x=>x.pptStats).filter(plainGame)
-    if(ppt.length){
-        const fields=['partidas','victorias','derrotas','empates','mejorRacha']
-        const values=Object.fromEntries(fields.map(k=>[k,gameMaximum(ppt,k)]))
-        if(Object.values(values).some(v=>v!==null))result.ppt=values
-    }
-    // Cada nueva solicitud se contabiliza una sola vez. No replicamos alias.
-    const counts=new Map()
-    for(const row of matchingGameRows(data[GAME_ACTIVITY_KEY]?.[chat],ids,conn)){
-        for(const [key,n] of Object.entries(row)){
-            if(!/^[a-z0-9_-]{1,64}$/.test(key)||gameCount(n)===null||!Number(n))continue
-            counts.set(key,plusCount(counts.get(key),Number(n)))
-        }
-    }
-    for(const [key,count] of counts){
-        const label=GAME_LABELS.get(key)||key.replace(/^extra-/,'').replace(/[-_]+/g,' ')
-        result.activity.push({label,count})
-        result.requests=plusCount(result.requests,count)
-    }
-    result.activity.sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'es'))
-    return result
-}
-function formatGameNumber(n){
-    return n===null?'—':Number(n||0).toLocaleString('es-UY')
-}
-function gameDetail(stats){
-    if(!stats)return 'Sin actividad registrada.'
-    const rows=stats.rows.map(r=>'• '+r.label+': '+formatGameNumber(r.points)+' pts · '+formatGameNumber(r.wins)+' '+r.unit+
-        (r.streak!==null?' · récord '+formatGameNumber(r.streak):''))
-    let body=rows.length?rows.join('\n'):'Todavía no hay resultados competitivos en este grupo.'
-    if(stats.ppt){
-        const p=stats.ppt
-        body+='\n\n✊ *Piedra, papel o tijera · global*\n'+
-            'Partidas: '+formatGameNumber(p.partidas)+' · Victorias: '+formatGameNumber(p.victorias)+'\n'+
-            'Derrotas: '+formatGameNumber(p.derrotas)+' · Empates: '+formatGameNumber(p.empates)+' · Récord: '+formatGameNumber(p.mejorRacha)
-    }
-    if(stats.activity.length){
-        body+='\n\n🎮 *Actividad de comandos · este grupo*\n'+
-            stats.activity.slice(0,40).map(r=>'• '+r.label+': '+formatGameNumber(r.count)).join('\n')
-        if(stats.activity.length>40)body+='\n• '+(stats.activity.length-40)+' juegos más'
-        body+='\n_Solicitudes registradas desde esta versión; no equivalen a partidas ganadas._'
-    }else body+='\n\n🎮 Actividad de comandos: aún sin registros nuevos.'
-    return body
-}
-function gameSummary(stats){
-    if(!stats)return 'Consultá desde un grupo'
-    if(!stats.rows.length)return stats.requests?'Actividad registrada · sin resultados competitivos':'Sin actividad en este grupo'
-    return formatGameNumber(stats.points)+' pts · '+formatGameNumber(stats.wins)+' aciertos · '+formatGameNumber(stats.challenges)+' retos'
-}
-
-// OBSERVADOR DE ACTIVIDAD: mensajes reales, sin modificar handler.js.
-// No almacena textos, menciones, resultados aleatorios ni respuestas.
-if(!runtime.gameSeen)runtime.gameSeen=new LRUCache({max:20000,ttl:30*60000})
-const GAME_LISTENER=Symbol.for('whatsapp-bot.perfil.gameActivity.v1')
-function matchPrefix(prefix,text){
-    for(const p of (Array.isArray(prefix)?prefix:[prefix])){
-        if(typeof p==='string'&&p&&text.startsWith(p))return p
-        if(p instanceof RegExp){
-            const found=new RegExp(p.source,p.flags.replace(/[gy]/g,'')).exec(text)
-            if(found?.index===0&&found[0])return found[0]
-        }
-    }
-    return null
-}
-function matchesGameCommand(pattern,command){
-    return (Array.isArray(pattern)?pattern:[pattern]).some(p=>
-        typeof p==='string'?p.toLowerCase()===command:
-            p instanceof RegExp?new RegExp(p.source,p.flags.replace(/[gy]/g,'')).test(command):false)
-}
-function classifyGame(conn,text){
-    if(typeof text!=='string'||!text||text.length>4096)return null
-    const common=matchPrefix(conn?.prefix??global.prefix??'.',text)
-    if(!common)return null
-    const first=text.slice(common.length).trim().match(/^([\p{L}\p{N}_-]{1,40})(?:\s+([\s\S]*))?$/u)
-    if(!first)return null
-    const command=first[1].toLowerCase(),args=(first[2]||'').trim()
-    if(/^(?:menu|help|admin|clear|reset|ban(?:user)?$|unban|kick|juegos$|mj$)/i.test(command)||
-        ['sortear','sorteo','rifar','ultimosorteo','ruletaban'].includes(command)||GAME_READ_ONLY.test(args))return null
-    for(const [file,plugin] of Object.entries(global.plugins||{})){
-        if(typeof plugin!=='function'||plugin.disabled||!plugin.command||
-            plugin.owner||plugin.rowner||plugin.admin||plugin.botAdmin||plugin.mods||
-            !matchesGameCommand(plugin.command,command))continue
-        const tags=Array.isArray(plugin.tags)?plugin.tags:[]
-        if(!tags.some(t=>GAME_TAGS.has(String(t).toLowerCase()))&&
-            !(GAME_COMMANDS.has(command)&&tags.includes('fun')))continue
-        if(plugin.customPrefix&&!matchPrefix(plugin.customPrefix,text))continue
-        const game=GAME_COMMANDS.get(command)
-        if(game)return game
-        const slug=path.basename(file,'.js').toLowerCase().replace(/^_+/,'')
-            .replace(/^(?:juegos?|games?)[-_]/,'').replace(/[^a-z0-9_-]/g,'').slice(0,55)
-        return slug?'extra-'+slug:null
-    }
-    return null
-}
-function trackGameMessage(conn,raw){
-    const k=raw?.key,data=global.db?.data
-    if(!k||k.fromMe||typeof k.remoteJid!=='string'||!/^\d+(?:-\d+)?@g\.us$/.test(k.remoteJid)||
-        typeof k.id!=='string'||!k.id||k.id.length>120||!data)return
-    const chat=data.chats?.[k.remoteJid]
-    if(!chat?.games||chat.juegos===false||chat.isBanned||chat.modoadmin)return
-    const stamp=Number(raw.messageTimestamp)
-    if(!Number.isFinite(stamp)||stamp<=0||Math.abs(Date.now()-stamp*1000)>300000)return
-    let node=raw.message
-    for(let i=0;i<4&&node?.ephemeralMessage?.message;i++)node=node.ephemeralMessage.message
-    const text=node?.conversation||node?.extendedTextMessage?.text
-    const game=classifyGame(conn,text)
-    if(!game)return
-    const sender=normalizeJid(k.participant,conn)
-    if(!sender)return
-    const alt=normalizeJid(k.participantAlt,conn)
-    if(alt&&!compatibleIds([sender,alt]))return
-    const refs=[sender,alt].filter(Boolean)
-    const userRows=refs.map(j=>data.users?.[j]).filter(Boolean)
-    if(userRows.some(u=>u.banned||u.muto||Number(u.antispam)>2))return
-    const messageKey=k.remoteJid+'|'+k.id
-    if(runtime.gameSeen.has(messageKey))return
-    // Alias alternativo explícito del mismo sobre, nunca por dígitos.
-    const id=refs.find(j=>j.endsWith('@s.whatsapp.net'))||sender
-    if(!plainGame(data[GAME_ACTIVITY_KEY]))data[GAME_ACTIVITY_KEY]={}
-    const root=data[GAME_ACTIVITY_KEY]
-    if(!plainGame(root[k.remoteJid]))root[k.remoteJid]={}
-    const group=root[k.remoteJid]
-    if(!plainGame(group[id]))group[id]={}
-    const row=group[id]
-    if(!own(row,game)&&Object.keys(row).length>=100)return
-    row[game]=plusCount(gameCount(row[game]),1)
-    runtime.gameSeen.set(messageKey,true)
-}
-function installGameObserver(conn){
-    if(!conn?.ev?.on)return
-    const previous=globalThis[GAME_LISTENER]
-    if(previous?.conn===conn&&previous?.handler===handler)return
-    if(previous){
-        const ev=previous.conn?.ev
-        if(typeof ev?.off==='function')ev.off('messages.upsert',previous.listener)
-        else ev?.removeListener?.('messages.upsert',previous.listener)
-    }
-    const listener=update=>{
-        if(update?.type!=='notify'||!Array.isArray(update.messages))return
-        if(globalThis[GAME_LISTENER]?.listener!==listener)return
-        try{
-            if(global.plugins&&typeof global.plugins==='object'){
-                const active=Object.values(global.plugins).includes(handler)
-                if(active)state.seen=true
-                else if(state.seen){
-                    if(typeof conn.ev.off==='function')conn.ev.off('messages.upsert',listener)
-                    else conn.ev.removeListener?.('messages.upsert',listener)
-                    if(globalThis[GAME_LISTENER]?.listener===listener)delete globalThis[GAME_LISTENER]
-                    return
-                }
-            }
-            for(const raw of update.messages)trackGameMessage(conn,raw)
-        }catch(e){logError('actividad de juegos',e)}
-    }
-    const state={conn,handler,listener,seen:false}
-    globalThis[GAME_LISTENER]=state
-    conn.ev.on('messages.upsert',listener)
-}
-
-
-// ============================================================
-// 🎨 CARGAR CANVAS
-// ============================================================
-
-let canvasPromise
-
-function canvasLib() {
-
-    if (!canvasPromise) {
-
-        canvasPromise = import('@napi-rs/canvas')
-            .then(lib => { registerFonts(lib); return lib })
-            .catch(error => { logError('canvas', error); canvasPromise = null; return null })
-    }
-
-    return canvasPromise
-}
-
-// ============================================================
-// 🖼️ DESCARGA SEGURA DE FOTOS
-// ============================================================
-
-function allowedPhoto(value) {
-
-    try {
-
-        const u = new URL(value)
-
-        return (
-
-            u.protocol === 'https:' &&
-
-            !u.username &&
-            !u.password &&
-            !u.port &&
-
-            [
-                'whatsapp.net',
-                'whatsapp.com',
-                'fbcdn.net'
-            ].some(domain =>
-
-                u.hostname === domain ||
-                u.hostname.endsWith('.' + domain)
-            )
-        )
-
-    } catch {
-        return false
-    }
-}
-
-async function downloadPhoto(url, ms) {
-
-    if (!allowedPhoto(url) || ms <= 0) {
-
-        return null
-    }
-
-    const response = await fetch(url, {
-
-        redirect: 'error',
-
-        signal: AbortSignal.timeout(ms)
-    })
-
-    if (
-        !response.ok ||
-        !response.body ||
-        Number(
-            response.headers.get('content-length')
-        ) > CONFIG.maxPhoto
-    ) {
-
-        if (response.body) {
-
-            await response.body.cancel()
-                .catch(() => {})
-        }
-
-        return null
-    }
-
-    const reader = response.body.getReader()
-
-    const chunks = []
-
-    let total = 0
-
-    try {
-
-        while (true) {
-
-            const { done, value } = await reader.read()
-
-            if (done) break
-
-            total += value.byteLength
-
-            if (total > CONFIG.maxPhoto) {
-
-                return null
-            }
-
-            chunks.push(Buffer.from(value))
-        }
-
-        return total
-            ? Buffer.concat(chunks, total)
-            : null
-
-    } finally {
-
-        await reader.cancel()
-            .catch(() => {})
-
-        reader.releaseLock()
-    }
-}
-
-if (!runtime.photoBackoff) runtime.photoBackoff = new WeakMap()
-async function photoOf(conn, id, lib) {
-    const root = Object.getPrototypeOf(conn) || conn
-    if ((runtime.photoBackoff.get(root)||0)>Date.now()) return null
-
-    if (typeof conn.profilePictureUrl !== 'function') {
-        return null
-    }
-
-    const deadline =
-        Date.now() + CONFIG.photoBudget
-
-    for (const jid of aliases(id, conn).slice(0, 3)) {
-
-        try {
-
-            if (Date.now() >= deadline) break
-
-            const url = await timed(
-
-                async () => {
-                    try { return await conn.profilePictureUrl(jid, 'image') }
-                    catch (e) {
-                        if (Number(e?.output?.statusCode||e?.statusCode||e?.status)===429 || /429|rate[-_ ]?overlimit|too many requests/i.test(String(e?.message||''))) {
-                            runtime.photoBackoff.set(root,Date.now()+120000)
-                        }
-                        return null
-                    }
-                },
-
-                Math.min(
-                    3500,
-                    deadline - Date.now()
-                )
-            )
-
-            if ((runtime.photoBackoff.get(root)||0)>Date.now()) break
-            const buf = await downloadPhoto(
-
-                url,
-
-                Math.min(
-                    4000,
-                    deadline - Date.now()
-                )
-            )
-
-            if (!buf) continue
-
-            const { fileTypeFromBuffer } = await import('file-type')
-            const detected = await fileTypeFromBuffer(buf)
-            if (!detected || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(detected.mime)) continue
-
-            const sharp =
-                (await import('sharp')).default
-
-            const png = await sharp(buf, {
-
-                limitInputPixels: 16000000
-
-            })
-                .rotate()
-                .resize(384, 384, {
-                    fit: 'cover'
-                })
-                .png()
-                .toBuffer()
-
-            const image = await lib.loadImage(png)
-
-            if (image && image.width && image.height) {
-
-                return image
-            }
-
-        } catch {}
-    }
-
-    return null
-}
-
-// ============================================================
-// 🖌️ HERRAMIENTAS CANVAS
-// ============================================================
-
-function round(ctx, x, y, w, h, r) {
-
-    r = Math.min(r, w / 2, h / 2)
-
-    ctx.beginPath()
-
-    ctx.moveTo(x + r, y)
-
-    ctx.arcTo(x + w, y, x + w, y + h, r)
-
-    ctx.arcTo(x + w, y + h, x, y + h, r)
-
-    ctx.arcTo(x, y + h, x, y, r)
-
-    ctx.arcTo(x, y, x + w, y, r)
-
-    ctx.closePath()
-}
-
-function circle(ctx, x, y, r, color) {
-
-    ctx.beginPath()
-
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-
-    ctx.fillStyle = color
-
-    ctx.fill()
-}
-
-function poly(ctx, pts, color) {
-
-    ctx.beginPath()
-
-    pts.forEach(([x, y], i) => {
-
-        if (i) {
-
-            ctx.lineTo(x, y)
-
-        } else {
-
-            ctx.moveTo(x, y)
-        }
-    })
-
-    ctx.closePath()
-
-    ctx.fillStyle = color
-
-    ctx.fill()
-}
-
-// ============================================================
-// 🔤 TEXTOS ADAPTATIVOS
-// ============================================================
-
-let fontsRegistered = false
-let emojiFont = false
-function registerFonts(lib) {
-    if (fontsRegistered) return
-    const dirs = [...new Set([fileURLToPath(new URL('../fonts/', import.meta.url)), path.resolve('fonts')])]
-    const register = (file, alias) => {
-        try { return !!(fs.existsSync(file) && lib.GlobalFonts?.registerFromPath(file, alias)) }
-        catch { return false }
-    }
-    const faces = [
-        ['400','Perfil Roboto',['Roboto-Regular.ttf','Roboto_400Regular.ttf','Roboto.ttf']],
-        ['700','Perfil Roboto Bold',['Roboto-Bold.ttf','Roboto_700Bold.ttf','Roboto-Black.ttf','Roboto_900Black.ttf']]
-    ]
-    const status = {}
-    for (const [weight, alias, names] of faces) {
-        let ok = dirs.some(dir => names.some(file => register(path.join(dir,file),alias)))
-        if (!ok) {
-            try { ok = register(require.resolve('@fontsource/roboto/files/roboto-latin-'+weight+'-normal.woff2'),alias) }
-            catch {}
-        }
-        if (!ok) {
-            const system = weight==='400' ? 'DejaVuSans.ttf' : 'DejaVuSans-Bold.ttf'
-            ok = register('/usr/share/fonts/truetype/dejavu/'+system,alias)
-            const libFile = weight==='400'?'LiberationSans-Regular.ttf':'LiberationSans-Bold.ttf'
-            if (!ok) ok = register('/usr/share/fonts/truetype/liberation2/'+libFile,alias)
-        }
-        status[weight]=ok
-    }
-    if(!status['400']&&!status['700']) throw new Error('No hay una fuente de texto disponible para la tarjeta')
-    for(const file of [
-        ...dirs.flatMap(dir=>['NotoColorEmoji9.ttf','notocoloremoji9.ttf','NotoColorEmoji.ttf','NotoColorEmoji-Regular.ttf'].map(f=>path.join(dir,f))),
-        'NotoColorEmoji.ttf','NotoColorEmoji9.ttf','notocoloremoji9.ttf',
-        'src/fonts/NotoColorEmoji.ttf','src/NotoColorEmoji.ttf','lib/NotoColorEmoji.ttf',
-        '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
-        '/usr/share/fonts/noto/NotoColorEmoji.ttf',
-        '/usr/local/share/fonts/NotoColorEmoji.ttf'
-    ]) {
-        if(register(path.resolve(file),'Perfil Emoji')){emojiFont=true;break}
-    }
-    if(!emojiFont) {
-        try { emojiFont=/Noto Color Emoji|Segoe UI Emoji|Apple Color Emoji/i.test(String(lib.GlobalFonts?.families||'')) }
-        catch {}
-    }
-    fontsRegistered=true
-    logger.info({texto:status['400']||status['700'],emoji:emojiFont},'Fuentes de perfil preparadas')
-}
-function canvasText(value) {
-    const text = clean(value)
-    return emojiFont ? text : text.replace(emojiRegex(), '').trim()
-}
-const fontStack = '"Perfil Roboto", "Perfil Roboto Bold", sans-serif'
-const boldFontStack = '"Perfil Roboto Bold", "Perfil Roboto", sans-serif'
-function emojiRuns(ctx, text, size, bold = false) {
-    const textFont = `${size}px ${bold ? boldFontStack : fontStack}`
-    const emojiFace = `${size}px "Perfil Emoji", "Noto Color Emoji"`
-    const runs = []
-    for (const part of chars(text)) {
-        const font = emojiFont && emojiRegex().test(part) ? emojiFace : textFont
-        const last = runs.at(-1)
-        if (last?.font === font) last.text += part
-        else runs.push({ font, text: part })
-    }
-    for (const run of runs) {
-        ctx.font = run.font
-        run.width = ctx.measureText(run.text).width
-    }
-    return runs
-}
-function measureMixed(ctx, text, size, bold = false) {
-    return emojiRuns(ctx, text, size, bold).reduce((sum, run) => sum + run.width, 0)
-}
-
-const segmenter = new Intl.Segmenter('es', {
-    granularity: 'grapheme'
-})
-
-const chars = s => Array.from(
-
-    segmenter.segment(String(s || '')),
-
-    v => v.segment
-)
-
-function clean(value, max = 500) {
-
-    return chars(
-
-        String(value || '')
-
-            .replace(
-                /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,
-                ' '
-            )
-
-            .replace(/\s+/g, ' ')
-
-            .trim()
-
-    )
-        .slice(0, max)
-        .join('')
-}
-
-function txt(
-    ctx,
-    value,
-    x,
-    y,
-    size,
-    color = '#F4F6FC',
-    bold = false,
-    max = 900,
-    align = 'left'
-) {
-
-    ctx.font =
-        `${size}px ${bold ? boldFontStack : fontStack}`
-
-    ctx.fillStyle = color
-
-    ctx.textAlign = align
-
-    ctx.textBaseline = 'middle'
-
-    const parts = chars(canvasText(value))
-
-    let s = parts.join('')
-
-    while (
-        parts.length &&
-        measureMixed(ctx, s, size, bold) > max
-    ) {
-
-        parts.pop()
-
-        s = parts.join('') + '…'
-    }
-
-    const runs = emojiRuns(ctx, s, size, bold)
-    const width = runs.reduce((sum, run) => sum + run.width, 0)
-    let left = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x
-    ctx.textAlign = 'left'
-    for (const run of runs) {
-        ctx.font = run.font
-        ctx.fillText(run.text, left, y)
-        left += run.width
-    }
-}
-
-function wrap(ctx, value, width, maxLines, size) {
-
-    ctx.font = `${size}px ${fontStack}`
-
-    const lines = []
-
-    let line = ''
-
-    for (const c of chars(canvasText(value))) {
-
-        if (
-            line &&
-            measureMixed(ctx, line + c, size) > width
-        ) {
-
-            lines.push(line.trim())
-
-            line = c
-
-        } else {
-
-            line += c
-        }
-    }
-
-    if (line) lines.push(line.trim())
-
-    if (lines.length > maxLines) {
-
-        lines.length = maxLines
-
-        lines[maxLines - 1] += '…'
-    }
-
-    return lines
-}
-
-// ============================================================
-// 👑 TEMAS AUTOMÁTICOS
-// ============================================================
-
-function roleKey(role) {
-    if (role.includes('Owner del bot')) return 'owner'
-    if (role.includes('Administrador') || role.includes('Creador')) return 'admin'
-    return 'user'
-}
-
-function themeFor(role) {
-    return THEMES[roleKey(role)]
-}
-
-// ============================================================
-// 🤖 GENERADOR DE AVATARES
-// ============================================================
-
-function drawAvatar(
-    ctx,
-    x,
-    y,
-    size,
-    role,
-    name,
-    photo
-) {
-
-    const [label, dark, mid, accent] = themeFor(role)
-    const style = roleKey(role) === 'owner' ? 'robot'
-        : roleKey(role) === 'admin' ? 'panda' : 'iniciales'
-
-    ctx.save()
-
-    ctx.translate(x, y)
-
-    ctx.scale(size / 100, size / 100)
-
-    ctx.beginPath()
-
-    ctx.arc(50, 50, 50, 0, Math.PI * 2)
-
-    ctx.clip()
-
-    const bg = ctx.createLinearGradient(
-        0, 0, 100, 100
-    )
-
-    bg.addColorStop(0, dark)
-    bg.addColorStop(1, mid)
-
-    ctx.fillStyle = bg
-
-    ctx.fillRect(0, 0, 100, 100)
-
-    let drawn = false
-
-    // Intentar utilizar la foto real.
-
-    if (photo) {
-
-        try {
-
-            const side = Math.min(
-                photo.width,
-                photo.height
-            )
-
-            ctx.drawImage(
-                photo,
-                (photo.width - side) / 2,
-                (photo.height - side) / 2,
-                side,
-                side,
-                0,
-                0,
-                100,
-                100
-            )
-
-            drawn = true
-
-        } catch {}
-    }
-
-    // Generar avatar alternativo.
-
-    if (!drawn) {
-
-        // 🤖 ROBOT
-
-        if (style === 'robot') {
-
-            poly(ctx, [
-                [47, 17],
-                [53, 17],
-                [53, 34],
-                [47, 34]
-            ], accent)
-
-            circle(ctx, 50, 17, 5, accent)
-
-            round(ctx, 21, 31, 58, 49, 13)
-
-            ctx.fillStyle = accent
-
-            ctx.fill()
-
-            round(ctx, 28, 40, 44, 23, 8)
-
-            ctx.fillStyle = dark
-
-            ctx.fill()
-
-            circle(ctx, 39, 51, 5, '#FFFFFF')
-
-            circle(ctx, 61, 51, 5, '#FFFFFF')
-
-            round(ctx, 39, 69, 22, 4, 2)
-
-            ctx.fillStyle = dark
-
-            ctx.fill()
-
-        // 🐱 GATO
-
-        } else if (style === 'gato') {
-
-            poly(ctx, [
-                [22, 48],
-                [20, 19],
-                [43, 34],
-                [57, 34],
-                [80, 19],
-                [78, 48]
-            ], accent)
-
-            circle(ctx, 50, 55, 30, accent)
-
-            circle(ctx, 39, 51, 4, dark)
-
-            circle(ctx, 61, 51, 4, dark)
-
-            poly(ctx, [
-                [44, 62],
-                [56, 62],
-                [50, 69]
-            ], dark)
-
-        // 🐼 PANDA
-
-        } else if (style === 'panda') {
-
-            circle(ctx, 25, 28, 14, '#161A22')
-
-            circle(ctx, 75, 28, 14, '#161A22')
-
-            circle(ctx, 50, 54, 33, '#FFFFFF')
-
-            circle(ctx, 36, 51, 11, '#161A22')
-
-            circle(ctx, 64, 51, 11, '#161A22')
-
-            circle(ctx, 38, 48, 3, '#FFFFFF')
-
-            circle(ctx, 62, 48, 3, '#FFFFFF')
-
-            circle(ctx, 50, 67, 5, '#161A22')
-
-        // 👑 REAL
-
-        } else if (style === 'real') {
-
-            circle(ctx, 50, 52, 19, accent)
-
-            round(ctx, 23, 73, 54, 40, 20)
-
-            ctx.fillStyle = accent
-
-            ctx.fill()
-
-            poly(ctx, [
-                [27, 21],
-                [37, 29],
-                [50, 16],
-                [63, 29],
-                [73, 21],
-                [66, 39],
-                [34, 39]
-            ], '#FFE49B')
-
-        // 🔤 INICIALES
-
-        } else {
-
-            const initials = clean(name, 50)
-                .split(' ')
-                .slice(0, 2)
-                .map(v => chars(v)[0] || '')
-                .join('')
-                .toUpperCase() || 'U'
-
-            txt(
-                ctx,
-                initials,
-                50,
-                52,
-                38,
-                accent,
-                true,
-                80,
-                'center'
-            )
-        }
-    }
-
-    ctx.restore()
-}
-
-// ============================================================
-// 🎨 TARJETA PREMIUM — 1000 × 1480
-// ============================================================
-
-async function renderCard(lib, v, photo) {
-
-    const W = 1000
-    const H = 1480
-
-    const canvas = lib.createCanvas(W, H)
-
-    const ctx = canvas.getContext('2d')
-
-    const [
-        theme,
-        dark,
-        mid,
-        accent
-    ] = themeFor(v.role)
-
-    // Fondo.
-
-    const bg = ctx.createLinearGradient(
-        0, 0, W, H
-    )
-
-    bg.addColorStop(0, dark)
-    bg.addColorStop(0.55, mid)
-    bg.addColorStop(1, '#090D15')
-
-    ctx.fillStyle = bg
-
-    ctx.fillRect(0, 0, W, H)
-
-    // Partículas.
-
-    for (let i = 0; i < 110; i++) {
-
-        ctx.globalAlpha =
-            0.14 + (i % 4) * 0.035
-
-        circle(
-            ctx,
-            25 + (i * 137) % 950,
-            25 + (i * 211) % 1430,
-            i % 4 === 0 ? 2.5 : 1.1,
-            accent
-        )
-    }
-
-    ctx.globalAlpha = 1
-
-    // Marco exterior.
-
-    round(ctx, 22, 22, 956, 1436, 38)
-
-    ctx.strokeStyle = accent
-
-    ctx.lineWidth = 2
-
-    ctx.stroke()
-
-    // Paneles internos.
-
-    const panel = (x, y, w, h) => {
-
-        round(ctx, x, y, w, h, 22)
-
-        ctx.fillStyle = '#FFFFFF0C'
-
-        ctx.fill()
-
-        ctx.strokeStyle = '#FFFFFF22'
-
-        ctx.lineWidth = 1.5
-
-        ctx.stroke()
-    }
-
-    // Encabezado.
-
-    txt(
-        ctx,
-        'W H A T S A P P - B O T',
-        500, 60, 25,
-        accent, true, 880, 'center'
-    )
-
-    txt(
-        ctx,
-        'PERFIL ULTRA / V4.0',
-        500, 99, 19,
-        '#D4DCE8', false, 880, 'center'
-    )
-
-    // Foto o avatar.
-
-    circle(ctx, 500, 230, 105, accent)
-
-    circle(ctx, 500, 230, 99, dark)
-
-    drawAvatar(
-        ctx,
-        405,
-        135,
-        190,
-        v.role,
-        v.name,
-        photo
-    )
-
-    // Nombre.
-
-    txt(
-        ctx,
-        v.name,
-        500, 361, 51,
-        '#FFFFFF', true, 880, 'center'
-    )
-
-    // Rol.
-
-    round(ctx, 295, 397, 410, 52, 26)
-
-    ctx.fillStyle = accent
-
-    ctx.fill()
-
-    txt(
-        ctx,
-        v.role.replace(/^[^\p{L}]+/u, ''),
-        500, 423, 24,
-        dark, true, 390, 'center'
-    )
-
-    // Biografía.
-
-    panel(52, 475, 896, 175)
-
-    txt(
-        ctx,
-        'BIOGRAFÍA',
-        78, 510, 22,
-        accent, true
-    )
-
-    const bio = wrap(ctx, v.bio, 840, 3, 30)
-
-    bio.forEach((line, i) => {
-
-        txt(
-            ctx,
-            line,
-            78, 552 + i * 31, 30,
-            '#FFFFFF', false, 840
-        )
-    })
-
-    // Datos personales.
-    // Estos valores ya respetan la privacidad.
-
-    const fields = [
-        ['EDAD', v.age],
-        ['SIGNO', v.sign],
-        ['CUMPLEAÑOS', v.birthday],
-        ['GÉNERO', v.gender]
-    ]
-
-    fields.forEach(([label, value], i) => {
-
-        const x = 52 + (i % 2) * 455
-
-        const y =
-            675 + Math.floor(i / 2) * 112
-
-        panel(x, y, 441, 100)
-
-        txt(
-            ctx,
-            label,
-            x + 22, y + 26, 18,
-            accent, true
-        )
-
-        txt(
-            ctx,
-            value,
-            x + 22, y + 66, 28,
-            '#FFFFFF', true, 395
-        )
-    })
-
-    // Relación.
-
-    panel(52, 910, 441, 178)
-
-    txt(
-        ctx,
-        'RELACIÓN',
-        76, 940, 21,
-        '#FFA5C9', true
-    )
-
-    txt(
-        ctx,
-        v.relationTitle,
-        76, 979, 28,
-        '#FFFFFF', true, 390
-    )
-
-    txt(
-        ctx,
-        v.relationDetail,
-        76, 1020, 24,
-        '#E0DDE6', false, 390
-    )
-
-    if (v.relationRank) txt(ctx, v.relationRank, 76, 1054, 22,
-        '#FFA5C9', true, 390)
-
-    // Hermandad.
-
-    panel(507, 910, 441, 178)
-
-    txt(
-        ctx,
-        'HERMANDAD',
-        531, 940, 21,
-        '#9DC9FF', true
-    )
-
-    txt(
-        ctx,
-        v.brotherTitle,
-        531, 979, 28,
-        '#FFFFFF', true, 390
-    )
-
-    txt(
-        ctx,
-        v.brotherDetail,
-        531, 1020, 24,
-        '#E0DDE6', false, 390
-    )
-
-    if (v.brotherRank) txt(ctx, v.brotherRank, 531, 1054, 22,
-        '#9DC9FF', true, 390)
-
-    // Insignias.
-
-    panel(52, 1111, 896, 120)
-
-    txt(
-        ctx,
-        'INSIGNIAS',
-        78, 1140, 21,
-        accent, true
-    )
-
-    txt(
-        ctx,
-        v.badgeText,
-        78, 1186, 28,
-        '#FFFFFF', true, 840
-    )
-
-    // Estadísticas.
-
-    panel(52, 1253, 896, 120)
-
-    txt(
-        ctx,
-        'JUEGOS · ESTE GRUPO',
-        78, 1277, 19,
-        accent, true
-    )
-
-    txt(
-        ctx,
-        v.gameText,
-        78, 1312, 27,
-        '#FFFFFF', true, 840
-    )
-    if (v.gameSecondary) txt(ctx, v.gameSecondary, 78, 1352, 21,
-        '#E1E7E5', false, 840)
-
-    // Registro.
-
-    txt(
-        ctx,
-        v.registered,
-        500, 1400, 20,
-        '#D1D5E0', false, 880, 'center'
-    )
-
-    // Pie de tarjeta.
-
-    txt(
-        ctx,
-        theme + ' • ' +
-        (
-            photo
-                ? 'Foto de perfil'
-                : 'Avatar generado'
-        ),
-        500, 1430, 18,
-        accent, false, 880, 'center'
-    )
-
-    return typeof canvas.encode === 'function' ? await canvas.encode('png') : canvas.toBuffer('image/png')
-}
-
-// ============================================================
-// 📤 RESPUESTAS Y MENCIONES
-// ============================================================
-
 function visibleMentions(conn, text, mentions = []) {
     return [...new Set(mentions.map(id => mentionId(id, conn))
         .filter(id => id && new RegExp('@' + id.split('@')[0] + '(?!\\d)').test(text)))]
@@ -2770,980 +1026,161 @@ async function replyMention(conn, m, text, mentions = []) {
     }, { quoted: m })
 }
 
+
+
 // ============================================================
-// 📋 MENÚ DE PERFIL
+// RESOLUCIÓN DIRECTA — KISS V3.0: metadata, mapeo local y alias sociales
 // ============================================================
-
-function menuPerfil(p) {
-    return `╭━━〔 👤 *PERFIL ULTRA* 〕━━╮
-
-📌 *Tu perfil*
-• ${p}perfil [@usuario]
-• ${p}setbr DD/MM/AAAA
-• ${p}bio <texto>
-• ${p}genero <texto>
-• ${p}privacidad
-
-🏅 *Consultar*
-• ${p}insignias [@usuario]
-• ${p}logros [@usuario]
-
-👑 *Owners*
-• ${p}otorgar <insignia> @usuario
-• ${p}quitar <número> @usuario
-• ${p}clearinsignias confirmar
-
-🎨 La tarjeta se adapta automáticamente:
-🟢 Usuario · 🔵 Administrador · 🟡 Owner del bot
-
-🔐 Privacidad: ${p}privacidad ocultar foto
-📄 Solo texto: ${p}perfil texto
-
-╰━━━━━━━━━━━━━━━━━━╯`
+function participantIds(p, conn) {
+    if (!p) return []
+    if (typeof p === 'string') return idsUnicos(p)
+    const lid = /^\d+$/.test(String(p.lid || '')) ? String(p.lid)+'@lid' : p.lid
+    return idsUnicos(p.id,p.jid,lid,p.phoneNumber,p.pn,p.phoneJid)
+}
+function compatibleIds(ids) {
+    const list=[...new Set(ids)]
+    return list.filter(id=>id.endsWith('@lid')).length<=1 &&
+        list.filter(id=>id.endsWith('@s.whatsapp.net')).length<=1
+}
+function jidParticipante(p, conn) {
+    return normalizar(typeof p==='string'?p:p?.id) ||
+        normalizar(p?.jid) || participantIds(p,conn)[0] || ''
+}
+function participante(members, ids, conn) {
+    const found=members.filter(p=>participantIds(p,conn).some(jid=>ids.includes(jid)))
+    if(found.length>1)throw Error('Identidad ambigua en el grupo')
+    return found[0] || null
+}
+async function miembrosDe(raw,m,extra) {
+    if (!String(m.chat||'').endsWith('@g.us') && !m.isGroup) return []
+    // El handler real ya entrega participants y groupMetadata: no repetir consultas.
+    if (Array.isArray(extra.participants) && extra.participants.length) return extra.participants
+    if (Array.isArray(extra.groupMetadata?.participants) && extra.groupMetadata.participants.length) return extra.groupMetadata.participants
+    if (typeof raw.groupMetadata !== 'function')return []
+    const meta=await timed(()=>raw.groupMetadata(m.chat),3500)
+    return Array.isArray(meta?.participants)?meta.participants:[]
 }
 
-// ============================================================
-// 🚀 HANDLER PRINCIPAL
-// ============================================================
-
-const runHandler = async (m, extra = {}, operation = null) => {
-
-    const raw = extra.conn
-
-    if (!raw || !raw.sendMessage) return
-
-    const cmd = String(extra.command || '')
-        .replace(/^[.!#/]/, '')
-        .trim()
-        .toLowerCase()
-
-    if (!operation && !COMMANDS.includes(cmd)) return
-
-    let text = ''
-
-    if (typeof extra.text === 'string') {
-
-        text = extra.text.trim()
-
-    } else if (Array.isArray(extra.args)) {
-
-        text = extra.args.join(' ').trim()
+function mappingCache(raw) {
+    if(!runtime.mapping.has(raw))runtime.mapping.set(raw,new LRUCache({max:5000,ttl:60000}))
+    return runtime.mapping.get(raw)
+}
+function cacheVinculo(cache,ids) {
+    const pn=ids.find(j=>j.endsWith('@s.whatsapp.net')),lid=ids.find(j=>j.endsWith('@lid'))
+    if(pn&&lid){cache.set(pn,lid);cache.set(lid,pn)}
+}
+async function resolver(raw, members, social, refs) {
+    let ids=comprobar(refs)
+    if(!ids.length)return {ids:[],jid:null}
+    let member=participante(members,ids,raw)
+    const metadataIds=comprobar(participantIds(member,raw))
+    ids=comprobar([ids,metadataIds])
+    const cache=mappingCache(raw)
+    if(metadataIds.length===2)cacheVinculo(cache,metadataIds)
+    else {
+        for(const id of [...ids]) {
+            const lid=id.endsWith('@lid'), domain=lid?'s.whatsapp.net':'lid'
+            let alt=cache.get(id)
+            const map=raw.signalRepository?.lidMapping, method=lid?'getPNForLID':'getLIDForPN'
+            if(!alt&&typeof map?.[method]==='function'){
+                const value=await timed(()=>map[method](id),1500)
+                alt=normalizar(/^(?:\d+)$/.test(String(value ?? ''))?String(value)+'@'+domain:value)
+            }
+            if(alt?.endsWith('@'+domain)){
+                ids=comprobar([ids,alt])
+                cacheVinculo(cache,[id,alt])
+                break
+            }
+        }
     }
-
-    const p = extra.usedPrefix || '.'
-
-    let conn = raw
-
-    try {
-
-        installGameObserver(raw)
-
-        // ====================================================
-        // 📋 MENÚ
-        // ====================================================
-
-        if (
-            cmd === 'menuperfil' ||
-            (
-                cmd === 'perfil' &&
-                /^(menu|ayuda)$/i.test(text)
-            )
-        ) {
-
-            return await replyMention(
-                conn,
-                m,
-                menuPerfil(p)
-            )
-        }
-
-        conn = await identityContext(raw, m, extra)
-        const perfiles = conn.socialData.get(PERFIL_FILE)
-
-        const sender = senderId(m, conn)
-
-        if (!sender) {
-
-            return await replyMention(
-                conn,
-                m,
-                '❌ No pude identificar tu usuario.'
-            )
-        }
-
-        const selected = getTarget(m, conn)
-
-        const target = selected || sender
-
-        const senderKey = profileKey(
-            perfiles,
-            sender,
-            conn
-        )
-
-        const targetKey = profileKey(
-            perfiles,
-            target,
-            conn
-        )
-
-        // Los comandos del plugin de insignias llegan aquí con el contexto
-        // PN/LID y la transacción ya preparados por el mismo núcleo de perfil.
-        if (operation) {
-            return await operation.execute({
-                m, extra, conn, cmd, text, p, perfiles, sender, selected,
-                target, senderKey, targetKey, PERFIL_FILE, ownerAllowed,
-                replyMention, badgesOf, formatBadges, profileKey, stamp,
-                privateField, privacyProfile, rememberProfileAliases,
-                saveJSON, tag, mentionId, socialIndex, effectivePrivacy
-            })
-        }
-
-        // ====================================================
-        // 🔐 PRIVACIDAD
-        // ====================================================
-
-        if (cmd === 'privacidad') {
-            const profile = perfiles[senderKey] || {}
-            const option = text.toLowerCase().normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '').trim()
-            const current = effectivePrivacy(
-                perfiles,
-                sender,
-                conn
-            )
-
-            const [action, field] = option.split(/\s+/)
-
-            if (
-                !['ocultar', 'mostrar'].includes(action) ||
-                !(
-                    PRIVATE_FIELDS.includes(field) ||
-                    field === 'todo'
-                )
-            ) {
-
-                const list = PRIVATE_FIELDS.map(k =>
-
-                    `• ${k}: ` +
-                    (
-                        current[k] === true
-
-                            ? '🔒 Oculto'
-
-                            : '👁️ Visible'
-                    )
-
-                ).join('\n')
-
-                return await replyMention(
-                    conn,
-                    m,
-                    `╭━━〔 🔐 *PRIVACIDAD* 〕━━╮
-
-${list}
-
-╰━━━━━━━━━━━━━━━━━━╯
-
-📌 *Ejemplos:*
-
-${p}privacidad ocultar edad
-${p}privacidad ocultar foto
-${p}privacidad ocultar todo
-
-${p}privacidad mostrar edad
-${p}privacidad mostrar todo
-
-⚠️ Los datos ocultos no aparecen ni siquiera cuando consultás tu propio perfil.
-
-> WHATSAPP-BOT`
-                )
-            }
-
-            const fields = field === 'todo'
-
-                ? PRIVATE_FIELDS
-
-                : [field]
-
-            for (const k of fields) {
-
-                current[k] = action === 'ocultar'
-            }
-
-            // Sincronizar PN y LID.
-
-            const linked = privacyKeys(
-                perfiles,
-                sender,
-                conn
-            )
-
-            for (const key of linked.keys) {
-
-                perfiles[key].privacidad =
-                    Object.assign(
-                        {},
-                        perfiles[key].privacidad,
-                        current
-                    )
-
-                perfiles[key].privacyAliases = linked.ids
-            }
-
-            profile.privacidad = Object.assign(
-                {},
-                profile.privacidad,
-                current
-            )
-
-            profile.privacyAliases = linked.ids
-
-            perfiles[senderKey] = stamp(profile)
-
-            await saveJSON(PERFIL_FILE, perfiles)
-
-            const status = action === 'ocultar'
-
-                ? '🔒 Oculto'
-
-                : '👁️ Visible'
-
-            const fieldName = field === 'todo'
-
-                ? 'Todos los campos'
-
-                : field
-
-            return await replyMention(
-                conn,
-                m,
-                `🔐 *PRIVACIDAD ACTUALIZADA*
-
-📋 Campo: ${fieldName}
-📊 Estado: ${status}
-
-✅ Configuración guardada.
-
-Consultá tu perfil con *${p}perfil*.
-
-> WHATSAPP-BOT`
-            )
-        }
-
-        // ====================================================
-        // 🏆 LOGROS
-        // ====================================================
-
-        if (cmd === 'logros') {
-
-            if (
-                privateField(
-                    privacyProfile(perfiles, target, conn),
-                    'juegos'
-                )
-            ) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '🔐 Las estadísticas de este usuario son privadas.'
-                )
-            }
-
-            if (!m.isGroup) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '🎮 Las estadísticas se consultan desde el grupo correspondiente.'
-                )
-            }
-
-            const stats = gameStats(
-                m.chat,
-                target,
-                conn,
-                privacyKeys(perfiles, target, conn).ids
-            )
-
-            const fresh = await socialIndex()
-            conn.socialExpand = fresh.expand
-            if (effectivePrivacy(fresh.data.get(PERFIL_FILE), target, conn).juegos) {
-                return await replyMention(conn, m, '🔐 Las estadísticas de este usuario son privadas.')
-            }
-            const detail = gameDetail(stats)
-            return await replyMention(
-                conn,
-                m,
-                `╭─〔 🏆 *LOGROS* 〕
-│ 👤 ${tag(mentionId(target, conn))}
-╰───────────────
-
-🎮 *En este grupo*
-⭐ Puntos: ${formatGameNumber(stats.points)}
-🎯 Aciertos: ${formatGameNumber(stats.wins)}
-🎭 Desafíos: ${formatGameNumber(stats.challenges)}
-🔥 Mejor racha: ${formatGameNumber(stats.streak)}
-📩 Solicitudes de juego: ${formatGameNumber(stats.requests)}
-
-${detail}`,
-                [target]
-            )
-        }
-
-        // ====================================================
-        // 🎂 REGISTRAR CUMPLEAÑOS
-        // ====================================================
-
-        if (cmd === 'setbr') {
-
-            const birth = parseBirth(text)
-
-            if (!birth) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    `❌ Fecha inválida.
-
-Uso: *${p}setbr 31/12/1998*`
-                )
-            }
-
-            perfiles[senderKey] = stamp(
-                perfiles[senderKey] || {}
-            )
-
-            perfiles[senderKey].birth = birth
-            rememberProfileAliases(perfiles, senderKey, sender, conn)
-
-            await saveJSON(PERFIL_FILE, perfiles)
-
-            const privacy = effectivePrivacy(
-                perfiles,
-                sender,
-                conn
-            )
-
-            const birthText =
-                privacy.edad || privacy.cumple
-
-                    ? '🔒 Privado'
-
-                    : formatDate(birth)
-
-            const ageText = privacy.edad
-
-                ? '🔒 Privada'
-
-                : ageOf(birth) + ' años'
-
-            const signText = privacy.cumple
-
-                ? '🔒 Privado'
-
-                : zodiac(birth)
-
-            return await replyMention(
-                conn,
-                m,
-                `🎂 *CUMPLEAÑOS REGISTRADO*
-
-👤 ${tag(mentionId(sender, conn))}
-📅 Nacimiento: ${birthText}
-🎉 Edad: ${ageText}
-✨ Signo: ${signText}
-
-> WHATSAPP-BOT`,
-                [sender]
-            )
-        }
-
-        // ====================================================
-        // 📝 BIOGRAFÍA
-        // ====================================================
-
-        if (cmd === 'bio') {
-
-            if (!text || text.length > 300) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    `❌ Uso: *${p}bio Mi biografía*
-
-Máximo 300 caracteres.`
-                )
-            }
-
-            perfiles[senderKey] = stamp(
-                perfiles[senderKey] || {}
-            )
-
-            perfiles[senderKey].bio = text
-            rememberProfileAliases(perfiles, senderKey, sender, conn)
-
-            await saveJSON(PERFIL_FILE, perfiles)
-
-            const hidden = privateField(
-                privacyProfile(perfiles, sender, conn),
-                'bio'
-            )
-
-            return await replyMention(
-                conn,
-                m,
-                `📝 *BIOGRAFÍA ACTUALIZADA*
-
-👤 ${tag(mentionId(sender, conn))}
-📖 ${hidden ? '🔒 Privada' : text}
-
-> WHATSAPP-BOT`,
-                [sender]
-            )
-        }
-
-        // ====================================================
-        // ⚧️ GÉNERO
-        // ====================================================
-
-        if (cmd === 'genero') {
-
-            if (!text || text.length > 40) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    `❌ Uso: *${p}genero Masculino*
-
-Máximo 40 caracteres.`
-                )
-            }
-
-            perfiles[senderKey] = stamp(
-                perfiles[senderKey] || {}
-            )
-
-            perfiles[senderKey].genero = text
-            rememberProfileAliases(perfiles, senderKey, sender, conn)
-
-            await saveJSON(PERFIL_FILE, perfiles)
-
-            const hidden = privateField(
-                privacyProfile(perfiles, sender, conn),
-                'genero'
-            )
-
-            return await replyMention(
-                conn,
-                m,
-                `⚧️ *GÉNERO ACTUALIZADO*
-
-👤 ${tag(mentionId(sender, conn))}
-⚧️ Género: ${hidden ? '🔒 Privado' : text}
-
-> WHATSAPP-BOT`,
-                [sender]
-            )
-        }
-
-        // ====================================================
-        // 👤 PERFIL COMPLETO
-        // ====================================================
-
-        if (cmd === 'perfil') {
-
-            const perfil =
-                perfiles[targetKey] || {}
-
-            // Obtener toda la privacidad efectiva.
-            // No importa quién ejecuta el comando.
-
-            const privacySnapshot = effectivePrivacy(
-                perfiles,
-                target,
-                conn
-            )
-
-            const hidden = field =>
-                privacySnapshot[field] === true
-
-            let verifiedPartner = null
-            let partnerHidden = false
-            let checkedBrothers = []
-            const hidePair = () => hidden('relaciones') || partnerHidden
-            const privacyChanged = async () => {
-                // Verificar privacidad y alias frescos justo antes de publicar.
-                const fresh = await socialIndex()
-                conn.socialExpand = fresh.expand
-                const current = fresh.data.get(PERFIL_FILE)
-                return Boolean(
-                    (verifiedPartner && effectivePrivacy(current, verifiedPartner, conn).relaciones !== partnerHidden) ||
-                    checkedBrothers.some(b => effectivePrivacy(current, b.jid, conn).relaciones) ||
-                    !privacyStillCurrent(target, conn, privacySnapshot, current)
-                )
-            }
-
-            const retryPrivacy = () =>
-                replyMention(
-                    conn,
-                    m,
-                    `🔐 La privacidad cambió durante la consulta.
-
-Volvé a usar *${p}perfil*.`
-                )
-
-            const age = ageOf(perfil.birth)
-
-            const birthday = birthdayIn(perfil.birth)
-
-            const role = await roleOf(
-                m,
-                conn,
-                target,
-                extra
-            )
-
-            const name = await profileName(
-                target,
-                m,
-                conn
-            )
-
-            const targetMention = mentionId(
-                target,
-                conn
-            )
-
-            // ================================================
-            // 🏅 INSIGNIAS
-            // ================================================
-
-            const list = hidden('insignias')
-
-                ? []
-
-                : badgesOf(perfil)
-
-            // ================================================
-            // ❤️ PAREJA
-            // ================================================
-
-            const parejaInfo = hidden('relaciones')
-
-                ? null
-
-                : readRelationship(PAREJAS_FILE,
-                    data => getPartner(data, privacyKeys(perfiles, target, conn).ids, conn),
-                    { unavailable: true }, conn)
-
-            verifiedPartner = parejaInfo?.parejaJid || null
-            if (verifiedPartner) partnerHidden = effectivePrivacy(perfiles, verifiedPartner, conn).relaciones
-            const pareja = hidePair() ? null : verifiedPartner
-
-            // ================================================
-            // 🤝 HERMANOS
-            // ================================================
-
-            const brotherStats = hidden('relaciones')
-                ? null
-                : readRelationship(HERMANOS_FILE,
-                    data => getBrotherStats(data, privacyKeys(perfiles, target, conn).ids, conn,
-                        (ids, visible) => ids.some(id => effectivePrivacy(perfiles, id, conn).relaciones) ||
-                            effectivePrivacy(perfiles, visible, conn).relaciones),
-                    { brothers: [], nivel: null, interacciones: null, fecha: null, unavailable: true }, conn)
-
-            const brothers = brotherStats?.brothers || []
-            checkedBrothers = brothers
-
-            const mentions = [
-                targetMention,
-                pareja,
-                ...brothers.map(b => b.jid)
-            ]
-                .map(id => mentionId(id, conn))
-                .filter(Boolean)
-
-            // ================================================
-            // 🔐 INFORMACIÓN PERSONAL
-            // ================================================
-
-            const bio = hidden('bio')
-
-                ? '🔒 Privada'
-
-                : perfil.bio || 'Sin biografía'
-
-            const ageText = hidden('edad')
-
-                ? '🔒 Privada'
-
-                : age === null
-
-                    ? 'No registrada'
-
-                    : age + ' años'
-
-            const sign = hidden('cumple')
-
-                ? '🔒 Privado'
-
-                : zodiac(perfil.birth)
-
-            const birthdayText = hidden('cumple')
-
-                ? '🔒 Privado'
-
-                : birthday === null
-
-                    ? 'No registrado'
-
-                    : birthday === 0
-
-                        ? '¡Hoy es su cumpleaños!'
-
-                        : 'Faltan ' + birthday + ' días'
-
-            const gender = hidden('genero')
-
-                ? '🔒 Privado'
-
-                : perfil.genero || 'No especificado'
-
-            // ================================================
-            // ❤️ INFORMACIÓN DE RELACIÓN
-            // ================================================
-
-            const relationTitle = hidePair()
-
-                ? '🔒 Privada'
-
-                : parejaInfo?.unavailable ? 'No disponible'
-                : parejaInfo?.conflict ? 'Relación sin verificar'
-                : pareja
-
-                    ? relationshipStatus(parejaInfo.estado)
-
-                    : 'Soltero/a'
-
-            let relation = relationTitle
-
-            if (pareja) {
-
-                relation +=
-
-                    '\n💞 Pareja: ' +
-
-                    tag(mentionId(pareja, conn)) +
-
-                    '\n📅 Desde: ' +
-
-                    formatDate(brotherDate(parejaInfo.relacionFecha)) +
-
-                    '\n🕒 Tiempo: ' +
-
-                    (brotherDate(parejaInfo.relacionFecha) !== null
-                        ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días'
-                        : 'No registrado') +
-
-                    '\n💖 Amor: ' +
-
-                    (brotherCounter(parejaInfo.amor) === null
-                        ? 'No registrado'
-                        : brotherCounter(parejaInfo.amor) + ' puntos')
-
-                const nivelAmor = loveRank(parejaInfo.amor)
-                if (nivelAmor) relation += '\n🏅 Rango: ' + nivelAmor
-                if (parejaInfo.interaccionesPareja !== null) {
-                    relation += '\n💬 Interacciones compartidas: ' + parejaInfo.interaccionesPareja
-                }
-                if (brotherCounter(parejaInfo.interaccionesPersonales) !== null) {
-                    relation += '\n• Detalles iniciados: ' + brotherCounter(parejaInfo.interaccionesPersonales)
-                }
-                if (parejaInfo.rachaPareja !== null) relation += '\n🔥 Racha: ' + parejaInfo.rachaPareja + ' días'
-                if (parejaInfo.mejorRachaPareja !== null) relation += '\n🏆 Récord: ' + parejaInfo.mejorRachaPareja + ' días'
-
-                if (parejaInfo.matrimonioFecha) {
-
-                    relation +=
-
-                        '\n💍 Matrimonio: ' +
-
-                        formatDate(
-                            parejaInfo.matrimonioFecha
-                        )
-                }
-            }
-
-            // ================================================
-            // 🤝 INFORMACIÓN DE HERMANOS
-            // ================================================
-
-            const brothersText = hidden('relaciones')
-                ? '🔒 Privados'
-                : brotherText(brotherStats, conn)
-
-            // ================================================
-            // 🏅 INFORMACIÓN DE INSIGNIAS
-            // ================================================
-
-            const allBadges = hidden('insignias')
-
-                ? '🔒 Privadas'
-
-                : formatBadges(list)
-
-            const badgeSummary = hidden('insignias')
-
-                ? 'Privadas'
-
-                : list.length
-
-            const brotherSummary = hidden('relaciones')
-
-                ? 'Privados'
-
-                : brotherSummaryLabel(brotherStats)
-
-            // ================================================
-            // 🎮 ESTADÍSTICAS
-            // ================================================
-
-            const stats =
-                hidden('juegos') || !m.isGroup
-
-                    ? null
-
-                    : gameStats(
-                        m.chat,
-                        target,
-                        conn,
-                        privacyKeys(perfiles, target, conn).ids
-                    )
-
-            const gameText = hidden('juegos') ? '🔒 Privadas' : gameSummary(stats)
-            const gameSecondary = hidden('juegos') || !stats ? '' :
-                'Récord: '+formatGameNumber(stats.streak)+' · Solicitudes: '+formatGameNumber(stats.requests)
-            const gameBody = gameText + (gameSecondary ? '\n'+gameSecondary : '') +
-                (stats && !hidden('juegos') ? '\n📊 '+p+'logros — detalle por juego' : '')
-
-            const registered = hidden('registro')
-
-                ? '🔒 Registro privado'
-
-                : 'Registro: ' +
-                  formatDate(
-                      perfil.registered ||
-                      perfil.joinGroup
-                  )
-
-            // ================================================
-            // 📋 TEXTO COMPLETO
-            // ================================================
-
-            const body = `╭━━〔 👤 *PERFIL ULTRA* 〕━━╮
-┃ ${clean(name, 60)}
-┃ ${tag(targetMention)}
-┃ ${role}
-╰━━━━━━━━━━━━━━━━━━╯
-
-📝 *BIOGRAFÍA*
-
-${bio}
-
-━━━━━━━━━━━━━━━━━━
-
-⚧️ *Género:* ${gender}
-🎂 *Edad:* ${ageText}
-✨ *Signo:* ${sign}
-🎉 *Cumpleaños:* ${birthdayText}
-📅 ${registered}
-
-━━━━━━━━━━━━━━━━━━
-
-❤️ *RELACIÓN*
-
-${relation}
-
-━━━━━━━━━━━━━━━━━━
-
-🤝 *HERMANOS — ${brotherSummary}*
-
-${brothersText}
-
-━━━━━━━━━━━━━━━━━━
-
-🏅 *INSIGNIAS — ${badgeSummary}*
-
-${allBadges}
-
-━━━━━━━━━━━━━━━━━━
-
-🎮 *ESTADÍSTICAS DEL GRUPO*
-
-${gameBody}
-
-━━━━━━━━━━━━━━━━━━
-
-_📚 ${p}menuperfil · ${p}logros_`
-
-            // Tarjeta original, con diseño automático según el rol.
-            // Todos los campos provienen del mismo snapshot de privacidad.
-            if (!/^texto(?:\s|$)/i.test(text)) {
-                const lib = await canvasLib()
-                if (lib) {
-                    try {
-                        const photo = hidden('foto') ? null : await photoOf(conn, target, lib)
-                        const view = {
-                            name, role, bio,
-                            age: ageText,
-                            sign,
-                            birthday: birthdayText,
-                            gender,
-                            relationTitle,
-                            relationDetail: hidePair()
-                                ? 'Información oculta'
-                                : pareja ? brotherDate(parejaInfo.relacionFecha) !== null
-                                    ? daysSince(brotherDate(parejaInfo.relacionFecha)) + ' días' +
-                                        (parejaInfo.interaccionesPareja !== null ? ' · ' + parejaInfo.interaccionesPareja + ' inter.' : '')
-                                    : (parejaInfo.interaccionesPareja !== null ? parejaInfo.interaccionesPareja + ' interacciones' : 'Fecha no registrada')
-                                : parejaInfo?.conflict || parejaInfo?.unavailable ? 'Datos no confirmados'
-                                    : 'Sin pareja registrada',
-                            relationRank: hidePair() || !pareja ? '' :
-                                loveRank(parejaInfo.amor).replace(/^\S+\s+/, ''),
-                            brotherTitle: hidden('relaciones') ? 'Privados' : brotherSummaryLabel(brotherStats) + (brotherStats.conflict || brotherStats.unavailable ? '' : ' hermanos'),
-                            brotherDetail: hidden('relaciones') ? 'Información oculta'
-                                : brotherCardDetail(brotherStats),
-                            brotherRank: hidden('relaciones') ? '' : brotherCardRank(brotherStats),
-                            badgeText: hidden('insignias') ? 'Privadas'
-                                : list.length ? list.length + ' • ' + list.slice(0, 2).join(' / ') : 'Sin insignias',
-                            gameText,
-                            gameSecondary,
-                            registered
-                        }
-                        const image = await renderCard(lib, view, photo)
-                        const caption = body.length <= 3000 ? body :
-                            '👤 *PERFIL ULTRA*\n' + tag(targetMention) + '\n' + role +
-                            '\n\n' + p + 'perfil texto para ver todos los detalles.'
-                        if (await privacyChanged()) return await retryPrivacy()
-                        return await conn.sendMessage(m.chat, {
-                            image,
-                            caption,
-                            mentions: visibleMentions(conn, caption, mentions)
-                        }, { quoted: m })
-                    } catch (error) {
-                        logError('tarjeta', error)
-                    }
-                }
-            }
-
-            // Fallback de texto cuando Canvas o la tarjeta no están disponibles.
-            if (await privacyChanged()) {
-
-                return await retryPrivacy()
-            }
-
-            return await replyMention(
-                conn,
-                m,
-                body,
-                mentions
-            )
-        }
-
-    // ========================================================
-    // ❌ MANEJO DE ERRORES
-    // ========================================================
-
-    } catch (error) {
-
-        logError(cmd, error)
-
-        try {
-
-            return await replyMention(
-                conn,
-                m,
-                `❌ Error al ejecutar *${p}${cmd}*.
-
-Probá nuevamente en un ratito.`
-            )
-
-        } catch (sendError) {
-
-            logError('respuesta', sendError)
-        }
-
-    }
+    ids=comprobar(social.expand(ids))
+    member=participante(members,ids,raw) || member
+    const verified=comprobar(participantIds(member,raw))
+    ids=comprobar([ids,verified])
+    if(verified.length===2)cacheVinculo(cache,verified)
+    return {ids,jid:jidParticipante(member,raw) || ids[0]}
 }
 
-const dispatch = async (m, extra = {}, operation = null) => {
-    const command = String(extra.command || '').replace(/^[.!#/]/, '').trim().toLowerCase()
-
-    if (operation ? operation.mutation : MUTATIONS.has(command)) {
-        if (runtime.pendingWrites >= CONFIG.maxQueued) {
-            return replyMention(extra.conn, m, '⏳ Hay muchas operaciones pendientes. Probá en unos segundos.')
+async function preparar(m,extra) {
+    const raw=extra.conn
+    await asegurarBase()
+    const social=await socialIndex()
+    const members=await miembrosDe(raw,m,extra)
+    const cmd=String(extra.command||'').replace(/^[.!#/]/,'').trim().toLowerCase()
+    const ms=cmd==='listainsignias'?[]:mencionesExplicitas(m)
+    // Un objetivo explícito tiene prioridad. Una cita no arrastra menciones
+    // heredadas de terceros. No combinar PN/LID usando sólo dígitos.
+    const selectedRefs=cmd==='listainsignias'?[]:ms.length?[ms[0]]:citar(m)
+    const [author,initialChosen]=await Promise.all([
+        resolver(raw,members,social,refsAutor(m)),
+        selectedRefs.length?resolver(raw,members,social,selectedRefs):Promise.resolve(null)
+    ])
+    if(!author.jid)throw Error('Identidad del autor no disponible')
+    let chosen=initialChosen
+    if(chosen?.ids.length===1) {
+        const alternate=aliasSerializado(m,selectedRefs[0],ms)
+        if(alternate)chosen=await resolver(raw,members,social,[chosen.ids,alternate])
+    }
+    const conn=Object.create(raw)
+    for(const name of ['sendMessage','decodeJid','getName']){
+        if(typeof raw[name]==='function')Object.defineProperty(conn,name,{value:raw[name].bind(raw)})
+    }
+    conn.profileAliases=new Map()
+    conn.socialExpand=social.expand
+    conn.profileMetadata={participants:members}
+    conn.verifiedSender=author.jid
+    for(const who of [author,chosen]){
+        if(!who)continue
+        const linked=new Set(who.ids)
+        for(const id of linked){
+            const old=conn.profileAliases.get(id)
+            if(old)for(const other of old)linked.add(other)
         }
-        runtime.pendingWrites++
-        try {
-            return await mutationMutex.runExclusive(() => runHandler(m, extra, operation))
-        } finally {
-            runtime.pendingWrites--
-        }
+        comprobar([...linked])
+        for(const id of linked)conn.profileAliases.set(id,linked)
     }
-
-    if (!operation && !['perfil', 'logros'].includes(command)) {
-        return runHandler(m, extra)
-    }
-
-    const lock = String(m.chat) + '|' + String(m.key?.participant || m.sender)
-    if (processing.has(lock)) return
-    if (queue.size >= CONFIG.maxQueued) {
-        return replyMention(extra.conn, m, '⏳ Hay muchas consultas pendientes. Probá en unos segundos.')
-    }
-    processing.add(lock)
-
-    try {
-        return await queue.add(() => runHandler(m, extra, operation))
-    } finally {
-        processing.delete(lock)
-    }
+    const selected=chosen?.jid || null
+    const target=selected || author.jid
+    const perfiles=social.data.get(PERFIL_FILE)
+    const text=String(extra.text ?? (Array.isArray(extra.args)?extra.args.join(' '):'')).trim()
+    return {m,extra,conn,cmd,text,p:extra.usedPrefix||'.',perfiles,selected,target,
+        PERFIL_FILE,ownerAllowed,replyMention,badgesOf,profileKey,stamp,
+        rememberProfileAliases,saveJSON,tag,mentionId,socialIndex,effectivePrivacy}
 }
 
-// ============================================================
-// 🔗 INTERFAZ COMPARTIDA CON _insignias.js
-// El plugin activo se resuelve en cada comando; sin autoimportar otra
-// instancia del perfil ni registrar un segundo observador de juegos.
-// ============================================================
-const handler = (m, extra = {}) => dispatch(m, extra)
-Object.defineProperty(handler, Symbol.for('whatsapp-bot.perfil.insignias.v1'), {
-    value: (m, extra, operation) => {
-        if (typeof operation?.execute !== 'function' ||
-            typeof operation.mutation !== 'boolean') return
-        return dispatch(m, extra, operation)
+const handler=async(m,extra={})=>{
+    const conn=extra.conn
+    const cmd=String(extra.command||'').replace(/^[.!#/]/,'').trim().toLowerCase()
+    if(!conn?.sendMessage || !String(m?.chat||'').endsWith('@g.us') || !COMMANDS.includes(cmd))return
+    const id=m.key?.id || m.id
+    const key=id?m.chat+'|'+id+'|'+cmd:null
+    if(key&&runtime.messages.has(key))return
+    if(runtime.queue.size+runtime.queue.pending>=40){
+        return conn.sendMessage(m.chat,{text:'⏳ Hay varias operaciones pendientes. Probá de nuevo en unos segundos.'},{quoted:m})
     }
-})
-
-// ============================================================
-// ⚙️ CONFIGURACIÓN DEL PLUGIN
-// ============================================================
-
-handler.before = function (m, extra = {}) {
-    installGameObserver(extra.conn || this)
+    if(key)runtime.messages.set(key,true)
+    try{
+        return await runtime.queue.add(async()=>{
+            // El mismo bloqueo que Perfil: leer, modificar y escribir juntos.
+            if(!MUTATIONS.has(cmd))return ejecutarInsignias(await preparar(m,extra))
+            const shared=profileRuntime()
+            if(shared.pendingWrites>=15)return conn.sendMessage(m.chat,{text:'⏳ Hay varias operaciones pendientes. Probá en unos segundos.'},{quoted:m})
+            shared.pendingWrites++
+            try{
+                return await shared.mutationMutex.runExclusive(async()=>ejecutarInsignias(await preparar(m,extra)))
+            }finally{shared.pendingWrites--}
+        })
+    }catch(error){
+        logError(cmd,error)
+        const identity=/identidad|cita|PN\/LID/i.test(String(error?.message||''))
+        return conn.sendMessage(m.chat,{text:identity
+            ? '⚠️ No pude verificar a esa persona. Probá mencionándola o citando su mensaje nuevamente.'
+            : '⚠️ No pude completar la operación. Revisá la consola.'},{quoted:m}).catch(e=>logError('respuesta',e))
+    }
 }
-
-handler.help = COMMANDS
-
-handler.tags = [
-    'perfil',
-    'owner'
-]
-
-handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros)$/i
-
-logger.info('PERFIL ULTRA V4.1 — SOCIAL & GAMING / INSIGNIAS MODULAR cargado')
-
-if (global.conn?.ev) installGameObserver(global.conn)
-
+handler.help=COMMANDS
+handler.tags=['perfil','owner']
+handler.command=/^(insignias|otorgar|quitar|clearinsignias|listainsignias)$/i
+handler.group=true
+logger.info('INSIGNIAS V2.2 — LISTA GLOBAL cargada')
 export default handler

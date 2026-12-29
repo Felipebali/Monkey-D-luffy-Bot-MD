@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.5 — REVISIÓN SOLO AL INGRESAR
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.6 — PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -48,6 +48,8 @@ const GRUPOS_AUTORIZADOS = new Set([
 
 const FILE = path.resolve('./database/blacklist.json')
 const PENDIENTES_FILE = path.resolve('./database/blacklist-pendientes.json')
+const INGRESOS_FILE = path.resolve('./database/blacklist-ingresos.json')
+const VIDA_INGRESO = 24 * 60 * 60 * 1000
 
 const CONFIG = {
     intervalo: 4000,
@@ -156,7 +158,7 @@ if (!(mem.ingresosBotVistos instanceof Map)) mem.ingresosBotVistos = new Map()
 if (!(mem.ingresosBotFallidos instanceof Set)) mem.ingresosBotFallidos = new Set()
 if (!(mem.listenersIngreso instanceof WeakMap)) mem.listenersIngreso = new WeakMap()
 if (!(mem.estadoRevisionBot instanceof Map)) mem.estadoRevisionBot = new Map()
-const INSTANCIA_INGRESO = Symbol('blacklist.v65.join')
+const INSTANCIA_INGRESO = Symbol('blacklist.v66.join')
 // La primera actualización descarta las revisiones de arranque/conciliación
 // encoladas por la versión antigua. Los bloqueos y las demás colas se conservan.
 if (!(mem.entradasRealesBot instanceof Map)) {
@@ -623,53 +625,54 @@ async function protegido(
 // 💾 BASE DE DATOS
 // ============================================================
 
-function readDB() {
-    try {
-        const data = JSON.parse(
-            fs.readFileSync(FILE, 'utf8')
-        )
-
-        if (
-            !data ||
-            typeof data !== 'object' ||
-            Array.isArray(data) ||
-            Object.values(data).some(v =>
-                !v ||
-                typeof v !== 'object' ||
-                Array.isArray(v)
-            )
-        ) {
-            throw Error(
-                'Base de datos inválida'
-            )
-        }
-
-        return data
-
-    } catch (error) {
-        if (error.code === 'ENOENT') {
-            return {}
-        }
-
-        throw error
+const dbSnapshots = new WeakMap()
+function validarDB(raw) {
+    const data = JSON.parse(raw)
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        Object.entries(data).some(([key, v]) =>
+            ['__proto__', 'prototype', 'constructor'].includes(key) ||
+            !v || typeof v !== 'object' || Array.isArray(v))) {
+        throw Error('Base de datos inválida')
     }
+    return data
+}
+
+function readDB() {
+    let raw
+    try { raw = fs.readFileSync(FILE, 'utf8') }
+    catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        // Una copia anterior no prueba que los bloqueos sigan vigentes.
+        // No crear una lista vacía ni recuperar bloqueos liberados automáticamente.
+        if (fs.existsSync(FILE + '.bak')) throw Error('Base principal ausente; revisar copia de seguridad')
+        const data = {}
+        dbSnapshots.set(data, null)
+        return data
+    }
+    const data = validarDB(raw)
+    dbSnapshots.set(data, raw)
+    return data
 }
 
 async function saveDB(data) {
+    if (!dbSnapshots.has(data)) throw Error('Transacción sin snapshot')
+    const anterior = dbSnapshots.get(data)
+    const nuevo = JSON.stringify(data, null, 2)
+    validarDB(nuevo)
+    if (nuevo === anterior) return
     await fs.promises.mkdir(path.dirname(FILE), { recursive: true })
-
-    if (fs.existsSync(FILE)) {
-        readDB()
-        await fs.promises.copyFile(FILE, FILE + '.bak.tmp')
-        await fs.promises.chmod(FILE + '.bak.tmp', 0o600)
-        await fs.promises.rename(FILE + '.bak.tmp', FILE + '.bak')
+    const leerActual = async () => {
+        try { return await fs.promises.readFile(FILE, 'utf8') }
+        catch (e) { if (e.code === 'ENOENT') return null; throw e }
     }
-
-    await writeFileAtomic(FILE, JSON.stringify(data, null, 2), {
-        encoding: 'utf8',
-        mode: 0o600,
-        fsync: true
-    })
+    if (await leerActual() !== anterior) throw Error('La base cambió durante la operación')
+    if (anterior !== null) {
+        validarDB(anterior)
+        await writeFileAtomic(FILE + '.bak', anterior, { encoding: 'utf8', mode: 0o600, fsync: true })
+    }
+    if (await leerActual() !== anterior) throw Error('La base cambió antes del guardado')
+    await writeFileAtomic(FILE, nuevo, { encoding: 'utf8', mode: 0o600, fsync: true })
+    dbSnapshots.set(data, nuevo)
 }
 
 
@@ -783,8 +786,7 @@ function pause() {
     mem.pausa = ahora + CONFIG.pausa429 * (2 ** mem.nivel429)
     try {
         fs.mkdirSync(path.dirname(FILE), { recursive: true })
-        fs.writeFileSync(FILE + '.pause.tmp', JSON.stringify({ pausa: mem.pausa, nivel429: mem.nivel429, ultimo429: ahora }), { mode: 0o600 })
-        fs.renameSync(FILE + '.pause.tmp', FILE + '.pause.json')
+        writeFileAtomic.sync(FILE + '.pause.json', JSON.stringify({ pausa: mem.pausa, nivel429: mem.nivel429, ultimo429: ahora }), { mode: 0o600, fsync: true })
     } catch (error) { console.warn('[BLACKLIST PAUSA]', error.message) }
     programarReanudacion()
 
@@ -978,7 +980,7 @@ function observarAviso(conn, chat, messageId, item) {
     const removers = []
     let resolver
     const resultado = new Promise(resolve => { resolver = resolve })
-    const log = detail => console.log('[BLACKLIST AVISOS V6.5]', detail, '| grupo:', chat)
+    const log = detail => console.log('[BLACKLIST AVISOS V6.6]', detail, '| grupo:', chat)
     const resolverUnaVez = value => {
         if (resuelto) return
         resuelto = true
@@ -1114,7 +1116,7 @@ async function intentoAviso(item, mentions) {
         if (tracker.rechazado) return await tracker.resultado
         tracker.cerrar()
         const codigo = codigoAviso(error)
-        console.warn('[BLACKLIST AVISOS V6.5] Fallo de envío | estado:', codigo || 'sin código',
+        console.warn('[BLACKLIST AVISOS V6.6] Fallo de envío | estado:', codigo || 'sin código',
             '| error:', detalleErrorAviso(error))
         if (rate(error)) { pause(); return { estado: 'pausa' } }
         // Rechazos explícitos, no cortes ni timeouts de resultado incierto.
@@ -1139,7 +1141,7 @@ async function enviarAvisoVerificado(item) {
         if ([400, 404, 406].includes(resultado.codigo) && mentions.length &&
             !item.sinMencion && !paused() && autorizado(item.chat)) {
             item.sinMencion = true
-            console.warn('[BLACKLIST AVISOS V6.5] Rechazo explícito; un único intento sin mención activa.')
+            console.warn('[BLACKLIST AVISOS V6.6] Rechazo explícito; un único intento sin mención activa.')
             resultado = await intentoAviso(item, [])
         }
         if (resultado.estado === 'rechazado' && resultado.codigo === 429) return { estado: 'pausa' }
@@ -1221,12 +1223,12 @@ function procesarAvisos() {
             : resultado.estado === 'sin_confirmar' ? 'sin_confirmar'
             : resultado.estado === 'cancelado' ? 'cancelado' : 'fallido')
         if (resultado.estado === 'sin_confirmar') {
-            console.warn('[BLACKLIST AVISOS V6.5] Aviso sin confirmación; no se duplica:', item.chat)
+            console.warn('[BLACKLIST AVISOS V6.6] Aviso sin confirmación; no se duplica:', item.chat)
         }
     }).catch(error => {
         // Un error inesperado no demuestra que el aviso no haya llegado.
         finalizar(item, 'sin_confirmar')
-        console.warn('[BLACKLIST AVISOS V6.5]', detalleErrorAviso(error))
+        console.warn('[BLACKLIST AVISOS V6.6]', detalleErrorAviso(error))
     }).finally(() => {
         mem.enviandoAvisos = false
         if (mem.avisosPendientes.length) esperar(1000)
@@ -1480,6 +1482,13 @@ ${detalleTelefono(rids(jid, data))} · ${fecha(data.addedAt)}`
 // ============================================================
 
 function cancelarPendientes(refs) {
+    for (const [key, item] of mem.pendientesIdentidad) {
+        if (same(item.refs, refs)) {
+            mem.pendientesIdentidad.delete(key)
+            mem.pendientesAuto.delete(key)
+        }
+    }
+    guardarPendientesDisco()
     for (const [key, item] of mem.ingresos) {
         if (same(item.refs, refs)) mem.ingresos.delete(key)
     }
@@ -1723,6 +1732,8 @@ async function limpiarLista(conn, m) {
 
         mem.cola.clear()
         mem.ingresos.clear()
+        for (const entrada of mem.entradasRealesBot.values()) entrada.estado = 'finalizado'
+        mem.revisionesIngresoBot.clear()
         programarIngresos()
         mem.pendientesIdentidad.clear()
         mem.pendientesAuto.clear()
@@ -2480,10 +2491,7 @@ function guardarPendientesDisco() {
             })
         }
         fs.mkdirSync(path.dirname(PENDIENTES_FILE), { recursive: true })
-        const tmp = PENDIENTES_FILE + '.tmp'
-        fs.writeFileSync(tmp, JSON.stringify({ version: 1, items, saturados: Boolean(mem.pendientesSaturados) }, null, 2), { mode: 0o600 })
-        fs.chmodSync(tmp, 0o600)
-        fs.renameSync(tmp, PENDIENTES_FILE)
+        writeFileAtomic.sync(PENDIENTES_FILE, JSON.stringify({ version: 1, items, saturados: Boolean(mem.pendientesSaturados) }, null, 2), { mode: 0o600, fsync: true })
     } catch (error) {
         console.warn('[BLACKLIST PENDIENTES DISCO]', error.message)
     }
@@ -2909,12 +2917,12 @@ function iniciarProcesador() {
         .then(async () => {
             while (!paused()) {
                 // Un ingreso listo tiene prioridad entre las tareas.
-                const ingreso = [...mem.ingresos.values()].find(item => item.proximo <= Date.now())
+                const ingreso = [...mem.ingresos.values()].find(item => item.proximo <= Date.now() && conexionIngresos(item))
                 if (ingreso) {
                     await procesarIngreso(ingreso)
                     continue
                 }
-                const ingresoBot = [...mem.revisionesIngresoBot.values()].find(item => item.proximo <= Date.now())
+                const ingresoBot = [...mem.revisionesIngresoBot.values()].find(item => item.proximo <= Date.now() && conexionIngresos(item))
                 if (ingresoBot) {
                     await procesarIngresoBot(ingresoBot)
                     continue
@@ -3104,7 +3112,7 @@ function iniciarProcesador() {
                 !paused() &&
                 (
                     mem.analisis ||
-                    [...mem.revisionesIngresoBot.values()].some(item => item.proximo <= Date.now()) ||
+                    [...mem.revisionesIngresoBot.values()].some(item => item.proximo <= Date.now() && conexionIngresos(item)) ||
                     mem.diagnosticoPendiente ||
                     mem.pendientesAuto.size ||
                     mem.cola.size ||
@@ -3136,7 +3144,10 @@ function auto(conn, m, refs) {
             item.chat === m.chat && same(item.refs, refs))
         if (ingreso) {
             const combinados = ids(ingreso.refs, refs)
-            if (valid(combinados)) ingreso.refs = combinados
+            if (valid(combinados) && combinados.length !== ingreso.refs.length) {
+                ingreso.refs = combinados
+                persistirIngresos()
+            }
             return
         }
         if (observarPendientes(conn, m.chat, refs)) return
@@ -3301,10 +3312,134 @@ function limpiarPendientesIngreso(chat, refs) {
     if (cambio) guardarPendientesDisco()
 }
 
+// Diario de ingresos: conserva únicamente hechos ya recibidos por Baileys.
+// Nunca reconstruye ingresos a partir de la lista de grupos.
+function mismoBotDiario(conn, ref) {
+    const actual = refsBot(conn)
+    return valid(actual) && valid(ref) && same(actual, ref) && valid(ids(actual, ref))
+}
+function cargarIngresosDisco(conn) {
+    if (mem.diarioIngresosCargadoV66 || !valid(refsBot(conn))) return
+    try {
+        const ahora = Date.now()
+        const raw = fs.readFileSync(INGRESOS_FILE, 'utf8')
+        const data = JSON.parse(raw)
+        if (data?.version !== 1 || !Array.isArray(data.ingresos) || !Array.isArray(data.bot)) {
+            throw Error('Diario de ingresos inválido')
+        }
+        if (!mismoBotDiario(conn, ids(data.cuenta))) {
+            throw Error('Diario de otra cuenta o identidad no verificable')
+        }
+        for (const item of data.ingresos.slice(0, CONFIG.maxIngresos)) {
+            if (!item || !autorizado(item.chat) || !Number.isFinite(item.creado) ||
+                item.creado > ahora || ahora - item.creado > VIDA_INGRESO ||
+                !Number.isInteger(item.intentos) || item.intentos < 0 ||
+                item.intentos >= CONFIG.reintentosIngreso.length ||
+                !Array.isArray(item.refs)) continue
+            const refs = ids(item.refs)
+            // No recuperar barridos por payload incompleto: sólo personas identificadas.
+            if (!valid(refs) || refs.length !== item.refs.length) continue
+            const key = clavePendiente(item.chat, refs)
+            if (!mem.ingresos.has(key) && mem.ingresos.size < CONFIG.maxIngresos) {
+                mem.ingresos.set(key, { key, chat: item.chat, conn, refs,
+                    creado: item.creado, intentos: item.intentos,
+                    proximo: Math.max(ahora, Math.min(ahora + 60000, Number(item.proximo) || ahora)) })
+            }
+        }
+        for (const row of data.bot.slice(0, CONFIG.maxIngresos)) {
+            if (!row || !autorizado(row.chat) || !Number.isFinite(row.creado) ||
+                row.creado > ahora || !['pendiente','finalizado'].includes(row.estado)) continue
+            if (mem.entradasRealesBot.has(row.chat)) continue
+            const entrada = {
+                estado: row.estado === 'pendiente' && ahora - row.creado <= VIDA_INGRESO
+                    ? 'pendiente' : 'finalizado',
+                creado: row.creado
+            }
+            mem.entradasRealesBot.set(row.chat, entrada)
+            if (entrada.estado === 'pendiente' && row.tarea &&
+                Number.isInteger(row.tarea.intentos) && row.tarea.intentos >= 0 &&
+                row.tarea.intentos < CONFIG.reintentosIngresoBot.length) {
+                mem.revisionesIngresoBot.set(row.chat, { conn, chat: row.chat, entrada,
+                    evento: 'add', intentos: row.tarea.intentos, enCurso: false,
+                    proximo: Math.max(ahora, Math.min(ahora + 60000, Number(row.tarea.proximo) || ahora)) })
+            }
+        }
+        mem.diarioIngresosTextoV66 = raw
+        mem.diarioIngresosCuentaV66 = refsBot(conn)
+        mem.diarioIngresosCargadoV66 = true
+        console.log('[BLACKLIST V6.6] Diario de ingresos recuperado.')
+    } catch (e) {
+        if (e.code !== 'ENOENT') {
+            // Conservar intacto el archivo dudoso y esperar una revisión humana.
+            if (!mem.diarioIngresosErrorV66) console.warn('[BLACKLIST DIARIO]', e.message)
+            mem.diarioIngresosErrorV66 = true
+            return
+        }
+        mem.diarioIngresosCuentaV66 = refsBot(conn)
+        mem.diarioIngresosCargadoV66 = true
+    }
+}
+function persistirIngresos() {
+    if (!mem.diarioIngresosCargadoV66 || mem.instanciaIngreso !== INSTANCIA_INGRESO ||
+        (arranqueBot.conn && !mismoBotDiario(arranqueBot.conn, mem.diarioIngresosCuentaV66))) return false
+    try {
+        const ahora = Date.now()
+        const ingresos = [...mem.ingresos.values()].filter(item =>
+            !item.sinIdentidad && valid(item.refs) && autorizado(item.chat) &&
+            ahora - (item.creado || ahora) <= VIDA_INGRESO)
+            .slice(0, CONFIG.maxIngresos).map(item => ({
+                chat: item.chat, refs: item.refs, creado: item.creado || (item.creado = ahora),
+                intentos: item.intentos, proximo: item.proximo
+            }))
+        const bot = [...mem.entradasRealesBot].filter(([chat]) => autorizado(chat))
+            .slice(0, CONFIG.maxIngresos).map(([chat, entrada]) => {
+                const tarea = mem.revisionesIngresoBot.get(chat)
+                return { chat, creado: entrada.creado || (entrada.creado = ahora), estado: entrada.estado,
+                    tarea: tarea && entrada.estado === 'pendiente'
+                        ? { intentos: tarea.intentos, proximo: tarea.proximo } : null }
+            })
+        const raw = JSON.stringify({ version: 1, cuenta: mem.diarioIngresosCuentaV66, ingresos, bot }, null, 2)
+        if (raw !== mem.diarioIngresosTextoV66) {
+            fs.mkdirSync(path.dirname(INGRESOS_FILE), { recursive: true })
+            writeFileAtomic.sync(INGRESOS_FILE, raw, { mode: 0o600, fsync: true })
+            mem.diarioIngresosTextoV66 = raw
+        }
+        return true
+    } catch (e) {
+        console.warn('[BLACKLIST DIARIO]', e.message)
+        return false
+    }
+}
+function conexionIngresos(item) {
+    const conn = arranqueBot.conn || global.conn || item?.conn
+    if (arranqueBot.conn && !arranqueBot.abierto) return null
+    if (!conexionListaBot(conn)) return null
+    const previo = item?.conn
+    if (previo && !mismoBotDiario(conn, refsBot(previo))) return null
+    if (mem.diarioIngresosCuentaV66 && !mismoBotDiario(conn, mem.diarioIngresosCuentaV66)) return null
+    return conn
+}
+function depurarIngresosV66() {
+    const ahora = Date.now()
+    for (const [key, item] of mem.ingresos) {
+        item.creado ||= ahora
+        if (!autorizado(item.chat) || ahora - item.creado > VIDA_INGRESO) mem.ingresos.delete(key)
+    }
+    for (const [chat, item] of mem.revisionesIngresoBot) {
+        item.entrada.creado ||= ahora
+        if (!autorizado(chat) || ahora - item.entrada.creado > VIDA_INGRESO) {
+            item.entrada.estado = 'finalizado'
+            mem.revisionesIngresoBot.delete(chat)
+        }
+    }
+}
+
 function programarIngresos() {
     if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
     mem.timerIngreso = null
-    const tareas = [...mem.ingresos.values(), ...mem.revisionesIngresoBot.values()]
+    depurarIngresosV66()
+    persistirIngresos()
+    const tareas = [...mem.ingresos.values(), ...mem.revisionesIngresoBot.values()].filter(conexionIngresos)
     if (!tareas.length) return
     if (paused()) {
         programarReanudacion()
@@ -3358,7 +3493,7 @@ function registrarIngreso(conn, chat, participantes) {
             const key = clavePendiente(chat, identidad)
             mem.ingresos.set(key, {
                 key, conn, chat, refs: identidad,
-                intentos: 0, proximo: Date.now()
+                intentos: 0, creado: Date.now(), proximo: Date.now()
             })
             // Una única tarea de ingreso, aunque lleguen stub, evento y mensaje.
             for (const [k, item] of mem.cola) {
@@ -3375,7 +3510,7 @@ function registrarIngreso(conn, chat, participantes) {
             else if (mem.ingresos.size < CONFIG.maxIngresos) {
                 mem.ingresos.set(key, {
                     key, conn, chat, refs: [], sinIdentidad: true,
-                    intentos: 0, proximo: Date.now()
+                    intentos: 0, creado: Date.now(), proximo: Date.now()
                 })
             }
         }
@@ -3394,7 +3529,10 @@ async function procesarIngreso(item) {
     let presente = false
     let pendiente = false
     let finalizado = false
-    const {conn, chat, key} = item
+    const conn = conexionIngresos(item)
+    const {chat, key} = item
+    if (!conn) return
+    item.conn = conn
     try {
         if (!autorizado(chat) || !lista(readDB()).length) {
             finalizado = true
@@ -3495,6 +3633,7 @@ async function procesarIngreso(item) {
                 }
             }
         }
+        persistirIngresos()
     }
 }
 
@@ -3522,11 +3661,11 @@ function programarRevisionIngresoBot(conn, chat, evento = 'add') {
         let entrada = mem.entradasRealesBot.get(chat)
         if (evento === 'add') {
             if (entrada) return
-            entrada = { estado: 'pendiente' }
+            entrada = { estado: 'pendiente', creado: Date.now() }
             mem.entradasRealesBot.set(chat, entrada)
-        } else if (!entrada || entrada.estado !== 'pendiente') return
+        } else if (!entrada || entrada.estado !== 'pendiente' || Date.now() - (entrada.creado || Date.now()) > VIDA_INGRESO) return
 
-        if (!lista(readDB()).length) { entrada.estado = 'finalizado'; return }
+        if (!lista(readDB()).length) { entrada.estado = 'finalizado'; persistirIngresos(); return }
         const anterior = mem.revisionesIngresoBot.get(chat)
         if (anterior) {
             anterior.conn = conn
@@ -3546,7 +3685,7 @@ function programarRevisionIngresoBot(conn, chat, evento = 'add') {
             proximo: Date.now() + CONFIG.reintentosIngresoBot[0]
         })
         mem.estadoRevisionBot.set(chat, 'en_cola')
-        console.log('[BLACKLIST V6.5] Revisión inicial por ingreso:', chat)
+        console.log('[BLACKLIST V6.6] Revisión inicial por ingreso:', chat)
         programarIngresos()
     } catch (error) {
         console.warn('[BLACKLIST INGRESO BOT]', error.message)
@@ -3568,10 +3707,8 @@ async function procesarIngresoBot(tarea) {
             return
         }
         // Después de una reconexión, preferir la conexión actual del bot.
-        const reciente = arranqueBot.conn || global.conn
-        const conn = reciente?.user && reciente?.groupMetadata &&
-            esBotEvento(reciente, pids(tarea.conn?.user)) ? reciente : tarea.conn
-        if (!conexionListaBot(conn)) {
+        const conn = conexionIngresos(tarea)
+        if (!conn) {
             mem.estadoRevisionBot.set(chat, 'sin_conexion')
             return
         }
@@ -3581,7 +3718,6 @@ async function procesarIngresoBot(tarea) {
         if (!bot) {
             mem.estadoRevisionBot.set(chat, 'membresia_sin_verificar')
             console.log('[BLACKLIST INGRESO BOT] No se pudo confirmar la presencia del bot:', chat)
-            terminar = true
             return
         }
         if (!(['admin', 'superadmin', 'creator'].includes(bot.admin) ||
@@ -3601,6 +3737,11 @@ async function procesarIngresoBot(tarea) {
         // Un informe interrumpido se retoma manualmente con .analizar.
         tarea.entrada.estado = 'finalizado'
         terminar = true
+        // Consumir de forma duradera antes de empezar el único análisis.
+        if (!persistirIngresos()) {
+            console.warn('[BLACKLIST INGRESO BOT] Diario no disponible; usar .analizar manualmente.')
+            return
+        }
         const informe = await analizarGrupos(conn, chat, {
             grupos: [chat], automatico: true, primeraMetadata: meta
         })
@@ -3651,15 +3792,21 @@ async function procesarIngresoBot(tarea) {
                 } else tarea.proximo = Date.now() + espera
             }
         }
+        persistirIngresos()
     }
 }
 
 function procesarEventoParticipantes(conn, chat, accion, participantes) {
-    if (!autorizado(chat)) return
+    if (!autorizado(chat) || (mem.diarioIngresosCuentaV66 &&
+        !mismoBotDiario(conn, mem.diarioIngresosCuentaV66))) return
     const listaEvento = Array.isArray(participantes) ? participantes : []
     const propio = listaEvento.some(p => esBotEvento(conn, refsIngreso(p)))
     if ((accion === 'remove' || accion === 'demote') && propio) {
-        if (accion === 'remove') mem.entradasRealesBot.delete(chat)
+        if (accion === 'remove') {
+            mem.entradasRealesBot.delete(chat)
+            for (const [key, item] of mem.ingresos) if (item.chat === chat) mem.ingresos.delete(key)
+            for (const [key, item] of mem.cola) if (item.chat === chat) mem.cola.delete(key)
+        }
         mem.revisionesIngresoBot.delete(chat)
         mem.ingresosBotVistos.delete(chat)
         mem.ingresosBotFallidos.delete(chat)
@@ -3688,9 +3835,19 @@ function observarConexionRevision(conn, cambio = null) {
     if (!conn?.ev || mem.instanciaIngreso !== INSTANCIA_INGRESO) return
     const principal = global.conn
     if (principal?.ev && principal.ev !== conn.ev) return
+    const antes = arranqueBot.conn
+    const estabaAbierto = arranqueBot.abierto
     arranqueBot.ev = conn.ev
     arranqueBot.conn = conn
-    arranqueBot.abierto = cambio !== 'close' && cambio !== 'connecting' && conexionListaBot(conn)
+    arranqueBot.abierto = cambio === 'open' ? conexionListaBot(conn)
+        : cambio === 'close' || cambio === 'connecting' ? false
+        : arranqueBot.abierto === false && ['close','connecting'].includes(arranqueBot.cambio) && arranqueBot.ultimoEv === conn.ev
+            ? false : conexionListaBot(conn)
+    if (cambio) { arranqueBot.cambio = cambio; arranqueBot.ultimoEv = conn.ev }
+    if (arranqueBot.abierto) {
+        cargarIngresosDisco(conn)
+        if (antes !== conn || !estabaAbierto || cambio === 'open') programarIngresos()
+    }
     // Reconectar no genera una revisión. Solo se conserva la conexión
     // para el ingreso real previamente encolado y para la moderación normal.
 }
@@ -4078,6 +4235,7 @@ function mensajeErrorComando(error) {
     if (/Usá el número sin citar/i.test(texto)) return '⚠️ Seleccioná un solo usuario, sin combinar número y cita.'
     if (/Citá un mensaje de este grupo/i.test(texto)) return '💬 Respondé a un mensaje de este grupo.'
     if (/Cita contradictoria/i.test(texto)) return '⚠️ No pude verificar el mensaje citado.'
+    if (/base (principal|de datos|cambió)|snapshot|JSON/i.test(texto)) return '⚠️ No se pudo verificar la lista negra. Revisá los archivos antes de realizar cambios.'
     if (/identidad|alias|mapeo PN\/LID/i.test(texto)) return '🪪 No pude confirmar la identidad del usuario.'
     if (rate(error) || paused()) return '⏸️ Consultas temporalmente limitadas por WhatsApp.'
     return '⚠️ No pude completar la operación.'
@@ -4250,11 +4408,9 @@ handler.before = async function (m, { conn, chatUpdate } = {}) {
         const ms = t < 1e12 ? t * 1000 : t
         const reciente = chatUpdate?.type !== 'append' &&
             Number.isFinite(ms) && ms > 0 && Math.abs(Date.now() - ms) <= 120000
-        // Conservar la detección habitual de otros usuarios; solamente el
-        // disparador de análisis propio necesita un stub reciente.
-        const lista = reciente ? participantes : participantes.filter(p =>
-            !esBotEvento(conexion, refsIngreso(p)))
-        if (lista.length || !participantes.length) procesarEventoParticipantes(conexion, chat, 'add', lista)
+        // Un stub histórico no es un nuevo ingreso. La detección por eventos
+        // actuales y por mensajes sigue disponible.
+        if (reciente) procesarEventoParticipantes(conexion, chat, 'add', participantes)
     } else if (autorizado(chat) && [28, 32].includes(tipo) &&
         chatUpdate?.type !== 'append') {
         const t = Number(m.messageTimestamp)
@@ -4292,6 +4448,7 @@ handler.group = true
 
 // Recuperar pendientes una vez por arranque; compatibilidad con recargas.
 cargarPendientesDisco()
+if (paused()) programarReanudacion()
 if (global.conn?.ev) activarEventos(global.conn)
 // Instalación sin esperar mensajes y recuperación tras reconexiones.
 // Un único temporizador por proceso; no realiza llamadas de red.
@@ -4311,7 +4468,8 @@ mem.timerConexionIngreso = setInterval(() => {
             mem.ingresosBotFallidos.clear()
             mem.estadoRevisionBot.clear()
             arranqueBot.conn=null
-            programarIngresos()
+            if (mem.timerIngreso) clearTimeout(mem.timerIngreso)
+            mem.timerIngreso = null
             return
         }
     }
@@ -4319,7 +4477,7 @@ mem.timerConexionIngreso = setInterval(() => {
     if (global.conn?.ev) activarEventos(global.conn)
     else if (arranqueBot.conn?.ev) observarConexionRevision(arranqueBot.conn)
     // Recuperar tareas tras recargar mientras la versión anterior procesaba.
-    if (mem.revisionesIngresoBot.size && !mem.procesando && !mem.timerIngreso && !paused()) programarIngresos()
+    if ((mem.ingresos.size || mem.revisionesIngresoBot.size) && !mem.procesando && !mem.timerIngreso && !paused()) programarIngresos()
 }, 2000)
 mem.timerConexionIngreso.unref?.()
 programarIngresos()

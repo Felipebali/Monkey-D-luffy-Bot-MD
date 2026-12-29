@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.6 — REVISIÓN SOLO AL INGRESAR
+// 🤖 WHATSAPP-BOT — KICKLID V3.7 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
@@ -25,6 +25,8 @@ const GRUPOS = [
 
 const INTERVALO = 1800
 const PAUSA_429 = 15 * 60 * 1000
+const PAUSA_FILE = path.resolve('./database/kicklids.pause.json')
+const PAUSA_BLACKLIST = path.resolve('./database/blacklist.json.pause.json')
 
 // Compartir bloqueo y pausa con BLACKLIST V3.7.
 const KEY = Symbol.for('whatsapp-bot.blacklist.aviso')
@@ -38,14 +40,55 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.6]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.7]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
-].some(x => /(^429$|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
+].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
 
-function pause() {
-  mem.pausa = Math.max(mem.pausa, Date.now() + PAUSA_429)
+function leerPausa(file) {
+  try {
+    const s=JSON.parse(fs.readFileSync(file,'utf8')), ahora=Date.now()
+    if(Number.isFinite(s.pausa)&&s.pausa>ahora&&s.pausa<=ahora+3600000)
+      mem.pausa=Math.max(mem.pausa||0,s.pausa)
+    if(Number.isFinite(s.ultimo429)&&s.ultimo429<=ahora&&s.ultimo429>(mem.ultimo429||0)){
+      mem.ultimo429=s.ultimo429
+      mem.nivel429=[0,1,2].includes(s.nivel429)?s.nivel429:0
+    }
+  } catch(e) { if(e.code!=='ENOENT')log('Pausa no verificable:',e.message) }
 }
+function compartirPausa() {
+  const otra=blacklistActual()
+  if(!otra)return
+  const hasta=Math.max(mem.pausa||0,otra.pausa||0)
+  mem.pausa=hasta
+  otra.pausa=hasta
+  if((mem.ultimo429||0)>(otra.ultimo429||0)){
+    otra.ultimo429=mem.ultimo429
+    otra.nivel429=mem.nivel429
+  }
+}
+function pause() {
+  // No extender indefinidamente la pausa al detectar PAUSA_429 interna.
+  if(paused())return
+  const ahora=Date.now(), otra=blacklistActual()
+  const ultimo=Math.max(mem.ultimo429||0,otra?.ultimo429||0)
+  const nivel=ultimo===(otra?.ultimo429||0)?(otra?.nivel429||0):(mem.nivel429||0)
+  mem.nivel429=ahora-ultimo<6*3600000?Math.min(2,nivel+1):0
+  mem.ultimo429=ahora
+  mem.pausa=ahora+PAUSA_429*(2**mem.nivel429)
+  compartirPausa()
+  const raw=JSON.stringify({pausa:mem.pausa,ultimo429:ahora,nivel429:mem.nivel429})
+  try{
+    fs.mkdirSync(path.dirname(PAUSA_FILE),{recursive:true})
+    writeFileAtomic.sync(PAUSA_FILE,raw,{mode:0o600,fsync:true})
+    // Compartir únicamente el estado de limitación; no tocar la lista negra.
+    writeFileAtomic.sync(PAUSA_BLACKLIST,raw,{mode:0o600,fsync:true})
+  }catch(e){log('Error guardando pausa:',e.message)}
+  log('Pausa 429:',15*(2**mem.nivel429),'minutos.')
+}
+leerPausa(PAUSA_FILE)
+leerPausa(PAUSA_BLACKLIST)
+compartirPausa()
 
 async function api(fn) {
   const otra=blacklistActual()
@@ -53,7 +96,7 @@ async function api(fn) {
   if (typeof cola.apiTail?.then!=='function') cola.apiTail=Promise.resolve()
   const ejecutar=async()=>{
     if (paused()) throw Error('PAUSA_429')
-    await sleep(Math.max(0, Math.max(mem.ultima || 0, cola.ultima || 0) + INTERVALO - Date.now()))
+    await sleep(Math.max(0, Math.max(mem.ultima || 0, cola.ultima || 0) + (otra ? Math.max(INTERVALO, 4000) : INTERVALO) - Date.now()))
     if (paused()) throw Error('PAUSA_429')
     try { return await fn() }
     catch(e) { if(rate(e))pause(); throw e }
@@ -493,7 +536,10 @@ function validarDB(db) {
 async function readDB(){
   let raw=null
   try { raw=await fs.promises.readFile(FILE,'utf8') }
-  catch(e){if(e.code!=='ENOENT')throw e}
+  catch(e){
+    if(e.code!=='ENOENT')throw e
+    if(fs.existsSync(FILE+'.bak'))throw Error('Base principal ausente; revisar copia de seguridad')
+  }
   const db=validarDB(raw===null?{version:1,users:[]}:JSON.parse(raw))
   snapshots.set(db,raw)
   return db
@@ -510,9 +556,9 @@ async function saveDB(db){
   }
   if(await leer()!==prev)throw Error('La lista cambió durante la operación')
   await fs.promises.mkdir(path.dirname(FILE),{recursive:true})
-  if(prev!==null)await writeFileAtomic(FILE+'.bak',prev,{mode:0o600})
+  if(prev!==null){validarDB(JSON.parse(prev));await writeFileAtomic(FILE+'.bak',prev,{mode:0o600,fsync:true})}
   if(await leer()!==prev)throw Error('La lista cambió antes del guardado')
-  await writeFileAtomic(FILE,raw,{mode:0o600})
+  await writeFileAtomic(FILE,raw,{mode:0o600,fsync:true})
   snapshots.set(db,raw)
 }
 
@@ -642,7 +688,13 @@ async function liberar(db, r, actor) {
     evento(r, { type: 'release', group: grupo, by: actor })
     total++
   }
-  if (total) await saveDB(db)
+  if (total) {
+    await saveDB(db)
+    for(const [key,tarea] of ingresoBot.personas){
+      if(same(tarea.refs,r.aliases))ingresoBot.personas.delete(key)
+    }
+    guardarDiario()
+  }
   return total
 }
 
@@ -744,6 +796,7 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
       throw Error('El bloqueo cambió durante la revisión; repetí el comando')
     }
     // Un timeout/rechazo de WhatsApp no se presentará como expulsión confirmada.
+    guardado?.onAttempt?.()
     return conn.groupParticipantsUpdate(chat, [jid], 'remove')
   })
   const fila = Array.isArray(result)
@@ -1132,7 +1185,9 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     console.warn('[KICKLID]', e.message)
     if (!paused()) {
       const error=String(e?.message||'')
-      const aviso=/Página inválida|Usá \.vls/i.test(error)
+      const aviso=/base principal|kicklids\.json inválido|lista cambió|JSON/i.test(error)
+        ? '⚠️ No se pudo verificar la lista. Revisá los archivos antes de realizar cambios.'
+        : /Página inválida|Usá \.vls/i.test(error)
         ? '📋 Página no disponible. Usá *.vls*.'
         : /identidad|PN\/LID|vínculo|contradictori/i.test(error)
           ? '🪪 No pude confirmar la identidad del usuario.'
@@ -1148,7 +1203,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 // 🚫 AUTOEXPULSIÓN AL HABLAR O INGRESAR
 // ============================================================
 
-async function auto(conn, m, refs, entrada = false) {
+async function auto(conn, m, refs, entrada = false, onAttempt = null) {
   if (!conn || !isGroup(m?.chat) || mem.busy || paused() || !valid(refs)) return
 
   mem.busy = true
@@ -1195,7 +1250,7 @@ async function auto(conn, m, refs, entrada = false) {
     const claveAuto = m.chat + ':' + r.id
     const resultado = await expulsar(
       conn, cache, estado, m.chat, meta, a, protegidos, bot, motivo,
-      { db, registro: r, automatico: true }
+      { db, registro: r, automatico: true, onAttempt }
     )
 
     // Una salida confirmada no debe impedir una nueva expulsión
@@ -1219,7 +1274,9 @@ async function auto(conn, m, refs, entrada = false) {
 handler.all = async function (m) {
   if (m?.isGroup) activarEventoIngresoBot(this)
   if (!m?.isGroup || m.fromMe || m.key?.fromMe || m.messageStubType) return
-  await auto(this, m, ids(m.sender, m.senderAlt, m.key?.participant, m.key?.participantAlt))
+  const refs=ids(m.sender,m.senderAlt,m.key?.participant,m.key?.participantAlt)
+  if([...ingresoBot.personas.values()].some(t=>t.chat===m.chat&&same(t.refs,refs)))return
+  await auto(this,m,refs)
 }
 
 // ============================================================
@@ -1230,7 +1287,7 @@ const ingresoBot=globalThis[JOIN_KEY]||(globalThis[JOIN_KEY]={
   tareas:new Map(),vistos:new Map(),fallidos:new Set(),listeners:new WeakMap(),
   timer:null,timerConexion:null,activo:false
 })
-const INSTANCIA=Symbol('kicklid.v36.join')
+const INSTANCIA=Symbol('kicklid.v37.join')
 ingresoBot.instancia=INSTANCIA
 if(ingresoBot.timer)clearTimeout(ingresoBot.timer)
 if(ingresoBot.timerConexion)clearInterval(ingresoBot.timerConexion)
@@ -1244,6 +1301,10 @@ if (!(ingresoBot.entradasReales instanceof Map)) {
   ingresoBot.fallidos.clear()
   ingresoBot.estadoGrupos=new Map()
 }
+if(!(ingresoBot.personas instanceof Map))ingresoBot.personas=new Map()
+const DIARIO=path.resolve('./database/kicklids-ingresos.json')
+const VIDA_INGRESO=24*60*60*1000
+const MAX_PERSONAS=500
 const RETRASOS_BOT=[2500,10000,30000,60000]
 const COOLDOWN_BOT=10*60*1000
 const arranqueBot={conn:null,ev:null,abierto:false,epoch:0}
@@ -1275,17 +1336,27 @@ function observarConexionRevision(conn,cambio=null){
   if(!conn?.ev||ingresoBot.instancia!==INSTANCIA)return
   const principal=global.conn
   if(principal?.ev&&principal.ev!==conn.ev)return
-  if(arranqueBot.ev!==conn.ev){
+  const cambioSocket=arranqueBot.ev!==conn.ev
+  const estabaAbierto=arranqueBot.abierto
+  if(cambioSocket){
     arranqueBot.ev=conn.ev
     arranqueBot.epoch++
-    // Reconectar no encola grupos: solo actualizar trabajos de ingresos reales.
-    for(const tarea of ingresoBot.tareas.values()){
-      tarea.conn=conn
-      tarea.epoch=arranqueBot.epoch
+    arranqueBot.cambio=null
+    if(ingresoBot.cuenta&&esBotEvento(conn,ingresoBot.cuenta)){
+      for(const tarea of ingresoBot.tareas.values()){
+        tarea.conn=conn
+        tarea.epoch=arranqueBot.epoch
+      }
     }
   }
   arranqueBot.conn=conn
-  arranqueBot.abierto=cambio!=='close'&&cambio!=='connecting'&&conexionListaBot(conn)
+  if(cambio)arranqueBot.cambio=cambio
+  arranqueBot.abierto=!['close','connecting'].includes(arranqueBot.cambio)&&conexionListaBot(conn)
+  compartirPausa()
+  if(arranqueBot.abierto){
+    cargarDiario(conn)
+    if(cambioSocket||!estabaAbierto||cambio==='open')programarRelojIngreso()
+  }
 }
 
 function refsIngreso(raw){
@@ -1313,15 +1384,134 @@ function esBotEvento(conn,refs){
   return valid(bot)&&valid(refs)&&same(bot,refs)&&valid(ids(bot,refs))
 }
 
+// Diario de eventos reales. Ninguna conciliación o consulta de grupos al iniciar.
+function cargarDiario(conn){
+  if(ingresoBot.diarioCargadoV37||!valid(refsBot(conn)))return
+  const ahora=Date.now()
+  try{
+    const raw=fs.readFileSync(DIARIO,'utf8'), d=JSON.parse(raw)
+    if(d?.version!==1||!Array.isArray(d.bot)||!Array.isArray(d.personas)||
+      !esBotEvento(conn,ids(d.cuenta)))throw Error('Diario inválido o de otra cuenta')
+    for(const row of d.bot.slice(0,500)){
+      if(!row||!isGroup(row.chat)||!Number.isFinite(row.creado)||row.creado>ahora||
+        !['pendiente','finalizado'].includes(row.estado)||ingresoBot.entradasReales.has(row.chat))continue
+      const entrada={estado:row.estado==='pendiente'&&ahora-row.creado<=VIDA_INGRESO?'pendiente':'finalizado',creado:row.creado}
+      ingresoBot.entradasReales.set(row.chat,entrada)
+      if(entrada.estado==='pendiente'&&row.tarea&&ingresoBot.tareas.size<100&&
+        Number.isInteger(row.tarea.intentos)&&row.tarea.intentos>=0&&row.tarea.intentos<RETRASOS_BOT.length){
+        ingresoBot.tareas.set(row.chat,{conn,chat:row.chat,entrada,epoch:arranqueBot.epoch,
+          intentos:row.tarea.intentos,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.tarea.proximo)||ahora)),enCurso:false})
+      }
+    }
+    for(const row of d.personas.slice(0,MAX_PERSONAS)){
+      if(!row||row.enCurso||!isGroup(row.chat)||!Array.isArray(row.refs)||
+        !Number.isFinite(row.creado)||row.creado>ahora||ahora-row.creado>VIDA_INGRESO)continue
+      const refs=ids(row.refs)
+      if(!valid(refs)||refs.length!==row.refs.length)continue
+      const key=row.chat+':'+refs.slice().sort().join('|')
+      if(!ingresoBot.personas.has(key))ingresoBot.personas.set(key,{key,chat:row.chat,refs,
+        creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
+    }
+    ingresoBot.diarioTextoV37=raw
+    console.log('[KICKLID V3.7] Diario de ingresos recuperado.')
+  }catch(e){
+    if(e.code!=='ENOENT'){
+      if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
+      ingresoBot.errorDiarioV37=true
+      return
+    }
+  }
+  ingresoBot.cuenta=refsBot(conn)
+  ingresoBot.diarioCargadoV37=true
+}
+function guardarDiario(){
+  if(ingresoBot.instancia!==INSTANCIA||!ingresoBot.diarioCargadoV37||
+    (arranqueBot.conn&&!esBotEvento(arranqueBot.conn,ingresoBot.cuenta)))return false
+  try{
+    const ahora=Date.now()
+    const bot=[...ingresoBot.entradasReales].slice(0,500).map(([chat,entrada])=>{
+      const tarea=ingresoBot.tareas.get(chat)
+      return {chat,estado:entrada.estado,creado:entrada.creado||(entrada.creado=ahora),
+        tarea:tarea&&entrada.estado==='pendiente'?{intentos:tarea.intentos,proximo:tarea.proximo}:null}
+    })
+    const personas=[...ingresoBot.personas.values()].slice(0,MAX_PERSONAS).map(t=>({
+      chat:t.chat,refs:t.refs,creado:t.creado,proximo:t.proximo,enCurso:Boolean(t.enCurso)
+    }))
+    const raw=JSON.stringify({version:1,cuenta:ingresoBot.cuenta,bot,personas},null,2)
+    if(raw!==ingresoBot.diarioTextoV37){
+      fs.mkdirSync(path.dirname(DIARIO),{recursive:true})
+      writeFileAtomic.sync(DIARIO,raw,{mode:0o600,fsync:true})
+      ingresoBot.diarioTextoV37=raw
+    }
+    return true
+  }catch(e){log('Diario:',e.message);return false}
+}
+async function agendarPersona(conn,chat,refs){
+  if(ingresoBot.instancia!==INSTANCIA||!isGroup(chat)||!valid(refs)||
+    esBotEvento(conn,refs)||!ingresoBot.diarioCargadoV37||
+    !esBotEvento(conn,ingresoBot.cuenta))return
+  try{
+    const db=await readDB()
+    const activos=activeRows(db).filter(r=>activeIn(r,chat))
+    if(!activos.length||!activos.some(r=>same(r.aliases,refs)||!comparable(r.aliases,refs)))return
+    if(ingresoBot.instancia!==INSTANCIA||arranqueBot.ev!==conn.ev)return
+    // Coalescer stub y evento: no expulsar por una identidad contradictoria.
+    const coincidencia=activos.find(r=>same(r.aliases,refs))
+    const objetivo=coincidencia?checked(ids(coincidencia.aliases,refs)):refs
+    if([...ingresoBot.personas.values()].some(t=>t.chat===chat&&same(t.refs,objetivo)))return
+    if(ingresoBot.personas.size>=MAX_PERSONAS){log('Cola de ingresos llena; detección al hablar sigue activa.');return}
+    const key=chat+':'+objetivo.slice().sort().join('|')
+    ingresoBot.personas.set(key,{key,chat,refs:objetivo,creado:Date.now(),proximo:Date.now()+RETRASOS_BOT[0],enCurso:false})
+    programarRelojIngreso()
+  }catch(e){log('Ingreso de participante:',e.message)}
+}
+async function procesarPersona(tarea){
+  const conn=arranqueBot.conn
+  if(!arranqueBot.abierto||!conexionListaBot(conn)||!esBotEvento(conn,ingresoBot.cuenta))return
+  if(ingresoBot.personas.get(tarea.key)!==tarea)return
+  // No duplicar una solicitud cuyo resultado pudo quedar incierto tras caída.
+  tarea.enCurso=true
+  if(!guardarDiario()){ingresoBot.personas.delete(tarea.key);return}
+  let solicitada=false
+  try{
+    await auto(conn,{chat:tarea.chat},tarea.refs,true,()=>{solicitada=true})
+  }finally{
+    if(ingresoBot.personas.get(tarea.key)===tarea){
+      // Solo continuar tras una pausa si aún no se solicitó expulsión.
+      if(paused()&&!solicitada){
+        tarea.enCurso=false
+        tarea.proximo=Math.max(mem.pausa||0,blacklistActual()?.pausa||0)+1000
+      }else ingresoBot.personas.delete(tarea.key)
+    }
+    guardarDiario()
+    programarRelojIngreso()
+  }
+}
+function depurarDiario(){
+  const ahora=Date.now()
+  for(const [key,t] of ingresoBot.personas)
+    if(ahora-t.creado>VIDA_INGRESO)ingresoBot.personas.delete(key)
+  for(const [chat,t] of ingresoBot.tareas){
+    t.entrada.creado||=ahora
+    if(ahora-t.entrada.creado>VIDA_INGRESO){
+      t.entrada.estado='finalizado'
+      ingresoBot.tareas.delete(chat)
+    }
+  }
+}
 function programarRelojIngreso(){
   if(ingresoBot.instancia!==INSTANCIA)return
   if(ingresoBot.timer)clearTimeout(ingresoBot.timer)
   ingresoBot.timer=null
-  if(ingresoBot.instancia!==INSTANCIA||ingresoBot.activo||!ingresoBot.tareas.size)return
+  depurarDiario()
+  guardarDiario()
+  if(ingresoBot.activo||(!ingresoBot.tareas.size&&!ingresoBot.personas.size)||
+    !arranqueBot.abierto||!conexionListaBot(arranqueBot.conn)||
+    !esBotEvento(arranqueBot.conn,ingresoBot.cuenta||[]))return
   const ahora=Date.now()
   const pausa=Math.max(mem.pausa||0,blacklistActual()?.pausa||0)
-  const siguiente=Math.min(...[...ingresoBot.tareas.values()].map(t=>t.proximo))
-  const espera=Math.max(30,siguiente-ahora,pausa>ahora?Math.min(30000,pausa-ahora+100):0,mem.busy?1000:0)
+  const siguiente=Math.min(...[...ingresoBot.tareas.values(),...ingresoBot.personas.values()].map(t=>t.proximo))
+  const espera=Math.max(30,siguiente-ahora,pausa>ahora?pausa-ahora+100:0,mem.busy?1000:0)
   ingresoBot.timer=setTimeout(()=>{
     ingresoBot.timer=null
     void procesarRevisionIngreso()
@@ -1331,19 +1521,21 @@ function programarRelojIngreso(){
 
 async function agendarIngresoBot(conn,chat,accion='add'){
   if(!conn?.user||!isGroup(chat)||ingresoBot.instancia!==INSTANCIA||
-    !['add','promote'].includes(accion))return
+    !['add','promote'].includes(accion)||!ingresoBot.diarioCargadoV37||
+    !esBotEvento(conn,ingresoBot.cuenta))return
   let entrada=ingresoBot.entradasReales.get(chat)
   if(accion==='add'){
     if(entrada)return
-    entrada={estado:'pendiente'}
+    entrada={estado:'pendiente',creado:Date.now()}
     ingresoBot.entradasReales.set(chat,entrada)
-  }else if(!entrada||entrada.estado!=='pendiente')return
+  }else if(!entrada||entrada.estado!=='pendiente'||Date.now()-(entrada.creado||Date.now())>VIDA_INGRESO)return
   try{
     const db=await readDB()
     if(ingresoBot.instancia!==INSTANCIA||ingresoBot.entradasReales.get(chat)!==entrada||
       (arranqueBot.ev&&conn.ev!==arranqueBot.ev))return
     if(!activeRows(db).some(r=>activeIn(r,chat))){
       entrada.estado='finalizado'
+      guardarDiario()
       return
     }
     const anterior=ingresoBot.tareas.get(chat)
@@ -1369,7 +1561,9 @@ async function agendarIngresoBot(conn,chat,accion='add'){
 
 async function procesarRevisionIngreso(){
   if(ingresoBot.instancia!==INSTANCIA||ingresoBot.activo)return
-  if(mem.busy||paused()){programarRelojIngreso();return}
+  if(mem.busy||paused()||!arranqueBot.abierto||!esBotEvento(arranqueBot.conn,ingresoBot.cuenta||[])){programarRelojIngreso();return}
+  const personaPendiente=[...ingresoBot.personas.values()].find(t=>!t.enCurso&&t.proximo<=Date.now())
+  if(personaPendiente){await procesarPersona(personaPendiente);return}
   const tarea=[...ingresoBot.tareas.values()].find(t=>t.proximo<=Date.now())
   if(!tarea){programarRelojIngreso();return}
   ingresoBot.activo=true
@@ -1397,9 +1591,9 @@ async function procesarRevisionIngreso(){
     const yo=persona(meta,await resolver(conn,ctx.cache,ctx.bot))
     if(!yo||!admin(yo)){
       estadoFinal=yo?'sin_admin':'membresia_pendiente'
-      // Una sola consulta por revisión cuando faltan permisos. La promoción
-      // permite completar únicamente el análisis inicial todavía pendiente.
-      terminar=true
+      // Reintentar únicamente la verificación de membresía con los límites existentes.
+      // Si falta administrador, esperar una promoción real.
+      terminar=Boolean(yo)
       console.log('[KICKLID REVISIÓN AUTO]',chat,'|',yo?'Sin administrador':'Membresía no verificada')
       return
     }
@@ -1407,6 +1601,7 @@ async function procesarRevisionIngreso(){
     if(ingresoBot.entradasReales.get(chat)!==tarea.entrada)return
     tarea.entrada.estado='finalizado'
     terminar=true
+    if(!guardarDiario()){log('Diario no disponible; usar .analizar2 manualmente.');return}
     const informe=await analizar2(conn,null,db,ctx,{automatico:true,soloGrupo:chat,metadataInicial:meta})
     if(!informe||paused())return
     const {stats}=informe
@@ -1423,7 +1618,7 @@ async function procesarRevisionIngreso(){
     tarea.enCurso=false
     if(ingresoBot.instancia===INSTANCIA&&ingresoBot.tareas.get(chat)===tarea){
       if(tarea.epoch!==arranqueBot.epoch){
-        ingresoBot.tareas.delete(chat)
+        tarea.proximo=Date.now()+RETRASOS_BOT[0]
         ingresoBot.estadoGrupos.set(chat,'pendiente')
       }else if(tarea.promocionPendiente&&tarea.entrada.estado==='pendiente'){
         tarea.promocionPendiente=false
@@ -1473,9 +1668,18 @@ function activarEventoIngresoBot(conn){
   const participantes=dato=>{
     if(ingresoBot.instancia!==INSTANCIA||arranqueBot.ev!==ev||!isGroup(dato?.id))return
     const accion=String(dato.action||'').toLowerCase()
-    if(!Array.isArray(dato.participants)||!dato.participants.some(p=>esBotEvento(conn,refsIngreso(p))))return
+    if(!Array.isArray(dato.participants)||!esBotEvento(conn,ingresoBot.cuenta||[]))return
+    const propio=dato.participants.some(p=>esBotEvento(conn,refsIngreso(p)))
+    if(accion==='add')for(const p of dato.participants){
+      const refs=refsIngreso(p)
+      if(valid(refs)&&!esBotEvento(conn,refs))void agendarPersona(conn,dato.id,refs)
+    }
+    if(!propio)return
     if(accion==='remove'||accion==='demote'){
-      if(accion==='remove')ingresoBot.entradasReales.delete(dato.id)
+      if(accion==='remove') {
+        ingresoBot.entradasReales.delete(dato.id)
+        for(const [key,t] of ingresoBot.personas)if(t.chat===dato.id)ingresoBot.personas.delete(key)
+      }
       ingresoBot.tareas.delete(dato.id)
       ingresoBot.vistos.delete(dato.id)
       ingresoBot.fallidos.delete(dato.id)
@@ -1503,6 +1707,7 @@ handler.before = async function (m, { conn, chatUpdate } = {}) {
   if([28,32].includes(tipo)&&reciente&&
     (m.messageStubParameters||[]).some(p=>esBotEvento(conexion,refsIngreso(p)))){
     ingresoBot.entradasReales.delete(m.chat)
+    for(const [key,t] of ingresoBot.personas)if(t.chat===m.chat)ingresoBot.personas.delete(key)
     ingresoBot.tareas.delete(m.chat)
     ingresoBot.vistos.delete(m.chat)
     ingresoBot.fallidos.delete(m.chat)
@@ -1510,15 +1715,14 @@ handler.before = async function (m, { conn, chatUpdate } = {}) {
     programarRelojIngreso()
     return false
   }
-  if (![27,31].includes(tipo)) return false
+  if (![27,31].includes(tipo)||!reciente) return false
   for (const raw of m.messageStubParameters || []) {
     const refs=refsIngreso(raw)
     if(esBotEvento(conexion,refs)){
       if(reciente)void agendarIngresoBot(conexion,m.chat)
       continue
     }
-    if(paused())continue
-    await auto(conexion,m,refs,true)
+    await agendarPersona(conexion,m.chat,refs)
   }
   return false
 }
@@ -1541,6 +1745,7 @@ ingresoBot.timerConexion=setInterval(()=>{
       clearTimeout(ingresoBot.timer)
       ingresoBot.timer=null
       ingresoBot.tareas.clear()
+      ingresoBot.personas.clear()
       ingresoBot.vistos.clear()
       ingresoBot.fallidos.clear()
       ingresoBot.estadoGrupos.clear()
@@ -1557,10 +1762,10 @@ ingresoBot.timerConexion=setInterval(()=>{
   }
   const conn=global.conn?.ev?global.conn:arranqueBot.conn
   if(conn?.ev)activarEventoIngresoBot(conn)
-  if(ingresoBot.tareas.size&&!ingresoBot.timer&&!ingresoBot.activo)programarRelojIngreso()
+  if((ingresoBot.tareas.size||ingresoBot.personas.size)&&!ingresoBot.timer&&!ingresoBot.activo)programarRelojIngreso()
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V3.6] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V3.7] Revisión inicial por ingreso real preparada.')
 
 export default handler

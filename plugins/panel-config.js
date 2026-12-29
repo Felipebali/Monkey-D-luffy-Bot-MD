@@ -2,8 +2,8 @@
  * 📂 plugins/grupo-configuracion.js
  *
  * ⚙️ WHATSAPP-BOT
- * PANEL DE CONFIGURACIÓN V2.1
- * Independent Welcome & Leave Edition
+ * PANEL DE CONFIGURACIÓN V2.2
+ * Estados reales · Fuentes independientes · Solo lectura
  *
  * ✓ Seguridad
  * ✓ Administración
@@ -18,145 +18,64 @@
  * ✓ Node.js 24
  */
 
-import fs from 'fs'
-import path from 'path'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 
-// ============================================================
-// 🔄 ALIAS DE CONFIGURACIÓN
-// ============================================================
+// Cada protección tiene su propia fuente de verdad. No combinar dos
+// interruptores antiguos con OR: un falso explícito debe respetarse.
+const DB_DIR = './database'
+const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const aliasMap = {
-  antifake: ['antifake', 'antiFake'],
-  antispam: ['antispam', 'antiSpam'],
-  antilink: ['antilink', 'antiLink'],
-  antilink2: ['antilink2', 'antiLink2'],
-  antitagall: ['tagallEnabled', 'antitagall'],
-  evento: ['detect', 'evento'],
-  antievento: ['antievento'],
-  antilocation: ['antilocation'],
-  antieliminar: ['antieliminar'],
-
-  onlyadmin: [
-    'onlyadmin',
-    'onlyAdmin',
-    'soloAdmins',
-    'modoadmin'
-  ],
-
-  nsfw: ['nsfw'],
-  juegos: ['games', 'juegos'],
-
-  welcome: ['welcome'],
-  leave: ['leave'],
-
-  antiestado2: ['antiestado2'],
-  antiencuesta: ['antiencuesta']
-}
-
-// ============================================================
-// 📁 ARCHIVOS DE CONFIGURACIÓN
-// ============================================================
-
-const antiestadoFile = path.join(
-  './database',
-  'antiestado.json'
-)
-
-const anticanalFile = path.join(
-  './database',
-  'anticanal.json'
-)
-
-const antilink2File = path.join(
-  './database',
-  'antilink2.json'
-)
-
-const saludosFile = path.join(
-  './database',
-  'saludos-automaticos.json'
-)
-
-// ============================================================
-// 📖 LEER ARCHIVOS JSON
-// ============================================================
-
-function leerJSON(archivo) {
+async function leerJSON(nombre) {
   try {
-
-    if (!fs.existsSync(archivo)) {
-      return {}
-    }
-
-    const data = JSON.parse(
-      fs.readFileSync(archivo, 'utf8')
-    )
-
-    if (
-      !data ||
-      typeof data !== 'object' ||
-      Array.isArray(data)
-    ) {
-      return {}
-    }
-
+    const data = JSON.parse(await readFile(path.join(DB_DIR, nombre), 'utf8'))
+    if (!object(data)) throw new Error('Formato inválido')
     return data
-
   } catch (error) {
-
-    console.error(
-      '[PANEL] Error leyendo:',
-      archivo,
-      error.message
-    )
-
+    // Un archivo aún no creado equivale a una configuración sin preferencias.
+    if (error.code === 'ENOENT') return {}
+    console.warn('[PANEL] Configuración no disponible:', nombre, error.code || error.name)
     return null
   }
 }
 
-// ============================================================
-// 🛡️ ANTIESTADO
-// ============================================================
-
-function getAntiEstadoValue(groupJid) {
-
-  const data = leerJSON(antiestadoFile)
-
-  if (!data) return null
-
-  return data[groupJid] === true
+// AntiLink V3.2: activo cuando el grupo no tiene configuración; si la
+// tiene, solo true habilita la protección. AntiLink2 y AntiCanal: opt-in.
+// AntiEstado: mapa plano (no data.grupos).
+function estadoArchivo(data, groupJid, porDefecto = false, plano = false) {
+  if (data === null) return null
+  const grupos = plano ? data : (own(data, 'grupos') ? data.grupos : {})
+  if (!object(grupos)) return null
+  if (!own(grupos, groupJid)) return porDefecto
+  const value = grupos[groupJid]
+  return typeof value === 'boolean' ? value : null
 }
 
-// ============================================================
-// 📢 ANTICANAL
-// ============================================================
-
-function getAntiCanalValue(groupJid) {
-
-  const data = leerJSON(anticanalFile)
-
-  if (!data) return null
-
-  return Boolean(
-    data.grupos &&
-    data.grupos[groupJid] === true
-  )
+// Flags estrictos: reflejan checks === true de sus plugins.
+// Los predeterminados solo se aplican cuando el campo está ausente.
+function flag(chat, key, porDefecto = false) {
+  if (!own(chat, key)) return porDefecto
+  return typeof chat[key] === 'boolean' ? chat[key] : null
 }
 
-// ============================================================
-// 🌍 ANTILINK2
-// ============================================================
+// Los plugins que usan if (chat.campo) consultan el valor booleano real.
+function flagTruthy(chat, key) {
+  return Boolean(chat[key])
+}
 
-function getAntiLink2Value(groupJid) {
+// AntiSpam: conservar la compatibilidad con el campo del panel anterior.
+// Sin un registro ni una implementación conocida, no inventar su estado.
+function estadoAntispam(chat) {
+  for (const key of ['antispam', 'antiSpam']) {
+    if (own(chat, key)) return flag(chat, key)
+  }
+  return null
+}
 
-  const data = leerJSON(antilink2File)
-
-  if (!data) return null
-
-  return Boolean(
-    data.grupos &&
-    data.grupos[groupJid] === true
-  )
+// Estado efectivo del interruptor de juegos: ambos campos participan.
+function estadoJuegos(chat) {
+  return Boolean(chat.games && chat.juegos !== false)
 }
 
 // ============================================================
@@ -179,7 +98,7 @@ function validarHorario(horario, defecto) {
 // 🌅 SALUDOS AUTOMÁTICOS
 // ============================================================
 
-function getSaludosValue(groupJid) {
+function getSaludosValue(data, groupJid) {
 
   const defecto = {
 
@@ -198,8 +117,6 @@ function getSaludosValue(groupJid) {
     }
   }
 
-  const data = leerJSON(saludosFile)
-
   if (!data) {
     return {
       ...defecto,
@@ -211,12 +128,8 @@ function getSaludosValue(groupJid) {
 
   const grupo = grupos[groupJid]
 
-  if (
-    !grupo ||
-    typeof grupo !== 'object'
-  ) {
-    return defecto
-  }
+  if (!own(grupos, groupJid)) return defecto
+  if (!object(grupo)) return { ...defecto, disponible: false }
 
   const horarios = grupo.horarios || {}
 
@@ -248,51 +161,6 @@ function getSaludosValue(groupJid) {
       )
     }
   }
-}
-
-// ============================================================
-// 🔎 ESTADO DESDE GLOBAL.DB
-// ============================================================
-
-function getChatValue(chat, key) {
-
-  const keys = aliasMap[key]
-
-  if (!keys) return false
-
-  for (const k of keys) {
-
-    if (chat[k] === undefined) {
-      continue
-    }
-
-    const value = chat[k]
-
-    if (
-      value === true ||
-      value === 1 ||
-      value === '1' ||
-      value === 'on' ||
-      value === 'true' ||
-      value === 'activo' ||
-      value === 'activado'
-    ) {
-      return true
-    }
-
-    if (
-      value === false ||
-      value === 0 ||
-      value === '0' ||
-      value === 'off' ||
-      value === 'false' ||
-      value === 'desactivado'
-    ) {
-      return false
-    }
-  }
-
-  return false
 }
 
 // ============================================================
@@ -368,112 +236,45 @@ const handler = async (
     )
   }
 
-  if (!global.db.data.chats) {
-    global.db.data.chats = {}
+  // Consulta de solo lectura: no crear ni modificar configuraciones.
+  const actual = global.db.data.chats?.[m.chat]
+  if (actual != null && !object(actual)) {
+    return m.reply('⚠️ No se pudo consultar la configuración de este grupo.')
   }
+  const chat = actual || {}
 
-  if (!global.db.data.chats[m.chat]) {
-    global.db.data.chats[m.chat] = {}
-  }
+  // Leer nuevamente los archivos en cada consulta; sin caché ni E/S síncrona.
+  const [linkData, link2Data, estadoData, canalData, saludosData] = await Promise.all([
+    leerJSON('antilink.json'),
+    leerJSON('antilink2.json'),
+    leerJSON('antiestado.json'),
+    leerJSON('anticanal.json'),
+    leerJSON('saludos-automaticos.json')
+  ])
 
-  const chat = global.db.data.chats[m.chat]
+  // Protección efectiva según los plugins actuales.
+  const antilink = estadoArchivo(linkData, m.chat, true)
+  const antilink2 = estadoArchivo(link2Data, m.chat)
+  const antiestado = estadoArchivo(estadoData, m.chat, false, true)
+  const anticanal = estadoArchivo(canalData, m.chat)
+  const saludos = getSaludosValue(saludosData, m.chat)
 
-  // ==========================================================
-  // 📁 ESTADOS DE ARCHIVOS INDEPENDIENTES
-  // ==========================================================
+  const antifake = flag(chat, 'antifake')
+  const antispam = estadoAntispam(chat)
+  const antitagall = flagTruthy(chat, 'tagallEnabled')
+  const antiestado2 = flagTruthy(chat, 'antiestado2')
+  const antiencuesta = flagTruthy(chat, 'antiencuesta')
+  const antievento = flagTruthy(chat, 'antievento')
+  const antilocation = flag(chat, 'antilocation', true)
+  const antieliminar = flagTruthy(chat, 'antieliminar')
 
-  const antiestado = getAntiEstadoValue(m.chat)
-
-  const anticanal = getAntiCanalValue(m.chat)
-
-  const antilink2 = getAntiLink2Value(m.chat)
-
-  const saludos = getSaludosValue(m.chat)
-
-  // ==========================================================
-  // 🛡️ ESTADOS DE SEGURIDAD
-  // ==========================================================
-
-  const antilink = getChatValue(
-    chat,
-    'antilink'
-  )
-
-  const antifake = getChatValue(
-    chat,
-    'antifake'
-  )
-
-  const antispam = getChatValue(
-    chat,
-    'antispam'
-  )
-
-  const antitagall = getChatValue(
-    chat,
-    'antitagall'
-  )
-
-  const antiestado2 = getChatValue(
-    chat,
-    'antiestado2'
-  )
-
-  const antiencuesta = getChatValue(
-    chat,
-    'antiencuesta'
-  )
-
-  const antievento = getChatValue(
-    chat,
-    'antievento'
-  )
-
-  const antilocation = getChatValue(
-    chat,
-    'antilocation'
-  )
-
-  const antieliminar = getChatValue(
-    chat,
-    'antieliminar'
-  )
-
-  // ==========================================================
-  // ⚙️ ADMINISTRACIÓN
-  // ==========================================================
-
-  const evento = getChatValue(
-    chat,
-    'evento'
-  )
-
-  const onlyadmin = getChatValue(
-    chat,
-    'onlyadmin'
-  )
-
-  // ==========================================================
-  // 👋 BIENVENIDA Y DESPEDIDA INDEPENDIENTES
-  // ==========================================================
-
-  const welcome = chat.welcome === true
-
-  const leave = chat.leave === true
-
-  // ==========================================================
-  // 🎮 EXTRAS
-  // ==========================================================
-
-  const juegos = getChatValue(
-    chat,
-    'juegos'
-  )
-
-  const nsfw = getChatValue(
-    chat,
-    'nsfw'
-  )
+  // Detect y welcome tienen valor inicial true en el dispatcher.
+  const evento = flag(chat, 'detect', true)
+  const onlyadmin = flagTruthy(chat, 'modoadmin')
+  const welcome = flag(chat, 'welcome', true)
+  const leave = flag(chat, 'leave')
+  const juegos = estadoJuegos(chat)
+  const nsfw = flag(chat, 'nsfw')
 
   // ==========================================================
   // 📊 RESUMEN DE FUNCIONES
@@ -556,7 +357,8 @@ const handler = async (
 
 ${barra} ${porcentaje}%
 
-📌 Usá los comandos para activar o desactivar cada función.
+📌 Estados consultados en este momento.
+_Indican la configuración, no los permisos del bot._
 
 ━━━━━━━━━━━━━━━━━━━━━━
 🛡️ *SEGURIDAD*
@@ -578,7 +380,7 @@ ${barra} ${porcentaje}%
 └─ ${status(antispam)}
    └─ *.antispam*
 
-⚡ AntiTagAll
+⚡ TagAll (permiso de uso)
 └─ ${status(antitagall)}
    └─ *.antitagall*
 
@@ -760,7 +562,7 @@ Podés activar una función sin activar la otra.
 🟢 Activado
 🔴 Desactivado
 🟡 En pausa
-⚠️ No disponible
+⚠️ No disponible — estado sin verificar
 
 Los saludos en pausa están habilitados individualmente, pero el sistema general está desactivado.
 

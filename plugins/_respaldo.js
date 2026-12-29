@@ -1,7 +1,7 @@
 // 📂 plugins/_respaldo.js
-// 🔗 RESPALDO V1.3 — Aviso de ingreso y recordatorio cada 30 minutos
+// 🔗 RESPALDO V1.4 — Interruptor único y avisos automáticos
 // Node.js 24 · Baileys ESM
-// .respaldo — publica el enlace y habilita recordatorios agrupados.
+// .respaldo — activa o desactiva ambos avisos en el grupo actual.
 // Un ingreso activa un aviso agrupado tras 4 segundos. Independientemente,
 // cada 30 minutos se vuelve a consultar a todo el grupo habilitado.
 // Sin mensajes privados, sin aprobaciones ni uniones automáticas.
@@ -40,7 +40,7 @@ const rt = {
   ultimoEnvio: previo?.ultimoEnvio || new LRUCache({ max: 1000, ttl: CONFIG.separacionMinima }),
   eventos: previo?.eventos || new LRUCache({ max: 10000, ttl: 60_000 }),
   comandos: previo?.comandos || new LRUCache({ max: 500, ttl: CONFIG.cooldownComando }),
-  tareas: pendientesPrevios, enCurso: new Set(), listener: null, conn: null, timer: null,
+  tareas: pendientesPrevios, enCurso: new Set(), generaciones: new Map(), listener: null, conn: null, timer: null,
   respaldo: null, expiracion: 0, ultimaConsulta: 0, pausaHasta: previo?.pausaHasta || 0,
   detenido: false, visto: false, ultimoError: 0
 }
@@ -223,12 +223,15 @@ async function enviar(conn, chat, text, mentions = []) {
   return true
 }
 
-async function verificarAviso(conn, chat, entradas, periodico) {
-  if (!activo() || !principal(conn) || pausa() || !conexion(conn) || !habilitado(chat)) return
+async function verificarAviso(conn, chat, entradas, periodico, generacion) {
+  // Una desactivación invalida los trabajos pendientes, incluso si luego se reactiva.
+  const vigente = () => activo() && habilitado(chat) && rt.generaciones.get(chat) === generacion
+  if (!vigente() || !principal(conn) || pausa() || !conexion(conn)) return
   try {
     const respaldo = await destino(conn)
-    if (chat === respaldo.id || !activo() || !habilitado(chat)) return
+    if (chat === respaldo.id || !vigente()) return
     const meta = await consulta(() => conn.groupMetadata(chat))
+    if (!vigente()) return
     const miembros = filasDe(meta?.participants)
     const excluidos = [...respaldo.miembros, ...respaldo.solicitudes]
     const index = indice(conn, [
@@ -251,7 +254,7 @@ async function verificarAviso(conn, chat, entradas, periodico) {
       }
       if (!ingresoConfirmado) return
     }
-    if (!activo() || pausa()) return
+    if (!vigente() || pausa()) return
 
     // Resolver un número acotado de equivalencias locales cuando falte
     // un dominio común. Si queda incertidumbre, omitir esa mención.
@@ -278,7 +281,7 @@ async function verificarAviso(conn, chat, entradas, periodico) {
     const vistos = new Set()
     const contra = [...excluidos, { ids: respaldo.bot }]
     for (const p of miembros) {
-      if (!activo() || pausa()) return
+      if (!vigente() || pausa()) return
       const ids = await expandirSeguro(p.ids, contra)
       if (contra.some(row => {
         const otros = index.expandir(row.ids)
@@ -290,12 +293,14 @@ async function verificarAviso(conn, chat, entradas, periodico) {
       for (const id of ids) vistos.add(id)
       candidatos.push({ ids, mention })
     }
-    if (!candidatos.length || !activo() || !habilitado(chat) || pausa()) return
+    if (!candidatos.length || !vigente() || pausa()) return
 
     // Renovar integrantes del respaldo y solicitudes antes de publicar.
     // Así tampoco se menciona a quienes solicitaron ingreso durante la espera.
     const recientes = filasDe(await consulta(() => conn.groupRequestParticipantsList(respaldo.id)))
+    if (!vigente()) return
     const miembrosActuales = filasDe((await consulta(() => conn.groupMetadata(respaldo.id)))?.participants)
+    if (!vigente()) return
     const miembrosOrigen = filasDe((await consulta(() => conn.groupMetadata(chat)))?.participants)
     const ultimaLista = [...recientes, ...miembrosActuales, { ids: respaldo.bot }]
     const finalIndex = indice(conn, [
@@ -319,7 +324,7 @@ async function verificarAviso(conn, chat, entradas, periodico) {
       for (const id of propios) finales.add(id)
       menciones.push(mention)
     }
-    if (!menciones.length || !activo() || !habilitado(chat) || pausa() ||
+    if (!menciones.length || !vigente() || pausa() ||
         rt.ultimoEnvio.has(chat)) return
     // Una sola publicación por grupo. Nunca repetir un envío ambiguo.
     rt.ultimoEnvio.set(chat, true)
@@ -394,9 +399,11 @@ function procesarPendientes() {
     }
     if (rt.queue.size >= CONFIG.maxPendientes) break
     rt.enCurso.add(chat)
+    const generacion = rt.generaciones.get(chat)
     void rt.queue.add(async () => {
       const socket = global.conn?.ev ? global.conn : rt.conn
-      if (!activo() || !conexion(socket) || pausa() || !habilitado(chat)) return
+      if (!activo() || !conexion(socket) || pausa() || !habilitado(chat) ||
+          rt.generaciones.get(chat) !== generacion) return
       const actual = rt.tareas.get(chat)
       const porIngreso = Boolean(actual && actual.vence <= ahora())
       const porHora = proximoAviso(chat) <= ahora()
@@ -404,7 +411,7 @@ function procesarPendientes() {
       // Consumo antes del trabajo: no repetir por reconexión o recarga.
       if (porHora) avanzarPeriodo(chat)
       if (porIngreso) rt.tareas.delete(chat)
-      await verificarAviso(socket, chat, porIngreso ? actual.entradas : [], porHora)
+      await verificarAviso(socket, chat, porIngreso ? actual.entradas : [], porHora, generacion)
     }).catch(reportar).finally(() => rt.enCurso.delete(chat))
   }
 }
@@ -445,6 +452,18 @@ const handler = async (m, { conn, isROwner, isOwner, isAdmin, text = '' } = {}) 
   vincular(conn)
   const chat = global.db.data.chats[m.chat] || (global.db.data.chats[m.chat] = {})
   if (String(text || '').trim()) return m.reply('Usá *.respaldo*.')
+
+  // Apagar inmediatamente, sin enfriamiento, consultas ni depender de la cola.
+  if (chat.respaldo === true) {
+    chat.respaldo = false
+    delete chat.respaldoProximoAviso
+    rt.generaciones.set(m.chat, Symbol('desactivado'))
+    rt.tareas.delete(m.chat)
+    rt.ultimoEnvio.delete(m.chat)
+    rt.comandos.delete(m.chat)
+    return m.reply('🔕 *Respaldo desactivado*\n\nSe detuvieron los avisos por ingreso y los de cada 30 minutos.')
+  }
+
   if (rt.comandos.has(m.chat)) return m.reply('⏳ El enlace ya se publicó hace poco.')
   if (rt.queue.size >= CONFIG.maxPendientes || pausa()) return m.reply('⏳ Las consultas están ocupadas. Probá más tarde.')
   rt.comandos.set(m.chat, true)
@@ -454,7 +473,7 @@ const handler = async (m, { conn, isROwner, isOwner, isAdmin, text = '' } = {}) 
       const backup = await destino(conn)
       if (m.chat === backup.id) throw Error('Este ya es el grupo de respaldo.')
       if (!activo()) return
-      const enviado = await enviar(conn, m.chat, textoAviso(), [])
+      const enviado = await enviar(conn, m.chat, textoAviso() + '\n\n🔔 Avisos automáticos activados: por ingreso y cada 30 minutos.', [])
       if (!enviado) throw Error('No pude enviar el aviso.')
       chat.respaldo = true
       avanzarPeriodo(m.chat)

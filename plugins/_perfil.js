@@ -1,6 +1,6 @@
 // 📂 plugins/_perfil.js
 // 🤖 WHATSAPP-BOT
-// 👑 PERFIL ULTRA V4.0 — SOCIAL & GAMING
+// 👑 PERFIL ULTRA V4.1 — SOCIAL & GAMING / INSIGNIAS MODULAR
 
 import fs from 'fs'
 import path from 'path'
@@ -43,7 +43,7 @@ const runtime = globalThis[runtimeKey] || (globalThis[runtimeKey] = {
 })
 const { processing, queue, mutationMutex, identityCaches } = runtime
 const snapshots = new WeakMap()
-const MUTATIONS = new Set(['setbr','bio','genero','privacidad','otorgar','quitar','clearinsignias'])
+const MUTATIONS = new Set(['setbr','bio','genero','privacidad'])
 const jsonSchema = z.record(z.string(), z.unknown())
 
 function mappingCache(conn) {
@@ -91,11 +91,7 @@ const COMMANDS = [
     'bio',
     'genero',
     'privacidad',
-    'logros',
-    'insignias',
-    'otorgar',
-    'quitar',
-    'clearinsignias'
+    'logros'
 ]
 
 const own = (obj, key) =>
@@ -2810,7 +2806,7 @@ function menuPerfil(p) {
 // 🚀 HANDLER PRINCIPAL
 // ============================================================
 
-const runHandler = async (m, extra = {}) => {
+const runHandler = async (m, extra = {}, operation = null) => {
 
     const raw = extra.conn
 
@@ -2821,7 +2817,7 @@ const runHandler = async (m, extra = {}) => {
         .trim()
         .toLowerCase()
 
-    if (!COMMANDS.includes(cmd)) return
+    if (!operation && !COMMANDS.includes(cmd)) return
 
     let text = ''
 
@@ -2890,6 +2886,18 @@ const runHandler = async (m, extra = {}) => {
             target,
             conn
         )
+
+        // Los comandos del plugin de insignias llegan aquí con el contexto
+        // PN/LID y la transacción ya preparados por el mismo núcleo de perfil.
+        if (operation) {
+            return await operation.execute({
+                m, extra, conn, cmd, text, p, perfiles, sender, selected,
+                target, senderKey, targetKey, PERFIL_FILE, ownerAllowed,
+                replyMention, badgesOf, formatBadges, profileKey, stamp,
+                privateField, privacyProfile, rememberProfileAliases,
+                saveJSON, tag, mentionId, socialIndex, effectivePrivacy
+            })
+        }
 
         // ====================================================
         // 🔐 PRIVACIDAD
@@ -3237,289 +3245,6 @@ Máximo 40 caracteres.`
 
 > WHATSAPP-BOT`,
                 [sender]
-            )
-        }
-
-        // ====================================================
-        // 🧹 LIMPIAR INSIGNIAS
-        // ====================================================
-
-        if (
-            cmd === 'clearinsignias'
-        ) {
-
-            if (!ownerAllowed(m, conn, extra)) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '🚫 Solo los dueños pueden limpiar insignias.'
-                )
-            }
-
-            if (text.toLowerCase() !== 'confirmar') {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    `⚠️ Esto elimina todas las insignias.
-
-Confirmá con:
-
-*${p}${cmd} confirmar*`
-                )
-            }
-
-            let total = 0
-
-            for (const profile of Object.values(perfiles)) {
-
-                if (
-                    !profile ||
-                    typeof profile !== 'object' ||
-                    Array.isArray(profile)
-                ) {
-                    continue
-                }
-
-                total += badgesOf(profile).length
-
-                profile.insignias = []
-            }
-
-            await saveJSON(PERFIL_FILE, perfiles)
-
-            return await replyMention(
-                conn,
-                m,
-                `🧹 *INSIGNIAS LIMPIADAS*
-
-✅ Se eliminaron ${total} insignias.
-
-💾 Copia de seguridad disponible.`
-            )
-        }
-
-        // ====================================================
-        // 👑 OTORGAR Y QUITAR INSIGNIAS
-        // ====================================================
-
-        if (cmd === 'otorgar' || cmd === 'quitar') {
-
-            if (!ownerAllowed(m, conn, extra)) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '🚫 Solo los dueños pueden administrar insignias.'
-                )
-            }
-
-            if (!selected) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '❌ Mencioná o respondé al usuario.\n\n' +
-                    (
-                        cmd === 'otorgar'
-
-                            ? `Ejemplo: *${p}otorgar 🏆 Mejor Admin @usuario*`
-
-                            : `Ejemplo: *${p}quitar 1 @usuario*`
-                    )
-                )
-            }
-
-            const id = profileKey(
-                perfiles,
-                selected,
-                conn
-            )
-
-            perfiles[id] = stamp(
-                perfiles[id] || {}
-            )
-
-            const list = badgesOf(perfiles[id])
-
-            const content = text
-                .replace(
-                    /@\d{5,20}(?::\d+)?/g,
-                    ''
-                )
-                .replace(/\s+/g, ' ')
-                .trim()
-
-            const hidden = privateField(
-                privacyProfile(perfiles, id, conn),
-                'insignias'
-            )
-
-            // ================================================
-            // 🏅 OTORGAR
-            // ================================================
-
-            if (cmd === 'otorgar') {
-
-                if (!content || content.length > 100) {
-
-                    return await replyMention(
-                        conn,
-                        m,
-                        '❌ Indicá una insignia de hasta 100 caracteres.'
-                    )
-                }
-
-                const exists = list.some(value =>
-
-                    value.toLowerCase() ===
-                    content.toLowerCase()
-                )
-
-                if (exists) {
-
-                    return await replyMention(
-                        conn,
-                        m,
-                        '⚠️ Esa insignia ya existe.'
-                    )
-                }
-
-                if (list.length >= 30) {
-
-                    return await replyMention(
-                        conn,
-                        m,
-                        '⚠️ Máximo 30 insignias por usuario.'
-                    )
-                }
-
-                list.push(content)
-
-                perfiles[id].insignias = list
-                rememberProfileAliases(perfiles, id, selected, conn)
-
-                await saveJSON(PERFIL_FILE, perfiles)
-
-                return await replyMention(
-                    conn,
-                    m,
-                    `🏅 *INSIGNIA OTORGADA*
-
-👤 Usuario: ${tag(mentionId(id, conn))}
-🏆 Insignia: ${hidden ? '🔒 Privada' : content}
-
-━━━━━━━━━━━━━━━━━━
-
-${hidden ? '🔒 Lista privada' : formatBadges(list)}
-
-> WHATSAPP-BOT`,
-                    [id]
-                )
-            }
-
-            // ================================================
-            // 🗑️ QUITAR
-            // ================================================
-
-            const number = Number(content)
-
-            if (
-                !Number.isInteger(number) ||
-                number < 1 ||
-                number > list.length
-            ) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '❌ Indicá un número válido.\n\n' +
-                    (
-                        hidden
-
-                            ? '🔒 Lista privada'
-
-                            : formatBadges(list)
-                    )
-                )
-            }
-
-            const removed = list.splice(
-                number - 1,
-                1
-            )[0]
-
-            perfiles[id].insignias = list
-            rememberProfileAliases(perfiles, id, selected, conn)
-
-            await saveJSON(PERFIL_FILE, perfiles)
-
-            return await replyMention(
-                conn,
-                m,
-                `🗑️ *INSIGNIA ELIMINADA*
-
-👤 Usuario: ${tag(mentionId(id, conn))}
-❌ Insignia: ${hidden ? '🔒 Privada' : removed}
-
-━━━━━━━━━━━━━━━━━━
-
-${hidden ? '🔒 Lista privada' : formatBadges(list)}
-
-> WHATSAPP-BOT`,
-                [id]
-            )
-        }
-
-        // ====================================================
-        // 🏅 VER INSIGNIAS
-        // ====================================================
-
-        if (
-            cmd === 'insignias'
-        ) {
-
-            if (
-                privateField(
-                    privacyProfile(perfiles, target, conn),
-                    'insignias'
-                )
-            ) {
-
-                return await replyMention(
-                    conn,
-                    m,
-                    '🔐 Las insignias de este usuario son privadas.'
-                )
-            }
-
-            const fresh = await socialIndex()
-            conn.socialExpand = fresh.expand
-            if (effectivePrivacy(fresh.data.get(PERFIL_FILE), target, conn).insignias) {
-                return await replyMention(conn, m, '🔐 Las insignias de este usuario son privadas.')
-            }
-            const list = badgesOf(fresh.data.get(PERFIL_FILE)[profileKey(fresh.data.get(PERFIL_FILE), target, conn)])
-
-            return await replyMention(
-                conn,
-                m,
-                `╭━━━〔 🏅 *INSIGNIAS* 〕━━━╮
-
-👤 Usuario: ${tag(mentionId(targetKey, conn))}
-
-━━━━━━━━━━━━━━━━━━
-
-${formatBadges(list)}
-
-━━━━━━━━━━━━━━━━━━
-
-🏅 Total: ${list.length}
-
-╰━━━━━━━━━━━━━━━━━━╯
-
-> WHATSAPP-BOT`,
-                [targetKey]
             )
         }
 
@@ -3953,22 +3678,22 @@ Probá nuevamente en un ratito.`
     }
 }
 
-const handler = async (m, extra = {}) => {
+const dispatch = async (m, extra = {}, operation = null) => {
     const command = String(extra.command || '').replace(/^[.!#/]/, '').trim().toLowerCase()
 
-    if (MUTATIONS.has(command)) {
+    if (operation ? operation.mutation : MUTATIONS.has(command)) {
         if (runtime.pendingWrites >= CONFIG.maxQueued) {
             return replyMention(extra.conn, m, '⏳ Hay muchas operaciones pendientes. Probá en unos segundos.')
         }
         runtime.pendingWrites++
         try {
-            return await mutationMutex.runExclusive(() => runHandler(m, extra))
+            return await mutationMutex.runExclusive(() => runHandler(m, extra, operation))
         } finally {
             runtime.pendingWrites--
         }
     }
 
-    if (!['perfil', 'logros', 'insignias'].includes(command)) {
+    if (!operation && !['perfil', 'logros'].includes(command)) {
         return runHandler(m, extra)
     }
 
@@ -3980,11 +3705,25 @@ const handler = async (m, extra = {}) => {
     processing.add(lock)
 
     try {
-        return await queue.add(() => runHandler(m, extra))
+        return await queue.add(() => runHandler(m, extra, operation))
     } finally {
         processing.delete(lock)
     }
 }
+
+// ============================================================
+// 🔗 INTERFAZ COMPARTIDA CON _insignias.js
+// El plugin activo se resuelve en cada comando; sin autoimportar otra
+// instancia del perfil ni registrar un segundo observador de juegos.
+// ============================================================
+const handler = (m, extra = {}) => dispatch(m, extra)
+Object.defineProperty(handler, Symbol.for('whatsapp-bot.perfil.insignias.v1'), {
+    value: (m, extra, operation) => {
+        if (typeof operation?.execute !== 'function' ||
+            typeof operation.mutation !== 'boolean') return
+        return dispatch(m, extra, operation)
+    }
+})
 
 // ============================================================
 // ⚙️ CONFIGURACIÓN DEL PLUGIN
@@ -4001,9 +3740,9 @@ handler.tags = [
     'owner'
 ]
 
-handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros|insignias|otorgar|quitar|clearinsignias)$/i
+handler.command = /^(perfil|menuperfil|setbr|bio|genero|privacidad|logros)$/i
 
-logger.info('PERFIL ULTRA V4.0 — SOCIAL & GAMING cargado')
+logger.info('PERFIL ULTRA V4.1 — SOCIAL & GAMING / INSIGNIAS MODULAR cargado')
 
 if (global.conn?.ev) installGameObserver(global.conn)
 

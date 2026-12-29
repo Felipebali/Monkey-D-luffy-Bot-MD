@@ -1,7 +1,9 @@
 // 📂 plugins/_respaldo.js
-// 🔗 RESPALDO V1.1 — Comando único, avisos para nuevos ingresos
+// 🔗 RESPALDO V1.3 — Aviso de ingreso y recordatorio cada 30 minutos
 // Node.js 24 · Baileys ESM
-// .respaldo — publica el enlace y registra el grupo para avisos de ingreso.
+// .respaldo — publica el enlace y habilita recordatorios agrupados.
+// Un ingreso activa un aviso agrupado tras 4 segundos. Independientemente,
+// cada 30 minutos se vuelve a consultar a todo el grupo habilitado.
 // Sin mensajes privados, sin aprobaciones ni uniones automáticas.
 
 import { LRUCache } from 'lru-cache'
@@ -11,8 +13,9 @@ const ENLACE = 'https://chat.whatsapp.com/CQPGIUDVrXz2LcZM2SmDoh'
 const CODIGO = new URL(ENLACE).pathname.slice(1)
 const CONFIG = {
   esperaIngreso: 4000,
+  intervaloAviso: 30 * 60_000,
+  separacionMinima: 30_000,
   pausa429: 15 * 60_000,
-  cooldownAviso: 12 * 60 * 60_000,
   cooldownComando: 60_000,
   timeoutConsulta: 12_000,
   maxPendientes: 30,
@@ -21,12 +24,23 @@ const CONFIG = {
 
 const KEY = Symbol.for('whatsapp-bot.respaldo.v1')
 const previo = globalThis[KEY]
+// Conservar los lotes pendientes durante las recargas del plugin.
+const pendientesPrevios = new Map()
+for (const [chat, task] of previo?.tareas || []) {
+  if (Array.isArray(task.entradas) && task.entradas.length) {
+    pendientesPrevios.set(chat, {
+      entradas: task.entradas.map(ids => [...ids]),
+      vence: Math.min(Number.isFinite(task.vence) ? task.vence : Infinity, Date.now() + CONFIG.esperaIngreso)
+    })
+  }
+}
 previo?.stop?.()
 const rt = {
   queue: new PQueue({ concurrency: 1, intervalCap: 1, interval: 2500 }),
-  avisados: previo?.avisados || new LRUCache({ max: 20000, ttl: CONFIG.cooldownAviso }),
+  ultimoEnvio: previo?.ultimoEnvio || new LRUCache({ max: 1000, ttl: CONFIG.separacionMinima }),
+  eventos: previo?.eventos || new LRUCache({ max: 10000, ttl: 60_000 }),
   comandos: previo?.comandos || new LRUCache({ max: 500, ttl: CONFIG.cooldownComando }),
-  tareas: new Map(), listener: null, conn: null, timer: null,
+  tareas: pendientesPrevios, enCurso: new Set(), listener: null, conn: null, timer: null,
   respaldo: null, expiracion: 0, ultimaConsulta: 0, pausaHasta: previo?.pausaHasta || 0,
   detenido: false, visto: false, ultimoError: 0
 }
@@ -209,12 +223,10 @@ async function enviar(conn, chat, text, mentions = []) {
   return true
 }
 
-function clavesAviso(chat, ids) { return ids.map(id => chat + '|' + id) }
-async function verificarIngresos(conn, chat, entradas) {
+async function verificarAviso(conn, chat, entradas, periodico) {
   if (!activo() || !principal(conn) || pausa() || !conexion(conn) || !habilitado(chat)) return
-  let respaldo
   try {
-    respaldo = await destino(conn)
+    const respaldo = await destino(conn)
     if (chat === respaldo.id || !activo() || !habilitado(chat)) return
     const meta = await consulta(() => conn.groupMetadata(chat))
     const miembros = filasDe(meta?.participants)
@@ -223,91 +235,180 @@ async function verificarIngresos(conn, chat, entradas) {
       ...miembros.map(x => x.ids), ...excluidos.map(x => x.ids),
       ...entradas, respaldo.bot
     ])
-    const pendientes = []
-    for (const inicial of entradas) {
-      if (!activo() || pausa()) return
-      const evento = await index.resolver(inicial)
-      const p = participante(miembros, evento, index)
-      if (!p) continue // salida o metadata incompleta: no mencionar.
-      let ids = await index.resolver(validar([...evento, ...p.ids]))
-      if (compatibles(ids, respaldo.bot) || !comparables(ids, respaldo.bot)) continue
-      if (clavesAviso(chat, ids).some(key => rt.avisados.has(key))) continue
-      if (pendientes.some(x => compatibles(x.ids, ids))) continue
-      // Si no hay un dominio común, intentar resolver únicamente algunas
-      // filas incompatibles. Si sigue habiendo incertidumbre, no etiquetar.
-      const sinComparar = excluidos.filter(row => !comparables(ids, index.expandir(row.ids)))
-      for (const row of sinComparar.slice(0, 20)) await index.resolver(row.ids)
-      ids = index.expandir(ids)
-      let excluir = false
-      for (const row of excluidos) {
-        const otros = index.expandir(row.ids)
-        if (compatibles(ids, otros) || !comparables(ids, otros)) { excluir = true; break }
+
+    // El disparador debe corresponder a un ingreso real de alguien que
+    // todavía está en el grupo. No activar por solicitudes no aceptadas.
+    // El recordatorio periódico no depende de que hayan entrado personas.
+    if (!periodico) {
+      let ingresoConfirmado = false
+      for (const entrada of entradas) {
+        const ids = await index.resolver(entrada)
+        const p = participante(miembros, ids, index)
+        if (p && !compatibles(index.expandir(p.ids), respaldo.bot)) {
+          ingresoConfirmado = true
+          break
+        }
       }
-      if (excluir) continue
-      const mention = idPrincipal(p.raw)
-      if (!mention || !ids.includes(mention)) continue
-      pendientes.push({ ids, mention })
+      if (!ingresoConfirmado) return
     }
-    if (!pendientes.length || !activo() || !habilitado(chat) || pausa()) return
-    // Reconsultar solicitudes justo antes de mandar, evitando notificar a
-    // alguien que solicitó el ingreso mientras se verificaba el lote.
-    const recientes = filasDe(await consulta(() => conn.groupRequestParticipantsList(respaldo.id)))
-    const miembrosActuales = filasDe((await consulta(() => conn.groupMetadata(respaldo.id)))?.participants)
-    const finalIndex = indice(conn, [
-      ...pendientes.map(x => x.ids), ...recientes.map(x => x.ids),
-      ...miembrosActuales.map(x => x.ids), ...excluidos.map(x => index.expandir(x.ids))
-    ])
-    const ultimaLista = [...recientes, ...miembrosActuales]
-    const eligibles = []
-    for (const p of pendientes) {
-      const ids = await finalIndex.resolver(p.ids)
-      if (ultimaLista.some(row => {
-        const otros = finalIndex.expandir(row.ids)
+    if (!activo() || pausa()) return
+
+    // Resolver un número acotado de equivalencias locales cuando falte
+    // un dominio común. Si queda incertidumbre, omitir esa mención.
+    let presupuesto = 30
+    async function expandirSeguro(ids, contra) {
+      let propios = index.expandir(ids)
+      if (contra.some(row => !comparables(propios, index.expandir(row.ids))) &&
+          propios.length === 1 && presupuesto > 0) {
+        presupuesto--
+        propios = await index.resolver(propios)
+      }
+      for (const row of contra) {
+        if (presupuesto <= 0) break
+        const otros = index.expandir(row.ids)
+        if (!comparables(propios, otros) && otros.length === 1) {
+          presupuesto--
+          await index.resolver(otros)
+        }
+      }
+      return index.expandir(propios)
+    }
+
+    const candidatos = []
+    const vistos = new Set()
+    const contra = [...excluidos, { ids: respaldo.bot }]
+    for (const p of miembros) {
+      if (!activo() || pausa()) return
+      const ids = await expandirSeguro(p.ids, contra)
+      if (contra.some(row => {
+        const otros = index.expandir(row.ids)
         return compatibles(ids, otros) || !comparables(ids, otros)
       })) continue
-      if (!clavesAviso(chat, ids).some(key => rt.avisados.has(key))) eligibles.push({ ...p, ids })
+      if (ids.some(id => vistos.has(id))) continue
+      const mention = idPrincipal(p.raw)
+      if (!mention || !ids.includes(mention)) continue
+      for (const id of ids) vistos.add(id)
+      candidatos.push({ ids, mention })
     }
-    if (!eligibles.length || !activo() || !habilitado(chat) || pausa()) return
-    // Un solo aviso agrupado, aunque se incorporen varias personas a la vez.
-    const ids = unicos(eligibles.map(p => p.mention))
-    if (!ids.length) return
-    // Registrar el intento para evitar duplicar una notificación ambigua.
-    for (const p of eligibles) for (const key of clavesAviso(chat, p.ids)) rt.avisados.set(key, true)
-    await enviar(conn, chat, textoAviso(true), ids)
+    if (!candidatos.length || !activo() || !habilitado(chat) || pausa()) return
+
+    // Renovar integrantes del respaldo y solicitudes antes de publicar.
+    // Así tampoco se menciona a quienes solicitaron ingreso durante la espera.
+    const recientes = filasDe(await consulta(() => conn.groupRequestParticipantsList(respaldo.id)))
+    const miembrosActuales = filasDe((await consulta(() => conn.groupMetadata(respaldo.id)))?.participants)
+    const miembrosOrigen = filasDe((await consulta(() => conn.groupMetadata(chat)))?.participants)
+    const ultimaLista = [...recientes, ...miembrosActuales, { ids: respaldo.bot }]
+    const finalIndex = indice(conn, [
+      ...candidatos.map(x => x.ids), ...ultimaLista.map(x => x.ids),
+      ...miembrosOrigen.map(x => x.ids), ...excluidos.map(x => index.expandir(x.ids))
+    ])
+    const menciones = []
+    const finales = new Set()
+    for (const candidato of candidatos) {
+      const ids = finalIndex.expandir(candidato.ids)
+      const p = participante(miembrosOrigen, ids, finalIndex)
+      if (!p) continue
+      const propios = finalIndex.expandir([...ids, ...p.ids])
+      if (ultimaLista.some(row => {
+        const otros = finalIndex.expandir(row.ids)
+        return compatibles(propios, otros) || !comparables(propios, otros)
+      })) continue
+      if (propios.some(id => finales.has(id))) continue
+      const mention = idPrincipal(p.raw)
+      if (!mention || !propios.includes(mention)) continue
+      for (const id of propios) finales.add(id)
+      menciones.push(mention)
+    }
+    if (!menciones.length || !activo() || !habilitado(chat) || pausa() ||
+        rt.ultimoEnvio.has(chat)) return
+    // Una sola publicación por grupo. Nunca repetir un envío ambiguo.
+    rt.ultimoEnvio.set(chat, true)
+    await enviar(conn, chat, textoAviso(), unicos(menciones))
   } catch (e) { reportar(e) }
 }
 
 function programar(conn, chat, lista) {
-  if (!activo() || !principal(conn) || !grupo(chat) || !habilitado(chat) || chat === rt.respaldo ||
-      !Array.isArray(lista) || pausa()) return
+  if (!activo() || !principal(conn) || !grupo(chat) || !habilitado(chat) ||
+      chat === rt.respaldo || !Array.isArray(lista)) return
   let task = rt.tareas.get(chat)
-  if (!task && (rt.tareas.size >= CONFIG.maxPendientes || rt.queue.size >= CONFIG.maxPendientes)) return
   if (!task) {
-    task = { conn, entradas: [], timer: null }
-    rt.tareas.set(chat, task)
-    task.timer = setTimeout(() => {
-      if (rt.tareas.get(chat) !== task) return
-      rt.tareas.delete(chat)
-      if (!task.entradas.length || !activo() || !habilitado(chat)) return
-      void rt.queue.add(() => verificarIngresos(task.conn, chat, task.entradas)).catch(reportar)
-    }, CONFIG.esperaIngreso)
-    task.timer.unref?.()
+    if (rt.tareas.size >= CONFIG.maxPendientes) return
+    task = { entradas: [], vence: ahora() + CONFIG.esperaIngreso }
   }
   for (const item of lista) {
     try {
       const ids = refs(item)
       if (!ids.length) continue
+      // Los forks pueden entregar el mismo ingreso por evento y stub.
+      const keys = ids.map(id => chat + '|' + id)
+      if (keys.some(key => rt.eventos.has(key))) continue
+      for (const key of keys) rt.eventos.set(key, true)
       const pos = task.entradas.findIndex(x => compatibles(x, ids))
       if (pos >= 0) task.entradas[pos] = validar([...task.entradas[pos], ...ids])
       else if (task.entradas.length < CONFIG.maxParticipantes) task.entradas.push(ids)
     } catch (e) { reportar(e) }
   }
+  if (task.entradas.length) rt.tareas.set(chat, task)
 }
-function cancelar(chat) {
-  const task = rt.tareas.get(chat)
-  if (task) clearTimeout(task.timer)
-  rt.tareas.delete(chat)
+
+// Guardar el próximo turno en la configuración existente del grupo.
+// El reloj no depende de mensajes, nuevos ingresos ni comandos repetidos.
+function proximoAviso(chat) {
+  const data = global.db?.data?.chats?.[chat]
+  if (!data || data.respaldo !== true) return Infinity
+  const value = data.respaldoProximoAviso
+  if (!Number.isSafeInteger(value) || value <= 0 ||
+      value > ahora() + CONFIG.intervaloAviso + 60_000) {
+    data.respaldoProximoAviso = ahora() + CONFIG.intervaloAviso
+  }
+  return data.respaldoProximoAviso
 }
+function avanzarPeriodo(chat) {
+  const data = global.db?.data?.chats?.[chat]
+  if (data?.respaldo === true) {
+    // Si el bot estuvo desconectado, no intentar recuperar turnos viejos.
+    data.respaldoProximoAviso = ahora() + CONFIG.intervaloAviso
+  }
+}
+
+function procesarPendientes() {
+  const conn = global.conn?.ev ? global.conn : rt.conn
+  if (!activo() || !conexion(conn) || pausa()) return
+  for (const chat of rt.tareas.keys()) {
+    if (!habilitado(chat) || chat === rt.respaldo) rt.tareas.delete(chat)
+  }
+
+  const grupos = Object.keys(global.db?.data?.chats || {})
+    .filter(chat => grupo(chat) && habilitado(chat) && chat !== rt.respaldo)
+  for (const chat of grupos) {
+    const task = rt.tareas.get(chat)
+    const ingresoListo = Boolean(task && task.vence <= ahora())
+    const periodico = proximoAviso(chat) <= ahora()
+    if ((!ingresoListo && !periodico) || rt.enCurso.has(chat)) continue
+
+    // Si un aviso de ingreso acaba de salir y coincide con el turno
+    // periódico, contarlo como el recordatorio de ese turno.
+    if (rt.ultimoEnvio.has(chat)) {
+      if (periodico && !ingresoListo) avanzarPeriodo(chat)
+      continue
+    }
+    if (rt.queue.size >= CONFIG.maxPendientes) break
+    rt.enCurso.add(chat)
+    void rt.queue.add(async () => {
+      const socket = global.conn?.ev ? global.conn : rt.conn
+      if (!activo() || !conexion(socket) || pausa() || !habilitado(chat)) return
+      const actual = rt.tareas.get(chat)
+      const porIngreso = Boolean(actual && actual.vence <= ahora())
+      const porHora = proximoAviso(chat) <= ahora()
+      if ((!porIngreso && !porHora) || rt.ultimoEnvio.has(chat)) return
+      // Consumo antes del trabajo: no repetir por reconexión o recarga.
+      if (porHora) avanzarPeriodo(chat)
+      if (porIngreso) rt.tareas.delete(chat)
+      await verificarAviso(socket, chat, porIngreso ? actual.entradas : [], porHora)
+    }).catch(reportar).finally(() => rt.enCurso.delete(chat))
+  }
+}
+
 function vincular(conn) {
   if (!activo() || !principal(conn) || !conn?.ev?.on || rt.conn?.ev === conn.ev) return
   desvincular()
@@ -326,12 +427,12 @@ function desvincular() {
   }
   rt.listener = null
   rt.conn = null
-  for (const chat of rt.tareas.keys()) cancelar(chat)
 }
 rt.stop = () => {
   rt.detenido = true
   clearInterval(rt.timer)
   desvincular()
+  rt.tareas.clear()
   // Los trabajos ya en cola comprueban la instancia antes de enviar.
 }
 
@@ -356,7 +457,8 @@ const handler = async (m, { conn, isROwner, isOwner, isAdmin, text = '' } = {}) 
       const enviado = await enviar(conn, m.chat, textoAviso(), [])
       if (!enviado) throw Error('No pude enviar el aviso.')
       chat.respaldo = true
-      console.log('[RESPALDO] Avisos para nuevos ingresos activados.')
+      avanzarPeriodo(m.chat)
+      console.log('[RESPALDO] Aviso de ingreso y recordatorio de 30 minutos activados.')
     })
   } catch (e) {
     rt.comandos.delete(m.chat)
@@ -392,6 +494,7 @@ rt.timer = setInterval(() => {
     else if (rt.visto) return rt.stop()
   }
   if (global.conn?.ev) vincular(global.conn)
+  procesarPendientes()
 }, 2000)
 rt.timer.unref?.()
 

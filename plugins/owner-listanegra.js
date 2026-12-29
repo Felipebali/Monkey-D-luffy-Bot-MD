@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.6 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.6.1 — PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -980,7 +980,7 @@ function observarAviso(conn, chat, messageId, item) {
     const removers = []
     let resolver
     const resultado = new Promise(resolve => { resolver = resolve })
-    const log = detail => console.log('[BLACKLIST AVISOS V6.6]', detail, '| grupo:', chat)
+    const log = detail => console.log('[BLACKLIST AVISOS V6.6.1]', detail, '| grupo:', chat)
     const resolverUnaVez = value => {
         if (resuelto) return
         resuelto = true
@@ -1116,7 +1116,7 @@ async function intentoAviso(item, mentions) {
         if (tracker.rechazado) return await tracker.resultado
         tracker.cerrar()
         const codigo = codigoAviso(error)
-        console.warn('[BLACKLIST AVISOS V6.6] Fallo de envío | estado:', codigo || 'sin código',
+        console.warn('[BLACKLIST AVISOS V6.6.1] Fallo de envío | estado:', codigo || 'sin código',
             '| error:', detalleErrorAviso(error))
         if (rate(error)) { pause(); return { estado: 'pausa' } }
         // Rechazos explícitos, no cortes ni timeouts de resultado incierto.
@@ -1141,7 +1141,7 @@ async function enviarAvisoVerificado(item) {
         if ([400, 404, 406].includes(resultado.codigo) && mentions.length &&
             !item.sinMencion && !paused() && autorizado(item.chat)) {
             item.sinMencion = true
-            console.warn('[BLACKLIST AVISOS V6.6] Rechazo explícito; un único intento sin mención activa.')
+            console.warn('[BLACKLIST AVISOS V6.6.1] Rechazo explícito; un único intento sin mención activa.')
             resultado = await intentoAviso(item, [])
         }
         if (resultado.estado === 'rechazado' && resultado.codigo === 429) return { estado: 'pausa' }
@@ -1223,12 +1223,12 @@ function procesarAvisos() {
             : resultado.estado === 'sin_confirmar' ? 'sin_confirmar'
             : resultado.estado === 'cancelado' ? 'cancelado' : 'fallido')
         if (resultado.estado === 'sin_confirmar') {
-            console.warn('[BLACKLIST AVISOS V6.6] Aviso sin confirmación; no se duplica:', item.chat)
+            console.warn('[BLACKLIST AVISOS V6.6.1] Aviso sin confirmación; no se duplica:', item.chat)
         }
     }).catch(error => {
         // Un error inesperado no demuestra que el aviso no haya llegado.
         finalizar(item, 'sin_confirmar')
-        console.warn('[BLACKLIST AVISOS V6.6]', detalleErrorAviso(error))
+        console.warn('[BLACKLIST AVISOS V6.6.1]', detalleErrorAviso(error))
     }).finally(() => {
         mem.enviandoAvisos = false
         if (mem.avisosPendientes.length) esperar(1000)
@@ -3367,7 +3367,7 @@ function cargarIngresosDisco(conn) {
         mem.diarioIngresosTextoV66 = raw
         mem.diarioIngresosCuentaV66 = refsBot(conn)
         mem.diarioIngresosCargadoV66 = true
-        console.log('[BLACKLIST V6.6] Diario de ingresos recuperado.')
+        console.log('[BLACKLIST V6.6.1] Diario de ingresos recuperado.')
     } catch (e) {
         if (e.code !== 'ENOENT') {
             // Conservar intacto el archivo dudoso y esperar una revisión humana.
@@ -3422,11 +3422,11 @@ function conexionIngresos(item) {
 function depurarIngresosV66() {
     const ahora = Date.now()
     for (const [key, item] of mem.ingresos) {
-        item.creado ||= ahora
+        if (!item.creado) item.creado = ahora
         if (!autorizado(item.chat) || ahora - item.creado > VIDA_INGRESO) mem.ingresos.delete(key)
     }
     for (const [chat, item] of mem.revisionesIngresoBot) {
-        item.entrada.creado ||= ahora
+        if (!item.entrada.creado) item.entrada.creado = ahora
         if (!autorizado(chat) || ahora - item.entrada.creado > VIDA_INGRESO) {
             item.entrada.estado = 'finalizado'
             mem.revisionesIngresoBot.delete(chat)
@@ -3685,7 +3685,7 @@ function programarRevisionIngresoBot(conn, chat, evento = 'add') {
             proximo: Date.now() + CONFIG.reintentosIngresoBot[0]
         })
         mem.estadoRevisionBot.set(chat, 'en_cola')
-        console.log('[BLACKLIST V6.6] Revisión inicial por ingreso:', chat)
+        console.log('[BLACKLIST V6.6.1] Revisión inicial por ingreso:', chat)
         programarIngresos()
     } catch (error) {
         console.warn('[BLACKLIST INGRESO BOT]', error.message)

@@ -1,11 +1,11 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.7 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — KICKLID V3.7.1 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
 // Solo se analizan los bloqueos activos en sus grupos guardados.
 // Base independiente: database/kicklids.json
-// Basado en BLACKLIST V3.7 — bloqueo por alcance
+// Basado en BLACKLIST V3.7.1 — bloqueo por alcance
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,7 +28,7 @@ const PAUSA_429 = 15 * 60 * 1000
 const PAUSA_FILE = path.resolve('./database/kicklids.pause.json')
 const PAUSA_BLACKLIST = path.resolve('./database/blacklist.json.pause.json')
 
-// Compartir bloqueo y pausa con BLACKLIST V3.7.
+// Compartir bloqueo y pausa con BLACKLIST V3.7.1.
 const KEY = Symbol.for('whatsapp-bot.blacklist.aviso')
 if (!globalThis[KEY]) {
   globalThis[KEY] = { busy: false, pausa: 0, ultima: 0, auto: new Map() }
@@ -40,7 +40,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.7]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.7.1]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -1413,7 +1413,7 @@ function cargarDiario(conn){
         creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
     }
     ingresoBot.diarioTextoV37=raw
-    console.log('[KICKLID V3.7] Diario de ingresos recuperado.')
+    console.log('[KICKLID V3.7.1] Diario de ingresos recuperado.')
   }catch(e){
     if(e.code!=='ENOENT'){
       if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
@@ -1492,7 +1492,7 @@ function depurarDiario(){
   for(const [key,t] of ingresoBot.personas)
     if(ahora-t.creado>VIDA_INGRESO)ingresoBot.personas.delete(key)
   for(const [chat,t] of ingresoBot.tareas){
-    t.entrada.creado||=ahora
+    if (!t.entrada.creado) t.entrada.creado = ahora
     if(ahora-t.entrada.creado>VIDA_INGRESO){
       t.entrada.estado='finalizado'
       ingresoBot.tareas.delete(chat)
@@ -1766,6 +1766,6 @@ ingresoBot.timerConexion=setInterval(()=>{
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V3.7] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V3.7.1] Revisión inicial por ingreso real preparada.')
 
 export default handler

@@ -1,23 +1,120 @@
-// WORK ULTRA V4.0 REAL LIFE EDITION · UYU virtual · Node 24 ESM
+// WORK ULTRA V4.2 — MERCADO LABORAL SEMANAL · UYU virtual · Node 24 ESM · sin Canvas
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
+import { Mutex } from 'async-mutex'
+import { LRUCache } from 'lru-cache'
+import writeFileAtomic from 'write-file-atomic'
+import { z } from 'zod'
+import DecimalLib from 'decimal.js'
+import pino from 'pino'
+const Decimal=DecimalLib.clone({precision:40})
 const FILE=path.resolve('database/work-ultra.json'), SHIFT=28800000, LEGACY=86400000
+const HOUR=3600000, WEEK=7*LEGACY, MAX_WEEK_HOURS=168
 const KEY=Symbol.for('whatsapp-bot.work-ultra.v1')
-if(!globalThis[KEY]) globalThis[KEY]={busy:false,avisos:new Map()}
+if(!globalThis[KEY]) globalThis[KEY]={busy:false}
 const mem=globalThis[KEY]
-const money=n=>'$ '+n.toLocaleString('es-UY')+' UYU'
-const norm=v=>{let s=String(v||'').trim().toLowerCase().replace(/:\d+@/,'@').replace(/@c\.us$/,'@s.whatsapp.net');if(/^\+?\d+$/.test(s))s=s.replace('+','')+'@s.whatsapp.net';return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)?s:''}
-async function ids(conn,...vs){const a=[...new Set(vs.map(norm).filter(Boolean))];if(!a.length)throw Error('No pude identificar al usuario.');if(a.length===1){const j=a[0], map=conn.signalRepository?.lidMapping;let t;try{const x=await Promise.race([Promise.resolve(j.endsWith('@lid')?map?.getPNForLID?.(j):map?.getLIDForPN?.(j)),new Promise(r=>{t=setTimeout(()=>r(null),1500)})]);if(norm(x))a.push(norm(x))}finally{clearTimeout(t)}}const b=[...new Set(a)];if(b.filter(x=>x.endsWith('@lid')).length>1||b.filter(x=>x.endsWith('@s.whatsapp.net')).length>1)throw Error('Identidad contradictoria.');return b}
-// Resolver PN/LID con los datos del participante antes de consultar la cuenta.
-async function participantes(conn,m){
- let t;try{const meta=await Promise.race([conn.groupMetadata(m.chat),new Promise(r=>{t=setTimeout(()=>r(null),5000)})]);return meta?.participants||[]}catch{return []}finally{clearTimeout(t)}
+if(!mem.mutex)mem.mutex=new Mutex()
+if(!Number.isSafeInteger(mem.pending))mem.pending=0
+if(!(mem.avisos instanceof LRUCache))mem.avisos=new LRUCache({max:1000,ttl:15000})
+if(!mem.identity)mem.identity=new WeakMap()
+const logger=pino({name:'WORK ULTRA V4.2',level:'info'})
+const money=n=>{const d=new Decimal(n).toDecimalPlaces(2);return '$ '+new Intl.NumberFormat('es-UY',{minimumFractionDigits:d.isInteger()?0:2,maximumFractionDigits:2}).format(d.toNumber())+' UYU'}
+const porHora=(salary,h)=>money(new Decimal(salary).div(h))
+const norm=(v,domain='s.whatsapp.net')=>{let s=String(v||'').trim().toLowerCase().replace(/:\d+@/,'@').replace(/@c\.us$/,'@s.whatsapp.net');if(/^\+?\d+$/.test(s))s=s.replace('+','')+'@'+domain;return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)?s:''}
+const unicos=(...v)=>[...new Set(v.flat(Infinity).map(x=>norm(x)).filter(Boolean))]
+const checked=a=>{
+ if(!a.length)throw Error('No pude identificar al usuario.')
+ if(a.filter(x=>x.endsWith('@lid')).length>1||a.filter(x=>x.endsWith('@s.whatsapp.net')).length>1)throw Error('Identidad contradictoria.')
+ return a
+}
+const refsParticipante=p=>unicos(typeof p==='string'?p:null,p?.id,p?.jid,norm(p?.lid,'lid'),p?.phoneNumber,p?.pn,p?.phoneJid)
+const intersect=(a,b)=>a.some(x=>b.includes(x))
+async function limitado(fn,ms=1500){
+ let timer
+ try{return await Promise.race([Promise.resolve().then(fn),new Promise(r=>{timer=setTimeout(()=>r(null),ms)})])}
+ catch{return null}finally{clearTimeout(timer)}
+}
+function cacheIdentidad(conn){
+ if(!mem.identity.has(conn))mem.identity.set(conn,new LRUCache({max:3000,ttl:60000}))
+ return mem.identity.get(conn)
+}
+async function ids(conn,...vs){
+ const a=checked(unicos(vs))
+ const cache=cacheIdentidad(conn)
+ if(a.length===1){
+  const j=a[0], map=conn.signalRepository?.lidMapping, domain=j.endsWith('@lid')?'s.whatsapp.net':'lid'
+  const method=j.endsWith('@lid')?'getPNForLID':'getLIDForPN'
+  let other=cache.get(j)
+  if(!other&&typeof map?.[method]==='function')other=norm(await limitado(()=>map[method](j)),domain)
+  if(other?.endsWith('@'+domain))a.push(other)
+ }
+ const b=checked(unicos(a))
+ if(b.length===2){
+  for(const [a1,a2] of [[b[0],b[1]],[b[1],b[0]]]){
+   const old=cache.get(a1)
+   if(old&&old!==a2){cache.delete(a1);cache.delete(old);throw Error('Identidad contradictoria.')}
+  }
+  cache.set(b[0],b[1]);cache.set(b[1],b[0])
+ }
+ return b
+}
+async function participantes(conn,m,extra={}){
+ if(Array.isArray(extra.participants)&&extra.participants.length)return extra.participants
+ if(Array.isArray(extra.groupMetadata?.participants)&&extra.groupMetadata.participants.length)return extra.groupMetadata.participants
+ if(typeof conn.groupMetadata!=='function')return []
+ const meta=await limitado(()=>conn.groupMetadata(m.chat),5000)
+ return Array.isArray(meta?.participants)?meta.participants:[]
 }
 async function identidadGrupo(conn,ps,...values){
- const initial=[...new Set(values.map(norm).filter(Boolean))];
- const matches=ps.map(p=>[p.id,p.jid,p.lid,p.phoneNumber,p.pn].map(norm).filter(Boolean)).filter(a=>a.some(x=>initial.includes(x)));
- if(matches.length>1)throw Error('Identidad ambigua en el grupo.');
- return ids(conn,...initial,...(matches[0]||[]));
+ const initial=checked(unicos(values))
+ const find=refs=>{const matches=ps.filter(p=>intersect(refsParticipante(p),refs));if(matches.length>1)throw Error('Identidad ambigua en el grupo.');return matches[0]}
+ const first=find(initial)
+ const a=await ids(conn,initial,refsParticipante(first))
+ return checked(unicos(a,refsParticipante(find(a))))
+}
+function contextos(m){
+ let node=m.message||{}
+ for(let i=0;i<6;i++){
+  const next=node.ephemeralMessage?.message||node.viewOnceMessage?.message||node.viewOnceMessageV2?.message||node.viewOnceMessageV2Extension?.message||node.documentWithCaptionMessage?.message
+  if(!next)break;node=next
+ }
+ const direct=[node.extendedTextMessage?.contextInfo,node.imageMessage?.contextInfo,node.videoMessage?.contextInfo,node.documentMessage?.contextInfo,node.audioMessage?.contextInfo,node.stickerMessage?.contextInfo].filter(Boolean)
+ return direct.length?direct:[m.msg?.contextInfo,m.contextInfo].filter(Boolean)
+}
+function menciones(m){
+ const ctx=contextos(m), raw=unicos(ctx.flatMap(c=>c.mentionedJid||[]))
+ if(raw.length)return raw
+ if(m.quoted||ctx.some(c=>c.stanzaId||c.quotedMessage))return []
+ return unicos(m.mentionedJid||[])
+}
+function cita(m){
+ const q=m.quoted,c=contextos(m).find(x=>x.stanzaId||x.quotedMessage)
+ if(!q&&!c)return []
+ if([q?.chat,q?.key?.remoteJid,c?.remoteJid].some(j=>typeof j==='string'&&j.endsWith('@g.us')&&j!==m.chat))throw Error('Citá un mensaje de este grupo.')
+ const id=q?.key?.id||q?.id
+ if(c?.stanzaId&&id&&c.stanzaId!==id)throw Error('Cita contradictoria.')
+ const primary=norm(c?.participant)||norm(q?.key?.participant)||norm(q?.sender)
+ if(!primary)return []
+ return checked(unicos(primary,norm(c?.participant)===primary?c?.participantAlt:null,norm(q?.key?.participant)===primary?q?.key?.participantAlt:null,norm(q?.sender)===primary?q?.senderAlt:null))
+}
+function autor(m){
+ const key=norm(m.key?.participant),sender=norm(m.sender)
+ return checked(unicos(key||sender,key?m.key?.participantAlt:null,sender===key||!key?m.senderAlt:null))
+}
+async function objetivo(conn,ps,m){
+ const ms=menciones(m),q=ms.length?[]:cita(m)
+ if(!ms.length&&!q.length)throw Error('Mencioná al usuario o citá su mensaje.')
+ const aliases=await identidadGrupo(conn,ps,ms.length?ms[0]:q)
+ if(ms.some(j=>!aliases.includes(j)))throw Error('Elegí un solo usuario.')
+ return aliases
+}
+function quitarEtiqueta(text,aliases){
+ const allowed=new Set(aliases.map(j=>j.split('@')[0]))
+ let invalida=false
+ const clean=String(text).replace(/(?:^|\s)@(\d+)(?=\s|$)/g,(all,n)=>{if(!allowed.has(n)){invalida=true;return all}return ' '}).trim()
+ if(invalida)throw Error('La mención no corresponde a la persona seleccionada.')
+ return clean
 }
 // Unificar únicamente cuentas cuya equivalencia PN/LID está comprobada.
 function reconciliar(d,a){
@@ -25,116 +122,230 @@ function reconciliar(d,a){
  if(keys.length<2)return account(d,a);
  const aliases=[...new Set([...a,...keys.flatMap(k=>[k,...d.users[k].ids])])];
  if(aliases.filter(x=>x.endsWith('@lid')).length>1||aliases.filter(x=>x.endsWith('@s.whatsapp.net')).length>1)throw Error('Identidad contradictoria.');
- if(keys.filter(k=>d.offers[k]).length>1||d.contracts.filter(c=>keys.includes(c.worker)&&!c.closed&&Date.now()<c.end).length>1)throw Error('Hay contratos u ofertas duplicados. Se requiere revisión del owner.');
+ if(keys.filter(k=>d.offers[k]).length>1||d.contracts.filter(c=>keys.includes(c.worker)&&vigente(c)).length>1)throw Error('Hay contratos u ofertas duplicados. Se requiere revisión del owner.');
  const k=keys.find(x=>d.offers[x])||keys[0];
  for(const old of keys){if(old===k)continue;const u=d.users[old],v=d.users[k];v.balance=add(v.balance,u.balance);v.earned=add(v.earned,u.earned);v.owner=Boolean(v.owner||u.owner);if(d.offers[old]){d.offers[k]=d.offers[old];delete d.offers[old]}for(const c of d.contracts){if(c.worker===old)c.worker=k;if(c.boss===old)c.boss=k}for(const o of Object.values(d.offers))if(o.boss===old)o.boss=k;for(const r of (d.movements||[])){if(r.actor===old)r.actor=k;if(r.target===old)r.target=k}delete d.users[old]}
  d.users[k].ids=aliases;return k;
 }
 // Las etiquetas internas se resuelven únicamente al enviar el mensaje.
 const tag=k=>`\uE000${k}\uE001`
-async function enviarMenciones(conn,m,d,reply){
- const keys=[...new Set([...reply.matchAll(/\uE000([^\uE001]+)\uE001/g)].map(x=>x[1]))];
- if(!keys.length)return m.reply(reply);
- let participants=[];let timer;
- try{const meta=await Promise.race([conn.groupMetadata(m.chat),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('metadata timeout')),5000)})]);participants=meta?.participants||[]}catch{}finally{clearTimeout(timer)}
- const labels=new Map(),mentions=new Set();
+async function enviarMenciones(conn,m,d,reply,ps=[]){
+ const keys=[...new Set([...reply.matchAll(/\uE000([^\uE001]+)\uE001/g)].map(x=>x[1]))]
+ if(!keys.length)return m.reply(reply)
+ const labels=new Map(),mentions=new Set()
  for(const k of keys){
-  const aliases=new Set([k,...(d.users[k]?.ids||[])].map(norm).filter(Boolean));
-  const matches=participants.filter(p=>[p.id,p.jid,p.lid,p.phoneNumber,p.pn].map(norm).some(j=>aliases.has(j)));
-  let jid=matches.length===1?norm(matches[0].id||matches[0].jid):'';
-  if(!jid&&[m.sender,m.key?.participant,m.key?.participantAlt].map(norm).some(j=>aliases.has(j)))jid=norm(m.key?.participant||m.sender);
-  if(jid){mentions.add(jid);labels.set(k,'@'+jid.split('@')[0])}else labels.set(k,'Usuario (sin mención disponible)');
+  const aliases=unicos(k,d?.users?.[k]?.ids||[])
+  const matches=ps.filter(p=>intersect(refsParticipante(p),aliases))
+  let jid=''
+  if(matches.length===1){
+   try{checked(unicos(aliases,refsParticipante(matches[0])));jid=norm(typeof matches[0]==='string'?matches[0]:matches[0].id||matches[0].jid)||norm(matches[0].lid,'lid')}catch{}
+  }
+  if(!jid&&matches.length===0){
+   // Fuera del grupo no revelar el número guardado. Mantener la mención del autor si es verificable.
+   const author=norm(m.key?.participant)||norm(m.sender)
+   if(aliases.includes(author))jid=author
+  }
+  if(jid){mentions.add(jid);labels.set(k,'@'+jid.split('@')[0])}
+  else labels.set(k,'Usuario')
  }
- const text=reply.replace(/\uE000([^\uE001]+)\uE001/g,(_,k)=>labels.get(k)||'Usuario');
- return conn.sendMessage(m.chat,{text,mentions:[...mentions]},{quoted:m});
+ const text=reply.replace(/\uE000([^\uE001]+)\uE001/g,(_,k)=>labels.get(k)||'Usuario')
+ return conn.sendMessage(m.chat,{text,mentions:[...mentions]},{quoted:m})
 }
-function load(){if(!fs.existsSync(FILE))return {version:1,users:{},contracts:[],offers:{},expenses:0};const d=JSON.parse(fs.readFileSync(FILE,'utf8'));if(d.version!==1||!d.users||!Array.isArray(d.contracts)||!d.offers)throw Error('Base de datos inválida.');return d}
-function save(d){fs.mkdirSync(path.dirname(FILE),{recursive:true});fs.writeFileSync(FILE+'.tmp',JSON.stringify(d,null,2),{mode:0o600});fs.renameSync(FILE+'.tmp',FILE)}
-function account(d,a){const matches=Object.entries(d.users).filter(([k,u])=>u.ids.some(x=>a.includes(x)));if(matches.length>1)throw Error('Identidades duplicadas: requiere revisión.');if(matches.length){const [k,u]=matches[0];const all=[...new Set([...u.ids,...a])];if(all.filter(x=>x.endsWith('@lid')).length>1||all.filter(x=>x.endsWith('@s.whatsapp.net')).length>1)throw Error('Identidad contradictoria.');u.ids=all;return k}const k=a.find(x=>x.endsWith('@s.whatsapp.net'))||a[0];d.users[k]={ids:a,balance:0,earned:0};return k}
-const integer=(v,max=100000000)=>{if(!/^\d+$/.test(String(v))||!Number.isSafeInteger(Number(v))||Number(v)<1||Number(v)>max)throw Error('Ingresá un número entero válido entre 1 y '+max+'.');return Number(v)}
-const add=(a,b)=>{const n=a+b;if(!Number.isSafeInteger(n)||n<0)throw Error('Límite de saldo alcanzado.');return n}
-const clean=v=>String(v||'').replace(/[\r\n\x00-\x1f\uE000\uE001]/g,' ').trim().slice(0,80)
-const active=(d,k)=>d.contracts.find(c=>c.worker===k&&!c.closed&&Date.now()<c.end)
-const unit=c=>c.shiftMs===SHIFT?SHIFT:LEGACY
-const days=c=>Math.max(0,Math.min(c.days,Math.floor((Math.min(Date.now(),c.closed||c.end,c.end)-c.start)/unit(c))))
-const due=c=>Math.max(0,Math.max(0,days(c)-c.paid)*c.salary-(c.advance||0))
-function record(d,type,actor,target,amount){if(!d.movements)d.movements=[];const r={id:randomUUID(),time:Date.now(),type,actor,target,amount};d.movements.push(r);return ref('OP',r.id)}
-function settle(d,x,actor){const gross=Math.max(0,days(x)-x.paid)*x.salary;const offset=Math.min(gross,x.advance||0);const n=gross-offset;x.advance=(x.advance||0)-offset;x.paid=Math.max(x.paid,days(x));const u=d.users[x.worker];u.balance=add(u.balance,n);u.earned=add(u.earned,n);d.expenses=add(d.expenses,n);if(n)record(d,'Salario',actor,x.worker,n);return n}
 
+// Base V1 compatible: validar, conservar copia anterior y escribir de forma atómica.
+const nat=z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const positivo=nat.min(1)
+const importeValido=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER&&new Decimal(n).decimalPlaces()<=2
+const importeSchema=z.number().refine(importeValido)
+const tarifaSchema=importeSchema.refine(n=>n>0)
+const jidSchema=z.string().regex(/^\d+@(lid|s\.whatsapp\.net)$/)
+const usuario=z.object({ids:z.array(jidSchema).min(1),balance:importeSchema,earned:importeSchema,owner:z.boolean().optional()}).passthrough()
+const cierre=z.union([nat,z.null(),z.literal(false)]).optional()
+const contratoBase=z.object({id:z.string().min(1),worker:jidSchema,boss:jidSchema,job:z.string().min(1),start:nat,closed:cierre,advance:importeSchema.optional()})
+const contrato=z.union([
+ contratoBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS),paidHours:nat}).passthrough(),
+ contratoBase.extend({mode:z.literal('legacy').optional(),salary:importeSchema.refine(n=>n>0),days:positivo,end:nat,paid:nat,shiftMs:nat.optional()}).passthrough()
+])
+const ofertaBase=z.object({id:z.string().min(1),boss:jidSchema,job:z.string().min(1),kind:z.string().optional(),base:z.string().nullable().optional(),created:nat.optional(),counter:tarifaSchema.nullable().optional()})
+const oferta=z.union([
+ ofertaBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS)}).passthrough(),
+ ofertaBase.extend({mode:z.literal('legacy').optional(),salary:tarifaSchema,days:positivo,shiftMs:nat.optional()}).passthrough()
+])
+const movimiento=z.object({id:z.string().min(1),time:nat,type:z.string(),actor:jidSchema,target:jidSchema,amount:importeSchema}).passthrough()
+const dbSchema=z.object({version:z.literal(1),users:z.record(z.string(),usuario),contracts:z.array(contrato),offers:z.record(z.string(),oferta),expenses:importeSchema.optional(),movements:z.array(movimiento).optional(),processed:z.record(z.string(),nat).optional()}).passthrough()
+function validarDB(data){
+ const parsed=dbSchema.safeParse(data)
+ if(!parsed.success)throw Error('Base de datos inválida. No se modificó ningún saldo.')
+ if(!data.expenses&&data.expenses!==0)data.expenses=0
+ if(!data.movements)data.movements=[]
+ if(!data.processed)data.processed={}
+ const contractIds=new Set()
+ for(const [key,u] of Object.entries(data.users)){
+  if(!norm(key)||norm(key)!==key||!u.ids.includes(key))throw Error('Identidad inválida en la base.')
+  checked(unicos(u.ids))
+ }
+ for(const c of data.contracts){
+  if(contractIds.has(c.id)||!data.users[c.worker]||!data.users[c.boss]||c.worker===c.boss||(c.closed&&c.closed<c.start))throw Error('Contrato inconsistente en la base.')
+  contractIds.add(c.id)
+  if(semanal(c)){
+   if(c.paidHours>unidades(c))throw Error('Horas cobradas inconsistentes.')
+   producto(c.hourlyRate,c.weeklyHours)
+  }else{
+   if(c.end<c.start||c.paid>c.days)throw Error('Contrato anterior inconsistente.')
+   producto(c.salary,c.days)
+  }
+ }
+ for(const [key,o] of Object.entries(data.offers)){
+  if(!data.users[key]||!data.users[o.boss]||key===o.boss)throw Error('Oferta inconsistente en la base.')
+  producto(tarifa(o),semanal(o)?o.weeklyHours:o.days)
+  if(o.counter)producto(o.counter,semanal(o)?o.weeklyHours:o.days)
+  if(!o.kind)o.kind=o.base?'renovarcontrato':'nuevo'
+ }
+ return data
+}
+const snapshots=new WeakMap()
+async function leerActual(){
+ try{return await fs.promises.readFile(FILE,'utf8')}
+ catch(e){if(e.code==='ENOENT')return null;throw e}
+}
+async function load(){
+ const raw=await leerActual()
+ if(raw===null&&fs.existsSync(FILE+'.bak'))throw Error('Base principal ausente. Revisá la copia de seguridad; no se restauró automáticamente.')
+ const d=validarDB(raw===null?{version:1,users:{},contracts:[],offers:{},expenses:0}:JSON.parse(raw))
+ snapshots.set(d,raw)
+ return d
+}
+async function save(d){
+ validarDB(d)
+ if(!snapshots.has(d))throw Error('Transacción sin lectura previa.')
+ const previo=snapshots.get(d),nuevo=JSON.stringify(d,null,2)
+ if(nuevo===previo)return
+ await fs.promises.mkdir(path.dirname(FILE),{recursive:true})
+ if(await leerActual()!==previo)throw Error('La base cambió durante la operación. Intentá nuevamente.')
+ if(previo!==null)await writeFileAtomic(FILE+'.bak',previo,{mode:0o600,fsync:true})
+ if(await leerActual()!==previo)throw Error('La base cambió antes de guardar.')
+ await writeFileAtomic(FILE,nuevo,{mode:0o600,fsync:true})
+ snapshots.set(d,nuevo)
+}
+const MUTACIONES=new Set('ofrecercontrato aceptarcontrato rechazarcontrato negociarcontrato cobrar renunciar transferir aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero pagarnomina pagarsueldo adelanto retirardinero'.split(' '))
+const MAX_REPETIDOS=4000, VIDA_REPETIDOS=7*86400000
+function claveMensaje(m,cmd){
+ const id=m.key?.id||m.id
+ return id?createHash('sha256').update(m.chat+'|'+String(id)+'|'+cmd).digest('hex'):''
+}
+function deduplicar(d,key){
+ if(!key)return
+ const now=Date.now()
+ for(const [k,t] of Object.entries(d.processed))if(now-t>VIDA_REPETIDOS)delete d.processed[k]
+ d.processed[key]=now
+ const keys=Object.keys(d.processed)
+ if(keys.length>MAX_REPETIDOS)for(const k of keys.sort((a,b)=>d.processed[a]-d.processed[b]).slice(0,keys.length-MAX_REPETIDOS))delete d.processed[k]
+}
+function account(d,a){const matches=Object.entries(d.users).filter(([k,u])=>intersect([k,...u.ids],a));if(matches.length>1)throw Error('Identidades duplicadas: requiere revisión.');if(matches.length){const [k,u]=matches[0];const all=[...new Set([...u.ids,...a])];if(all.filter(x=>x.endsWith('@lid')).length>1||all.filter(x=>x.endsWith('@s.whatsapp.net')).length>1)throw Error('Identidad contradictoria.');u.ids=all;return k}const k=a.find(x=>x.endsWith('@s.whatsapp.net'))||a[0];d.users[k]={ids:a,balance:0,earned:0};return k}
+const integer=(v,max=100000000)=>{if(!/^\d+$/.test(String(v))||!Number.isSafeInteger(Number(v))||Number(v)<1||Number(v)>max)throw Error('Ingresá un número entero válido entre 1 y '+max+'.');return Number(v)}
+function deDecimal(value){
+ const d=new Decimal(value),n=d.toNumber()
+ if(!importeValido(n)||!d.eq(new Decimal(n)))throw Error('El importe supera el límite monetario.')
+ return n
+}
+function monto(v,max=100000000){
+ const text=String(v).trim()
+ if(!/^\d+(?:[.,]\d{1,2})?$/.test(text))throw Error('Ingresá un importe válido, por ejemplo 150 o 149,50.')
+ const d=new Decimal(text.replace(',','.'))
+ if(d.lte(0)||d.gt(max))throw Error('El importe debe ser mayor a 0 y hasta '+max+'.')
+ return deDecimal(d)
+}
+const add=(a,b)=>deDecimal(new Decimal(a).plus(b))
+const sub=(a,b)=>deDecimal(new Decimal(a).minus(b))
+const producto=(a,b)=>deDecimal(new Decimal(a).times(b))
+const clean=v=>String(v||'').replace(/[\r\n\x00-\x1f\uE000\uE001]/g,' ').trim().slice(0,80)
+const semanal=c=>c?.mode==='weekly'
+const vigente=(c,now=Date.now())=>Boolean(c&&!c.closed&&(semanal(c)||now<c.end))
+const active=(d,k)=>d.contracts.find(c=>c.worker===k&&vigente(c))
+const unit=c=>c.shiftMs===SHIFT?SHIFT:LEGACY
+const days=(c,now=Date.now())=>Math.max(0,Math.min(c.days,Math.floor((Math.min(now,c.closed||c.end,c.end)-c.start)/unit(c))))
+const tarifa=c=>semanal(c)?c.hourlyRate:c.salary
+const pagadas=c=>semanal(c)?c.paidHours:c.paid
+function unidades(c,now=Date.now()){
+ if(!semanal(c))return days(c,now)
+ const elapsed=Math.max(0,Math.min(now,c.closed||now)-c.start)
+ // Una semana móvil desde la aceptación. Sin timers: tiempo transcurrido = horas acreditables.
+ return Math.floor(elapsed/WEEK)*c.weeklyHours+Math.floor((elapsed%WEEK)*c.weeklyHours/WEEK)
+}
+const horasPorUnidad=c=>semanal(c)?1:unit(c)/HOUR
+const unidadesPendientes=(c,now=Date.now())=>Math.max(0,unidades(c,now)-pagadas(c))
+const bruto=(c,now=Date.now())=>producto(unidadesPendientes(c,now),tarifa(c))
+const due=(c,now=Date.now())=>{const n=bruto(c,now);return sub(n,Math.min(n,c.advance||0))}
+const sum=(values)=>values.reduce((n,v)=>add(n,v),0)
+const semanalBruto=c=>producto(c.hourlyRate,c.weeklyHours)
+const tarifaTexto=c=>money(tarifa(c))+(semanal(c)?'/hora':'/jornada')
+const cargaTexto=c=>semanal(c)?c.weeklyHours+' h/semana':c.days+' jornadas de '+unit(c)/HOUR+' h'
+const progresoTexto=(c,now=Date.now())=>semanal(c)?(unidades(c,now)%c.weeklyHours)+'/'+c.weeklyHours+' h del ciclo semanal actual':days(c,now)+'/'+c.days+' jornadas'
+const trabajadasTexto=(c,now=Date.now())=>semanal(c)?unidades(c,now)+' horas':days(c,now)+' jornadas'
+function record(d,type,actor,target,amount,details={}){if(!d.movements)d.movements=[];const r={id:randomUUID(),time:Date.now(),type,actor,target,amount,...details};d.movements.push(r);return ref('OP',r.id)}
+function settle(d,x,actor,now=Date.now(),receipt=null){
+ const count=unidades(x,now),units=Math.max(0,count-pagadas(x)),gross=producto(units,tarifa(x))
+ const offset=Math.min(gross,x.advance||0),n=sub(gross,offset)
+ x.advance=sub(x.advance||0,offset)
+ if(semanal(x))x.paidHours=Math.max(x.paidHours,count)
+ else x.paid=Math.max(x.paid,count)
+ const u=d.users[x.worker];u.balance=add(u.balance,n);u.earned=add(u.earned,n);d.expenses=add(d.expenses,n)
+ if(units)record(d,n?'Salario':'Compensación de adelanto',actor,x.worker,n,{receipt,contractId:x.id,gross,offset,hours:units*horasPorUnidad(x)})
+ return {n,gross,offset,units}
+}
 const ownerCmd=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero empleados contratos nomina pagarnomina pagarsueldo adelanto retirardinero economia auditoria'.split(' '))
 const fechaHora=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',dateStyle:'short',timeStyle:'short'}).format(t)
-const proxima=c=>{const ms=Math.max(0,c.start+(days(c)+1)*unit(c)-Date.now());const mins=Math.ceil(ms/60000);return `Próxima jornada: ${Math.floor(mins/60)} h ${mins%60} min\nPróximo haber: ${money(c.salary)}\nHorario: ${fechaHora(c.start+(days(c)+1)*unit(c))}`};
+const proxima=(c,now=Date.now())=>{
+ if(!vigente(c,now))return 'Contrato finalizado.'
+ const at=semanal(c)?c.start+Math.ceil((unidades(c,now)+1)*WEEK/c.weeklyHours):c.start+(days(c,now)+1)*unit(c)
+ const mins=Math.max(1,Math.ceil((at-now)/60000))
+ return `Próxima ${semanal(c)?'hora acreditada':'jornada'}: ${Math.floor(mins/60)} h ${mins%60} min\nImporte: ${money(tarifa(c))}\nFecha: ${fechaHora(at)}`
+}
 const fecha=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',day:'2-digit',month:'2-digit',year:'numeric'}).format(t||Date.now())
 const ref=(prefix,id=randomUUID())=>prefix+'-'+id.slice(0,8).toUpperCase()
-const panel=(icon,title,body,footer='WORK ULTRA S.A. | Simulación virtual')=>`╭━━〔 ${icon} *WORK ULTRA* 〕━━╮\n*${title}*\n╰━━━━━━━━━━━━━━━━━━━━╯\nFecha: ${fecha()}\n\n${body}\n\n────────────────────\n${footer}`
-const resumen=c=>`Documento: ${ref('CT',c.id)}\nEmpleador: ${tag(c.boss)}\nTrabajador: ${tag(c.worker)}\nCargo: ${c.job}\nIngreso: ${fechaHora(c.start)}\nVencimiento: ${fechaHora(c.end)}\nSalario por jornada: ${money(c.salary)}\nDuración: ${c.days} jornadas de ${unit(c)/3600000} horas\nHoras contratadas: ${c.days*unit(c)/3600000}\nValor por hora: ${money(c.salary/(unit(c)/3600000))}\nValor contractual: ${money(c.salary*c.days)}`
-const MENU=`╭━━━〔 🇺🇾 〕━━━╮
-     *𝑾𝑶𝑹𝑲 𝑼𝑳𝑻𝑹𝑨*
-   𝑹𝒆𝒂𝒍 𝑾𝒐𝒓𝒌 𝑺𝒊𝒎𝒖𝒍𝒂𝒕𝒐𝒓
-╰━━━━━━━━━━━━━━╯
+const panel=(icon,title,body,footer='WORK ULTRA · Economía virtual')=>`${icon} *${title}*\n${fecha()}\n━━━━━━━━━━━━━━━━━━\n\n${body}\n\n━━━━━━━━━━━━━━━━━━\n_${footer}_`
+function condiciones(c){
+ if(semanal(c))return `Modalidad: Tiempo indefinido\nSalario por hora: *${money(c.hourlyRate)}*\nCarga semanal: ${c.weeklyHours} horas\nSalario semanal: *${money(semanalBruto(c))}*\nEquivalente de 4 semanas: ${money(producto(semanalBruto(c),4))}`
+ return `Modalidad: Contrato a término (anterior)\nSalario por jornada: ${money(c.salary)}\nDuración: ${c.days} jornadas de ${unit(c)/HOUR} horas\nValor por hora: ${porHora(c.salary,unit(c)/HOUR)}\nValor contractual: ${money(producto(c.salary,c.days))}`
+}
+const resumen=c=>`Documento: ${ref('CT',c.id)}\nEmpleador: ${tag(c.boss)}\nTrabajador: ${tag(c.worker)}\nCargo: ${c.job}\nIngreso: ${fechaHora(c.start)}\n${semanal(c)?'Vencimiento: Sin fecha de finalización':'Vencimiento: '+fechaHora(c.end)}\n\n${condiciones(c)}`
+const guia=c=>semanal(c)?'Las horas se acreditan automáticamente, de forma proporcional durante cada período de siete días desde la firma. Se pagan horas completas. Podés cobrar lo acumulado cuando quieras.':'Se acreditan jornadas completas según las condiciones originales. Podés cobrar lo acumulado con .cobrar.'
 
-🏦 *SISTEMA ECONÓMICO*
-│ Moneda: UYU virtual
-│ Jornada nueva: 8 horas reales\n│ Mercado: Global
-│ Estado: 🟢 Operativo
-╰───────────────
+const MENU=`🇺🇾 *WORK ULTRA*
+_Simulador laboral · UYU virtual_
+━━━━━━━━━━━━━━━━━━
 
-╭─〔 📑 *CONTRATOS* 〕
-│ .contrato — Condiciones
-│ .aceptarcontrato [@empleador]
-│ .rechazarcontrato [@empleador]
-│ .negociarcontrato [@empleador] <sueldo>
-│ También podés citar al empleador.
-│ .renunciar — Finalizar empleo
-╰───────────────
+💼 *Mi carrera*
+• .trabajos · .contrato · .sueldo
+• .aceptarcontrato · .rechazarcontrato
+• .negociarcontrato <pago por hora>
+• .renunciar · .historiallaboral
 
-╭─〔 💳 *BANCA PERSONAL* 〕
-│ .movimientos — Historial bancario
-│ .saldo — Patrimonio
-│ .cobrar — Retirar salarios
-│ .sueldo — Ingresos
-│ .transferir @usuario <monto>
-│ .topricos — Ranking
-╰───────────────
+💳 *Mi cuenta*
+• .saldo · .cobrar · .movimientos
+• .transferir @usuario monto
+• .topricos
 
-╭─〔 💼 *CARRERA LABORAL* 〕
-│ .trabajos — Profesiones
-│ .historiallaboral — Trayectoria
-╰───────────────
+👑 *Gestión empresarial*
+• .ofrecercontrato @usuario cargo | $/hora | horas semanales
+• .aceptarnegociacion · .rechazarnegociacion
+• .renovarcontrato @usuario horas semanales
+• .ascender @usuario cargo
+• .aumento @usuario pago por hora
+• .despedir · .empleados · .contratos
 
-╭─〔 👑 *PODER EMPRESARIAL* 〕
-│ .ofrecercontrato @usuario Cargo | sueldo | jornadas
-│ .aceptarnegociacion @usuario
-│ .rechazarnegociacion @usuario
-│ .renovarcontrato @usuario jornadas
-│ .ascender @usuario Cargo
-│ .aumento @usuario sueldo
-│ .despedir @usuario
-│ .empleados
-│ .contratos
-│ 🔐 Solo owners
-╰───────────────
+🏛️ *Tesorería*
+• .nomina · .pagarnomina · .pagarsueldo
+• .adelanto · .bono · .emitirdinero
+• .retirardinero · .economia · .auditoria
 
-╭─〔 🏛️ *BANCO CENTRAL* 〕
-│ .emitirdinero @usuario monto
-│ .bono @usuario monto
-│ .nomina — Informe salarial
-│ .pagarnomina — Pagar todos
-│ .pagarsueldo @usuario
-│ .adelanto @usuario monto
-│ .retirardinero @usuario monto
-│ .economia — Circulación
-│ .auditoria — Operaciones
-│ ♾️ Capital ilimitado · Owners
-╰───────────────
-
-━━━━━━━━━━━━━━━━
-*WHATSAPP-BOT · V4.0*
-🇺🇾 Dinero virtual sin valor real`
+━━━━━━━━━━━━━━━━━━
+Horario semanal virtual · Mercado global
+_Dinero virtual, sin valor real._`
 // Respuestas institucionales para autoridades monetarias.
 const avisosOwner={
  cobrar:['TESORERÍA GENERAL','Su solicitud de cobro es innecesaria. Usted no percibe salarios: financia los salarios de los demás.','Usted no trabaja por dinero. El dinero trabaja para usted.'],
- sueldo:['DIRECCIÓN GENERAL','Salario por jornada: No aplicable\nPatrimonio: ♾️ Ilimitado\nSuperior jerárquico: Ninguno','¿Para qué cobrar un sueldo si puede emitir dinero?'],
+ sueldo:['DIRECCIÓN GENERAL','Salario por hora: No aplicable\nPatrimonio: ♾️ Ilimitado\nSuperior jerárquico: Ninguno','¿Para qué cobrar un sueldo si puede emitir dinero?'],
  contrato:['REGISTRO DE AUTORIDADES','Cargo: Autoridad monetaria\nModalidad: Dirección soberana\nContrato laboral: No requerido','Usted firma contratos, no necesita uno.'],
  aceptarcontrato:['RECURSOS HUMANOS','No necesita aceptar una contratación. Su categoría es empresarial.','La dirección no necesita postularse.'],
  rechazarcontrato:['RECURSOS HUMANOS','Su cargo soberano no requiere ofertas laborales.','La autoridad está por encima de la nómina.'],
@@ -143,59 +354,267 @@ const avisosOwner={
  historiallaboral:['REGISTRO INSTITUCIONAL','Categoría: OWNER\nTrayectoria: Dirección empresarial\nDependencia salarial: Ninguna','Su trayectoria se mide en decisiones, no en jornales.']
 }
 // Una oferta pertenece al trabajador; la referencia al empleador solo la valida.
-async function validarRespuesta(conn,m,d,o,rest,cmd){
- if(!o)throw Error('No encontré una oferta vinculada a tu identidad. Pedile al empleador que revise .contratos o vuelva a ofrecerte el contrato citando un mensaje tuyo.');
- const menciones=[...new Set((m.mentionedJid||[]).map(norm).filter(Boolean))];
- if(menciones.length>1)throw Error('Mencioná únicamente al empleador.');
- const boss=new Set([o.boss,...(d.users[o.boss]?.ids||[])].map(norm).filter(Boolean));
- const q=m.quoted;
- const citado=norm(q?.sender||q?.key?.participant);
- const botIds=[conn.user?.id,conn.user?.lid,conn.user?.jid].map(norm).filter(Boolean);
- // Citar la oferta del bot también es válido: la oferta se busca por trabajador.
- const citaBot=q?.fromMe===true||q?.key?.fromMe===true||botIds.includes(citado);
- const j=menciones[0]||(!citaBot?citado:'');
- if(j){
-  const a=await identidadGrupo(conn,await participantes(conn,m),j,menciones.length?null:q?.key?.participantAlt);
-  if(!a.some(x=>boss.has(x))){
-   let t;let ps=[];
-   try{const meta=await Promise.race([conn.groupMetadata(m.chat),new Promise(r=>{t=setTimeout(()=>r(null),5000)})]);ps=meta?.participants||[]}catch{}finally{clearTimeout(t)}
-   const matches=ps.map(p=>[p.id,p.jid,p.lid,p.phoneNumber,p.pn].map(norm).filter(Boolean)).filter(p=>p.some(x=>a.includes(x)));
-   if(matches.length!==1||!matches[0].some(x=>boss.has(x)))throw Error('La persona indicada no es el empleador de tu oferta pendiente.');
-  }
- }
- const tokens=rest.split(/\s+/).filter(Boolean);
- const etiquetas=tokens.filter(x=>/^@\d+$/.test(x));
- if(etiquetas.length){
-  if(!menciones.length||etiquetas.length!==1||!etiquetas.every(x=>[...boss,...menciones].some(id=>id.split('@')[0]===x.slice(1))))throw Error('Usá una mención válida al empleador.');
- }
- const limpio=tokens.filter(x=>!/^@\d+$/.test(x)).join(' ');
- if(cmd!=='negociarcontrato'&&limpio)throw Error('Usá el comando solo, citando o mencionando al empleador.');
- return limpio;
+async function validarRespuesta(conn,m,d,o,rest,cmd,ps){
+ if(!o)throw Error('No tenés una propuesta pendiente. Pedile a tu empleador que revise .contratos.')
+ const ms=menciones(m),q=ms.length?[]:cita(m)
+ const bot=refsParticipante(conn.user), citaBot=!ms.length&&(m.quoted?.fromMe===true||m.quoted?.key?.fromMe===true||intersect(q,bot))
+ const boss=unicos(o.boss,d.users[o.boss]?.ids||[])
+ if(ms.length||q.length&&!citaBot){
+  const a=await identidadGrupo(conn,ps,ms.length?ms[0]:q)
+  if(ms.some(j=>!a.includes(j))||!intersect(a,boss))throw Error('La persona indicada no es el empleador de tu oferta pendiente.')
+  rest=quitarEtiqueta(rest,unicos(a,boss))
+ }else if(/(?:^|\s)@\d+(?=\s|$)/.test(rest))throw Error('Usá una mención válida al empleador.')
+ if(cmd!=='negociarcontrato'&&rest.trim())throw Error('Usá el comando solo, citando o mencionando al empleador.')
+ return rest.trim()
 }
-const handler=async(m,{conn,command,text='',args=[],isOwner,isROwner})=>{if(!m.isGroup||!m.chat?.endsWith('@g.us'))return;const cmd=String(command).toLowerCase(),owner=isOwner===true||isROwner===true;if(ownerCmd.has(cmd)&&!owner)return;const chat=global.db?.data?.chats?.[m.chat];if(!chat?.games||chat.juegos===false){const now=Date.now();if(now-(mem.avisos.get(m.chat)||0)>=15000){mem.avisos.set(m.chat,now);if(mem.avisos.size>1000)mem.avisos.delete(mem.avisos.keys().next().value);await m.reply('🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.')}return}if(cmd==='menutrabajo')return m.reply(MENU);if(cmd==='trabajos')return m.reply(panel('👷','CATÁLOGO LABORAL','🚕 Taxista\n🚛 Camionero\n🧱 Albañil\n🏭 Operario\n💻 Programador\n🍔 Cocinero\n🔧 Mecánico\n👔 Gerente\n\nEl owner puede crear cualquier cargo.'));if(owner&&Object.hasOwn(avisosOwner,cmd)){const [titulo,cuerpo,frase]=avisosOwner[cmd];const jid=norm(m.key?.participant)||norm(m.sender);const mensaje=panel('🏛️',titulo,`Estimado/a ${jid?tag(jid):'Owner'}:\n\n${cuerpo}\n\n*ESTADO INSTITUCIONAL*\nCapital: ♾️ Ilimitado\nCategoría: Autoridad monetaria\n\n> ${frase}`,'WORK ULTRA | Dirección General · Juego virtual');return enviarMenciones(conn,m,{users:{}},mensaje)}if(mem.busy)return m.reply('⏳ Hay una operación en curso. Probá nuevamente.');mem.busy=true;let reply,d;try{d=load();const ps=await participantes(conn,m);const a=await identidadGrupo(conn,ps,m.sender,m.key?.participant,m.key?.participantAlt),me=reconciliar(d,a);let target,rest=String(text||args.join(' ')).trim();const targets=['ofrecercontrato','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','transferir','emitirdinero','pagarsueldo','adelanto','retirardinero'];if(targets.includes(cmd)){const mention=m.mentionedJid||[];if(mention.length>1)throw Error('Elegí un solo usuario.');const j=mention[0]||m.quoted?.sender;if(!j)throw Error('Mencioná al usuario o citá su mensaje.');target=reconciliar(d,await identidadGrupo(conn,ps,j,mention.length?null:m.quoted?.key?.participantAlt));if(target===me)throw Error('No podés operar contigo mismo.');rest=rest.replace(/^@\d+\s*/,'').trim()}
-if(owner)d.users[me].owner=true;const u=d.users[me], c=active(d,me),o=d.offers[me],tc=target&&active(d,target);const offer=(job,salary,n,kind='nuevo',base=null)=>{if(d.offers[target])throw Error('Ya existe una propuesta pendiente.');d.offers[target]={id:randomUUID(),boss:me,job,salary,days:n,shiftMs:SHIFT,kind,base,created:Date.now(),counter:null};reply=panel('📄','PROPUESTA DE CONTRATACIÓN',`Expediente: ${ref('RH',d.offers[target].id)}\n\nEstimado/a ${tag(target)}:\nLa dirección presenta la siguiente propuesta laboral.\n\n*CONDICIONES LABORALES*\nEmpleador: ${tag(me)}\nCargo: ${job}\nModalidad: Contrato a término\nDuración: ${n} jornadas de 8 horas\nRemuneración por jornada: ${money(salary)}\nHoras contratadas: ${n*8}\nValor por hora: ${money(salary/8)}\nValor contractual: ${money(salary*n)}\n\nEstado: Pendiente de consentimiento\n\n.aceptarcontrato\n.rechazarcontrato\n.negociarcontrato <sueldo>`, 'Departamento de Recursos Humanos | Juego virtual')};
-if(['aceptarcontrato','rechazarcontrato','negociarcontrato'].includes(cmd))rest=await validarRespuesta(conn,m,d,o,rest,cmd);
-switch(cmd){case 'ofrecercontrato':{if(tc)throw Error('El usuario ya tiene contrato activo.');const [job,s,n,...extra]=rest.split('|').map(x=>x.trim());if(!clean(job)||extra.length)throw Error('Uso: .ofrecercontrato @usuario Taxista | 1500 | 30');offer(clean(job),integer(s),integer(n,365));break}
-case 'negociarcontrato':if(!o)throw Error('No tenés oferta pendiente.');o.counter=integer(rest);reply=panel('🤝','REVISIÓN SALARIAL',`Expediente: ${ref('RH',o.id)}\nEmpleador: ${tag(o.boss)}\nPostulante: ${tag(me)}\n\nOferta original: ${money(o.salary)}\nContrapropuesta: ${money(o.counter)}\nVariación: ${((o.counter/o.salary-1)*100).toFixed(2)}%\nJornada: ${o.shiftMs===SHIFT?8:24} horas\nNuevo valor contractual: ${money(o.counter*o.days)}\n\nPendiente de resolución empresarial.\n.aceptarnegociacion\n.rechazarnegociacion`);break;
-case 'aceptarnegociacion':case 'rechazarnegociacion':{const p=d.offers[target];if(!p||p.boss!==me||!p.counter)throw Error('No hay negociación tuya pendiente.');if(cmd==='aceptarnegociacion')p.salary=p.counter;p.counter=null;reply='🤝 '+(cmd==='aceptarnegociacion'?'Negociación aceptada.':'Contrapropuesta rechazada; se mantiene la oferta original.')+`\nTrabajador: ${tag(target)}\nEmpleador: ${tag(me)}\nEl trabajador puede aceptar o rechazar.`;break}
-case 'aceptarcontrato':{if(!o||o.counter)throw Error('No hay oferta lista para firmar.');if(o.kind==='nuevo'&&c)throw Error('Ya tenés empleo.');if(o.kind!=='nuevo'&&(!c||c.id!==o.base))throw Error('La propuesta ya no corresponde al contrato vigente.');const now=Date.now();if(c)c.closed=now;d.contracts.push({id:o.id,worker:me,boss:o.boss,job:o.job,salary:o.salary,days:o.days,start:now,shiftMs:o.shiftMs===SHIFT?SHIFT:LEGACY,end:now+o.days*(o.shiftMs===SHIFT?SHIFT:LEGACY),paid:0,closed:null});delete d.offers[me];reply=panel('📄','CONTRATO DE TRABAJO',resumen(d.contracts.at(-1))+`\n\nEstado: VIGENTE\n\n*CONDICIONES ACORDADAS*\nCada jornada corresponde a ${unit(d.contracts.at(-1))/3600000} horas completas. Los haberes se retiran mediante .cobrar. Las modificaciones requieren consentimiento.\n\nFirmas virtuales: empleador y trabajador conformes.`, 'Documento de juego sin validez jurídica');break}
+const TARGETS=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono transferir emitirdinero pagarsueldo adelanto retirardinero'.split(' '))
+function pagina(rest,total,size=15){
+ const n=rest?integer(rest,1000000):1,max=Math.max(1,Math.ceil(total/size))
+ if(n>max)throw Error('Hay '+max+' páginas disponibles.')
+ return {start:(n-1)*size,end:n*size,foot:max>1?'\n\nPágina '+n+'/'+max:''}
+}
+function cerrarParaReemplazo(c,offer,now){
+ const gross=bruto(c,now),advance=c.advance||0
+ const transferido=sub(advance,Math.min(advance,gross))
+ if(!semanal(offer)&&transferido>producto(offer.salary,offer.days))throw Error('La nueva propuesta no cubre el adelanto pendiente.')
+ c.advance=Math.min(advance,gross)
+ return transferido
+}
+function nuevaOferta(job,rate,load,kind,base,prev,whose){
+ const props={id:randomUUID(),boss:whose,job,kind,base,created:Date.now(),counter:null}
+ if(!prev||semanal(prev)||kind==='renovarcontrato'){
+  return {...props,mode:'weekly',hourlyRate:rate,weeklyHours:load}
+ }
+ return {...props,mode:'legacy',salary:rate,days:load,shiftMs:unit(prev)}
+}
+function nuevoContrato(o,worker,now,advance){
+ const props={id:o.id,worker,boss:o.boss,job:o.job,start:now,closed:null,advance}
+ if(semanal(o))return {...props,mode:'weekly',hourlyRate:o.hourlyRate,weeklyHours:o.weeklyHours,paidHours:0}
+ return {...props,mode:'legacy',salary:o.salary,days:o.days,shiftMs:unit(o),end:now+o.days*unit(o),paid:0}
+}
+
+const handler=async(m,extra={})=>{
+ const {conn,command,text='',args=[],isOwner,isROwner}=extra
+ if(!conn?.sendMessage||!m?.isGroup||!m.chat?.endsWith('@g.us'))return
+ const cmd=String(command||'').toLowerCase(),owner=isOwner===true||isROwner===true
+ if(!handler.help.includes(cmd)||ownerCmd.has(cmd)&&!owner)return
+ const chat=global.db?.data?.chats?.[m.chat]
+ if(!chat?.games||chat.juegos===false){
+  if(!mem.avisos.has(m.chat)){mem.avisos.set(m.chat,true);await m.reply('🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.')}
+  return
+ }
+ if(cmd==='menutrabajo')return m.reply(MENU)
+ if(cmd==='trabajos')return m.reply(panel('👷','CATÁLOGO LABORAL','🚕 Taxista\n🚛 Camionero\n🧱 Albañil\n🏭 Operario\n💻 Programador\n🍔 Cocinero\n🔧 Mecánico\n👔 Gerente\n\nEl owner puede crear cualquier cargo.'))
+ if(mem.pending>=30)return m.reply('⏳ Hay varias operaciones pendientes. Probá nuevamente en unos segundos.')
+ mem.pending++
+ let reply,d,ps=[]
+ try{
+  ps=await participantes(conn,m,extra)
+  const a=await identidadGrupo(conn,ps,autor(m))
+  if(owner&&Object.hasOwn(avisosOwner,cmd)){
+   const [titulo,cuerpo,frase]=avisosOwner[cmd]
+   const jid=a[0]
+   reply=panel('🏛️',titulo,`Estimado/a ${tag(jid)}:\n\n${cuerpo}\n\n*Capital:* ♾️ Ilimitado\n\n> ${frase}`)
+   d={users:{[jid]:{ids:a}}}
+  }else{
+   const targetRefs=TARGETS.has(cmd)?await objetivo(conn,ps,m):null
+   let rest=String(text||args.join(' ')).trim()
+   if(targetRefs)rest=quitarEtiqueta(rest,targetRefs)
+   const result=await mem.mutex.runExclusive(async()=>{
+    const d=await load()
+    const key=MUTACIONES.has(cmd)?claveMensaje(m,cmd):''
+    if(key&&d.processed[key]&&Date.now()-d.processed[key]<=VIDA_REPETIDOS)return null
+    const me=reconciliar(d,a)
+    let target
+    if(targetRefs){target=reconciliar(d,targetRefs);if(target===me)throw Error('No podés operar contigo mismo.')}
+    let reply=''
+    if(owner)d.users[me].owner=true
+    const u=d.users[me],c=active(d,me),o=d.offers[me],tc=target&&active(d,target)
+    const offer=(job,rate,load,kind='nuevo',base=null,prev=null)=>{
+     if(d.offers[target])throw Error('Ya existe una propuesta pendiente.')
+     const p=nuevaOferta(job,rate,load,kind,base,prev,me)
+     d.offers[target]=p
+     const tipo=kind==='nuevo'?'PROPUESTA DE CONTRATACIÓN':kind==='aumento'?'PROPUESTA DE AUMENTO':kind==='ascender'?'PROPUESTA DE ASCENSO':'PROPUESTA DE CAMBIO DE CARGA'
+     reply=panel('📄',tipo,`Expediente: ${ref('RH',p.id)}\n\nTrabajador: ${tag(target)}\nEmpleador: ${tag(me)}\nCargo: ${job}\n\n${condiciones(p)}\n\n_Pendiente de tu aceptación._\n\n✅ .aceptarcontrato\n❌ .rechazarcontrato\n🤝 .negociarcontrato ${semanal(p)?'<pago por hora>':'<pago por jornada>'}`,'Recursos Humanos · Juego virtual')
+    }
+    if(['aceptarcontrato','rechazarcontrato','negociarcontrato'].includes(cmd))rest=await validarRespuesta(conn,m,d,o,rest,cmd,ps)
+    switch(cmd){
+    case 'ofrecercontrato':{
+     if(tc)throw Error('El usuario ya tiene contrato activo.')
+     const [job,s,n,...extra]=rest.split('|').map(x=>x.trim())
+     if(!clean(job)||extra.length||!s||!n)throw Error('Uso: .ofrecercontrato @usuario Taxista | 150 | 40 (pago por hora y horas semanales)')
+     offer(clean(job),monto(s),integer(n,MAX_WEEK_HOURS));break
+    }
+    case 'negociarcontrato':{
+     o.counter=monto(rest)
+     const rate=tarifa(o),cantidad=semanal(o)?o.weeklyHours:o.days
+     reply=panel('🤝','REVISIÓN SALARIAL',`Expediente: ${ref('RH',o.id)}\nEmpleador: ${tag(o.boss)}\nTrabajador: ${tag(me)}\n\nOferta original: ${tarifaTexto(o)}\nNueva tarifa: *${money(o.counter)}${semanal(o)?'/hora':'/jornada'}*\nVariación: ${new Decimal(o.counter).div(rate).minus(1).times(100).toFixed(2)}%\nCarga: ${cargaTexto(o)}\n${semanal(o)?'Nuevo salario semanal':'Nuevo valor contractual'}: ${money(producto(o.counter,cantidad))}\n\nPendiente de resolución.\n.aceptarnegociacion\n.rechazarnegociacion`)
+     break
+    }
+    case 'aceptarnegociacion':case 'rechazarnegociacion':{
+     const p=d.offers[target]
+     if(!p||p.boss!==me||!p.counter)throw Error('No hay negociación tuya pendiente.')
+     if(cmd==='aceptarnegociacion'){
+      if(semanal(p))p.hourlyRate=p.counter
+      else p.salary=p.counter
+     }
+     p.counter=null
+     reply=panel('🤝',cmd==='aceptarnegociacion'?'NEGOCIACIÓN ACEPTADA':'NEGOCIACIÓN RECHAZADA',`Trabajador: ${tag(target)}\nEmpleador: ${tag(me)}\n\n${condiciones(p)}\n\n${cmd==='rechazarnegociacion'?'Se conserva la propuesta original.\n':''}El trabajador puede aceptar o rechazar el contrato.`);break
+    }
+    case 'aceptarcontrato':{
+     if(!o||o.counter)throw Error('No hay oferta lista para firmar.')
+     if(o.kind==='nuevo'&&c)throw Error('Ya tenés empleo.')
+     if(o.kind!=='nuevo'&&(!c||c.id!==o.base))throw Error('La propuesta ya no corresponde al contrato vigente.')
+     const now=Date.now(),carry=c?cerrarParaReemplazo(c,o,now):0
+     if(c)c.closed=now
+     const nuevo=nuevoContrato(o,me,now,carry)
+     d.contracts.push(nuevo);delete d.offers[me]
+     reply=panel('📄','CONTRATO DE TRABAJO',resumen(nuevo)+`\n\n🟢 Estado: VIGENTE\n\n${guia(nuevo)}\n${carry?'Adelanto pendiente: '+money(carry)+'\n':''}\nAmbas partes aceptaron las condiciones.`,'Documento virtual sin validez jurídica');break
+    }
 case 'rechazarcontrato':if(!o)throw Error('No tenés oferta.');delete d.offers[me];reply=panel('📄','RESOLUCIÓN DE OFERTA',`Expediente: ${ref('RH',o.id)}\nPostulante: ${tag(me)}\nEmpleador: ${tag(o.boss)}\nEstado: RECHAZADA\nNo se formalizó la contratación.`);break;
-case 'aumento':case 'ascender':case 'renovarcontrato':if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.');offer(cmd==='ascender'?clean(rest)||tc.job:tc.job,cmd==='aumento'?integer(rest):tc.salary,cmd==='renovarcontrato'?integer(rest,365):Math.max(1,tc.days-days(tc)),cmd,tc.id);break;
-case 'despedir':case 'renunciar':{const x=cmd==='despedir'?tc:c;if(!x||(cmd==='despedir'&&x.boss!==me))throw Error('No hay contrato válido.');x.closed=Date.now();delete d.offers[x.worker];reply=panel('📩','COMUNICACIÓN DE CESE',resumen(x)+`\n\nFecha de egreso: ${fecha(x.closed)}\nMotivo: ${cmd==='despedir'?'Decisión empresarial':'Renuncia voluntaria'}\nJornadas cumplidas: ${days(x)}\nHaberes pendientes: ${money(due(x))}\n\nLos haberes siguen disponibles mediante .cobrar. Agradecemos los servicios prestados.`);break}
-case 'cobrar':{let n=0,jornadas=0,horas=0,descuentos=0;const detalle=[];for(const x of d.contracts.filter(x=>x.worker===me)){const j=Math.max(0,days(x)-x.paid);if(j){jornadas+=j;horas+=j*unit(x)/3600000;descuentos+=Math.min(j*x.salary,x.advance||0);detalle.push(`${x.job}: ${j} jornadas × ${money(x.salary)} = ${money(j*x.salary)}`)}n=add(n,settle(d,x,me))}reply=jornadas?panel('💸','LIQUIDACIÓN DE HABERES',`Recibo: ${ref('RH')}\nTitular: ${tag(me)}\nEstado: ACREDITADO\n\nJornadas liquidadas: ${jornadas}\nHoras liquidadas: ${horas}\n${detalle.join('\n')}\nAdelantos descontados: ${money(descuentos)}\n\n💵 Total cobrado: *${money(n)}*\n🏦 Saldo anterior: ${money(u.balance-n)}\n💳 Saldo actual: *${money(u.balance)}*\n\n🔒 Operación registrada.`):panel('⏳','NÓMINA', c?'No tenés haberes disponibles.\n\n'+proxima(c):'No tenés haberes pendientes ni contrato vigente.');break}
+case 'aumento':case 'ascender':case 'renovarcontrato':{
+ if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.')
+ const job=cmd==='ascender'?clean(rest):tc.job
+ if(!job)throw Error('Indicá el nuevo cargo.')
+ if(cmd==='renovarcontrato'){
+  // Una modificación de carga transforma antiguos contratos solamente con consentimiento.
+  const hourly=semanal(tc)?tc.hourlyRate:deDecimal(new Decimal(tc.salary).div(unit(tc)/HOUR).toDecimalPlaces(2))
+  if(hourly<=0)throw Error('La tarifa anterior es demasiado baja. Primero acordá un aumento.')
+  offer(job,hourly,integer(rest,MAX_WEEK_HOURS),cmd,tc.id,tc)
+ }else if(semanal(tc)){
+  offer(job,cmd==='aumento'?monto(rest):tc.hourlyRate,tc.weeklyHours,cmd,tc.id,tc)
+ }else{
+  const daily=cmd==='aumento'?producto(monto(rest),unit(tc)/HOUR):tc.salary
+  offer(job,daily,Math.max(1,tc.days-days(tc)),cmd,tc.id,tc)
+ }
+ break
+}
+case 'despedir':case 'renunciar':{
+ const x=cmd==='despedir'?tc:c
+ if(!x||(cmd==='despedir'&&x.boss!==me))throw Error('No hay contrato válido.')
+ x.closed=Date.now();delete d.offers[x.worker]
+ reply=panel('📩','FINALIZACIÓN DE CONTRATO',`Trabajador: ${tag(x.worker)}\nEmpleador: ${tag(x.boss)}\nCargo: ${x.job}\nFecha de egreso: ${fecha(x.closed)}\nMotivo: ${cmd==='despedir'?'Decisión empresarial':'Renuncia voluntaria'}\n\nTrabajo acreditado: ${trabajadasTexto(x)}\nHaberes pendientes: *${money(due(x))}*\n\nLos haberes siguen disponibles mediante .cobrar. Gracias por el trabajo compartido.`)
+ break
+}
+case 'cobrar':{
+ const ahora=Date.now(),anterior=u.balance,receipt=ref('RH')
+ let n=0,horas=0,descuentos=0,gross=0
+ const detalle=[]
+ for(const x of d.contracts.filter(x=>x.worker===me)){
+  const r=settle(d,x,me,ahora,receipt)
+  if(r.units){
+   horas+=r.units*horasPorUnidad(x);descuentos=add(descuentos,r.offset);gross=add(gross,r.gross)
+   detalle.push(`${x.job}: ${r.units} ${semanal(x)?'h':'jorn.'} · ${money(r.gross)}`)
+  }
+  n=add(n,r.n)
+ }
+ reply=horas?panel('💸','LIQUIDACIÓN DE HABERES',`Recibo: ${receipt}\nTitular: ${tag(me)}\nEstado: ${n?'ACREDITADO':'COMPENSADO POR ADELANTOS'}\n\nHoras liquidadas: ${horas}\n${detalle.slice(0,15).join('\n')}${detalle.length>15?'\n… '+(detalle.length-15)+' registros más.':''}\n\nBruto: ${money(gross)}\nAdelantos descontados: ${money(descuentos)}\n💵 *Total cobrado: ${money(n)}*\n\nSaldo anterior: ${money(anterior)}\n💳 Saldo actual: *${money(u.balance)}*`):panel('⏳','HABERES',c?'Todavía no tenés '+(semanal(c)?'horas':'jornadas')+' disponibles para cobrar.\n\n'+proxima(c,ahora):'No tenés haberes pendientes ni contrato vigente.')
+ break
+}
 case 'saldo':reply=owner?panel('🏛️','BANCO CENTRAL',`👑 *CUENTA SOBERANA*\nTitular: ${tag(me)}\n💳 Categoría: OWNER\n\n━━━━━━━━━━━━━━━━\n      *♾️ ILIMITADO*\n━━━━━━━━━━━━━━━━\n\n🟢 Fondos permanentes\n🟢 Emisión monetaria autorizada`):panel('💳','BANCA PERSONAL',`👤 Titular: ${tag(me)}\n\n💰 *SALDO DISPONIBLE*\n${money(u.balance)}\n\n📈 Salarios cobrados: ${money(u.earned)}`);break;
-case 'sueldo':case 'contrato':{const pendientes=d.contracts.filter(x=>x.worker===me).reduce((s,x)=>s+due(x),0);reply=panel('📋','EXPEDIENTE LABORAL',`Titular: ${tag(me)}\n\n`+(c?resumen(c)+`\nEstado: VIGENTE\nJornadas cumplidas: ${days(c)}/${c.days}\nHoras liquidadas por tiempo: ${days(c)*unit(c)/3600000}\n${proxima(c)}\nHaberes generados: ${money(days(c)*c.salary)}\nHaberes abonados: ${money(c.paid*c.salary)}\nProgreso: ${'█'.repeat(Math.floor(days(c)/c.days*10))}${'░'.repeat(10-Math.floor(days(c)/c.days*10))} ${Math.floor(days(c)/c.days*100)}%`:'Sin contrato vigente.')+`\n\n*Pendiente de cobro: ${money(pendientes)}*`+(o?`\nOferta pendiente: ${o.job} · ${money(o.salary)} por jornada de ${o.shiftMs===SHIFT?8:24} h`:'')+'\n\nUtilice .cobrar para retirar sus haberes.');break}
-case 'emitirdinero':case 'bono':case 'transferir':{const n=integer(rest);if(cmd==='transferir'){if(!owner){if(u.balance<n)throw Error('Saldo insuficiente.');u.balance-=n}}else if(cmd==='bono'){if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.');d.expenses=add(d.expenses,n)}d.users[target].balance=add(d.users[target].balance,n);const operation=record(d,cmd,me,target,n);reply=panel('💸','COMPROBANTE BANCARIO',`Operación: ${operation}\nEstado: PROCESADA\nOrdenante: ${tag(me)}\nBeneficiario: ${tag(target)}\nConcepto: ${cmd==='bono'?'Bonificación laboral':cmd==='emitirdinero'?'Emisión monetaria':'Transferencia de fondos'}\n\n*IMPORTE ACREDITADO*\n${money(n)}\nComisión: $0\n\nFondos acreditados en la cuenta del beneficiario.`+(owner?'\n♾️ Fondos ilimitados':''));break}
-case 'historiallaboral':reply='📚 *HISTORIAL*\n'+(d.contracts.filter(x=>x.worker===me).slice(-15).map(x=>`${x.job} · ${money(x.salary)}/jornada · ${days(x)} jornadas`).join('\n')||'Sin historial.');break;
-case 'topricos':{const protectedIds=new Set();for(const entry of (Array.isArray(global.owner)?global.owner:[])){const v=Array.isArray(entry)?entry[0]:entry;for(const id of await ids(conn,v))protectedIds.add(id)}reply='🏆 *TOP RIQUEZA*\n'+Object.entries(d.users).filter(([k,x])=>x.balance>0&&!x.owner&&!x.ids.some(id=>protectedIds.has(id))).sort((a,b)=>b[1].balance-a[1].balance).slice(0,10).map(([k,x],i)=>`${i+1}. ${tag(k)} · ${money(x.balance)}`).join('\n');break;}
-case 'empleados':case 'contratos':reply='💼 *GESTIÓN EMPRESARIAL*\n'+(d.contracts.filter(x=>x.boss===me&&(cmd==='contratos'||active(d,x.worker)?.id===x.id)).slice(-20).map(x=>`${x.job} · ${tag(x.worker)} · ${money(x.salary)}/jornada · ${active(d,x.worker)?.id===x.id?'Activo':'Finalizado'}`).join('\n')||'Sin contratos.')+'\nOfertas pendientes: '+Object.values(d.offers).filter(x=>x.boss===me).length+'\n'+Object.entries(d.offers).filter(([k,x])=>x.boss===me).map(([k,x])=>`${tag(k)} · ${x.job} · ${money(x.salary)}/jornada · ${ref('RH',x.id)}`).join('\n');break;
-case 'nomina':{const list=d.contracts.filter(x=>x.boss===me&&(due(x)>0||active(d,x.worker)?.id===x.id));reply=panel('📊','NÓMINA EMPRESARIAL',list.map(x=>`${tag(x.worker)} · ${x.job}\nJornadas: ${days(x)}/${x.days} (${unit(x)/3600000} h) · Pendiente: ${money(due(x))}`).join('\n\n')+'\n\nTotal pendiente: '+money(list.reduce((n,x)=>add(n,due(x)),0))+'\nPagos globales: '+money(d.expenses)+'\n.pagarnomina — Liquidar haberes');break}
-case 'pagarnomina':case 'pagarsueldo':{const list=d.contracts.filter(x=>x.boss===me&&(cmd==='pagarnomina'||x.worker===target));let total=0;const lines=[];for(const x of list){const n=settle(d,x,me);total=add(total,n);if(n)lines.push(`${tag(x.worker)} · ${money(n)}`)}reply=panel('🧾','LIQUIDACIÓN EMPRESARIAL',total?lines.join('\n')+'\n\nTotal acreditado: '+money(total):'No hay haberes pendientes de pago.');break}
-case 'adelanto':{if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.');const n=integer(rest);const max=(tc.days-tc.paid)*tc.salary-(tc.advance||0);if(n>max)throw Error('El adelanto supera los haberes restantes del contrato.');tc.advance=add(tc.advance||0,n);d.users[target].balance=add(d.users[target].balance,n);d.users[target].earned=add(d.users[target].earned,n);d.expenses=add(d.expenses,n);const id=record(d,'Adelanto',me,target,n);reply=panel('💵','ADELANTO SALARIAL',`Operación: ${id}\nBeneficiario: ${tag(target)}\nImporte: ${money(n)}\nSe descontará de futuras liquidaciones de este contrato.`);break}
-case 'retirardinero':{const n=integer(rest);if(d.users[target].owner)throw Error('No corresponde retirar fondos de una cuenta soberana.');if(d.users[target].balance<n)throw Error('Saldo insuficiente.');d.users[target].balance-=n;const id=record(d,'Retiro monetario',me,target,n);reply=panel('🏛️','RETIRO DE CIRCULACIÓN',`Operación: ${id}\nCuenta: ${tag(target)}\nImporte retirado: ${money(n)}\nSaldo restante: ${money(d.users[target].balance)}`);break}
+case 'sueldo':case 'contrato':{
+ const now=Date.now(),pendientes=sum(d.contracts.filter(x=>x.worker===me).map(x=>due(x,now)))
+ const info=c?resumen(c)+`\n\n🟢 VIGENTE\nTrabajo acumulado: ${trabajadasTexto(c,now)}\nProgreso: ${progresoTexto(c,now)}\nTrabajo ya liquidado: ${pagadas(c)*horasPorUnidad(c)} h\nAdelanto sin descontar: ${money(c.advance||0)}\n\n${proxima(c,now)}`:'Sin contrato vigente.'
+ reply=panel('📋',cmd==='sueldo'?'REMUNERACIÓN':'MI CONTRATO',`Titular: ${tag(me)}\n\n${info}\n\n💵 *Pendiente de cobro: ${money(pendientes)}*`+(o?`\n\n📩 Oferta pendiente: ${o.job} · ${tarifaTexto(o)} · ${cargaTexto(o)}`:'')+'\n\n.cobrar — Retirar haberes.')
+ break
+}
+
+case 'emitirdinero':case 'bono':case 'transferir':{const n=monto(rest);if(cmd==='transferir'){if(!owner){if(u.balance<n)throw Error('Saldo insuficiente.');u.balance=sub(u.balance,n)}}else if(cmd==='bono'){if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.');d.expenses=add(d.expenses,n)}d.users[target].balance=add(d.users[target].balance,n);const operation=record(d,cmd,me,target,n);reply=panel('💸','COMPROBANTE BANCARIO',`Operación: ${operation}\nEstado: PROCESADA\nOrdenante: ${tag(me)}\nBeneficiario: ${tag(target)}\nConcepto: ${cmd==='bono'?'Bonificación laboral':cmd==='emitirdinero'?'Emisión monetaria':'Transferencia de fondos'}\n\n*IMPORTE ACREDITADO*\n${money(n)}\nComisión: $0\n\nFondos acreditados en la cuenta del beneficiario.`+(owner?'\n♾️ Fondos ilimitados':''));break}
+case 'historiallaboral':{
+ const rows=d.contracts.filter(x=>x.worker===me).slice().reverse(),pg=pagina(rest,rows.length,10)
+ reply=panel('📚','HISTORIAL LABORAL',(rows.slice(pg.start,pg.end).map(x=>`${x.job} · ${vigente(x)?'Vigente':'Finalizado'}\n${tarifaTexto(x)} · ${cargaTexto(x)}\n${trabajadasTexto(x)} · Desde ${fecha(x.start)}`).join('\n\n')||'Sin historial.')+pg.foot)
+ break
+}
+case 'topricos':{
+ const configured=Array.isArray(global.owner)?global.owner:global.owner?[global.owner]:[]
+ const protectedIds=unicos(configured.map(x=>Array.isArray(x)?x[0]:x))
+ const known=unicos(protectedIds,ps.filter(p=>intersect(refsParticipante(p),protectedIds)).map(refsParticipante))
+ const rows=Object.entries(d.users).filter(([k,x])=>x.balance>0&&!x.owner&&!intersect(x.ids,known)).sort((a,b)=>b[1].balance-a[1].balance||a[0].localeCompare(b[0]))
+ const pg=pagina(rest,rows.length,10)
+ reply=panel('🏆','RANKING DE PATRIMONIOS',rows.slice(pg.start,pg.end).map(([k,x],i)=>`${pg.start+i+1}. ${tag(k)} · ${money(x.balance)}`).join('\n')||'Sin patrimonios registrados.')
+ if(pg.foot)reply+=pg.foot
+ break
+}
+case 'empleados':case 'contratos':{
+ const rows=d.contracts.filter(x=>x.boss===me&&(cmd==='contratos'||active(d,x.worker)?.id===x.id)).slice().reverse()
+ const pg=pagina(rest,rows.length)
+ const pending=Object.entries(d.offers).filter(([k,x])=>x.boss===me)
+ reply=panel('💼',cmd==='empleados'?'PLANTILLA EMPRESARIAL':'GESTIÓN DE CONTRATOS',
+  (rows.slice(pg.start,pg.end).map(x=>`${tag(x.worker)} · ${x.job}\n${tarifaTexto(x)} · ${cargaTexto(x)} · ${vigente(x)?'Activo':'Finalizado'}`).join('\n\n')||'Sin contratos.')
+  +pg.foot+'\n\n📝 Ofertas pendientes: '+pending.length+'\n'+pending.slice(0,10).map(([k,x])=>`${tag(k)} · ${x.job} · ${tarifaTexto(x)} · ${cargaTexto(x)} · ${ref('RH',x.id)}`).join('\n')+(pending.length>10?'\n… '+(pending.length-10)+' más.':''))
+ break
+}
+case 'nomina':{
+ const now=Date.now(),list=d.contracts.filter(x=>x.boss===me&&(unidadesPendientes(x,now)>0||vigente(x,now)))
+ const pg=pagina(rest,list.length)
+ reply=panel('📊','NÓMINA EMPRESARIAL','💵 Total pendiente: *'+money(sum(list.map(x=>due(x,now))))+'*\nRegistros: '+list.length+'\n\n'+
+ (list.slice(pg.start,pg.end).map(x=>`${tag(x.worker)} · ${x.job}\nTrabajo: ${trabajadasTexto(x,now)} · Pendiente: ${money(due(x,now))}`).join('\n\n')||'Sin haberes pendientes.')+
+ pg.foot+'\n\nPagos globales: '+money(d.expenses)+'\n.pagarnomina — Liquidar haberes')
+ break
+}
+case 'pagarnomina':case 'pagarsueldo':{
+ const list=d.contracts.filter(x=>x.boss===me&&(cmd==='pagarnomina'||x.worker===target))
+ const now=Date.now(),lines=[],receipt=ref('RH');let total=0,horas=0,offset=0
+ for(const x of list){
+  const r=settle(d,x,me,now,receipt);total=add(total,r.n);offset=add(offset,r.offset)
+  if(r.units){horas+=r.units*horasPorUnidad(x);lines.push(`${tag(x.worker)} · ${x.job} · ${money(r.n)}`)}
+ }
+ reply=panel('🧾','LIQUIDACIÓN EMPRESARIAL',horas?'Recibo: '+receipt+'\n\n'+lines.slice(0,25).join('\n')+(lines.length>25?'\n… '+(lines.length-25)+' liquidaciones más.':'')+`\n\nHoras liquidadas: ${horas}\nAdelantos compensados: ${money(offset)}\nTotal acreditado: *${money(total)}*`:'No hay haberes pendientes de pago.')
+ break
+}
+case 'adelanto':{
+ if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.')
+ const n=monto(rest)
+ const tope=semanal(tc)?add(bruto(tc),semanalBruto(tc)):producto(tc.days-tc.paid,tc.salary)
+ const max=sub(tope,Math.min(tope,tc.advance||0))
+ if(n>max)throw Error('El adelanto disponible es de hasta '+money(max)+'.')
+ tc.advance=add(tc.advance||0,n)
+ d.users[target].balance=add(d.users[target].balance,n);d.users[target].earned=add(d.users[target].earned,n);d.expenses=add(d.expenses,n)
+ const id=record(d,'Adelanto',me,target,n)
+ reply=panel('💵','ADELANTO SALARIAL',`Operación: ${id}\nBeneficiario: ${tag(target)}\nImporte: *${money(n)}*\nAdelanto pendiente de compensar: ${money(tc.advance)}\n\nSe descontará de las próximas liquidaciones.`)
+ break
+}
+case 'retirardinero':{
+ const n=monto(rest)
+ if(d.users[target].owner)throw Error('No corresponde retirar fondos de una cuenta soberana.')
+ if(d.users[target].balance<n)throw Error('Saldo insuficiente.')
+ d.users[target].balance=sub(d.users[target].balance,n)
+ const id=record(d,'Retiro monetario',me,target,n)
+ reply=panel('🏛️','RETIRO DE CIRCULACIÓN',`Operación: ${id}\nCuenta: ${tag(target)}\nImporte retirado: ${money(n)}\nSaldo restante: ${money(d.users[target].balance)}`)
+ break
+}
 case 'economia':reply=panel('🏛️','INFORME MONETARIO','Saldos registrados: '+money(Object.values(d.users).reduce((n,x)=>add(n,x.balance),0))+'\nHaberes pendientes: '+money(d.contracts.reduce((n,x)=>add(n,due(x)),0))+'\nCapital soberano: ♾️ Ilimitado');break;
-case 'movimientos':case 'auditoria':{const list=(d.movements||[]).filter(x=>cmd==='auditoria'||x.actor===me||x.target===me).slice(-15).reverse();reply=panel('📒',cmd==='auditoria'?'AUDITORÍA MONETARIA':'MOVIMIENTOS BANCARIOS',list.map(x=>`${ref('OP',x.id)} · ${fecha(x.time)}\n${x.type} · ${money(x.amount)}\nOrdenante: ${tag(x.actor)}\nDestino: ${tag(x.target)}`).join('\n\n')||'Sin movimientos registrados desde V4.0.');break}
-default:return}save(d)}catch(e){reply='⚠️ '+(e.message||'Operación fallida.')}finally{mem.busy=false}if(reply){if(!reply.startsWith('╭')){const titles={negociarcontrato:'CONTRAPROPUESTA',aceptarnegociacion:'NEGOCIACIÓN',rechazarnegociacion:'NEGOCIACIÓN',aceptarcontrato:'CONTRATO FIRMADO',rechazarcontrato:'OFERTA RECHAZADA',despedir:'FIN DE CONTRATO',renunciar:'FIN DE CONTRATO',contrato:'CONTRATO LABORAL',sueldo:'INGRESOS',historiallaboral:'TRAYECTORIA LABORAL',topricos:'RANKING DE FORTUNAS',empleados:'PLANTILLA EMPRESARIAL',contratos:'GESTIÓN DE CONTRATOS',nomina:'NÓMINA EMPRESARIAL'};reply=panel('💼',reply.startsWith('⚠️')?'AVISO':titles[cmd]||'WORK ULTRA',reply)}await enviarMenciones(conn,m,d,reply)}}
+case 'movimientos':case 'auditoria':{
+ const list=d.movements.filter(x=>cmd==='auditoria'||x.actor===me||x.target===me).slice().reverse()
+ const pg=pagina(rest,list.length)
+ reply=panel('📒',cmd==='auditoria'?'AUDITORÍA MONETARIA':'MOVIMIENTOS BANCARIOS',
+  (list.slice(pg.start,pg.end).map(x=>`${ref('OP',x.id)} · ${fecha(x.time)}\n${x.type} · *${money(x.amount)}*\nOrdenante: ${tag(x.actor)}\nDestino: ${tag(x.target)}${x.receipt?'\nRecibo: '+x.receipt:''}`).join('\n\n')||'Sin movimientos registrados.')+pg.foot)
+ break
+}
+default:return null
+}
+    if(key)deduplicar(d,key)
+    await save(d)
+    return {d,reply}
+   })
+   if(!result)return
+   d=result.d
+   reply=result.reply
+  }
+ }catch(e){
+  const msg=String(e?.message||'Operación fallida.')
+  if(/JSON|Unexpected token|EACCES|ENOSPC|EIO|EROFS|EPERM/i.test(msg)){
+   logger.warn({code:e?.code,kind:e?.name},'Error de persistencia')
+   reply='⚠️ No pude verificar o guardar la base. No confirmo la operación.'
+  }else{logger.warn({kind:e?.name,code:e?.code},'Operación rechazada');reply='⚠️ '+msg.replace(/[\uE000\uE001]/g,'')}
+ }finally{mem.pending=Math.max(0,mem.pending-1)}
+ if(reply){
+  if(reply.startsWith('⚠️'))reply=panel('⚠️','AVISO',reply.slice(3).trim())
+  // El envío no forma parte de la transacción. No se reejecuta una operación
+  // monetaria si WhatsApp falla después de guardar.
+  try{await enviarMenciones(conn,m,d,reply,ps)}catch(e){logger.warn({kind:e?.name},'Envío sin confirmar; no se repite la operación')}
+ }
+}
 handler.help=['menutrabajo','ofrecercontrato','aceptarcontrato','rechazarcontrato','negociarcontrato','contrato','cobrar','sueldo','saldo','renunciar','historiallaboral','topricos','transferir','trabajos','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','emitirdinero','empleados','contratos','nomina','pagarnomina','pagarsueldo','adelanto','retirardinero','economia','movimientos','auditoria']
 handler.tags=['juego'];handler.command=new RegExp('^('+handler.help.join('|')+')$','i');handler.group=true
 export default handler

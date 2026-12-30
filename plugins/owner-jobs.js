@@ -1,4 +1,4 @@
-// WORK ULTRA V4.5 — RECIBOS SIMPLES · UYU virtual · Node 24 ESM · sin Canvas
+// WORK ULTRA V5.0 — TURNOS Y NÓMINA · UYU virtual · Node 24 ESM · sin Canvas
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
@@ -8,6 +8,11 @@ import writeFileAtomic from 'write-file-atomic'
 import { z } from 'zod'
 import DecimalLib from 'decimal.js'
 import pino from 'pino'
+import dayjs from 'dayjs'
+import utc from 'dayjs/plugin/utc.js'
+import timezone from 'dayjs/plugin/timezone.js'
+dayjs.extend(utc)
+dayjs.extend(timezone)
 const Decimal=DecimalLib.clone({precision:40})
 const FILE=path.resolve('database/work-ultra.json'), SHIFT=28800000, LEGACY=86400000
 const HOUR=3600000, WEEK=7*LEGACY, MAX_WEEK_HOURS=168
@@ -18,7 +23,7 @@ if(!mem.mutex)mem.mutex=new Mutex()
 if(!Number.isSafeInteger(mem.pending))mem.pending=0
 if(!(mem.avisos instanceof LRUCache))mem.avisos=new LRUCache({max:1000,ttl:15000})
 if(!mem.identity)mem.identity=new WeakMap()
-const logger=pino({name:'WORK ULTRA V4.5',level:'info'})
+const logger=pino({name:'WORK ULTRA V5.0',level:'info'})
 const money=n=>{const d=new Decimal(n).toDecimalPlaces(2);return '$ '+new Intl.NumberFormat('es-UY',{minimumFractionDigits:d.isInteger()?0:2,maximumFractionDigits:2}).format(d.toNumber())+' UYU'}
 const porHora=(salary,h)=>money(new Decimal(salary).div(h))
 const norm=(v,domain='s.whatsapp.net')=>{let s=String(v||'').trim().toLowerCase().replace(/:\d+@/,'@').replace(/@c\.us$/,'@s.whatsapp.net');if(/^\+?\d+$/.test(s))s=s.replace('+','')+'@'+domain;return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)?s:''}
@@ -162,20 +167,24 @@ const jidSchema=z.string().regex(/^\d+@(lid|s\.whatsapp\.net)$/)
 const usuario=z.object({ids:z.array(jidSchema).min(1),balance:importeSchema,earned:importeSchema,owner:z.boolean().optional()}).passthrough()
 const cierre=z.union([nat,z.null(),z.literal(false)]).optional()
 const contratoBase=z.object({id:z.string().min(1),worker:jidSchema,boss:jidSchema,job:z.string().min(1),start:nat,closed:cierre,advance:importeSchema.optional()})
+const turnoSchema=z.enum(['matutino','vespertino','nocturno','rotativo'])
+const fechaLaboral=nat.max(1000000)
+const calendarioSchema=z.object({firstDay:fechaLaboral,anchor:fechaLaboral,paidNight:nat,extras:z.array(z.object({day:fechaLaboral,hours:positivo.max(4),paid:nat.max(4)})),leaves:z.array(z.object({day:fechaLaboral,type:z.enum(['licencia','vacaciones'])}))})
+const desgloseSchema=z.object({ordinary:nat,night:nat,extra:nat,extraNight:nat})
 const contrato=z.union([
- contratoBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS),paidHours:nat}).passthrough(),
+ contratoBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS),paidHours:nat,turno:turnoSchema.optional(),calendar:calendarioSchema.optional()}).passthrough(),
  contratoBase.extend({mode:z.literal('legacy').optional(),salary:importeSchema.refine(n=>n>0),days:positivo,end:nat,paid:nat,shiftMs:nat.optional()}).passthrough()
 ])
 const ofertaBase=z.object({id:z.string().min(1),boss:jidSchema,job:z.string().min(1),kind:z.string().optional(),base:z.string().nullable().optional(),created:nat.optional(),counter:tarifaSchema.nullable().optional()})
 const oferta=z.union([
- ofertaBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS)}).passthrough(),
+ ofertaBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS),turno:turnoSchema.optional()}).passthrough(),
  ofertaBase.extend({mode:z.literal('legacy').optional(),salary:tarifaSchema,days:positivo,shiftMs:nat.optional()}).passthrough()
 ])
 const movimiento=z.object({id:z.string().min(1),time:nat,type:z.string(),actor:jidSchema,target:jidSchema,amount:importeSchema,legacyReceiptNumber:positivo.optional()}).passthrough()
 const reciboLinea=z.object({
  contractId:z.string().min(1),boss:jidSchema,job:z.string().min(1),mode:z.enum(['weekly','legacy']),
  units:positivo,hours:positivo,rate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS).optional(),shiftHours:positivo.optional(),
- from:nat,to:nat,gross:importeSchema,offset:importeSchema,net:importeSchema
+ from:nat,to:nat,gross:importeSchema,offset:importeSchema,net:importeSchema,turno:turnoSchema.optional(),breakdown:desgloseSchema.optional(),leaveHours:nat.optional(),workedTurns:z.array(z.enum(['matutino','vespertino','nocturno'])).max(3).optional()
 }).passthrough()
 const reciboSchema=z.object({
  id:z.string().regex(/^RH-\d{6,}$/),seq:positivo,worker:jidSchema,issuer:jidSchema,time:nat,
@@ -200,7 +209,7 @@ function validarDB(data){
   if(r.payroll)maxNomina=Math.max(maxNomina,Number(r.payroll.slice(3)))
   if(!Number.isSafeInteger(maxNomina))throw Error('Numeración de nómina inválida.')
   for(const x of r.details){
-   if(!data.users[x.boss]||x.from>x.to||x.to>r.time||x.offset>x.gross||producto(x.units,x.rate)!==x.gross||sub(x.gross,x.offset)!==x.net||x.hours!==x.units*(x.mode==='weekly'?1:x.shiftHours)||x.mode==='weekly'&&!x.weeklyHours)throw Error('Detalle de recibo inconsistente.')
+   if(!data.users[x.boss]||x.from>x.to||x.to>r.time||x.offset>x.gross||(x.turno?(x.mode!=='weekly'||!x.breakdown||sum(Object.values(x.breakdown))!==x.units||(x.leaveHours||0)>x.breakdown.ordinary+x.breakdown.night||totalDesglose(x.rate,x.breakdown)!==x.gross):Boolean(x.breakdown)||producto(x.units,x.rate)!==x.gross)||sub(x.gross,x.offset)!==x.net||x.hours!==x.units*(x.mode==='weekly'?1:x.shiftHours)||x.mode==='weekly'&&!x.weeklyHours)throw Error('Detalle de recibo inconsistente.')
   }
   if(add(r.balanceBefore,sum(r.details.map(x=>x.net)))!==r.balanceAfter)throw Error('Importe de recibo inconsistente.')
  }
@@ -222,7 +231,8 @@ function validarDB(data){
   if(contractIds.has(c.id)||!data.users[c.worker]||!data.users[c.boss]||c.worker===c.boss||(c.closed&&c.closed<c.start))throw Error('Contrato inconsistente en la base.')
   contractIds.add(c.id)
   if(semanal(c)){
-   if(c.paidHours>unidades(c))throw Error('Horas cobradas inconsistentes.')
+   if(programado(c))validarCalendario(c)
+   else if(c.calendar||c.paidHours>unidades(c))throw Error('Horas cobradas inconsistentes.')
    producto(c.hourlyRate,c.weeklyHours)
   }else{
    if(c.end<c.start||c.paid>c.days)throw Error('Contrato anterior inconsistente.')
@@ -233,6 +243,7 @@ function validarDB(data){
   if(!data.users[key]||!data.users[o.boss]||key===o.boss)throw Error('Oferta inconsistente en la base.')
   producto(tarifa(o),semanal(o)?o.weeklyHours:o.days)
   if(o.counter)producto(o.counter,semanal(o)?o.weeklyHours:o.days)
+  if(o.turno&&(!programado(o)||o.weeklyHours!==48))throw Error('Oferta de turnos inconsistente.')
   if(!o.kind)o.kind=o.base?'renovarcontrato':'nuevo'
  }
  return data
@@ -262,7 +273,7 @@ async function save(d){
  await writeFileAtomic(FILE,nuevo,{mode:0o600,fsync:true})
  snapshots.set(d,nuevo)
 }
-const MUTACIONES=new Set('ofrecercontrato aceptarcontrato rechazarcontrato negociarcontrato cobrar renunciar transferir aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero pagarnomina pagarsueldo adelanto retirardinero'.split(' '))
+const MUTACIONES=new Set('ofrecercontrato aceptarcontrato rechazarcontrato negociarcontrato cobrar renunciar transferir aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero pagarnomina pagarsueldo adelanto retirardinero horasextra licencia vacaciones'.split(' '))
 const MAX_REPETIDOS=4000, VIDA_REPETIDOS=7*86400000
 function claveMensaje(m,cmd){
  const id=m.key?.id||m.id
@@ -300,23 +311,234 @@ const active=(d,k)=>d.contracts.find(c=>c.worker===k&&vigente(c))
 const unit=c=>c.shiftMs===SHIFT?SHIFT:LEGACY
 const days=(c,now=Date.now())=>Math.max(0,Math.min(c.days,Math.floor((Math.min(now,c.closed||c.end,c.end)-c.start)/unit(c))))
 const tarifa=c=>semanal(c)?c.hourlyRate:c.salary
-const pagadas=c=>semanal(c)?c.paidHours:c.paid
+// Turnos civiles en Uruguay: no se crean timers ni se simulan fichajes.
+// Una jornada pertenece al día local en que inicia, incluso si cruza medianoche.
+const TZ='America/Montevideo', MONDAY0=4 // 1970-01-05
+const TURNOS=['matutino','vespertino','nocturno','rotativo']
+const TURN_LABEL={matutino:'☀️ Matutino',vespertino:'🌇 Vespertino',nocturno:'🌙 Nocturno',rotativo:'🔄 Rotativo'}
+const TURN_HOUR={matutino:6,vespertino:14,nocturno:22}
+const TURN_RANGE={matutino:'06:00 – 14:00',vespertino:'14:00 – 22:00',nocturno:'22:00 – 06:00'}
+const turnName=t=>TURN_LABEL[t]||'Sin turno'
+const mod=(a,b)=>((a%b)+b)%b
+const dow=d=>mod(d-MONDAY0,7)
+const monday=d=>d-dow(d)
+const dayOf=t=>Math.floor(Date.parse(dayjs(t).tz(TZ).format('YYYY-MM-DD')+'T00:00:00Z')/LEGACY)
+const dayISO=d=>new Date(d*LEGACY).toISOString().slice(0,10)
+const dayText=d=>dayISO(d).split('-').reverse().join('/')
+const turn=t=>typeof t==='string'&&TURNOS.includes(t)
+const programado=c=>semanal(c)&&turn(c.turno)
+const fechaCache=new LRUCache({max:2048})
+function startAt(day,kind){
+ const key=day+'|'+kind
+ let t=fechaCache.get(key)
+ if(t===undefined){t=dayjs.tz(dayISO(day)+' '+String(TURN_HOUR[kind]).padStart(2,'0')+':00',TZ).valueOf();fechaCache.set(key,t)}
+ return t
+}
+function turnoDia(c,day){
+ if(c.turno!=='rotativo')return c.turno
+ const anchor=c.calendar?.anchor
+ return TURNOS[anchor===undefined?0:mod(Math.floor((monday(day)-anchor)/7),3)]
+}
+const laboral=d=>dow(d)<6
+const ordinal=d=>Math.floor((d-MONDAY0)/7)*6+Math.min(dow(d),6)
+const countDays=(first,last)=>Math.max(0,ordinal(last+1)-ordinal(first))
+function dayIndex(first,index){return first+index+Math.floor((dow(first)+index)/6)}
+function nextDay(first){return dow(first)===5?first+2:first+1}
+function nightBefore(c,d){
+ if(c.turno==='nocturno')return ordinal(d)
+ if(c.turno!=='rotativo')return 0
+ const w=Math.floor((monday(d)-c.calendar.anchor)/7)
+ return Math.floor(w/3)*6+(mod(w,3)===2?Math.min(dow(d),6):0)
+}
+function turnoInicio(c,d){return startAt(d,turnoDia(c,d))}
+function nuevoCalendario(kind,now,prev){
+ const carry=programado(prev)&&prev.turno===kind?prev.calendar:null
+ let first=dayOf(now)
+ if(!laboral(first))first++
+ let probe={turno:kind,calendar:{anchor:carry?carry.anchor:monday(first)}}
+ if(turnoInicio(probe,first)<now)first=nextDay(first)
+ const anchor=carry?carry.anchor:monday(first)
+ return {firstDay:first,anchor,paidNight:0,
+  extras:carry?carry.extras.filter(x=>x.day>=first).map(x=>({...x,paid:0})):[],
+  leaves:carry?carry.leaves.filter(x=>x.day>=first).map(x=>({...x})):[]}
+}
+function turnoDetalle(c,d){
+ const kind=turnoDia(c,d),start=turnoInicio(c,d),end=start+8*HOUR
+ const extra=c.calendar.extras.find(x=>x.day===d)
+ const leave=c.calendar.leaves.find(x=>x.day===d)
+ return {day:d,kind,start,end,extra,leave,finish:end+(extra?.hours||0)*HOUR}
+}
+function ultimaJornada(c,now){
+ const today=dayOf(now)
+ for(const d of [today,today-1,today-2]){
+  if(d<c.calendar.firstDay||!laboral(d))continue
+  const s=turnoDetalle(c,d)
+  if(s.start<=now)return s
+ }
+ return null
+}
+function siguienteJornada(c,now){
+ let d=Math.max(dayOf(now),c.calendar.firstDay)
+ if(!laboral(d))d++
+ let s=turnoDetalle(c,d)
+ if(s.start<now){d=nextDay(d);s=turnoDetalle(c,d)}
+ return s
+}
+function ordinarias(c,now){
+ const cutoff=Math.min(now,c.closed||now)
+ const first=c.calendar.firstDay,today=dayOf(cutoff)
+ let count=countDays(first,today-2)
+ // Solo las dos últimas fechas pueden estar a medio turno.
+ for(const d of [today-1,today])if(d>=first&&laboral(d)&&turnoInicio(c,d)+8*HOUR<=cutoff)count++
+ const next=dayIndex(first,count)
+ const start=turnoInicio(c,next)
+ const partial=c.closed&&c.closed<=now?Math.max(0,Math.min(7,Math.floor((cutoff-start)/HOUR))):0
+ const lastFull=dayIndex(first,Math.max(0,count-1))
+ const nightFull=count?nightBefore(c,lastFull+1)-nightBefore(c,first):0
+ const night=nightFull*8+(partial&&turnoDia(c,next)==='nocturno'?partial:0)
+ return {total:count*8+partial,night,full:count,partial,next,cutoff}
+}
+function extrasDisponibles(c,x,now){
+ const cutoff=Math.min(now,c.closed||now),end=turnoInicio(c,x.day)+8*HOUR
+ if(cutoff>=end+x.hours*HOUR)return x.hours
+ return c.closed&&c.closed<=now?Math.min(x.hours,Math.max(0,Math.floor((cutoff-end)/HOUR))):x.paid
+}
+function pagadasTurno(c){return c.paidHours+c.calendar.extras.reduce((n,x)=>n+x.paid,0)}
+function datosTurno(c,now=Date.now()){
+ const o=ordinarias(c,now),p=c.paidHours
+ const b={ordinary:o.total-o.night-(p-c.calendar.paidNight),night:o.night-c.calendar.paidNight,extra:0,extraNight:0}
+ let from=Infinity,to=0,leaveHours=0
+ const workedTurns=new Set()
+ if(o.total>p){
+  const firstDay=dayIndex(c.calendar.firstDay,Math.floor(p/8))
+  from=Math.min(from,turnoInicio(c,firstDay)+(p%8)*HOUR)
+  const lastDay=dayIndex(c.calendar.firstDay,Math.floor((o.total-1)/8))
+  to=Math.max(to,turnoInicio(c,lastDay)+((o.total-1)%8+1)*HOUR)
+  for(let d=firstDay;d<=Math.min(lastDay,firstDay+20);d++)if(laboral(d))workedTurns.add(turnoDia(c,d))
+  for(const l of c.calendar.leaves){
+   if(l.day<firstDay||l.day>lastDay)continue
+   const ordinalHours=countDays(c.calendar.firstDay,l.day-1)*8
+   leaveHours+=Math.max(0,Math.min(o.total,ordinalHours+8)-Math.max(p,ordinalHours))
+  }
+ }
+ let extraEarned=0
+ for(const x of c.calendar.extras){
+  const available=extrasDisponibles(c,x,now)
+  extraEarned+=available
+  const n=available-x.paid
+  if(n>0){
+   const s=turnoInicio(c,x.day)+8*HOUR
+   workedTurns.add(turnoDia(c,x.day))
+   b[turnoDia(c,x.day)==='vespertino'?'extraNight':'extra']+=n
+   from=Math.min(from,s+x.paid*HOUR);to=Math.max(to,s+available*HOUR)
+  }
+ }
+ const gross=totalDesglose(c.hourlyRate,b)
+ return {o,b,gross,from,to,leaveHours,workedTurns:[...workedTurns],total:o.total+extraEarned,units:Object.values(b).reduce((n,x)=>n+x,0)}
+}
+const recargoNoche=rate=>deDecimal(new Decimal(rate).times('0.30').toDecimalPlaces(2,Decimal.ROUND_HALF_UP))
+function totalDesglose(rate,b){
+ const units=b.ordinary+b.night+b.extra+b.extraNight
+ return sum([producto(rate,units),producto(rate,b.extra+b.extraNight),producto(recargoNoche(rate),b.night+b.extraNight)])
+}
+function tarifaTurno(rate,kind){return kind==='nocturno'?add(rate,recargoNoche(rate)):rate}
+function mostrarDesglose(rate,b){
+ const n=b.ordinary+b.night+b.extra+b.extraNight
+ return [
+  'Horas ordinarias diurnas: '+b.ordinary+' h',
+  'Horas ordinarias nocturnas: '+b.night+' h',
+  'Horas extras diurnas: '+b.extra+' h',
+  'Horas extras nocturnas: '+b.extraNight+' h',
+  'Salario base ('+n+' h): '+money(producto(rate,n)),
+  'Recargo extras (+100%): '+money(producto(rate,b.extra+b.extraNight)),
+  'Recargo nocturno (+30%): '+money(producto(recargoNoche(rate),b.night+b.extraNight))
+ ].join('\n')
+}
+function proximoPagoTurno(c,now){
+ const prev=ultimaJornada(c,now)
+ if(prev&&now<prev.end)return {at:prev.end,amount:producto(tarifaTurno(c.hourlyRate,prev.kind),8),kind:'jornada'}
+ if(prev?.extra&&now<prev.finish){
+  const rate=add(producto(c.hourlyRate,2),prev.kind==='vespertino'?recargoNoche(c.hourlyRate):0)
+  return {at:prev.finish,amount:producto(rate,prev.extra.hours-prev.extra.paid),kind:'horas extras'}
+ }
+ const next=siguienteJornada(c,now)
+ return {at:next.end,amount:producto(tarifaTurno(c.hourlyRate,next.kind),8),kind:'jornada'}
+}
+function parseCarga(value){
+ const s=String(value||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+ const aliases={'06-14':'matutino','06:00-14:00':'matutino','14-22':'vespertino','14:00-22:00':'vespertino','22-06':'nocturno','22:00-06:00':'nocturno','rotativos':'rotativo'}
+ const t=aliases[s]||s
+ return turn(t)?{load:48,turno:t}:{load:integer(s,MAX_WEEK_HOURS),turno:null}
+}
+function parseDia(s){
+ const t=String(s||'').trim()
+ const m=t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+ const iso=m?m[3]+'-'+m[2]+'-'+m[1]:t
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(iso))throw Error('Indicá la fecha DD/MM/AAAA.')
+ const d=Math.floor(Date.parse(iso+'T00:00:00Z')/LEGACY)
+ if(!Number.isFinite(d)||dayISO(d)!==iso)throw Error('Fecha inválida.')
+ return d
+}
+function calendarioTexto(c,now){
+ const lines=[],today=dayOf(now),first=monday(today)
+ for(let i=0;i<14;i++){
+  const d=first+i,label=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'][dow(d)]
+  let detail='Descanso'
+  if(d<c.calendar.firstDay)detail='Antes del ingreso'
+  else if(laboral(d)){
+   const j=turnoDetalle(c,d)
+   detail=TURN_RANGE[j.kind]+(j.leave?' · '+(j.leave.type==='vacaciones'?'Vacaciones':'Licencia')+' paga':j.extra?' · +'+j.extra.hours+' h extra':'')
+  }else if(d-1>=c.calendar.firstDay&&turnoDia(c,d-1)==='nocturno')detail='Descanso tras finalizar turno a las 06:00'+(c.calendar.extras.some(x=>x.day===d-1)?' (+ extras autorizadas)':'')
+  lines.push((d===today?'➜ ':'')+label+' '+dayText(d)+' · '+detail)
+  if(i===6)lines.push('')
+ }
+ return lines.join('\n')
+}
+
+function validarCalendario(c){
+ const k=c.calendar
+ if(!k||c.weeklyHours!==48||!laboral(k.firstDay)||dow(k.anchor)!==0||k.anchor>monday(k.firstDay)||turnoInicio(c,k.firstDay)<c.start||k.paidNight>c.paidHours)throw Error('Calendario laboral inconsistente.')
+ const now=Date.now(),o=ordinarias(c,now)
+ if(c.paidHours>o.total||k.paidNight>o.night||c.paidHours-k.paidNight>o.total-o.night)throw Error('Horas ordinarias cobradas inconsistentes.')
+ // El cursor ordinario siempre corresponde a jornadas completas, salvo liquidación final.
+ if(c.paidHours%8!==0&&(!c.closed||c.paidHours!==o.total))throw Error('Cursor de jornadas inconsistente.')
+ const completed=Math.floor(c.paidHours/8),rest=c.paidHours%8
+ const boundary=dayIndex(k.firstDay,completed)
+ const expectedNight=(nightBefore(c,boundary)-nightBefore(c,k.firstDay))*8+(rest&&turnoDia(c,boundary)==='nocturno'?rest:0)
+ if(k.paidNight!==expectedNight)throw Error('Cursor nocturno inconsistente.')
+ const extraDays=new Set(),leaveDays=new Set()
+ for(const x of k.extras){
+  if(x.day<k.firstDay||!laboral(x.day)||extraDays.has(x.day)||x.paid>x.hours||x.paid>Math.max(0,Math.floor((Math.min(now,c.closed||now)-turnoInicio(c,x.day)-8*HOUR)/HOUR)))throw Error('Horas extras inconsistentes.')
+  extraDays.add(x.day)
+ }
+ for(const x of k.leaves){
+  if(x.day<k.firstDay||!laboral(x.day)||leaveDays.has(x.day)||extraDays.has(x.day))throw Error('Licencias inconsistentes.')
+  leaveDays.add(x.day)
+ }
+}
+const pagadas=c=>programado(c)?pagadasTurno(c):semanal(c)?c.paidHours:c.paid
 function unidades(c,now=Date.now()){
  if(!semanal(c))return days(c,now)
+ if(programado(c))return datosTurno(c,now).total
  const elapsed=Math.max(0,Math.min(now,c.closed||now)-c.start)
  // Una semana móvil desde la aceptación. Sin timers: tiempo transcurrido = horas acreditables.
  return Math.floor(elapsed/WEEK)*c.weeklyHours+Math.floor((elapsed%WEEK)*c.weeklyHours/WEEK)
 }
 const horasPorUnidad=c=>semanal(c)?1:unit(c)/HOUR
 const unidadesPendientes=(c,now=Date.now())=>Math.max(0,unidades(c,now)-pagadas(c))
-const bruto=(c,now=Date.now())=>producto(unidadesPendientes(c,now),tarifa(c))
+const bruto=(c,now=Date.now())=>programado(c)?datosTurno(c,now).gross:producto(unidadesPendientes(c,now),tarifa(c))
 const due=(c,now=Date.now())=>{const n=bruto(c,now);return sub(n,Math.min(n,c.advance||0))}
 const sum=(values)=>values.reduce((n,v)=>add(n,v),0)
-const semanalBruto=c=>producto(c.hourlyRate,c.weeklyHours)
+const semanalBruto=c=>programado(c)?producto(tarifaTurno(c.hourlyRate,c.calendar?turnoDia(c,dayOf(Date.now())):c.turno),48):producto(c.hourlyRate,c.weeklyHours)
 const tarifaTexto=c=>money(tarifa(c))+(semanal(c)?'/hora':'/jornada')
-const cargaTexto=c=>semanal(c)?c.weeklyHours+' h/semana':c.days+' jornadas de '+unit(c)/HOUR+' h'
-const progresoTexto=(c,now=Date.now())=>semanal(c)?(unidades(c,now)%c.weeklyHours)+'/'+c.weeklyHours+' h del ciclo semanal actual':days(c,now)+'/'+c.days+' jornadas'
+const cargaTexto=c=>programado(c)?'48 h/semana · '+turnName(c.turno):semanal(c)?c.weeklyHours+' h/semana':c.days+' jornadas de '+unit(c)/HOUR+' h'
+const progresoTexto=(c,now=Date.now())=>programado(c)?progresoTurno(c,now):semanal(c)?(unidades(c,now)%c.weeklyHours)+'/'+c.weeklyHours+' h del ciclo semanal actual':days(c,now)+'/'+c.days+' jornadas'
 const trabajadasTexto=(c,now=Date.now())=>semanal(c)?unidades(c,now)+' horas':days(c,now)+' jornadas'
+function progresoTurno(c,now){
+ const j=ultimaJornada(c,now)
+ if(j&&now<j.finish){const fase=now<j.end?'Jornada':'Horas extras';const inicio=now<j.end?j.start:j.end;return fase+': '+Math.max(0,Math.floor((now-inicio)/HOUR))+'/'+(now<j.end?8:j.extra.hours)+' h · '+TURN_RANGE[j.kind]}
+ return 'Fuera de horario · Próximo inicio: '+fechaHora(siguienteJornada(c,now).start)
+}
 function record(d,type,actor,target,amount,details={}){if(!d.movements)d.movements=[];const r={id:randomUUID(),time:Date.now(),type,actor,target,amount,...details};d.movements.push(r);return ref('OP',r.id)}
 function limiteUnidad(c,n){
  if(semanal(c)){
@@ -327,6 +549,19 @@ function limiteUnidad(c,n){
  return c.start+n*unit(c)
 }
 function settle(d,x,actor,now,receipt){
+ if(programado(x)){
+  const data=datosTurno(x,now)
+  if(!data.units)return null
+  const gross=data.gross,offset=Math.min(gross,x.advance||0),net=sub(gross,offset)
+  const line={contractId:x.id,boss:x.boss,job:x.job,mode:'weekly',turno:x.turno,units:data.units,hours:data.units,rate:x.hourlyRate,weeklyHours:48,
+   from:data.from,to:data.to,gross,offset,net,breakdown:data.b,leaveHours:data.leaveHours,workedTurns:data.workedTurns}
+  x.advance=sub(x.advance||0,offset)
+  x.paidHours=data.o.total;x.calendar.paidNight=data.o.night
+  for(const e of x.calendar.extras)e.paid=extrasDisponibles(x,e,now)
+  const u=d.users[x.worker];u.balance=add(u.balance,net);u.earned=add(u.earned,net);d.expenses=add(d.expenses,net)
+  record(d,net?'Salario':'Compensación de adelanto',actor,x.worker,net,{receipt,contractId:x.id,gross,offset,hours:line.hours,from:line.from,to:line.to,rate:line.rate,breakdown:data.b})
+  return line
+ }
  const previous=pagadas(x),count=unidades(x,now),units=Math.max(0,count-previous)
  if(!units)return null
  const gross=producto(units,tarifa(x)),offset=Math.min(gross,x.advance||0),n=sub(gross,offset)
@@ -447,10 +682,14 @@ function ownersConfigurados(){
   return /^\+?[\d\s().-]+$/.test(text)?norm(text.replace(/[^\d]/g,'')):norm(text)
  }))
 }
-const ownerCmd=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero empleados contratos nomina pagarnomina pagarsueldo adelanto retirardinero economia auditoria'.split(' '))
+const ownerCmd=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero empleados contratos nomina pagarnomina pagarsueldo adelanto retirardinero economia auditoria horasextra licencia vacaciones'.split(' '))
 const fechaHora=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t)
 const proxima=(c,now=Date.now())=>{
  if(!vigente(c,now))return 'Contrato finalizado.'
+ if(programado(c)){
+  const p=proximoPagoTurno(c,now),mins=Math.max(1,Math.ceil((p.at-now)/60000))
+  return 'Próxima liquidación ('+p.kind+'): '+fechaHora(p.at)+'\n'+'Faltan: '+Math.floor(mins/60)+' h '+mins%60+' min\nImporte previsto: '+money(p.amount)
+ }
  const at=semanal(c)?c.start+Math.ceil((unidades(c,now)+1)*WEEK/c.weeklyHours):c.start+(days(c,now)+1)*unit(c)
  const mins=Math.max(1,Math.ceil((at-now)/60000))
  return `Próxima ${semanal(c)?'hora acreditada':'jornada'}: ${Math.floor(mins/60)} h ${mins%60} min\nImporte: ${money(tarifa(c))}\nFecha: ${fechaHora(at)}`
@@ -459,24 +698,33 @@ const fecha=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',da
 const ref=(prefix,id=randomUUID())=>prefix+'-'+id.slice(0,8).toUpperCase()
 const panel=(icon,title,body,footer='WORK ULTRA · Economía virtual')=>`${icon} *${title}*\n${fecha()}\n━━━━━━━━━━━━━━━━━━\n\n${body}\n\n━━━━━━━━━━━━━━━━━━\n_${footer}_`
 function condiciones(c){
+ if(programado(c)){
+  const lines=['Modalidad: Tiempo indefinido','Salario: *'+money(c.hourlyRate)+'/hora*','Turno: '+turnName(c.turno),'Jornada: 8 h · Lunes a sábado','Carga semanal: 48 h','Nocturnidad: +30% (22:00–06:00)','Horas extras: +100%, máximo 4 por jornada','Descanso: domingo (sin iniciar jornadas)','','*Remuneración semanal ordinaria*']
+  const kinds=c.turno==='rotativo'?TURNOS.slice(0,3):[c.turno]
+  for(const t of kinds)lines.push(turnName(t)+' ('+TURN_RANGE[t]+'): '+money(producto(tarifaTurno(c.hourlyRate,t),48)))
+  if(c.calendar)lines.push('','Primer turno: '+fechaHora(turnoInicio(c,c.calendar.firstDay)))
+  return lines.join('\n')
+ }
  if(semanal(c))return `Modalidad: Tiempo indefinido\nSalario por hora: *${money(c.hourlyRate)}*\nCarga semanal: ${c.weeklyHours} horas\nSalario semanal: *${money(semanalBruto(c))}*\nEquivalente de 4 semanas: ${money(producto(semanalBruto(c),4))}`
  return `Modalidad: Contrato a término (anterior)\nSalario por jornada: ${money(c.salary)}\nDuración: ${c.days} jornadas de ${unit(c)/HOUR} horas\nValor por hora: ${porHora(c.salary,unit(c)/HOUR)}\nValor contractual: ${money(producto(c.salary,c.days))}`
 }
 const resumen=c=>`Documento: ${ref('CT',c.id)}\nEmpleador: ${tag(c.boss)}\nTrabajador: ${tag(c.worker)}\nCargo: ${c.job}\nIngreso: ${fechaHora(c.start)}\n${semanal(c)?'Vencimiento: Sin fecha de finalización':'Vencimiento: '+fechaHora(c.end)}\n\n${condiciones(c)}`
-const guia=c=>semanal(c)?'Las horas se acreditan automáticamente, de forma proporcional durante cada período de siete días desde la firma. Se pagan horas completas. Podés cobrar lo acumulado cuando quieras.':'Se acreditan jornadas completas según las condiciones originales. Podés cobrar lo acumulado con .cobrar.'
+const guia=c=>programado(c)?'Las jornadas completas quedan disponibles al finalizar el turno. Las extras autorizadas, al finalizar su bloque. Si no cobrás, se acumulan. Al egresar se reconocen las horas completas del último turno. Horario de Uruguay.':semanal(c)?'Las horas se acreditan automáticamente, de forma proporcional durante cada período de siete días desde la firma. Se pagan horas completas. Podés cobrar lo acumulado cuando quieras.':'Se acreditan jornadas completas según las condiciones originales. Podés cobrar lo acumulado con .cobrar.'
 
 function menuTrabajo(owner,prefix='.'){
  const p=typeof prefix==='string'&&prefix.trim()?prefix:'.'
  const lines=[
  '╭─ 🇺🇾 *WORK ULTRA*',
  '│ Mercado laboral y financiero',
- '│ Sistema semanal · UYU virtual',
+ '│ Turnos y nómina · UYU virtual',
  '╰────────────────────',
  '',
  '💼 *CARRERA LABORAL*',
  '• '+p+'trabajos — Catálogo de cargos',
  '• '+p+'contrato — Mi contrato',
  '• '+p+'sueldo — Horas y haberes',
+ '• '+p+'turno — Jornada actual y próxima',
+ '• '+p+'calendariolaboral — 2 semanas de turnos',
  '• '+p+'aceptarcontrato — Firmar propuesta',
  '• '+p+'rechazarcontrato — Rechazar oferta',
  '• '+p+'negociarcontrato <tarifa>',
@@ -500,12 +748,18 @@ function menuTrabajo(owner,prefix='.'){
  if(owner)lines.push(
  '',
  '🏢 *RECURSOS HUMANOS*',
- '• '+p+'ofrecercontrato @usuario cargo | tarifa | h/sem',
+ '• '+p+'ofrecercontrato @usuario cargo | tarifa | rotativo',
+ '  _También: matutino, vespertino, nocturno o h/sem._',
  '• '+p+'aceptarnegociacion @usuario',
  '• '+p+'rechazarnegociacion @usuario',
  '• '+p+'aumento @usuario tarifa',
  '• '+p+'ascender @usuario cargo',
- '• '+p+'renovarcontrato @usuario h/sem',
+ '• '+p+'renovarcontrato @usuario turno o h/sem',
+ '• '+p+'horasextra @usuario 4 [fecha]',
+ '• '+p+'licencia @usuario días [fecha]',
+ '• '+p+'vacaciones @usuario días [fecha]',
+ '• '+p+'turno @usuario — Consultar jornada',
+ '• '+p+'calendariolaboral @usuario — Consultar calendario',
  '• '+p+'despedir @usuario',
  '• '+p+'empleados [página]',
  '• '+p+'contratos [página]',
@@ -535,6 +789,8 @@ function menuTrabajo(owner,prefix='.'){
 // Respuestas institucionales para autoridades monetarias.
 const avisosOwner={
  cobrar:['TESORERÍA GENERAL','Su solicitud de cobro es innecesaria. Usted no percibe salarios: financia los salarios de los demás.','Usted no trabaja por dinero. El dinero trabaja para usted.'],
+ turno:['DIRECCIÓN GENERAL','Usted no está sujeto a turnos.',''],
+ calendariolaboral:['DIRECCIÓN GENERAL','Usted no está sujeto a horarios laborales.',''],
  sueldo:['DIRECCIÓN GENERAL','Salario por hora: No aplicable\nPatrimonio: ♾️ Ilimitado\nSuperior jerárquico: Ninguno','¿Para qué cobrar un sueldo si puede emitir dinero?'],
  contrato:['REGISTRO DE AUTORIDADES','Cargo: Autoridad monetaria\nModalidad: Dirección soberana\nContrato laboral: No requerido','Usted firma contratos, no necesita uno.'],
  aceptarcontrato:['RECURSOS HUMANOS','No necesita aceptar una contratación. Su categoría es empresarial.','La dirección no necesita postularse.'],
@@ -557,7 +813,7 @@ async function validarRespuesta(conn,m,d,o,rest,cmd,ps){
  if(cmd!=='negociarcontrato'&&rest.trim())throw Error('Usá el comando solo, citando o mencionando al empleador.')
  return rest.trim()
 }
-const TARGETS=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono transferir emitirdinero pagarsueldo adelanto retirardinero'.split(' '))
+const TARGETS=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono transferir emitirdinero pagarsueldo adelanto retirardinero horasextra licencia vacaciones'.split(' '))
 function pagina(rest,total,size=15){
  const n=rest?integer(rest,1000000):1,max=Math.max(1,Math.ceil(total/size))
  if(n>max)throw Error('Hay '+max+' páginas disponibles.')
@@ -595,6 +851,7 @@ function formatearRecibo(r,detallePagina='',prefix='.',forOther=false){
   'Valor '+(x.mode==='legacy'?'jornada':'hora')+': '+dineroDato(x.rate),
   ...(x.mode==='weekly'&&x.weeklyHours?['Carga: '+x.weeklyHours+' h/sem']:[]),
   'Horas liquidadas: '+(x.hours===null||x.hours===undefined?'No registrado':x.hours),
+  ...(x.turno&&x.breakdown?['Turno contractual: '+turnName(x.turno),...(x.workedTurns?.length?['Turno'+(x.workedTurns.length>1?'s':'')+' liquidado'+(x.workedTurns.length>1?'s':'')+': '+x.workedTurns.map(turnName).join(' · ')]:[]),mostrarDesglose(x.rate,x.breakdown),...(x.leaveHours?['Incluye '+x.leaveHours+' h de licencia/vacaciones pagas']:[])]:[]),
   ...(r.details.length>1?['Nominal: '+dineroDato(x.gross)]:[])
  ].join('\n')).join('\n\n')
  const tail=[
@@ -665,16 +922,16 @@ function cerrarParaReemplazo(c,offer,now){
  return transferido
 }
 
-function nuevaOferta(job,rate,load,kind,base,prev,whose){
+function nuevaOferta(job,rate,load,kind,base,prev,whose,turno){
  const props={id:randomUUID(),boss:whose,job,kind,base,created:Date.now(),counter:null}
  if(!prev||semanal(prev)||kind==='renovarcontrato'){
-  return {...props,mode:'weekly',hourlyRate:rate,weeklyHours:load}
+  return {...props,mode:'weekly',hourlyRate:rate,weeklyHours:load,...(turno?{turno}:{})}
  }
  return {...props,mode:'legacy',salary:rate,days:load,shiftMs:unit(prev)}
 }
-function nuevoContrato(o,worker,now,advance){
+function nuevoContrato(o,worker,now,advance,prev){
  const props={id:o.id,worker,boss:o.boss,job:o.job,start:now,closed:null,advance}
- if(semanal(o))return {...props,mode:'weekly',hourlyRate:o.hourlyRate,weeklyHours:o.weeklyHours,paidHours:0}
+ if(semanal(o))return {...props,mode:'weekly',hourlyRate:o.hourlyRate,weeklyHours:o.weeklyHours,paidHours:0,...(programado(o)?{turno:o.turno,calendar:nuevoCalendario(o.turno,now,prev)}:{})}
  return {...props,mode:'legacy',salary:o.salary,days:o.days,shiftMs:unit(o),end:now+o.days*unit(o),paid:0}
 }
 
@@ -702,7 +959,9 @@ const handler=async(m,extra={})=>{
   owner=owner||intersect(a,ownersConfigurados())
   if(ownerCmd.has(cmd)&&!owner)return
   if(cmd==='menutrabajo')return await m.reply(menuTrabajo(owner,prefix))
-  if(owner&&Object.hasOwn(avisosOwner,cmd)){
+  const scheduleQuery=['turno','calendariolaboral'].includes(cmd)
+  const scheduleTarget=scheduleQuery&&(menciones(m).length||(!m.quoted?.fromMe&&!m.quoted?.key?.fromMe&&cita(m).length))
+  if(owner&&Object.hasOwn(avisosOwner,cmd)&&!scheduleTarget){
    const [titulo,cuerpo,frase]=avisosOwner[cmd]
    const jid=a[0]
    reply=panel('🏛️',titulo,`Estimado/a ${tag(jid)}:\n\n${cuerpo}\n\n*Capital:* ♾️ Ilimitado\n\n> ${frase}`)
@@ -712,7 +971,7 @@ const handler=async(m,extra={})=>{
    const receiptMention=receiptQuery?menciones(m):[]
    const receiptQuote=receiptQuery&&!receiptMention.length?cita(m):[]
    const quoteBot=receiptQuery&&!receiptMention.length&&(m.quoted?.fromMe===true||m.quoted?.key?.fromMe===true||intersect(receiptQuote,refsParticipante(conn.user)))
-   const targetRefs=TARGETS.has(cmd)||(receiptQuery&&(receiptMention.length||receiptQuote.length&&!quoteBot))?await objetivo(conn,ps,m):null
+   const targetRefs=TARGETS.has(cmd)||scheduleTarget||(receiptQuery&&(receiptMention.length||receiptQuote.length&&!quoteBot))?await objetivo(conn,ps,m):null
    let rest=String(text||args.join(' ')).trim()
    if(targetRefs)rest=quitarEtiqueta(rest,targetRefs)
    if(cmd==='recibo'&&quoteBot&&!rest)rest=codigoReciboCitado(m)
@@ -722,13 +981,13 @@ const handler=async(m,extra={})=>{
     if(key&&d.processed[key]&&Date.now()-d.processed[key]<=VIDA_REPETIDOS)return null
     const me=reconciliar(d,a)
     let target
-    if(targetRefs){target=reconciliar(d,targetRefs);if(receiptQuery&&!owner&&target!==me)throw Error('Solo podés consultar tus propios recibos.');if(!receiptQuery&&target===me)throw Error('No podés operar contigo mismo.')}
+    if(targetRefs){target=reconciliar(d,targetRefs);if(receiptQuery&&!owner&&target!==me)throw Error('Solo podés consultar tus propios recibos.');if(scheduleQuery&&!owner&&target!==me)throw Error('Solo podés consultar tu propio horario.');if(!receiptQuery&&!scheduleQuery&&target===me)throw Error('No podés operar contigo mismo.')}
     let reply=''
     if(owner)d.users[me].owner=true
     const u=d.users[me],c=active(d,me),o=d.offers[me],tc=target&&active(d,target)
-    const offer=(job,rate,load,kind='nuevo',base=null,prev=null)=>{
+    const offer=(job,rate,load,kind='nuevo',base=null,prev=null,turno=null)=>{
      if(d.offers[target])throw Error('Ya existe una propuesta pendiente.')
-     const p=nuevaOferta(job,rate,load,kind,base,prev,me)
+     const p=nuevaOferta(job,rate,load,kind,base,prev,me,turno)
      d.offers[target]=p
      const tipo=kind==='nuevo'?'PROPUESTA DE CONTRATACIÓN':kind==='aumento'?'PROPUESTA DE AUMENTO':kind==='ascender'?'PROPUESTA DE ASCENSO':'PROPUESTA DE CAMBIO DE CARGA'
      reply=panel('📄',tipo,`Expediente: ${ref('RH',p.id)}\n\nTrabajador: ${tag(target)}\nEmpleador: ${tag(me)}\nCargo: ${job}\n\n${condiciones(p)}\n\n_Pendiente de tu aceptación._\n\n✅ .aceptarcontrato\n❌ .rechazarcontrato\n🤝 .negociarcontrato ${semanal(p)?'<pago por hora>':'<pago por jornada>'}`,'Recursos Humanos · Juego virtual')
@@ -738,13 +997,14 @@ const handler=async(m,extra={})=>{
     case 'ofrecercontrato':{
      if(tc)throw Error('El usuario ya tiene contrato activo.')
      const [job,s,n,...extra]=rest.split('|').map(x=>x.trim())
-     if(!clean(job)||extra.length||!s||!n)throw Error('Uso: .ofrecercontrato @usuario Taxista | 150 | 40 (pago por hora y horas semanales)')
-     offer(clean(job),monto(s),integer(n,MAX_WEEK_HOURS));break
+     if(!clean(job)||extra.length||!s||!n)throw Error('Uso: .ofrecercontrato @usuario Operario | 150 | rotativo (o matutino, vespertino, nocturno, 40)')
+     const carga=parseCarga(n)
+     offer(clean(job),monto(s),carga.load,'nuevo',null,null,carga.turno);break
     }
     case 'negociarcontrato':{
      o.counter=monto(rest)
      const rate=tarifa(o),cantidad=semanal(o)?o.weeklyHours:o.days
-     reply=panel('🤝','REVISIÓN SALARIAL',`Expediente: ${ref('RH',o.id)}\nEmpleador: ${tag(o.boss)}\nTrabajador: ${tag(me)}\n\nOferta original: ${tarifaTexto(o)}\nNueva tarifa: *${money(o.counter)}${semanal(o)?'/hora':'/jornada'}*\nVariación: ${new Decimal(o.counter).div(rate).minus(1).times(100).toFixed(2)}%\nCarga: ${cargaTexto(o)}\n${semanal(o)?'Nuevo salario semanal':'Nuevo valor contractual'}: ${money(producto(o.counter,cantidad))}\n\nPendiente de resolución.\n.aceptarnegociacion\n.rechazarnegociacion`)
+     reply=panel('🤝','REVISIÓN SALARIAL',`Expediente: ${ref('RH',o.id)}\nEmpleador: ${tag(o.boss)}\nTrabajador: ${tag(me)}\n\nOferta original: ${tarifaTexto(o)}\nNueva tarifa: *${money(o.counter)}${semanal(o)?'/hora':'/jornada'}*\nVariación: ${new Decimal(o.counter).div(rate).minus(1).times(100).toFixed(2)}%\nCarga: ${cargaTexto(o)}\n${programado(o)?'Nueva remuneración:\n'+condiciones({...o,hourlyRate:o.counter}): (semanal(o)?'Nuevo salario semanal':'Nuevo valor contractual')+': '+money(producto(o.counter,cantidad))}\n\nPendiente de resolución.\n.aceptarnegociacion\n.rechazarnegociacion`)
      break
     }
     case 'aceptarnegociacion':case 'rechazarnegociacion':{
@@ -761,9 +1021,15 @@ const handler=async(m,extra={})=>{
      if(!o||o.counter)throw Error('No hay oferta lista para firmar.')
      if(o.kind==='nuevo'&&c)throw Error('Ya tenés empleo.')
      if(o.kind!=='nuevo'&&(!c||c.id!==o.base))throw Error('La propuesta ya no corresponde al contrato vigente.')
-     const now=Date.now(),carry=c?cerrarParaReemplazo(c,o,now):0
+     const now=Date.now()
+     if(programado(c)){
+      const j=ultimaJornada(c,now)
+      if(j&&now<j.finish)throw Error('Terminá el turno y las extras autorizadas antes de aceptar el cambio. La oferta sigue pendiente.')
+      if(c.turno!==o.turno&&(c.calendar.extras.some(x=>turnoInicio(c,x.day)>=now)||c.calendar.leaves.some(x=>turnoInicio(c,x.day)>=now)))throw Error('Hay jornadas futuras con extras o licencias autorizadas. No se cambia la modalidad hasta que finalicen.')
+     }
+     const carry=c?cerrarParaReemplazo(c,o,now):0
      if(c)c.closed=now
-     const nuevo=nuevoContrato(o,me,now,carry)
+     const nuevo=nuevoContrato(o,me,now,carry,c)
      d.contracts.push(nuevo);delete d.offers[me]
      reply=panel('📄','CONTRATO DE TRABAJO',resumen(nuevo)+`\n\n🟢 Estado: VIGENTE\n\n${guia(nuevo)}\n${carry?'Adelanto pendiente: '+money(carry)+'\n':''}\nAmbas partes aceptaron las condiciones.`,'Documento virtual sin validez jurídica');break
     }
@@ -776,13 +1042,56 @@ case 'aumento':case 'ascender':case 'renovarcontrato':{
   // Una modificación de carga transforma antiguos contratos solamente con consentimiento.
   const hourly=semanal(tc)?tc.hourlyRate:deDecimal(new Decimal(tc.salary).div(unit(tc)/HOUR).toDecimalPlaces(2))
   if(hourly<=0)throw Error('La tarifa anterior es demasiado baja. Primero acordá un aumento.')
-  offer(job,hourly,integer(rest,MAX_WEEK_HOURS),cmd,tc.id,tc)
+  const carga=parseCarga(rest)
+  offer(job,hourly,carga.load,cmd,tc.id,tc,carga.turno)
  }else if(semanal(tc)){
-  offer(job,cmd==='aumento'?monto(rest):tc.hourlyRate,tc.weeklyHours,cmd,tc.id,tc)
+  offer(job,cmd==='aumento'?monto(rest):tc.hourlyRate,tc.weeklyHours,cmd,tc.id,tc,tc.turno||null)
  }else{
   const daily=cmd==='aumento'?producto(monto(rest),unit(tc)/HOUR):tc.salary
   offer(job,daily,Math.max(1,tc.days-days(tc)),cmd,tc.id,tc)
  }
+ break
+}
+case 'horasextra':case 'licencia':case 'vacaciones':{
+ if(!tc||tc.boss!==me||!programado(tc))throw Error('Se necesita un contrato tuyo de turnos vigente.')
+ const [n,date,...tail]=rest.split(/\s+/)
+ if(!n||tail.length)throw Error('Uso: '+prefix+cmd+' @usuario '+(cmd==='horasextra'?'4':'días')+' [DD/MM/AAAA]')
+ const now=Date.now(),cal=tc.calendar,today=dayOf(now)
+ let day
+ if(date)day=parseDia(date)
+ else if(cmd==='horasextra'){
+  const actual=ultimaJornada(tc,now)
+  day=actual&&now<actual.end+4*HOUR?actual.day:siguienteJornada(tc,now).day
+ }else day=siguienteJornada(tc,now+1).day
+ if(day<cal.firstDay||day>today+90||!laboral(day))throw Error('Elegí una jornada laboral válida de los próximos 90 días.')
+ const j=turnoDetalle(tc,day)
+ if(cmd==='horasextra'){
+  const hours=integer(n,4)
+  if(day<today-1||now>=j.end+4*HOUR)throw Error('Esa jornada ya terminó para efectos de autorización.')
+  if(j.leave)throw Error('No se autorizan extras durante licencias o vacaciones.')
+  if(j.extra){
+   if(hours<j.extra.hours)throw Error('Ya hay '+j.extra.hours+' horas autorizadas. No se reduce una autorización vigente.')
+   j.extra.hours=hours
+  }else cal.extras.push({day,hours,paid:0})
+  const isNight=j.kind==='vespertino', rate=add(producto(tc.hourlyRate,2),isNight?recargoNoche(tc.hourlyRate):0)
+  reply=panel('⏱️','HORAS EXTRAS AUTORIZADAS','Trabajador: '+tag(target)+'\nJornada: '+dayText(day)+' · '+turnName(j.kind)+'\nHorario adicional: '+fechaHora(j.end)+' a '+fechaHora(j.end+hours*HOUR)+'\nTotal autorizado: '+hours+'/4 h\n'+(isNight?'🌙 Nocturnidad +30%\n':'')+'Importe adicional: *'+money(producto(hours,rate))+'*\n\nDisponible al finalizar las horas extras. El número indicado es el total de la jornada, no se suma al anterior.')
+ }else{
+  const nDays=integer(n,30)
+  if(j.start<=now)throw Error('La licencia debe comenzar en una jornada futura.')
+  const days=Array.from({length:nDays},(_,i)=>dayIndex(day,i))
+  if(days.some(d=>cal.extras.some(x=>x.day===d)||cal.leaves.some(x=>x.day===d)))throw Error('Hay jornadas con una licencia o extras ya autorizadas.')
+  for(const d of days)cal.leaves.push({day:d,type:cmd})
+  reply=panel('🌿',cmd==='licencia'?'LICENCIA AUTORIZADA':'VACACIONES AUTORIZADAS','Trabajador: '+tag(target)+'\n'+nDays+' jornadas pagas\nDesde: '+dayText(day)+'\nHasta: '+dayText(days.at(-1))+'\n\nSe mantienen el turno y su remuneración ordinaria. No se autorizan horas extras en esas jornadas.')
+ }
+ break
+}
+case 'turno':case 'calendariolaboral':{
+ const x=target?tc:c
+ if(!x||!programado(x)){reply=panel('🕒','HORARIO LABORAL',x?'El contrato conserva la modalidad anterior. Pedí un cambio de turno a tu empleador.':'Todavía no tenés contrato vigente.');break}
+ const now=Date.now(),j=ultimaJornada(x,now),activeShift=j&&now<j.finish
+ const next=siguienteJornada(x,now+(activeShift?1:0))
+ const estado=activeShift?(j.leave?'🌿 '+(j.leave.type==='licencia'?'Licencia':'Vacaciones')+' paga':now<j.end?'🟢 Jornada ordinaria':'🟠 Horas extras'):'🌙 Fuera de jornada'
+ reply=panel('🕒',cmd==='turno'?'MI TURNO':'CALENDARIO LABORAL',(target?'Trabajador: '+tag(target)+'\n':'')+turnName(x.turno)+' · '+x.job+'\n'+estado+(activeShift?'\nHorario: '+TURN_RANGE[j.kind]+'\n'+progresoTurno(x,now):'')+'\nPróximo inicio: '+fechaHora(next.start)+' · '+turnName(next.kind)+'\n\n'+(cmd==='turno'?proxima(x,now):calendarioTexto(x,now)))
  break
 }
 case 'despedir':case 'renunciar':{
@@ -803,7 +1112,8 @@ case 'recibos':reply=listarRecibos(d,target||(owner?null:me),rest,prefix,Boolean
 case 'saldo':reply=owner?panel('🏛️','BANCO CENTRAL',`👑 *CUENTA SOBERANA*\nTitular: ${tag(me)}\n💳 Categoría: OWNER\n\n━━━━━━━━━━━━━━━━\n      *♾️ ILIMITADO*\n━━━━━━━━━━━━━━━━\n\n🟢 Fondos permanentes\n🟢 Emisión monetaria autorizada`):panel('💳','BANCA PERSONAL',`👤 Titular: ${tag(me)}\n\n💰 *SALDO DISPONIBLE*\n${money(u.balance)}\n\n📈 Salarios cobrados: ${money(u.earned)}`);break;
 case 'sueldo':case 'contrato':{
  const now=Date.now(),pendientes=sum(d.contracts.filter(x=>x.worker===me).map(x=>due(x,now)))
- const info=c?resumen(c)+`\n\n🟢 VIGENTE\nTrabajo acumulado: ${trabajadasTexto(c,now)}\nProgreso: ${progresoTexto(c,now)}\nTrabajo ya liquidado: ${pagadas(c)*horasPorUnidad(c)} h\nAdelanto sin descontar: ${money(c.advance||0)}\n\n${proxima(c,now)}`:'Sin contrato vigente.'
+ const detalleTurno=c&&programado(c)?'\n\n*HORAS PENDIENTES*\n'+mostrarDesglose(c.hourlyRate,datosTurno(c,now).b):''
+ const info=c?resumen(c)+`\n\n🟢 VIGENTE\nTrabajo acumulado: ${trabajadasTexto(c,now)}\nProgreso: ${progresoTexto(c,now)}\nTrabajo ya liquidado: ${pagadas(c)*horasPorUnidad(c)} h\nAdelanto sin descontar: ${money(c.advance||0)}\n\n${proxima(c,now)}${detalleTurno}`:'Sin contrato vigente.'
  reply=panel('📋',cmd==='sueldo'?'REMUNERACIÓN':'MI CONTRATO',`Titular: ${tag(me)}\n\n${info}\n\n💵 *Pendiente de cobro: ${money(pendientes)}*`+(o?`\n\n📩 Oferta pendiente: ${o.job} · ${tarifaTexto(o)} · ${cargaTexto(o)}`:'')+'\n\n.cobrar — Retirar haberes.')
  break
 }
@@ -918,6 +1228,6 @@ default:return null
   try{await enviarMenciones(conn,m,d,reply,ps)}catch(e){logger.warn({kind:e?.name},'Envío sin confirmar; no se repite la operación')}
  }
 }
-handler.help=['menutrabajo','ofrecercontrato','aceptarcontrato','rechazarcontrato','negociarcontrato','contrato','cobrar','sueldo','saldo','renunciar','historiallaboral','topricos','transferir','trabajos','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','emitirdinero','empleados','contratos','nomina','pagarnomina','pagarsueldo','adelanto','retirardinero','economia','movimientos','auditoria','recibo','recibos']
+handler.help=['menutrabajo','ofrecercontrato','aceptarcontrato','rechazarcontrato','negociarcontrato','contrato','cobrar','sueldo','saldo','renunciar','historiallaboral','topricos','transferir','trabajos','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','emitirdinero','empleados','contratos','nomina','pagarnomina','pagarsueldo','adelanto','retirardinero','economia','movimientos','auditoria','recibo','recibos','turno','calendariolaboral','horasextra','licencia','vacaciones']
 handler.tags=['juego'];handler.command=new RegExp('^('+handler.help.join('|')+')$','i');handler.group=true
 export default handler

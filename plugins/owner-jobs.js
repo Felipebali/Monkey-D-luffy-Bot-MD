@@ -1,4 +1,4 @@
-// WORK ULTRA V4.2 — MERCADO LABORAL SEMANAL · UYU virtual · Node 24 ESM · sin Canvas
+// WORK ULTRA V4.3 — RECIBOS PROFESIONALES · UYU virtual · Node 24 ESM · sin Canvas
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
@@ -18,7 +18,7 @@ if(!mem.mutex)mem.mutex=new Mutex()
 if(!Number.isSafeInteger(mem.pending))mem.pending=0
 if(!(mem.avisos instanceof LRUCache))mem.avisos=new LRUCache({max:1000,ttl:15000})
 if(!mem.identity)mem.identity=new WeakMap()
-const logger=pino({name:'WORK ULTRA V4.2',level:'info'})
+const logger=pino({name:'WORK ULTRA V4.3',level:'info'})
 const money=n=>{const d=new Decimal(n).toDecimalPlaces(2);return '$ '+new Intl.NumberFormat('es-UY',{minimumFractionDigits:d.isInteger()?0:2,maximumFractionDigits:2}).format(d.toNumber())+' UYU'}
 const porHora=(salary,h)=>money(new Decimal(salary).div(h))
 const norm=(v,domain='s.whatsapp.net')=>{let s=String(v||'').trim().toLowerCase().replace(/:\d+@/,'@').replace(/@c\.us$/,'@s.whatsapp.net');if(/^\+?\d+$/.test(s))s=s.replace('+','')+'@'+domain;return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)?s:''}
@@ -124,7 +124,7 @@ function reconciliar(d,a){
  if(aliases.filter(x=>x.endsWith('@lid')).length>1||aliases.filter(x=>x.endsWith('@s.whatsapp.net')).length>1)throw Error('Identidad contradictoria.');
  if(keys.filter(k=>d.offers[k]).length>1||d.contracts.filter(c=>keys.includes(c.worker)&&vigente(c)).length>1)throw Error('Hay contratos u ofertas duplicados. Se requiere revisión del owner.');
  const k=keys.find(x=>d.offers[x])||keys[0];
- for(const old of keys){if(old===k)continue;const u=d.users[old],v=d.users[k];v.balance=add(v.balance,u.balance);v.earned=add(v.earned,u.earned);v.owner=Boolean(v.owner||u.owner);if(d.offers[old]){d.offers[k]=d.offers[old];delete d.offers[old]}for(const c of d.contracts){if(c.worker===old)c.worker=k;if(c.boss===old)c.boss=k}for(const o of Object.values(d.offers))if(o.boss===old)o.boss=k;for(const r of (d.movements||[])){if(r.actor===old)r.actor=k;if(r.target===old)r.target=k}delete d.users[old]}
+ for(const old of keys){if(old===k)continue;const u=d.users[old],v=d.users[k];v.balance=add(v.balance,u.balance);v.earned=add(v.earned,u.earned);v.owner=Boolean(v.owner||u.owner);if(d.offers[old]){d.offers[k]=d.offers[old];delete d.offers[old]}for(const c of d.contracts){if(c.worker===old)c.worker=k;if(c.boss===old)c.boss=k}for(const o of Object.values(d.offers))if(o.boss===old)o.boss=k;for(const r of (d.movements||[])){if(r.actor===old)r.actor=k;if(r.target===old)r.target=k}for(const r of (d.receipts||[])){if(r.worker===old)r.worker=k;if(r.issuer===old)r.issuer=k;for(const line of r.details)if(line.boss===old)line.boss=k}delete d.users[old]}
  d.users[k].ids=aliases;return k;
 }
 // Las etiquetas internas se resuelven únicamente al enviar el mensaje.
@@ -172,13 +172,39 @@ const oferta=z.union([
  ofertaBase.extend({mode:z.literal('legacy').optional(),salary:tarifaSchema,days:positivo,shiftMs:nat.optional()}).passthrough()
 ])
 const movimiento=z.object({id:z.string().min(1),time:nat,type:z.string(),actor:jidSchema,target:jidSchema,amount:importeSchema}).passthrough()
-const dbSchema=z.object({version:z.literal(1),users:z.record(z.string(),usuario),contracts:z.array(contrato),offers:z.record(z.string(),oferta),expenses:importeSchema.optional(),movements:z.array(movimiento).optional(),processed:z.record(z.string(),nat).optional()}).passthrough()
+const reciboLinea=z.object({
+ contractId:z.string().min(1),boss:jidSchema,job:z.string().min(1),mode:z.enum(['weekly','legacy']),
+ units:positivo,hours:positivo,rate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS).optional(),shiftHours:positivo.optional(),
+ from:nat,to:nat,gross:importeSchema,offset:importeSchema,net:importeSchema
+}).passthrough()
+const reciboSchema=z.object({
+ id:z.string().regex(/^RH-\d{6,}$/),seq:positivo,worker:jidSchema,issuer:jidSchema,time:nat,
+ source:z.enum(['cobrar','pagarsueldo','pagarnomina']),payroll:z.string().regex(/^NM-\d{6,}$/).nullable(),
+ balanceBefore:importeSchema,balanceAfter:importeSchema,details:z.array(reciboLinea).min(1)
+}).passthrough()
+const dbSchema=z.object({version:z.literal(1),users:z.record(z.string(),usuario),contracts:z.array(contrato),offers:z.record(z.string(),oferta),expenses:importeSchema.optional(),movements:z.array(movimiento).optional(),processed:z.record(z.string(),nat).optional(),receipts:z.array(reciboSchema).optional(),receiptSeq:nat.optional(),payrollSeq:nat.optional()}).passthrough()
 function validarDB(data){
  const parsed=dbSchema.safeParse(data)
  if(!parsed.success)throw Error('Base de datos inválida. No se modificó ningún saldo.')
  if(!data.expenses&&data.expenses!==0)data.expenses=0
  if(!data.movements)data.movements=[]
  if(!data.processed)data.processed={}
+ if(!data.receipts)data.receipts=[]
+ if(data.receiptSeq===undefined)data.receiptSeq=0
+ if(data.payrollSeq===undefined)data.payrollSeq=0
+ const recibosIds=new Set(),recibosSeq=new Set()
+ let maxRecibo=data.receiptSeq,maxNomina=data.payrollSeq
+ for(const r of data.receipts){
+  if(recibosIds.has(r.id)||recibosSeq.has(r.seq)||r.id!==codigoSecuencial('RH',r.seq)||!data.users[r.worker]||!data.users[r.issuer])throw Error('Registro de recibos inconsistente.')
+  recibosIds.add(r.id);recibosSeq.add(r.seq);maxRecibo=Math.max(maxRecibo,r.seq)
+  if(r.payroll)maxNomina=Math.max(maxNomina,Number(r.payroll.slice(3)))
+  if(!Number.isSafeInteger(maxNomina))throw Error('Numeración de nómina inválida.')
+  for(const x of r.details){
+   if(!data.users[x.boss]||x.from>x.to||x.to>r.time||x.offset>x.gross||producto(x.units,x.rate)!==x.gross||sub(x.gross,x.offset)!==x.net||x.hours!==x.units*(x.mode==='weekly'?1:x.shiftHours)||x.mode==='weekly'&&!x.weeklyHours)throw Error('Detalle de recibo inconsistente.')
+  }
+  if(add(r.balanceBefore,sum(r.details.map(x=>x.net)))!==r.balanceAfter)throw Error('Importe de recibo inconsistente.')
+ }
+ data.receiptSeq=maxRecibo;data.payrollSeq=maxNomina
  const contractIds=new Set()
  for(const [key,u] of Object.entries(data.users)){
   if(!norm(key)||norm(key)!==key||!u.ids.includes(key))throw Error('Identidad inválida en la base.')
@@ -283,16 +309,83 @@ const cargaTexto=c=>semanal(c)?c.weeklyHours+' h/semana':c.days+' jornadas de '+
 const progresoTexto=(c,now=Date.now())=>semanal(c)?(unidades(c,now)%c.weeklyHours)+'/'+c.weeklyHours+' h del ciclo semanal actual':days(c,now)+'/'+c.days+' jornadas'
 const trabajadasTexto=(c,now=Date.now())=>semanal(c)?unidades(c,now)+' horas':days(c,now)+' jornadas'
 function record(d,type,actor,target,amount,details={}){if(!d.movements)d.movements=[];const r={id:randomUUID(),time:Date.now(),type,actor,target,amount,...details};d.movements.push(r);return ref('OP',r.id)}
-function settle(d,x,actor,now=Date.now(),receipt=null){
- const count=unidades(x,now),units=Math.max(0,count-pagadas(x)),gross=producto(units,tarifa(x))
- const offset=Math.min(gross,x.advance||0),n=sub(gross,offset)
- x.advance=sub(x.advance||0,offset)
- if(semanal(x))x.paidHours=Math.max(x.paidHours,count)
- else x.paid=Math.max(x.paid,count)
- const u=d.users[x.worker];u.balance=add(u.balance,n);u.earned=add(u.earned,n);d.expenses=add(d.expenses,n)
- if(units)record(d,n?'Salario':'Compensación de adelanto',actor,x.worker,n,{receipt,contractId:x.id,gross,offset,hours:units*horasPorUnidad(x)})
- return {n,gross,offset,units}
+function limiteUnidad(c,n){
+ if(semanal(c)){
+  // Calcular ciclos y fracción por separado, evitando overflow y redondeos.
+  const completos=Math.floor(n/c.weeklyHours),resto=n%c.weeklyHours
+  return c.start+completos*WEEK+Math.ceil(resto*WEEK/c.weeklyHours)
+ }
+ return c.start+n*unit(c)
 }
+function settle(d,x,actor,now,receipt){
+ const previous=pagadas(x),count=unidades(x,now),units=Math.max(0,count-previous)
+ if(!units)return null
+ const gross=producto(units,tarifa(x)),offset=Math.min(gross,x.advance||0),n=sub(gross,offset)
+ const line={
+  contractId:x.id,boss:x.boss,job:x.job,mode:semanal(x)?'weekly':'legacy',
+  units,hours:units*horasPorUnidad(x),rate:tarifa(x),
+  ...(semanal(x)?{weeklyHours:x.weeklyHours}:{shiftHours:unit(x)/HOUR}),
+  from:limiteUnidad(x,previous),to:limiteUnidad(x,count),gross,offset,net:n
+ }
+ x.advance=sub(x.advance||0,offset)
+ if(semanal(x))x.paidHours=count
+ else x.paid=count
+ const u=d.users[x.worker];u.balance=add(u.balance,n);u.earned=add(u.earned,n);d.expenses=add(d.expenses,n)
+ record(d,n?'Salario':'Compensación de adelanto',actor,x.worker,n,{
+  receipt,contractId:x.id,gross,offset,hours:line.hours,from:line.from,to:line.to,rate:line.rate
+ })
+ return line
+}
+function codigoSecuencial(prefix,n){
+ return prefix+'-'+String(n).padStart(6,'0')
+}
+function siguienteCodigo(d,campo,prefix){
+ let n=d[campo]+1
+ // Un código antiguo jamás debe confundirse con un recibo nuevo.
+ if(prefix==='RH')while(Number.isSafeInteger(n)&&d.movements.some(m=>m.receipt===codigoSecuencial(prefix,n)))n++
+ if(!Number.isSafeInteger(n))throw Error('Numeración agotada.')
+ d[campo]=n
+ return {id:codigoSecuencial(prefix,n),seq:n}
+}
+function liquidarTrabajador(d,list,worker,issuer,source,now,payroll=null){
+ const pendientes=list.filter(x=>unidadesPendientes(x,now)>0)
+ if(!pendientes.length)return null
+ const {id,seq}=siguienteCodigo(d,'receiptSeq','RH')
+ const balanceBefore=d.users[worker].balance
+ const details=pendientes.map(x=>settle(d,x,issuer,now,id)).filter(Boolean)
+ const r={id,seq,worker,issuer,source,payroll,time:now,balanceBefore,balanceAfter:d.users[worker].balance,details}
+ d.receipts.push(r)
+ return r
+}
+function totalesRecibo(r){
+ const datos=r.details
+ const known=campo=>datos.every(x=>typeof x[campo]==='number')?sum(datos.map(x=>x[campo])):null
+ return {hours:known('hours'),gross:known('gross'),offset:known('offset'),net:sum(datos.map(x=>x.net))}
+}
+// Recuperar comprobantes anteriores solo con datos realmente registrados.
+// Los movimientos V4.2 contienen RH y algunos datos de liquidación.
+// Los registros más viejos sin RH se muestran por operación, con datos incompletos.
+function recibosDe(d,worker){
+ const actuales=d.receipts.filter(r=>r.worker===worker)
+ const ids=new Set(actuales.map(r=>r.id)),legacy=new Map()
+ const contratos=new Map(d.contracts.map(c=>[c.id,c]))
+ for(const m of d.movements){
+  if(m.target!==worker||!['Salario','Compensación de adelanto'].includes(m.type))continue
+  const id=typeof m.receipt==='string'&&/^RH-[A-Z0-9-]{1,60}$/i.test(m.receipt)?m.receipt:ref('OP',m.id)
+  if(ids.has(id))continue
+  if(!legacy.has(id))legacy.set(id,{id,worker,time:m.time,issuer:m.actor,details:[],legacy:true})
+  const r=legacy.get(id),c=contratos.get(m.contractId)
+  r.time=Math.max(r.time,m.time)
+  const known=importeValido(m.gross)&&importeValido(m.offset)&&m.gross>=m.offset&&sub(m.gross,m.offset)===m.amount
+  const hours=Number.isSafeInteger(m.hours)&&m.hours>0?m.hours:null
+  r.details.push({contractId:m.contractId||null,boss:c?.boss||null,job:c?.job||'Cargo no registrado',
+   mode:c?(semanal(c)?'weekly':'legacy'):null,weeklyHours:c?.weeklyHours,shiftHours:c&&!semanal(c)?unit(c)/HOUR:null,
+   rate:c?tarifa(c):null,hours,units:c&&hours&&Number.isInteger(hours/horasPorUnidad(c))?hours/horasPorUnidad(c):null,
+   gross:known?m.gross:null,offset:known?m.offset:null,net:m.amount,from:null,to:null})
+ }
+ return [...actuales,...legacy.values()].sort((a,b)=>b.time-a.time||(b.seq||0)-(a.seq||0)||b.id.localeCompare(a.id))
+}
+
 const ownerCmd=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero empleados contratos nomina pagarnomina pagarsueldo adelanto retirardinero economia auditoria'.split(' '))
 const fechaHora=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',dateStyle:'short',timeStyle:'short'}).format(t)
 const proxima=(c,now=Date.now())=>{
@@ -311,37 +404,69 @@ function condiciones(c){
 const resumen=c=>`Documento: ${ref('CT',c.id)}\nEmpleador: ${tag(c.boss)}\nTrabajador: ${tag(c.worker)}\nCargo: ${c.job}\nIngreso: ${fechaHora(c.start)}\n${semanal(c)?'Vencimiento: Sin fecha de finalización':'Vencimiento: '+fechaHora(c.end)}\n\n${condiciones(c)}`
 const guia=c=>semanal(c)?'Las horas se acreditan automáticamente, de forma proporcional durante cada período de siete días desde la firma. Se pagan horas completas. Podés cobrar lo acumulado cuando quieras.':'Se acreditan jornadas completas según las condiciones originales. Podés cobrar lo acumulado con .cobrar.'
 
-const MENU=`🇺🇾 *WORK ULTRA*
-_Simulador laboral · UYU virtual_
-━━━━━━━━━━━━━━━━━━
+function menuTrabajo(owner,prefix='.'){
+ const p=typeof prefix==='string'&&prefix.trim()?prefix:'.'
+ const lines=[
+ '╭─ 🇺🇾 *WORK ULTRA*',
+ '│ Mercado laboral y financiero',
+ '│ Sistema semanal · UYU virtual',
+ '╰────────────────────',
+ '',
+ '💼 *CARRERA LABORAL*',
+ '• '+p+'trabajos — Catálogo de cargos',
+ '• '+p+'contrato — Mi contrato',
+ '• '+p+'sueldo — Horas y haberes',
+ '• '+p+'aceptarcontrato — Firmar propuesta',
+ '• '+p+'rechazarcontrato — Rechazar oferta',
+ '• '+p+'negociarcontrato <tarifa>',
+ '• '+p+'renunciar — Finalizar contrato',
+ '• '+p+'historiallaboral [página]',
+ '',
+ '💳 *BANCA PERSONAL*',
+ '• '+p+'saldo — Mi saldo',
+ '• '+p+'cobrar — Retirar haberes',
+ '• '+p+'transferir @usuario monto',
+ '• '+p+'movimientos [página]',
+ '• '+p+'topricos [página]',
+ '',
+ '🧾 *RECIBOS DE SUELDO*',
+ '• '+p+'recibo — Última liquidación',
+ '• '+p+'recibos [página] — Historial',
+ '• '+p+'recibo 1 — Ver por posición',
+ '• '+p+'recibo RH-000001 — Ver por código'
+ ]
+ if(owner)lines.push(
+ '',
+ '🏢 *RECURSOS HUMANOS*',
+ '• '+p+'ofrecercontrato @usuario cargo | tarifa | h/sem',
+ '• '+p+'aceptarnegociacion @usuario',
+ '• '+p+'rechazarnegociacion @usuario',
+ '• '+p+'aumento @usuario tarifa',
+ '• '+p+'ascender @usuario cargo',
+ '• '+p+'renovarcontrato @usuario h/sem',
+ '• '+p+'despedir @usuario',
+ '• '+p+'empleados [página]',
+ '• '+p+'contratos [página]',
+ '',
+ '🏛️ *TESORERÍA*',
+ '• '+p+'nomina [página]',
+ '• '+p+'pagarnomina — Liquidar haberes',
+ '• '+p+'pagarsueldo @usuario',
+ '• '+p+'adelanto @usuario monto',
+ '• '+p+'bono @usuario monto',
+ '• '+p+'emitirdinero @usuario monto',
+ '• '+p+'retirardinero @usuario monto',
+ '• '+p+'economia — Estado monetario',
+ '• '+p+'auditoria [página]',
+ '',
+ '📂 *RECIBOS ADMINISTRATIVOS*',
+ '• '+p+'recibos @usuario [página]',
+ '• '+p+'recibo @usuario 1'
+ )
+ lines.push('','━━━━━━━━━━━━━━━━━━','_Economía virtual · Sin valor monetario real_')
+ return lines.join('\n')
+}
 
-💼 *Mi carrera*
-• .trabajos · .contrato · .sueldo
-• .aceptarcontrato · .rechazarcontrato
-• .negociarcontrato <pago por hora>
-• .renunciar · .historiallaboral
-
-💳 *Mi cuenta*
-• .saldo · .cobrar · .movimientos
-• .transferir @usuario monto
-• .topricos
-
-👑 *Gestión empresarial*
-• .ofrecercontrato @usuario cargo | $/hora | horas semanales
-• .aceptarnegociacion · .rechazarnegociacion
-• .renovarcontrato @usuario horas semanales
-• .ascender @usuario cargo
-• .aumento @usuario pago por hora
-• .despedir · .empleados · .contratos
-
-🏛️ *Tesorería*
-• .nomina · .pagarnomina · .pagarsueldo
-• .adelanto · .bono · .emitirdinero
-• .retirardinero · .economia · .auditoria
-
-━━━━━━━━━━━━━━━━━━
-Horario semanal virtual · Mercado global
-_Dinero virtual, sin valor real._`
 // Respuestas institucionales para autoridades monetarias.
 const avisosOwner={
  cobrar:['TESORERÍA GENERAL','Su solicitud de cobro es innecesaria. Usted no percibe salarios: financia los salarios de los demás.','Usted no trabaja por dinero. El dinero trabaja para usted.'],
@@ -373,6 +498,74 @@ function pagina(rest,total,size=15){
  if(n>max)throw Error('Hay '+max+' páginas disponibles.')
  return {start:(n-1)*size,end:n*size,foot:max>1?'\n\nPágina '+n+'/'+max:''}
 }
+function periodoTexto(x){
+ return typeof x.from==='number'&&typeof x.to==='number'?fechaHora(x.from)+' — '+fechaHora(x.to):'No registrado'
+}
+function dineroRecibo(n){return '$ '+new Intl.NumberFormat('es-UY',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n)+' UYU'}
+function dineroDato(n){
+ return typeof n==='number'?dineroRecibo(n):'No registrado'
+}
+function formatearRecibo(r,detallePagina='',prefix='.',forOther=false){
+ const t=totalesRecibo(r),pg=pagina(detallePagina,r.details.length,8)
+ const empleadores=[...new Set(r.details.map(x=>x.boss).filter(Boolean))]
+ const cargos=[...new Set(r.details.map(x=>x.job))]
+ const modes=[...new Set(r.details.map(x=>x.mode))]
+ const header=[
+  'Recibo: *'+r.id+'*',
+  'Emitido: '+fechaHora(r.time),
+  'Estado: '+(t.net?'ACREDITADO':'COMPENSADO POR ADELANTOS'),
+  ...(r.payroll?['Nómina: '+r.payroll]:[]),
+  '',
+  '*DATOS LABORALES*',
+  'Trabajador: '+tag(r.worker),
+  'Empleador: '+(empleadores.length?empleadores.slice(0,5).map(tag).join(' · ')+(empleadores.length>5?' y otros':''):'No registrado'),
+  'Cargo: '+(cargos.length===1?cargos[0]:'Varios cargos'),
+  'Modalidad: '+(modes.length===1&&modes[0]==='weekly'?'Tiempo indefinido':modes.length===1&&modes[0]==='legacy'?'Contrato a término':'Varios contratos / no disponible'),
+  '',
+  '*LIQUIDACIÓN*'
+ ]
+ const detalle=r.details.slice(pg.start,pg.end).map(x=>[
+  x.job+(x.contractId?' · '+ref('CT',x.contractId):''),
+  'Período: '+periodoTexto(x),
+  'Valor '+(x.mode==='legacy'?'jornada':'hora')+': '+dineroDato(x.rate),
+  ...(x.mode==='weekly'&&x.weeklyHours?['Carga: '+x.weeklyHours+' h/sem']:[]),
+  'Horas liquidadas: '+(x.hours===null||x.hours===undefined?'No registrado':x.hours),
+  'Nominal: '+dineroDato(x.gross)
+ ].join('\n')).join('\n\n')
+ const tail=[
+  ...(pg.foot?[pg.foot,'Detalle: '+prefix+'recibo '+(forOther?tag(r.worker)+' ':'')+r.id+' <página>']:[]),
+  '',
+  'Total horas: '+(t.hours===null?'No registrado':t.hours),
+  'Sueldo nominal: '+dineroDato(t.gross),
+  '',
+  '*DESCUENTOS*',
+  'Adelantos: '+dineroDato(t.offset),
+  '',
+  '💵 *LÍQUIDO ACREDITADO*',
+  '*'+dineroRecibo(t.net)+'*',
+  '',
+  'Saldo anterior: '+dineroDato(r.balanceBefore),
+  'Saldo actual al pago: '+dineroDato(r.balanceAfter),
+  ...(r.legacy?['','_Comprobante histórico: no se completaron datos que no estaban registrados._']:[])
+ ]
+ return '🧾 *RECIBO DE HABERES*\n━━━━━━━━━━━━━━━━━━\n\n'+[...header,detalle,...tail].join('\n')+'\n\n━━━━━━━━━━━━━━━━━━\n_Comprobante de economía virtual · Sin validez jurídica_'
+}
+function listarRecibos(d,worker,rest,prefix='.',forOther=false){
+ const rows=recibosDe(d,worker),pg=pagina(rest,rows.length,10)
+ if(!rows.length)return panel('🧾','HISTORIAL DE RECIBOS','Titular: '+tag(worker)+'\n\nTodavía no hay liquidaciones registradas.')
+ return panel('🧾','HISTORIAL DE RECIBOS','Titular: '+tag(worker)+'\nTotal: '+rows.length+'\n\n'+rows.slice(pg.start,pg.end).map((r,i)=>
+  '*'+(pg.start+i+1)+'.* '+r.id+'\n'+fecha(r.time)+' · '+money(totalesRecibo(r).net)+(r.legacy?' · Histórico':'')
+ ).join('\n\n')+pg.foot+'\n\n'+prefix+'recibo '+(forOther?tag(worker)+' ':'')+'1 — Ver por posición\n'+prefix+'recibo '+(forOther?tag(worker)+' ':'')+rows[0].id+' — Ver por código')
+}
+function consultarRecibo(d,worker,rest,prefix='.',forOther=false){
+ const rows=recibosDe(d,worker)
+ if(!rows.length)return panel('🧾','RECIBOS','Titular: '+tag(worker)+'\n\nTodavía no hay liquidaciones registradas.')
+ const [sel='1',page='',...more]=rest.trim().split(/\s+/).filter(Boolean)
+ if(more.length)throw Error('Usá '+prefix+'recibo <posición o código> [página de detalle].')
+ const r=/^\d+$/.test(sel)?rows[integer(sel,100000000)-1]:rows.find(x=>x.id.toUpperCase()===sel.toUpperCase())
+ if(!r)throw Error('No se encontró ese recibo. Consultá '+prefix+'recibos.')
+ return formatearRecibo(r,page,prefix,forOther)
+}
 function cerrarParaReemplazo(c,offer,now){
  const gross=bruto(c,now),advance=c.advance||0
  const transferido=sub(advance,Math.min(advance,gross))
@@ -380,6 +573,7 @@ function cerrarParaReemplazo(c,offer,now){
  c.advance=Math.min(advance,gross)
  return transferido
 }
+
 function nuevaOferta(job,rate,load,kind,base,prev,whose){
  const props={id:randomUUID(),boss:whose,job,kind,base,created:Date.now(),counter:null}
  if(!prev||semanal(prev)||kind==='renovarcontrato'){
@@ -395,6 +589,7 @@ function nuevoContrato(o,worker,now,advance){
 
 const handler=async(m,extra={})=>{
  const {conn,command,text='',args=[],isOwner,isROwner}=extra
+ const prefix=typeof extra.usedPrefix==='string'&&extra.usedPrefix.trim()?extra.usedPrefix:'.'
  if(!conn?.sendMessage||!m?.isGroup||!m.chat?.endsWith('@g.us'))return
  const cmd=String(command||'').toLowerCase(),owner=isOwner===true||isROwner===true
  if(!handler.help.includes(cmd)||ownerCmd.has(cmd)&&!owner)return
@@ -403,7 +598,7 @@ const handler=async(m,extra={})=>{
   if(!mem.avisos.has(m.chat)){mem.avisos.set(m.chat,true);await m.reply('🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.')}
   return
  }
- if(cmd==='menutrabajo')return m.reply(MENU)
+ if(cmd==='menutrabajo')return m.reply(menuTrabajo(owner,prefix))
  if(cmd==='trabajos')return m.reply(panel('👷','CATÁLOGO LABORAL','🚕 Taxista\n🚛 Camionero\n🧱 Albañil\n🏭 Operario\n💻 Programador\n🍔 Cocinero\n🔧 Mecánico\n👔 Gerente\n\nEl owner puede crear cualquier cargo.'))
  if(mem.pending>=30)return m.reply('⏳ Hay varias operaciones pendientes. Probá nuevamente en unos segundos.')
  mem.pending++
@@ -417,7 +612,12 @@ const handler=async(m,extra={})=>{
    reply=panel('🏛️',titulo,`Estimado/a ${tag(jid)}:\n\n${cuerpo}\n\n*Capital:* ♾️ Ilimitado\n\n> ${frase}`)
    d={users:{[jid]:{ids:a}}}
   }else{
-   const targetRefs=TARGETS.has(cmd)?await objetivo(conn,ps,m):null
+   const receiptQuery=['recibo','recibos'].includes(cmd)
+   const receiptMention=receiptQuery?menciones(m):[]
+   const receiptQuote=receiptQuery&&!receiptMention.length?cita(m):[]
+   const quoteBot=receiptQuery&&!receiptMention.length&&(m.quoted?.fromMe===true||m.quoted?.key?.fromMe===true||intersect(receiptQuote,refsParticipante(conn.user)))
+   const targetRefs=TARGETS.has(cmd)||(receiptQuery&&(receiptMention.length||receiptQuote.length&&!quoteBot))?await objetivo(conn,ps,m):null
+   if(receiptQuery&&targetRefs&&!owner&&!intersect(targetRefs,a))throw Error('Solo podés consultar tus propios recibos.')
    let rest=String(text||args.join(' ')).trim()
    if(targetRefs)rest=quitarEtiqueta(rest,targetRefs)
    const result=await mem.mutex.runExclusive(async()=>{
@@ -426,7 +626,7 @@ const handler=async(m,extra={})=>{
     if(key&&d.processed[key]&&Date.now()-d.processed[key]<=VIDA_REPETIDOS)return null
     const me=reconciliar(d,a)
     let target
-    if(targetRefs){target=reconciliar(d,targetRefs);if(target===me)throw Error('No podés operar contigo mismo.')}
+    if(targetRefs){target=reconciliar(d,targetRefs);if(receiptQuery&&!owner&&target!==me)throw Error('Solo podés consultar tus propios recibos.');if(!receiptQuery&&target===me)throw Error('No podés operar contigo mismo.')}
     let reply=''
     if(owner)d.users[me].owner=true
     const u=d.users[me],c=active(d,me),o=d.offers[me],tc=target&&active(d,target)
@@ -497,20 +697,13 @@ case 'despedir':case 'renunciar':{
  break
 }
 case 'cobrar':{
- const ahora=Date.now(),anterior=u.balance,receipt=ref('RH')
- let n=0,horas=0,descuentos=0,gross=0
- const detalle=[]
- for(const x of d.contracts.filter(x=>x.worker===me)){
-  const r=settle(d,x,me,ahora,receipt)
-  if(r.units){
-   horas+=r.units*horasPorUnidad(x);descuentos=add(descuentos,r.offset);gross=add(gross,r.gross)
-   detalle.push(`${x.job}: ${r.units} ${semanal(x)?'h':'jorn.'} · ${money(r.gross)}`)
-  }
-  n=add(n,r.n)
- }
- reply=horas?panel('💸','LIQUIDACIÓN DE HABERES',`Recibo: ${receipt}\nTitular: ${tag(me)}\nEstado: ${n?'ACREDITADO':'COMPENSADO POR ADELANTOS'}\n\nHoras liquidadas: ${horas}\n${detalle.slice(0,15).join('\n')}${detalle.length>15?'\n… '+(detalle.length-15)+' registros más.':''}\n\nBruto: ${money(gross)}\nAdelantos descontados: ${money(descuentos)}\n💵 *Total cobrado: ${money(n)}*\n\nSaldo anterior: ${money(anterior)}\n💳 Saldo actual: *${money(u.balance)}*`):panel('⏳','HABERES',c?'Todavía no tenés '+(semanal(c)?'horas':'jornadas')+' disponibles para cobrar.\n\n'+proxima(c,ahora):'No tenés haberes pendientes ni contrato vigente.')
+ const now=Date.now()
+ const r=liquidarTrabajador(d,d.contracts.filter(x=>x.worker===me),me,me,'cobrar',now)
+ reply=r?formatearRecibo(r,'',prefix):panel('⏳','HABERES',c?'Todavía no tenés '+(semanal(c)?'horas':'jornadas')+' disponibles para cobrar.\n\n'+proxima(c,now):'No tenés haberes pendientes ni contrato vigente.')
  break
 }
+case 'recibo':reply=consultarRecibo(d,target||me,rest,prefix,Boolean(target&&target!==me));break
+case 'recibos':reply=listarRecibos(d,target||me,rest,prefix,Boolean(target&&target!==me));break
 case 'saldo':reply=owner?panel('🏛️','BANCO CENTRAL',`👑 *CUENTA SOBERANA*\nTitular: ${tag(me)}\n💳 Categoría: OWNER\n\n━━━━━━━━━━━━━━━━\n      *♾️ ILIMITADO*\n━━━━━━━━━━━━━━━━\n\n🟢 Fondos permanentes\n🟢 Emisión monetaria autorizada`):panel('💳','BANCA PERSONAL',`👤 Titular: ${tag(me)}\n\n💰 *SALDO DISPONIBLE*\n${money(u.balance)}\n\n📈 Salarios cobrados: ${money(u.earned)}`);break;
 case 'sueldo':case 'contrato':{
  const now=Date.now(),pendientes=sum(d.contracts.filter(x=>x.worker===me).map(x=>due(x,now)))
@@ -553,15 +746,28 @@ case 'nomina':{
  break
 }
 case 'pagarnomina':case 'pagarsueldo':{
- const list=d.contracts.filter(x=>x.boss===me&&(cmd==='pagarnomina'||x.worker===target))
- const now=Date.now(),lines=[],receipt=ref('RH');let total=0,horas=0,offset=0
- for(const x of list){
-  const r=settle(d,x,me,now,receipt);total=add(total,r.n);offset=add(offset,r.offset)
-  if(r.units){horas+=r.units*horasPorUnidad(x);lines.push(`${tag(x.worker)} · ${x.job} · ${money(r.n)}`)}
+ const now=Date.now(),list=d.contracts.filter(x=>x.boss===me&&(cmd==='pagarnomina'||x.worker===target)&&unidadesPendientes(x,now)>0)
+ if(!list.length){reply=panel('🧾','LIQUIDACIÓN EMPRESARIAL','No hay haberes pendientes de pago.');break}
+ const payroll=cmd==='pagarnomina'?siguienteCodigo(d,'payrollSeq','NM').id:null
+ const grupos=new Map()
+ for(const x of list){if(!grupos.has(x.worker))grupos.set(x.worker,[]);grupos.get(x.worker).push(x)}
+ const recibos=[]
+ for(const [worker,contratos] of grupos){
+  const r=liquidarTrabajador(d,contratos,worker,me,cmd,now,payroll)
+  if(r)recibos.push(r)
  }
- reply=panel('🧾','LIQUIDACIÓN EMPRESARIAL',horas?'Recibo: '+receipt+'\n\n'+lines.slice(0,25).join('\n')+(lines.length>25?'\n… '+(lines.length-25)+' liquidaciones más.':'')+`\n\nHoras liquidadas: ${horas}\nAdelantos compensados: ${money(offset)}\nTotal acreditado: *${money(total)}*`:'No hay haberes pendientes de pago.')
+ if(cmd==='pagarsueldo'){reply=formatearRecibo(recibos[0],'',prefix);break}
+ const totales=recibos.map(totalesRecibo),horas=sum(totales.map(x=>x.hours)),offset=sum(totales.map(x=>x.offset)),total=sum(totales.map(x=>x.net))
+ reply=panel('🏢','LIQUIDACIÓN DE NÓMINA',[
+  'Nómina: *'+payroll+'*','Fecha: '+fechaHora(now),'',
+  ...recibos.slice(0,25).map((r,i)=>tag(r.worker)+' · '+money(totales[i].net)+'\n'+r.id),
+  ...(recibos.length>25?['… '+(recibos.length-25)+' recibos más.']:[]),
+  '','Trabajadores liquidados: '+recibos.length,'Horas liquidadas: '+horas,'Adelantos compensados: '+money(offset),
+  '','💵 *TOTAL ACREDITADO*','*'+money(total)+'*','','Cada trabajador puede consultar su recibo mediante '+prefix+'recibo.'
+ ].join('\n'))
  break
 }
+
 case 'adelanto':{
  if(!tc||tc.boss!==me)throw Error('No es un empleado tuyo activo.')
  const n=monto(rest)
@@ -615,6 +821,6 @@ default:return null
   try{await enviarMenciones(conn,m,d,reply,ps)}catch(e){logger.warn({kind:e?.name},'Envío sin confirmar; no se repite la operación')}
  }
 }
-handler.help=['menutrabajo','ofrecercontrato','aceptarcontrato','rechazarcontrato','negociarcontrato','contrato','cobrar','sueldo','saldo','renunciar','historiallaboral','topricos','transferir','trabajos','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','emitirdinero','empleados','contratos','nomina','pagarnomina','pagarsueldo','adelanto','retirardinero','economia','movimientos','auditoria']
+handler.help=['menutrabajo','ofrecercontrato','aceptarcontrato','rechazarcontrato','negociarcontrato','contrato','cobrar','sueldo','saldo','renunciar','historiallaboral','topricos','transferir','trabajos','aceptarnegociacion','rechazarnegociacion','aumento','ascender','despedir','renovarcontrato','bono','emitirdinero','empleados','contratos','nomina','pagarnomina','pagarsueldo','adelanto','retirardinero','economia','movimientos','auditoria','recibo','recibos']
 handler.tags=['juego'];handler.command=new RegExp('^('+handler.help.join('|')+')$','i');handler.group=true
 export default handler

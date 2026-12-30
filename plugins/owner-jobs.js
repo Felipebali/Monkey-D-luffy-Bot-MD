@@ -1,4 +1,4 @@
-// WORK ULTRA V4.3 — RECIBOS PROFESIONALES · UYU virtual · Node 24 ESM · sin Canvas
+// WORK ULTRA V4.5 — RECIBOS SIMPLES · UYU virtual · Node 24 ESM · sin Canvas
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
@@ -18,7 +18,7 @@ if(!mem.mutex)mem.mutex=new Mutex()
 if(!Number.isSafeInteger(mem.pending))mem.pending=0
 if(!(mem.avisos instanceof LRUCache))mem.avisos=new LRUCache({max:1000,ttl:15000})
 if(!mem.identity)mem.identity=new WeakMap()
-const logger=pino({name:'WORK ULTRA V4.3',level:'info'})
+const logger=pino({name:'WORK ULTRA V4.5',level:'info'})
 const money=n=>{const d=new Decimal(n).toDecimalPlaces(2);return '$ '+new Intl.NumberFormat('es-UY',{minimumFractionDigits:d.isInteger()?0:2,maximumFractionDigits:2}).format(d.toNumber())+' UYU'}
 const porHora=(salary,h)=>money(new Decimal(salary).div(h))
 const norm=(v,domain='s.whatsapp.net')=>{let s=String(v||'').trim().toLowerCase().replace(/:\d+@/,'@').replace(/@c\.us$/,'@s.whatsapp.net');if(/^\+?\d+$/.test(s))s=s.replace('+','')+'@'+domain;return /^\d+@(lid|s\.whatsapp\.net)$/.test(s)?s:''}
@@ -171,7 +171,7 @@ const oferta=z.union([
  ofertaBase.extend({mode:z.literal('weekly'),hourlyRate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS)}).passthrough(),
  ofertaBase.extend({mode:z.literal('legacy').optional(),salary:tarifaSchema,days:positivo,shiftMs:nat.optional()}).passthrough()
 ])
-const movimiento=z.object({id:z.string().min(1),time:nat,type:z.string(),actor:jidSchema,target:jidSchema,amount:importeSchema}).passthrough()
+const movimiento=z.object({id:z.string().min(1),time:nat,type:z.string(),actor:jidSchema,target:jidSchema,amount:importeSchema,legacyReceiptNumber:positivo.optional()}).passthrough()
 const reciboLinea=z.object({
  contractId:z.string().min(1),boss:jidSchema,job:z.string().min(1),mode:z.enum(['weekly','legacy']),
  units:positivo,hours:positivo,rate:tarifaSchema,weeklyHours:positivo.max(MAX_WEEK_HOURS).optional(),shiftHours:positivo.optional(),
@@ -203,6 +203,14 @@ function validarDB(data){
    if(!data.users[x.boss]||x.from>x.to||x.to>r.time||x.offset>x.gross||producto(x.units,x.rate)!==x.gross||sub(x.gross,x.offset)!==x.net||x.hours!==x.units*(x.mode==='weekly'?1:x.shiftHours)||x.mode==='weekly'&&!x.weeklyHours)throw Error('Detalle de recibo inconsistente.')
   }
   if(add(r.balanceBefore,sum(r.details.map(x=>x.net)))!==r.balanceAfter)throw Error('Importe de recibo inconsistente.')
+ }
+ const oldNumbers=new Map()
+ for(const m of data.movements){
+  if(m.legacyReceiptNumber===undefined)continue
+  const n=m.legacyReceiptNumber,key=claveHistorica(m)
+  if(!esSalario(m)||!data.users[m.target]||recibosSeq.has(n)||recibosIds.has(referenciaHistorica(m))&&data.receipts.some(r=>r.id===referenciaHistorica(m)&&r.worker===m.target))throw Error('Numeración histórica inconsistente.')
+  if(oldNumbers.has(n)&&oldNumbers.get(n)!==key)throw Error('Número de recibo histórico duplicado.')
+  oldNumbers.set(n,key);maxRecibo=Math.max(maxRecibo,n)
  }
  data.receiptSeq=maxRecibo;data.payrollSeq=maxNomina
  const contractIds=new Set()
@@ -238,6 +246,7 @@ async function load(){
  const raw=await leerActual()
  if(raw===null&&fs.existsSync(FILE+'.bak'))throw Error('Base principal ausente. Revisá la copia de seguridad; no se restauró automáticamente.')
  const d=validarDB(raw===null?{version:1,users:{},contracts:[],offers:{},expenses:0}:JSON.parse(raw))
+ asignarNumerosHistoricos(d)
  snapshots.set(d,raw)
  return d
 }
@@ -342,7 +351,7 @@ function codigoSecuencial(prefix,n){
 function siguienteCodigo(d,campo,prefix){
  let n=d[campo]+1
  // Un código antiguo jamás debe confundirse con un recibo nuevo.
- if(prefix==='RH')while(Number.isSafeInteger(n)&&d.movements.some(m=>m.receipt===codigoSecuencial(prefix,n)))n++
+ if(prefix==='RH')while(Number.isSafeInteger(n)&&d.movements.some(m=>String(m.receipt||'').toUpperCase()===codigoSecuencial(prefix,n)))n++
  if(!Number.isSafeInteger(n))throw Error('Numeración agotada.')
  d[campo]=n
  return {id:codigoSecuencial(prefix,n),seq:n}
@@ -362,32 +371,84 @@ function totalesRecibo(r){
  const known=campo=>datos.every(x=>typeof x[campo]==='number')?sum(datos.map(x=>x[campo])):null
  return {hours:known('hours'),gross:known('gross'),offset:known('offset'),net:sum(datos.map(x=>x.net))}
 }
-// Recuperar comprobantes anteriores solo con datos realmente registrados.
-// Los movimientos V4.2 contienen RH y algunos datos de liquidación.
-// Los registros más viejos sin RH se muestran por operación, con datos incompletos.
-function recibosDe(d,worker){
- const actuales=d.receipts.filter(r=>r.worker===worker)
- const ids=new Set(actuales.map(r=>r.id)),legacy=new Map()
- const contratos=new Map(d.contracts.map(c=>[c.id,c]))
+// Los identificadores RH/OP permanecen internos para compatibilidad.
+// Cada recibo actual tiene un correlativo permanente; los históricos reciben uno
+// una sola vez con la misma transacción atómica que protege todos los saldos.
+function esSalario(m){return ['Salario','Compensación de adelanto'].includes(m.type)}
+function referenciaHistorica(m){return typeof m.receipt==='string'&&/^RH-[A-Z0-9-]{1,60}$/i.test(m.receipt)?m.receipt.toUpperCase():null}
+function claveHistorica(m){return m.target+'|'+(referenciaHistorica(m)||'OP:'+m.id)}
+function asignarNumerosHistoricos(d){
+ const actuales=new Set(d.receipts.map(r=>r.worker+'|'+r.id))
+ const known=new Map(),pendientes=new Map()
  for(const m of d.movements){
-  if(m.target!==worker||!['Salario','Compensación de adelanto'].includes(m.type))continue
-  const id=typeof m.receipt==='string'&&/^RH-[A-Z0-9-]{1,60}$/i.test(m.receipt)?m.receipt:ref('OP',m.id)
-  if(ids.has(id))continue
-  if(!legacy.has(id))legacy.set(id,{id,worker,time:m.time,issuer:m.actor,details:[],legacy:true})
-  const r=legacy.get(id),c=contratos.get(m.contractId)
+  if(!esSalario(m))continue
+  const ref=referenciaHistorica(m)
+  if(ref&&actuales.has(m.target+'|'+ref))continue
+  const key=claveHistorica(m)
+  if(m.legacyReceiptNumber!==undefined){
+   if(!known.has(key))known.set(key,new Set())
+   known.get(key).add(m.legacyReceiptNumber)
+  }else{
+   if(!pendientes.has(key))pendientes.set(key,[])
+   pendientes.get(key).push(m)
+  }
+ }
+ const grupos=[...pendientes.entries()].sort((a,b)=>a[1][0].time-b[1][0].time||a[0].localeCompare(b[0]))
+ for(const [key,movs] of grupos){
+  const old=known.get(key)
+  // Una eventual unificación de aliases no debe renumerar comprobantes ya emitidos.
+  let number=old?.size===1?[...old][0]:null
+  if(number===null){
+   number=d.receiptSeq+1
+   if(!Number.isSafeInteger(number))throw Error('Numeración agotada.')
+   d.receiptSeq=number
+  }
+  for(const m of movs)m.legacyReceiptNumber=number
+ }
+}
+function recibosDe(d,worker=null){
+ const actuales=d.receipts.filter(r=>!worker||r.worker===worker)
+ const ids=new Set(actuales.map(r=>r.worker+'|'+r.id)),legacy=new Map()
+ const contratos=new Map(d.contracts.map(c=>[c.id,c]))
+ const opCounts=new Map()
+ const movimientos=d.movements.filter(m=>(!worker||m.target===worker)&&esSalario(m))
+ for(const m of movimientos){
+  if(referenciaHistorica(m))continue
+  const key=m.target+'|'+ref('OP',m.id)
+  opCounts.set(key,(opCounts.get(key)||0)+1)
+ }
+ for(const m of movimientos){
+  const saved=referenciaHistorica(m),short=ref('OP',m.id)
+  if(saved&&ids.has(m.target+'|'+saved))continue
+  const id=saved||(opCounts.get(m.target+'|'+short)>1?'OP-'+createHash('sha256').update(m.id).digest('hex').slice(0,16).toUpperCase():short)
+  const number=m.legacyReceiptNumber
+  if(!Number.isSafeInteger(number)||number<1)throw Error('No se pudo verificar el número del recibo histórico.')
+  if(!legacy.has(number))legacy.set(number,{id,seq:number,worker:m.target,time:m.time,issuer:m.actor,details:[],legacy:true})
+  const r=legacy.get(number),found=contratos.get(m.contractId)
+  const c=found?.worker===m.target?found:null
   r.time=Math.max(r.time,m.time)
   const known=importeValido(m.gross)&&importeValido(m.offset)&&m.gross>=m.offset&&sub(m.gross,m.offset)===m.amount
   const hours=Number.isSafeInteger(m.hours)&&m.hours>0?m.hours:null
-  r.details.push({contractId:m.contractId||null,boss:c?.boss||null,job:c?.job||'Cargo no registrado',
+  const periodOk=Number.isSafeInteger(m.from)&&Number.isSafeInteger(m.to)&&m.from>=0&&m.to>=m.from&&m.to<=m.time
+  r.details.push({contractId:c?.id||null,boss:c?.boss||null,job:c?.job||'Cargo no registrado',
    mode:c?(semanal(c)?'weekly':'legacy'):null,weeklyHours:c?.weeklyHours,shiftHours:c&&!semanal(c)?unit(c)/HOUR:null,
-   rate:c?tarifa(c):null,hours,units:c&&hours&&Number.isInteger(hours/horasPorUnidad(c))?hours/horasPorUnidad(c):null,
-   gross:known?m.gross:null,offset:known?m.offset:null,net:m.amount,from:null,to:null})
+   rate:importeValido(m.rate)&&m.rate>0?m.rate:c?tarifa(c):null,hours,units:c&&hours&&Number.isInteger(hours/horasPorUnidad(c))?hours/horasPorUnidad(c):null,
+   gross:known?m.gross:null,offset:known?m.offset:null,net:m.amount,from:periodOk?m.from:null,to:periodOk?m.to:null})
  }
- return [...actuales,...legacy.values()].sort((a,b)=>b.time-a.time||(b.seq||0)-(a.seq||0)||b.id.localeCompare(a.id))
+ return [...actuales,...legacy.values()].sort((a,b)=>b.time-a.time||b.seq-a.seq)
 }
 
+function ownersConfigurados(){
+ const raw=Array.isArray(global.owner)?global.owner:global.owner?[global.owner]:[]
+ return unicos(raw.map(entry=>{
+  const value=Array.isArray(entry)?entry[0]:entry
+  if(typeof value!=='string'&&typeof value!=='number')return ''
+  const text=String(value).trim()
+  return /^\+?[\d\s().-]+$/.test(text)?norm(text.replace(/[^\d]/g,'')):norm(text)
+ }))
+}
 const ownerCmd=new Set('ofrecercontrato aceptarnegociacion rechazarnegociacion aumento ascender despedir renovarcontrato bono emitirdinero empleados contratos nomina pagarnomina pagarsueldo adelanto retirardinero economia auditoria'.split(' '))
-const fechaHora=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',dateStyle:'short',timeStyle:'short'}).format(t)
+const fechaHora=t=>new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t)
 const proxima=(c,now=Date.now())=>{
  if(!vigente(c,now))return 'Contrato finalizado.'
  const at=semanal(c)?c.start+Math.ceil((unidades(c,now)+1)*WEEK/c.weeklyHours):c.start+(days(c,now)+1)*unit(c)
@@ -429,11 +490,12 @@ function menuTrabajo(owner,prefix='.'){
  '• '+p+'movimientos [página]',
  '• '+p+'topricos [página]',
  '',
- '🧾 *RECIBOS DE SUELDO*',
+ ...(owner?[]:[
+ '🧾 *MIS RECIBOS*',
  '• '+p+'recibo — Última liquidación',
- '• '+p+'recibos [página] — Historial',
- '• '+p+'recibo 1 — Ver por posición',
- '• '+p+'recibo RH-000001 — Ver por código'
+ '• '+p+'recibos [página] — Mi historial',
+ '• '+p+'recibo 1 — Consultar por número'
+ ])
  ]
  if(owner)lines.push(
  '',
@@ -459,9 +521,12 @@ function menuTrabajo(owner,prefix='.'){
  '• '+p+'economia — Estado monetario',
  '• '+p+'auditoria [página]',
  '',
- '📂 *RECIBOS ADMINISTRATIVOS*',
- '• '+p+'recibos @usuario [página]',
- '• '+p+'recibo @usuario 1'
+ '🧾 *RECIBOS ADMINISTRATIVOS*',
+ '• '+p+'recibos [página] — Registro general',
+ '• '+p+'recibo 1 — Consultar por número',
+ '• '+p+'recibos @usuario [página] — Por trabajador',
+ '• '+p+'recibo @usuario 1 — Detalle individual',
+ '_También podés citar al trabajador o un recibo._'
  )
  lines.push('','━━━━━━━━━━━━━━━━━━','_Economía virtual · Sin valor monetario real_')
  return lines.join('\n')
@@ -511,10 +576,10 @@ function formatearRecibo(r,detallePagina='',prefix='.',forOther=false){
  const cargos=[...new Set(r.details.map(x=>x.job))]
  const modes=[...new Set(r.details.map(x=>x.mode))]
  const header=[
-  'Recibo: *'+r.id+'*',
+  'Recibo n.º: *'+r.seq+'*',
   'Emitido: '+fechaHora(r.time),
   'Estado: '+(t.net?'ACREDITADO':'COMPENSADO POR ADELANTOS'),
-  ...(r.payroll?['Nómina: '+r.payroll]:[]),
+  ...(r.payroll?['Nómina n.º: '+Number(r.payroll.slice(3))]:[]),
   '',
   '*DATOS LABORALES*',
   'Trabajador: '+tag(r.worker),
@@ -525,17 +590,17 @@ function formatearRecibo(r,detallePagina='',prefix='.',forOther=false){
   '*LIQUIDACIÓN*'
  ]
  const detalle=r.details.slice(pg.start,pg.end).map(x=>[
-  x.job+(x.contractId?' · '+ref('CT',x.contractId):''),
+  ...(r.details.length>1?[x.job]:[]),
   'Período: '+periodoTexto(x),
   'Valor '+(x.mode==='legacy'?'jornada':'hora')+': '+dineroDato(x.rate),
   ...(x.mode==='weekly'&&x.weeklyHours?['Carga: '+x.weeklyHours+' h/sem']:[]),
   'Horas liquidadas: '+(x.hours===null||x.hours===undefined?'No registrado':x.hours),
-  'Nominal: '+dineroDato(x.gross)
+  ...(r.details.length>1?['Nominal: '+dineroDato(x.gross)]:[])
  ].join('\n')).join('\n\n')
  const tail=[
-  ...(pg.foot?[pg.foot,'Detalle: '+prefix+'recibo '+(forOther?tag(r.worker)+' ':'')+r.id+' <página>']:[]),
+  ...(pg.foot?[pg.foot,'Detalle: '+prefix+'recibo '+(forOther?tag(r.worker)+' ':'')+r.seq+' <página>']:[]),
   '',
-  'Total horas: '+(t.hours===null?'No registrado':t.hours),
+  ...(r.details.length>1?['Total horas: '+(t.hours===null?'No registrado':t.hours)]:[]),
   'Sueldo nominal: '+dineroDato(t.gross),
   '',
   '*DESCUENTOS*',
@@ -551,21 +616,47 @@ function formatearRecibo(r,detallePagina='',prefix='.',forOther=false){
  return '🧾 *RECIBO DE HABERES*\n━━━━━━━━━━━━━━━━━━\n\n'+[...header,detalle,...tail].join('\n')+'\n\n━━━━━━━━━━━━━━━━━━\n_Comprobante de economía virtual · Sin validez jurídica_'
 }
 function listarRecibos(d,worker,rest,prefix='.',forOther=false){
- const rows=recibosDe(d,worker),pg=pagina(rest,rows.length,10)
- if(!rows.length)return panel('🧾','HISTORIAL DE RECIBOS','Titular: '+tag(worker)+'\n\nTodavía no hay liquidaciones registradas.')
- return panel('🧾','HISTORIAL DE RECIBOS','Titular: '+tag(worker)+'\nTotal: '+rows.length+'\n\n'+rows.slice(pg.start,pg.end).map((r,i)=>
-  '*'+(pg.start+i+1)+'.* '+r.id+'\n'+fecha(r.time)+' · '+money(totalesRecibo(r).net)+(r.legacy?' · Histórico':'')
- ).join('\n\n')+pg.foot+'\n\n'+prefix+'recibo '+(forOther?tag(worker)+' ':'')+'1 — Ver por posición\n'+prefix+'recibo '+(forOther?tag(worker)+' ':'')+rows[0].id+' — Ver por código')
+ const globalView=worker===null,rows=recibosDe(d,worker),pg=pagina(rest,rows.length,10)
+ const titulo=globalView?'REGISTRO GENERAL DE RECIBOS':'HISTORIAL DE RECIBOS'
+ const titular=globalView?'Alcance: Todos los trabajadores':'Titular: '+tag(worker)
+ if(!rows.length)return panel('🧾',titulo,titular+'\n\nTodavía no hay liquidaciones registradas.')
+ const part=rows.slice(pg.start,pg.end)
+ const menuTarget=forOther?tag(worker)+' ':''
+ return panel('🧾',titulo,titular+'\nTotal: '+rows.length+'\n\n'+part.map((r,i)=>
+  '*N.º '+r.seq+'*'+(globalView?' · '+tag(r.worker):'')+'\n'+fecha(r.time)+' · '+dineroRecibo(totalesRecibo(r).net)+(r.legacy?' · Histórico':'')
+ ).join('\n\n')+pg.foot+'\n\n'+prefix+'recibo '+menuTarget+part[0].seq+' — Ver este recibo'+(globalView?'\n'+prefix+'recibos @usuario — Filtrar por trabajador':''))
 }
 function consultarRecibo(d,worker,rest,prefix='.',forOther=false){
- const rows=recibosDe(d,worker)
- if(!rows.length)return panel('🧾','RECIBOS','Titular: '+tag(worker)+'\n\nTodavía no hay liquidaciones registradas.')
- const [sel='1',page='',...more]=rest.trim().split(/\s+/).filter(Boolean)
- if(more.length)throw Error('Usá '+prefix+'recibo <posición o código> [página de detalle].')
- const r=/^\d+$/.test(sel)?rows[integer(sel,100000000)-1]:rows.find(x=>x.id.toUpperCase()===sel.toUpperCase())
- if(!r)throw Error('No se encontró ese recibo. Consultá '+prefix+'recibos.')
+ const globalView=worker===null,rows=recibosDe(d,worker)
+ if(!rows.length)return panel('🧾','RECIBOS',(globalView?'Alcance: Todos los trabajadores':'Titular: '+tag(worker))+'\n\nTodavía no hay liquidaciones registradas.')
+ const [sel='',page='',...more]=rest.trim().split(/\s+/).filter(Boolean)
+ if(more.length)throw Error('Usá '+prefix+'recibo <número> [página de detalle].')
+ let r
+ if(!sel)r=rows[0]
+ else if(/^\d+$/.test(sel))r=rows.find(x=>x.seq===integer(sel,Number.MAX_SAFE_INTEGER))
+ else{
+  if(!/^(RH|OP)-[A-Z0-9-]{1,60}$/i.test(sel))throw Error('Indicá el número que aparece en la lista de recibos.')
+  const matches=rows.filter(x=>x.id.toUpperCase()===sel.toUpperCase())
+  if(matches.length>1)throw Error('Hay varios recibos históricos con esa referencia. Usá '+prefix+'recibos y elegí el número que aparece en la lista.')
+  r=matches[0]
+ }
+ if(!r)throw Error('No se encontró ese recibo en el historial autorizado. Consultá '+prefix+'recibos.')
+ // En consulta global el ID es suficiente; en consulta filtrada conservar la mención.
  return formatearRecibo(r,page,prefix,forOther)
 }
+// Únicamente leer la referencia de un comprobante citado del bot.
+// Los permisos del solicitante se comprueban después, con la cuenta canónica.
+function codigoReciboCitado(m){
+ const q=m.quoted
+ const raw=q?.text||q?.msg?.text||q?.message?.extendedTextMessage?.text||q?.message?.conversation||
+  contextos(m).find(x=>x.quotedMessage)?.quotedMessage?.extendedTextMessage?.text||''
+ if(typeof raw!=='string'||!/^🧾\s+\*?RECIBO DE HABERES/im.test(raw))return ''
+ const number=raw.match(/^Recibo\s+n[.º°]+\s*:?\s*\*?(\d+)\*?\s*$/im)
+ if(number)return number[1]
+ const match=raw.match(/^Recibo:\s*\*?((?:RH|OP)-[A-Z0-9-]{1,60})\*?\s*$/im)
+ return match?match[1]:''
+}
+
 function cerrarParaReemplazo(c,offer,now){
  const gross=bruto(c,now),advance=c.advance||0
  const transferido=sub(advance,Math.min(advance,gross))
@@ -591,14 +682,15 @@ const handler=async(m,extra={})=>{
  const {conn,command,text='',args=[],isOwner,isROwner}=extra
  const prefix=typeof extra.usedPrefix==='string'&&extra.usedPrefix.trim()?extra.usedPrefix:'.'
  if(!conn?.sendMessage||!m?.isGroup||!m.chat?.endsWith('@g.us'))return
- const cmd=String(command||'').toLowerCase(),owner=isOwner===true||isROwner===true
- if(!handler.help.includes(cmd)||ownerCmd.has(cmd)&&!owner)return
+ const cmd=String(command||'').toLowerCase()
+ let owner=isOwner===true||isROwner===true
+ if(!handler.help.includes(cmd))return
  const chat=global.db?.data?.chats?.[m.chat]
  if(!chat?.games||chat.juegos===false){
   if(!mem.avisos.has(m.chat)){mem.avisos.set(m.chat,true);await m.reply('🎮 *Los minijuegos están desactivados.*\n\n💡 Usá *.juegos* para activarlos.')}
   return
  }
- if(cmd==='menutrabajo')return m.reply(menuTrabajo(owner,prefix))
+ if(cmd==='menutrabajo'&&owner)return m.reply(menuTrabajo(true,prefix))
  if(cmd==='trabajos')return m.reply(panel('👷','CATÁLOGO LABORAL','🚕 Taxista\n🚛 Camionero\n🧱 Albañil\n🏭 Operario\n💻 Programador\n🍔 Cocinero\n🔧 Mecánico\n👔 Gerente\n\nEl owner puede crear cualquier cargo.'))
  if(mem.pending>=30)return m.reply('⏳ Hay varias operaciones pendientes. Probá nuevamente en unos segundos.')
  mem.pending++
@@ -606,6 +698,10 @@ const handler=async(m,extra={})=>{
  try{
   ps=await participantes(conn,m,extra)
   const a=await identidadGrupo(conn,ps,autor(m))
+  // Fallback exacto para un owner cuyo dispatcher no reconoció el LID.
+  owner=owner||intersect(a,ownersConfigurados())
+  if(ownerCmd.has(cmd)&&!owner)return
+  if(cmd==='menutrabajo')return await m.reply(menuTrabajo(owner,prefix))
   if(owner&&Object.hasOwn(avisosOwner,cmd)){
    const [titulo,cuerpo,frase]=avisosOwner[cmd]
    const jid=a[0]
@@ -617,9 +713,9 @@ const handler=async(m,extra={})=>{
    const receiptQuote=receiptQuery&&!receiptMention.length?cita(m):[]
    const quoteBot=receiptQuery&&!receiptMention.length&&(m.quoted?.fromMe===true||m.quoted?.key?.fromMe===true||intersect(receiptQuote,refsParticipante(conn.user)))
    const targetRefs=TARGETS.has(cmd)||(receiptQuery&&(receiptMention.length||receiptQuote.length&&!quoteBot))?await objetivo(conn,ps,m):null
-   if(receiptQuery&&targetRefs&&!owner&&!intersect(targetRefs,a))throw Error('Solo podés consultar tus propios recibos.')
    let rest=String(text||args.join(' ')).trim()
    if(targetRefs)rest=quitarEtiqueta(rest,targetRefs)
+   if(cmd==='recibo'&&quoteBot&&!rest)rest=codigoReciboCitado(m)
    const result=await mem.mutex.runExclusive(async()=>{
     const d=await load()
     const key=MUTACIONES.has(cmd)?claveMensaje(m,cmd):''
@@ -702,8 +798,8 @@ case 'cobrar':{
  reply=r?formatearRecibo(r,'',prefix):panel('⏳','HABERES',c?'Todavía no tenés '+(semanal(c)?'horas':'jornadas')+' disponibles para cobrar.\n\n'+proxima(c,now):'No tenés haberes pendientes ni contrato vigente.')
  break
 }
-case 'recibo':reply=consultarRecibo(d,target||me,rest,prefix,Boolean(target&&target!==me));break
-case 'recibos':reply=listarRecibos(d,target||me,rest,prefix,Boolean(target&&target!==me));break
+case 'recibo':reply=consultarRecibo(d,target||(owner?null:me),rest,prefix,Boolean(target&&target!==me));break
+case 'recibos':reply=listarRecibos(d,target||(owner?null:me),rest,prefix,Boolean(target&&target!==me));break
 case 'saldo':reply=owner?panel('🏛️','BANCO CENTRAL',`👑 *CUENTA SOBERANA*\nTitular: ${tag(me)}\n💳 Categoría: OWNER\n\n━━━━━━━━━━━━━━━━\n      *♾️ ILIMITADO*\n━━━━━━━━━━━━━━━━\n\n🟢 Fondos permanentes\n🟢 Emisión monetaria autorizada`):panel('💳','BANCA PERSONAL',`👤 Titular: ${tag(me)}\n\n💰 *SALDO DISPONIBLE*\n${money(u.balance)}\n\n📈 Salarios cobrados: ${money(u.earned)}`);break;
 case 'sueldo':case 'contrato':{
  const now=Date.now(),pendientes=sum(d.contracts.filter(x=>x.worker===me).map(x=>due(x,now)))
@@ -719,8 +815,7 @@ case 'historiallaboral':{
  break
 }
 case 'topricos':{
- const configured=Array.isArray(global.owner)?global.owner:global.owner?[global.owner]:[]
- const protectedIds=unicos(configured.map(x=>Array.isArray(x)?x[0]:x))
+ const protectedIds=ownersConfigurados()
  const known=unicos(protectedIds,ps.filter(p=>intersect(refsParticipante(p),protectedIds)).map(refsParticipante))
  const rows=Object.entries(d.users).filter(([k,x])=>x.balance>0&&!x.owner&&!intersect(x.ids,known)).sort((a,b)=>b[1].balance-a[1].balance||a[0].localeCompare(b[0]))
  const pg=pagina(rest,rows.length,10)
@@ -756,11 +851,11 @@ case 'pagarnomina':case 'pagarsueldo':{
   const r=liquidarTrabajador(d,contratos,worker,me,cmd,now,payroll)
   if(r)recibos.push(r)
  }
- if(cmd==='pagarsueldo'){reply=formatearRecibo(recibos[0],'',prefix);break}
+ if(cmd==='pagarsueldo'){reply=formatearRecibo(recibos[0],'',prefix,true);break}
  const totales=recibos.map(totalesRecibo),horas=sum(totales.map(x=>x.hours)),offset=sum(totales.map(x=>x.offset)),total=sum(totales.map(x=>x.net))
  reply=panel('🏢','LIQUIDACIÓN DE NÓMINA',[
-  'Nómina: *'+payroll+'*','Fecha: '+fechaHora(now),'',
-  ...recibos.slice(0,25).map((r,i)=>tag(r.worker)+' · '+money(totales[i].net)+'\n'+r.id),
+  'Nómina n.º: *'+Number(payroll.slice(3))+'*','Fecha: '+fechaHora(now),'',
+  ...recibos.slice(0,25).map((r,i)=>tag(r.worker)+' · '+money(totales[i].net)+'\nRecibo n.º '+r.seq),
   ...(recibos.length>25?['… '+(recibos.length-25)+' recibos más.']:[]),
   '','Trabajadores liquidados: '+recibos.length,'Horas liquidadas: '+horas,'Adelantos compensados: '+money(offset),
   '','💵 *TOTAL ACREDITADO*','*'+money(total)+'*','','Cada trabajador puede consultar su recibo mediante '+prefix+'recibo.'
@@ -793,8 +888,10 @@ case 'economia':reply=panel('🏛️','INFORME MONETARIO','Saldos registrados: '
 case 'movimientos':case 'auditoria':{
  const list=d.movements.filter(x=>cmd==='auditoria'||x.actor===me||x.target===me).slice().reverse()
  const pg=pagina(rest,list.length)
+ const receiptMap=new Map(d.receipts.map(r=>[r.id,r.seq]))
+ const receiptNo=x=>x.legacyReceiptNumber||receiptMap.get(String(x.receipt||'').toUpperCase())
  reply=panel('📒',cmd==='auditoria'?'AUDITORÍA MONETARIA':'MOVIMIENTOS BANCARIOS',
-  (list.slice(pg.start,pg.end).map(x=>`${ref('OP',x.id)} · ${fecha(x.time)}\n${x.type} · *${money(x.amount)}*\nOrdenante: ${tag(x.actor)}\nDestino: ${tag(x.target)}${x.receipt?'\nRecibo: '+x.receipt:''}`).join('\n\n')||'Sin movimientos registrados.')+pg.foot)
+  (list.slice(pg.start,pg.end).map(x=>`${ref('OP',x.id)} · ${fecha(x.time)}\n${x.type} · *${money(x.amount)}*\nOrdenante: ${tag(x.actor)}\nDestino: ${tag(x.target)}${receiptNo(x)?'\nRecibo n.º '+receiptNo(x):''}`).join('\n\n')||'Sin movimientos registrados.')+pg.foot)
  break
 }
 default:return null

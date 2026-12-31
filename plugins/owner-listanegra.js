@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.6.1 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.7 — ENLACE KICKLID · PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -49,6 +49,8 @@ const GRUPOS_AUTORIZADOS = new Set([
 
 const FILE = path.resolve('./database/blacklist.json')
 const PENDIENTES_FILE = path.resolve('./database/blacklist-pendientes.json')
+const SERVICIO_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-lid.v1')
+const MAX_PENDIENTES_VINCULADOS = 30
 const INGRESOS_FILE = path.resolve('./database/blacklist-ingresos.json')
 const VIDA_INGRESO = 24 * 60 * 60 * 1000
 
@@ -728,6 +730,21 @@ function buscar(db, refs) {
     return {
         a,
         hits
+    }
+}
+
+// Coincidencia exclusivamente con registros activos que YA contienen el LID.
+// Un identificador encontrado solo en el archivo de pendientes nunca es un bloqueo.
+function coincidenciaLidGuardado(db, refs) {
+    if (!valid(refs)) return null
+    try {
+        const found = buscar(db, refs)
+        const lid = found.a.find(j => j.endsWith('@lid'))
+        if (!lid || !found.hits.some(([jid,row]) => rids(jid,row).includes(lid))) return null
+        return found
+    } catch {
+        // Una coincidencia ambigua no es evidencia suficiente.
+        return null
     }
 }
 
@@ -2688,7 +2705,7 @@ function activarEventoIdentidad(conn) {
     mem.listenersIdentidad.set(ev, { instancia: INSTANCIA_IDENTIDAD, listener })
 }
 
-async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = new Map(), parEvento = null) {
+async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = new Map(), parEvento = null, soloLidGuardado = false) {
     if (mem.pendientesIdentidad.get(item.key) !== item) return 'omitido'
     if (!autorizado(item.chat)) { quitarPendiente(item); return 'desautorizado' }
     if (paused()) return 'pendiente'
@@ -2697,7 +2714,12 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
     item.proximo = Date.now() + CONFIG.cooldownPendiente
 
     try {
-        if (!lista(readDB()).length) { quitarPendiente(item); return 'sin_coincidencia' }
+        const dbInicial = readDB()
+        if (!lista(dbInicial).length) {
+            if (soloLidGuardado) return 'omitido'
+            quitarPendiente(item); return 'sin_coincidencia'
+        }
+        if (soloLidGuardado && !coincidenciaLidGuardado(dbInicial,item.refs)) return 'omitido'
         if (!valid(item.refs)) {
             return cambiarPendiente(item, item.refs.length
                 ? 'Identificadores contradictorios; requiere un análisis global nuevo.'
@@ -2721,7 +2743,11 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
                 return cambiarPendiente(item, 'Nueva señal PN/LID recibida; falta confirmación explícita en el grupo.')
             }
         }
-        let refs = await resolver(conn, item.refs, true)
+        // Antes de iniciar consultas, usar las equivalencias vigentes del
+        // propio blacklist.json. También ayuda en el comando .pendientes.
+        const local = buscar(readDB(), item.refs)
+        if (soloLidGuardado && !coincidenciaLidGuardado(readDB(),item.refs)) return 'omitido'
+        let refs = await resolver(conn, local.hits.length ? local.a : item.refs, true)
         let p = persona(meta, refs)
         if (!p) {
             if (meta.participants.every(member => valid(pids(member)) && comparable(refs, pids(member)))) {
@@ -2735,6 +2761,7 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
         if (!valid(refs)) return cambiarPendiente(item, 'Identidad contradictoria.')
         const data = readDB()
         let found = buscar(data, refs)
+        if (soloLidGuardado && !coincidenciaLidGuardado(data,refs)) return 'omitido'
         if (!found.hits.length) {
             for (const [jid, entry] of lista(data)) {
                 const base = rids(jid, entry)
@@ -2851,20 +2878,40 @@ function detallePendientes() {
         (mem.pendientesSaturados ? '\n⚠️ Hay identidades adicionales por revisar. Repetí .analizar más tarde.' : '')
 }
 
-async function diagnosticarPendientes(conn, origen) {
-    const items = [...mem.pendientesIdentidad.values()]
+async function diagnosticarPendientes(conn, origen, soloLidGuardado = false) {
+    const todos = [...mem.pendientesIdentidad.values()]
+    const db = soloLidGuardado ? readDB() : null
+    const items = soloLidGuardado
+        ? todos.filter(p => autorizado(p.chat) && coincidenciaLidGuardado(db,p.refs))
+        : todos
     const metadatos = new Map()
     const bloqueados = new Map()
     let revisados = 0, resueltos = 0, expulsados = 0, protegidos = 0
-    for (const item of items) {
+    for (const item of soloLidGuardado ? items.slice(0,MAX_PENDIENTES_VINCULADOS) : items) {
         if (paused()) break
-        const estado = await revisarPendiente(conn, item, metadatos, bloqueados)
+        const estado = await revisarPendiente(conn, item, metadatos, bloqueados, null, soloLidGuardado)
         revisados++
         if (!['pendiente','omitido'].includes(estado)) resueltos++
         if (estado === 'expulsado') expulsados++
         if (estado === 'protegido') protegidos++
     }
     if (!mem.pendientesIdentidad.size) mem.pendientesSaturados = false
+
+    if (soloLidGuardado) {
+        const restantes=mem.pendientesIdentidad.size
+        await enviar(conn, origen, panel('🪪 *Pendientes de BLACKLIST*', [
+            '🔗 Coincidencias con LID guardado: '+items.length,
+            '🔄 Revisadas: '+revisados+'/'+items.length,
+            '✅ Resueltas: '+resueltos,
+            '🚫 Expulsiones: '+expulsados,
+            ...(protegidos?['🛡️ Protegidos: '+protegidos]:[]),
+            '⏳ Identidades aún pendientes: '+restantes,
+            ...(items.length>MAX_PENDIENTES_VINCULADOS?['','Se revisan hasta '+MAX_PENDIENTES_VINCULADOS+' coincidencias por comando. Repetí .analizar2 para continuar.']:[]),
+            ...(restantes?['','Las identidades no confirmadas se mantienen pendientes.']:[]),
+            ...(paused()?['','⏸️ Consultas temporalmente pausadas.']:[])
+        ].join('\n')))
+        return
+    }
 
     await enviar(conn, origen, panel('🪪 *Identidades por verificar*',
         [
@@ -2877,6 +2924,28 @@ async function diagnosticarPendientes(conn, origen) {
             ...(mem.pendientesIdentidad.size ? ['', '🛡️ La protección automática sigue activa.'] : []),
             ...(paused() ? ['', '⏳ Consultas pausadas temporalmente.'] : [])
         ].join('\n')))
+}
+
+// Acceso privado entre plugins. No inicia análisis global ni procesa LID
+// que solo figuran en el fichero de diagnóstico. Se ejecuta en la misma cola.
+async function solicitarPendientesLid(m,{conn,isROwner}={}) {
+    if (!conn || !m?.isGroup || !grupo(m.chat) || isROwner!==true) return {estado:'denegado'}
+    activarEventos(conn)
+    try {
+        if (paused()) return {estado:'pausa'}
+        if (mem.diagnosticoPendiente) return {estado:'ocupado'}
+        const db=readDB()
+        const items=[...mem.pendientesIdentidad.values()]
+        const coincidencias=items.filter(p=>autorizado(p.chat)&&coincidenciaLidGuardado(db,p.refs)).length
+        if (!coincidencias) return {estado:'sin_coincidencias',pendientes:items.length}
+        mem.diagnosticoPendiente={conn,chat:m.chat,soloLidGuardado:true}
+        iniciarProcesador()
+        return {estado:'en_cola',coincidencias,pendientes:items.length}
+    } catch(e) {
+        if(rate(e))pause()
+        console.warn('[BLACKLIST PENDIENTES LID]',e.message)
+        return {estado:'error'}
+    }
 }
 
 async function solicitarPendientes(conn, m) {
@@ -2943,7 +3012,7 @@ function iniciarProcesador() {
                 }
                 if (mem.diagnosticoPendiente) {
                     const tarea = mem.diagnosticoPendiente
-                    try { await diagnosticarPendientes(tarea.conn, tarea.chat) }
+                    try { await diagnosticarPendientes(tarea.conn, tarea.chat, tarea.soloLidGuardado===true) }
                     catch (error) {
                         if (rate(error)) pause()
                         console.warn('[BLACKLIST DIAGNÓSTICO]', error.message)
@@ -4444,6 +4513,7 @@ handler.help = [
     'pendientes'
 ]
 
+handler[SERVICIO_PENDIENTES] = solicitarPendientesLid
 handler.tags = ['owner']
 handler.group = true
 

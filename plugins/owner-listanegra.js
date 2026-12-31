@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.9 — ENLACE KICKLID · PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — BLACKLIST V7.0 — ENLACE KICKLID · PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -50,6 +50,7 @@ const GRUPOS_AUTORIZADOS = new Set([
 const FILE = path.resolve('./database/blacklist.json')
 const PENDIENTES_FILE = path.resolve('./database/blacklist-pendientes.json')
 const SERVICIO_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-lid.v1')
+const SERVICIO_LS_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-ls.v1')
 const MAX_PENDIENTES_VINCULADOS = 30
 const INGRESOS_FILE = path.resolve('./database/blacklist-ingresos.json')
 const VIDA_INGRESO = 24 * 60 * 60 * 1000
@@ -1803,7 +1804,8 @@ async function kickUser(
     avisar = true,
     confirmados = null,
     avisoCorto = false,
-    reintento = false
+    reintento = false,
+    opciones = null
 ) {
     if (!autorizado(chat) || paused()) {
         return 'omitido'
@@ -1813,64 +1815,45 @@ async function kickUser(
         // Comprobar que el usuario siga
         // bloqueado antes de consultar.
 
-        if (!buscar(readDB(), refs).hits.length) {
-            return 'liberado'
-        }
-
-        meta = meta || await metadata(
-            conn,
-            chat
-        )
-
-        const resolved = await resolver(
-            conn,
-            refs,
-            reintento
-        )
-
-        const p = persona(meta, resolved)
+        const actualInicial=readDB()
+        const bloqueo=buscar(actualInicial,refs)
+        if (!bloqueo.hits.length) return 'liberado'
+        // Para .analizar2, un LID guardado como bloqueo activo es un
+        // identificador completo por sí mismo. No exigir resolver su
+        // número si el participante del grupo coincide exactamente.
+        const guardado=opciones?.lidDirecto
+            ? coincidenciaLidGuardado(actualInicial,refs) : null
+        const lid=guardado?.a.find(j=>j.endsWith('@lid'))
+        meta = meta || await metadata(conn,chat)
+        const exactos=lid?meta.participants.filter(p=>pids(p).includes(lid)):[]
+        if(exactos.length>1)throw Error('Identidad contradictoria')
+        const directo=exactos.length===1
+        const resolved=directo
+            ? ids(bloqueo.a,pids(exactos[0]))
+            : await resolver(conn,refs,reintento)
+        if(!valid(resolved))throw Error('Identidad contradictoria')
+        const p=persona(meta,resolved)
 
         if (!p) {
-            // No afirmar que salió si cambió el modo de identificación.
             return meta.participants.every(member =>
                 valid(pids(member)) && comparable(resolved, pids(member))
             ) ? 'ausente' : 'sin_resolver'
         }
+        const a=directo?ids(resolved,pids(p)):await resolver(conn,ids(resolved,pids(p)),reintento)
+        if(!valid(a))throw Error('Identidad contradictoria')
 
-        const a = await resolver(
-            conn,
-            ids(resolved, pids(p)),
-            reintento
-        )
-
-        if (
-            await protegido(
-                conn,
-                meta,
-                p,
-                a,
-                reintento
-            )
-        ) {
-            return 'protegido'
-        }
-
-        const botRefs = await resolver(
-            conn,
-            refsBot(conn),
-            reintento
-        )
-
-        const bot = persona(meta, botRefs)
-
-        if (
-            !['admin', 'superadmin', 'creator']
-                .includes(bot?.admin) &&
-            bot?.admin !== true &&
-            bot?.isAdmin !== true &&
-            bot?.isSuperAdmin !== true
-        ) {
-            return 'sin_admin'
+        // En revisión vinculada, usar el mismo verificador de .ls.
+        // Conserva todas las cuentas protegidas aunque el PN del objetivo
+        // no esté disponible. En el resto de comandos no cambia nada.
+        if(typeof opciones?.verificarProteccion==='function'){
+            const permiso=await opciones.verificarProteccion(meta,p,a)
+            if(permiso!=='permitido')return ['protegido','sin_admin','sin_resolver'].includes(permiso)?permiso:'sin_resolver'
+        }else{
+            if(await protegido(conn,meta,p,a,reintento))return 'protegido'
+            const botRefs=await resolver(conn,refsBot(conn),reintento)
+            const bot=persona(meta,botRefs)
+            if(!['admin','superadmin','creator'].includes(bot?.admin)&&
+                bot?.admin!==true&&bot?.isAdmin!==true&&bot?.isSuperAdmin!==true)return 'sin_admin'
         }
 
         const registro =
@@ -1886,7 +1869,9 @@ async function kickUser(
             return 'fallo'
         }
 
-        await guardarAliases(a)
+        // En modo directo no volver a agregar un alias que pudo ser
+        // retirado del bloqueo durante la operación.
+        if(!directo)await guardarAliases(a)
 
         // Verificación final justo antes
         // de solicitar la expulsión.
@@ -1894,8 +1879,10 @@ async function kickUser(
         let motivoConfirmado = motivo(registro[1].reason)
         const result = await api(async () => {
             const decision = await transaccion(() => {
-                const actual = buscar(readDB(), a).hits[0]
-                if (!autorizado(chat) || !actual) return { liberado: true }
+                const vigente=readDB()
+                const actual=buscar(vigente,a).hits[0]
+                if (!autorizado(chat) || !actual ||
+                    (directo&&!coincidenciaLidGuardado(vigente,[lid]))) return { liberado: true }
                 motivoConfirmado = motivo(actual[1].reason)
 
                 // Iniciar la solicitud mientras se verifica el registro.
@@ -1913,11 +1900,13 @@ async function kickUser(
             return 'liberado'
         }
 
-        const status = Array.isArray(result)
-            ? result[0]?.status
-            : result?.status
+        const fila=Array.isArray(result)
+            ? result.find(x=>same(ids(x?.jid,x?.id,x?.participant),ids(user,a)))||
+              (result.length===1&&!ids(result[0]?.jid,result[0]?.id,result[0]?.participant).length?result[0]:null)
+            : (!ids(result?.jid,result?.id,result?.participant).length||same(ids(result?.jid,result?.id,result?.participant),ids(user,a))?result:null)
+        const status=fila?.status
 
-        if (rate(status)) {
+        if (rate(status)||(Array.isArray(result)&&result.some(x=>rate(x?.status)))) {
             pause()
 
             return 'fallo'
@@ -1965,7 +1954,7 @@ async function kickUser(
             error.message
         )
 
-        if (/identidad.*(sin resolver|ambigua|contradictoria)|mapeo.*contradictorio/i.test(error.message)) {
+        if (error?.code==='VINCULO_PNLID'||/identidad.*(sin resolver|ambigua|contradictoria)|mapeo.*contradictorio/i.test(error.message)) {
             return 'sin_resolver'
         }
         return 'fallo'
@@ -2710,7 +2699,7 @@ function activarEventoIdentidad(conn) {
     mem.listenersIdentidad.set(ev, { instancia: INSTANCIA_IDENTIDAD, listener })
 }
 
-async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = new Map(), parEvento = null, soloLidGuardado = false) {
+async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = new Map(), parEvento = null, soloLidGuardado = false, opciones = null) {
     if (mem.pendientesIdentidad.get(item.key) !== item) return 'omitido'
     if (!autorizado(item.chat)) { quitarPendiente(item); return 'desautorizado' }
     if (paused()) return 'pendiente'
@@ -2747,6 +2736,20 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
             if (corroborados.length !== 1) {
                 return cambiarPendiente(item, 'Nueva señal PN/LID recibida; falta confirmación explícita en el grupo.')
             }
+        }
+        // No iniciar una consulta de número si el LID pendiente ya está
+        // guardado como bloqueo activo. La acción vuelve a consultar el
+        // grupo, verifica presencia exacta y aplica la protección de .ls.
+        const directo=opciones?.lidDirecto&&coincidenciaLidGuardado(readDB(),item.refs)
+        if(directo&&directo.a.some(j=>j.endsWith('@lid')&&item.refs.includes(j))){
+            const estado=await kickUser(conn,item.chat,directo.a,null,true,null,true,true,opciones)
+            if(['expulsado','protegido','liberado','ausente'].includes(estado)){
+                quitarPendiente(item)
+                return estado
+            }
+            if(estado==='sin_admin')return cambiarPendiente(item,'Coincidencia confirmada, pero el bot no tiene permisos de administrador.')
+            if(estado==='sin_resolver')return cambiarPendiente(item,'No se pudo confirmar la identidad o descartar una cuenta protegida.')
+            return cambiarPendiente(item,'No se pudo completar la acción; se verificará nuevamente.')
         }
         // Antes de iniciar consultas, usar las equivalencias vigentes del
         // propio blacklist.json. También ayuda en el comando .pendientes.
@@ -2800,7 +2803,7 @@ async function revisarPendiente(conn, item, metadatos = new Map(), bloqueados = 
         }
 
         // La expulsión usa datos frescos, revisa protección y confirma que el bloqueo sigue vigente.
-        const estado = await kickUser(conn, item.chat, found.a, null, true, null, true, true)
+        const estado = await kickUser(conn, item.chat, found.a, null, true, null, true, true, opciones)
         if (['expulsado', 'protegido', 'liberado', 'ausente'].includes(estado)) {
             quitarPendiente(item)
             return estado
@@ -2937,6 +2940,7 @@ async function diagnosticarPendientes(conn, origen, soloLidGuardado = false) {
 async function revisarLidsEnGrupos(conn, origen, revision) {
     const grupos=gruposAutorizados()
     const metas=revision.metas
+    const opciones={lidDirecto:true,verificarProteccion:revision.verificarProteccion}
     const detalles=grupos.map(chat=>({
         chat,meta:metas.get(chat),candidatos:0,expulsados:0,pendientes:0,ambiguos:0,
         diag:0,diagRevisados:0,diagResueltos:0
@@ -2950,8 +2954,9 @@ async function revisarLidsEnGrupos(conn, origen, revision) {
     // autorizados. No escribir aliases de personas ajenas a la lista.
     for(const d of detalles) if(accesible(d)) await aprenderMetadata(d.meta,false)
     const inicial=readDB()
+    const excluidos=revision.excluirPendientesLids instanceof Set?revision.excluirPendientesLids:new Set()
     const pendientes=[...mem.pendientesIdentidad.values()].filter(item=>
-        autorizado(item.chat)&&lidsInforme(item.refs).length)
+        autorizado(item.chat)&&lidsInforme(item.refs).length&&!item.refs.some(j=>excluidos.has(j)))
     diagLeidos=pendientes.length
     for(const item of pendientes){
         const d=porChat.get(item.chat)
@@ -3017,7 +3022,7 @@ async function revisarLidsEnGrupos(conn, origen, revision) {
         anotar(item.chat,refs)
         // Usar el diagnóstico normal (incluye reintentos de mapeo,
         // metadatos frescos y búsqueda de PN bloqueados).
-        const estado=await revisarPendiente(conn,item,frescos,negativas,null,false)
+        const estado=await revisarPendiente(conn,item,frescos,negativas,null,false,opciones)
         // Si la revisión descubrió un par oficial, kickUser pudo guardarlo.
         // Recordar solo la relación coherente y actual para evitar duplicados.
         try{
@@ -3068,7 +3073,7 @@ async function revisarLidsEnGrupos(conn, origen, revision) {
         directos++
         anotar(d.chat,refs)
         if(!autorizado(d.chat)||!coincidenciaLidGuardado(readDB(),refs))continue
-        const estado=await kickUser(conn,d.chat,refs,null,true,null,true,true)
+        const estado=await kickUser(conn,d.chat,refs,null,true,null,true,true,opciones)
         if(['expulsado','protegido','liberado','ausente'].includes(estado)){
             resueltos++
             if(estado==='expulsado'){expulsados++;d.expulsados++}
@@ -3124,6 +3129,39 @@ async function revisarLidsEnGrupos(conn, origen, revision) {
     else await enviar(conn,origen,panel('🪪 *Revisión BLACKLIST · LID pendientes*',body))
 }
 
+// Consulta de solo lectura para .analizar2 manual (root owner).
+// La decisión de convertir LID pendientes en bloqueos corresponde al
+// comando manual KICKLID; no modifica ni inventa bloqueos en blacklist.json.
+function pendientesParaLS(m,{conn,isROwner,accion='leer',lid,chat,resultado}={}){
+    if(!conn||!m?.isGroup||!grupo(m.chat)||isROwner!==true)return {estado:'denegado'}
+    if(accion==='leer'){
+        if(paused())return {estado:'pausa'}
+        cargarPendientesDisco()
+        const lids=new Set()
+        let omitidos=0
+        for(const item of mem.pendientesIdentidad.values()){
+            if(!autorizado(item.chat))continue
+            const refs=ids(item.refs)
+            const ls=lidsInforme(refs)
+            if(!valid(refs)||ls.length!==1){if(ls.length)omitidos++;continue}
+            lids.add(ls[0])
+        }
+        return {estado:'ok',lids:[...lids],omitidos}
+    }
+    if(accion==='resolver'&&autorizado(chat)&&typeof lid==='string'&&
+        /^\d+@lid$/.test(lid)&&['expulsado','ausente'].includes(resultado)){
+        let limpiados=0
+        for(const item of [...mem.pendientesIdentidad.values()]){
+            // No borrar entradas de otro grupo ni registros contradictorios.
+            if(item.chat!==chat||!valid(item.refs)||!item.refs.includes(lid))continue
+            quitarPendiente(item)
+            limpiados++
+        }
+        return {estado:'ok',limpiados}
+    }
+    return {estado:'omitido'}
+}
+
 // Acceso privado entre plugins. Nunca procesa como bloqueo un LID que solo
 // figure en el fichero de diagnóstico. Se ejecuta en la misma cola.
 
@@ -3138,7 +3176,7 @@ async function solicitarPendientesLid(m,{conn,isROwner,revision=null}={}) {
             // original continúa disponible para la versión anterior.
             const metas=new Map([...revision.metas].filter(([chat,meta])=>
                 autorizado(chat)&&Array.isArray(meta?.participants)&&(!meta.id||meta.id===chat)))
-            mem.diagnosticoPendiente={conn,chat:m.chat,revisionLids:{metas}}
+            mem.diagnosticoPendiente={conn,chat:m.chat,revisionLids:{metas,verificarProteccion:typeof revision.verificarProteccion==='function'?revision.verificarProteccion:null,excluirPendientesLids:revision.excluirPendientesLids instanceof Set?new Set(revision.excluirPendientesLids):new Set()}}
             iniciarProcesador()
             return {estado:'en_cola'}
         }
@@ -4725,6 +4763,7 @@ handler.help = [
 ]
 
 handler[SERVICIO_PENDIENTES] = solicitarPendientesLid
+handler[SERVICIO_LS_PENDIENTES] = pendientesParaLS
 handler.tags = ['owner']
 handler.group = true
 

@@ -1,12 +1,12 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.8 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — KICKLID V3.9 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
-// Solo se analizan los bloqueos activos en sus grupos guardados.
+// Manual: todos los grupos configurados y grupos con bloqueos activos; entrada: solo el grupo de ingreso.
 // Base independiente: database/kicklids.json
 // Lee pares PN/LID activos de database/blacklist.json, sin copiar bloqueos.
-// .analizar2 delega la revisión de coincidencias pendientes a BLACKLIST.
+// .analizar2 delega la revisión de LID guardados y pendientes a BLACKLIST.
 // Sincronización de identidades de BLACKLIST · bloqueos independientes
 
 import fs from 'node:fs'
@@ -45,7 +45,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.8]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.9]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -187,14 +187,14 @@ async function aprenderBlacklist(cache) {
 // El propio BLACKLIST valida sus registros vigentes, gestiona los avisos,
 // la cola y el borrado de pendientes confirmados. No hacemos otra expulsión
 // solo porque un LID figure en blacklist-pendientes.json.
-async function revisarPendientesBlacklist(conn, m, isROwner) {
+async function revisarPendientesBlacklist(conn, m, isROwner, informe) {
   if (paused()) return
   const servicios = [...new Set(Object.values(global.plugins || {}).filter(p =>
     typeof p === 'function' && !p.disabled && typeof p[SERVICIO_PENDIENTES] === 'function'))]
   if (servicios.length !== 1) {
     return enviar(conn,m.chat,'ℹ️ Para revisar los pendientes de BLACKLIST, instalá la versión vinculada de lista negra.')
   }
-  const r = await servicios[0][SERVICIO_PENDIENTES](m, { conn, isROwner })
+  const r = await servicios[0][SERVICIO_PENDIENTES](m, { conn, isROwner, revision: informe })
   if (!r || r.estado === 'denegado' || r.estado === 'en_cola') return
   if (r.estado === 'ocupado') return enviar(conn,m.chat,'⏳ BLACKLIST ya está revisando identidades pendientes.')
   if (r.estado === 'pausa') return
@@ -911,8 +911,14 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
     if(!porGrupo.has(g))porGrupo.set(g,[])
     porGrupo.get(g).push(r)
   }
-  // Solo revisar grupos con bloqueos registrados; .kc puede ser un grupo fuera de GRUPOS.
-  const grupos=[...new Set([...GRUPOS.filter(g=>porGrupo.has(g)),...porGrupo.keys()])]
+  // Manual: incluir todos los grupos configurados, aunque todavía no haya
+  // bloqueos KICKLID. .kc conserva su alcance local fuera de esta lista.
+  // La entrada automática conserva estrictamente el alcance de un grupo.
+  const extras=Object.keys(global.db?.data?.chats||{}).filter(g=>
+    isGroup(g)&&global.db.data.chats[g]?.blacklistGlobal===true)
+  const grupos=automatico
+    ? [...porGrupo.keys()]
+    : [...new Set([...GRUPOS,...extras,...porGrupo.keys()])].filter(isGroup)
   const stats={revisados:0,verificados:0,coincidencias:0,expulsado:0,ausente:0,sinadmin:0,
     protegido:0,noverificado:0,error:0,pendientes:0,avisosAceptados:0,avisosFallidos:0,
     paresBlacklist:origenBlacklist.pares}
@@ -923,13 +929,13 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
   const metas=new Map()
   const detalle=grupos.map(id=>({
     id,name:id,consultado:false,intentado:false,admin:'sin verificar',
-    total:porGrupo.get(id).length,revisados:0,coincidencias:0,
+    total:(porGrupo.get(id)||[]).length,participantes:0,revisados:0,coincidencias:0,
     expulsado:0,protegido:0,ausente:0,sinadmin:0,noverificado:0,error:0,pendientes:0
   }))
   if(!automatico){
     await reaccionar(conn,m,'🔎')
     await enviar(conn,m.chat,panel('🛡️ *Revisión KICKLID iniciada*',
-      '🔍 Comprobando los bloqueos activos de '+grupos.length+(grupos.length===1?' grupo.':' grupos.')))
+      '🔍 Revisando '+grupos.length+(grupos.length===1?' grupo configurado.':' grupos configurados.')))
   }
   // Una lectura inicial por grupo. Aprender equivalencias verificadas antes de analizar.
   for(const d of detalle){
@@ -937,10 +943,11 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
     const g=d.id
     d.intentado=true
     try{
-      const meta=automatico&&g===soloGrupo&&metadataInicial?metadataInicial:await api(()=>conn.groupMetadata(g))
+      const meta=automatico&&g===soloGrupo&&metadataInicial?metadataInicial:await api(()=>lecturaLimitada(()=>conn.groupMetadata(g)))
       aprenderGrupo(cache,meta)
       metas.set(g,meta)
       d.consultado=true
+      d.participantes=meta.participants.length
       d.name=String(meta.subject||g).replace(/[\x00-\x1f*_~`]/g,' ').slice(0,80)
       stats.revisados++
       try {
@@ -955,7 +962,7 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
     }
   }
   for(const d of detalle){
-    const g=d.id,meta=metas.get(g),targets=porGrupo.get(g),confirmados=[]
+    const g=d.id,meta=metas.get(g),targets=porGrupo.get(g)||[],confirmados=[]
     if(!meta||paused()){d.pendientes=targets.length;stats.pendientes+=targets.length;continue}
     for(const r of targets){
       if(paused()){stats.pendientes++;d.pendientes++;continue}
@@ -984,7 +991,7 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
     }
   }
   stats.verificados=detalle.filter(d=>d.consultado&&d.admin==='sí'&&!d.noverificado&&!d.sinadmin&&!d.error&&!d.pendientes).length
-  const informe={stats,detalle,total:grupos.length}
+  const informe={stats,detalle,total:grupos.length,grupos,metas}
   if(automatico)return informe
   if(paused()){
     log('Análisis parcial por límite de WhatsApp:',stats)
@@ -1020,7 +1027,8 @@ function formatoAnalisis(stats,total,detalle){
         '`'+d.id+'`']
       if(!d.consultado)lineas.push(d.intentado?'No se pudo consultar el grupo.':'Sin revisar.')
       else {
-        lineas.push('🔒 Bloqueos revisados: '+d.revisados+'/'+d.total,
+        lineas.push('👥 Participantes: '+d.participantes,
+          d.total?'🔒 Bloqueos revisados: '+d.revisados+'/'+d.total:'🔒 Sin bloqueos propios de KICKLID',
           '🔍 Coincidencias: '+d.coincidencias+' · 🚫 Expulsiones: '+d.expulsado)
         if(d.admin!=='sí')lineas.push(d.admin==='no'?'⚠️ Sin administración.':'⚠️ Permisos por verificar.')
         if(d.noverificado)lineas.push('🪪 Identidades por verificar: '+d.noverificado)
@@ -1070,8 +1078,8 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 
     if (cmd === 'analizar2') {
       if (input) return await enviar(conn,m.chat,'💡 Usá *.analizar2* sin argumentos.')
-      await analizar2(conn,m,db,{cache,estado,protegidos,bot})
-      await revisarPendientesBlacklist(conn,m,isROwner)
+      const informe=await analizar2(conn,m,db,{cache,estado,protegidos,bot})
+      await revisarPendientesBlacklist(conn,m,isROwner,informe)
       return
     }
 
@@ -1489,7 +1497,7 @@ function cargarDiario(conn){
         creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
     }
     ingresoBot.diarioTextoV37=raw
-    console.log('[KICKLID V3.8] Diario de ingresos recuperado.')
+    console.log('[KICKLID V3.9] Diario de ingresos recuperado.')
   }catch(e){
     if(e.code!=='ENOENT'){
       if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
@@ -1842,6 +1850,6 @@ ingresoBot.timerConexion=setInterval(()=>{
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V3.8] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V3.9] Revisión inicial por ingreso real preparada.')
 
 export default handler

@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V7.1 — ENLACE KICKLID · PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — BLACKLIST V8.0 — ENLACE KICKLID · PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -23,6 +23,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max'
 import { Mutex } from 'async-mutex'
+import PQueue from 'p-queue'
+import { LRUCache } from 'lru-cache'
+import pino from 'pino'
+import { z } from 'zod'
 import writeFileAtomic from 'write-file-atomic'
 import * as baileys from '@whiskeysockets/baileys'
 import { randomBytes } from 'node:crypto'
@@ -108,6 +112,115 @@ if (!globalThis[KEY]) {
 }
 
 const mem = globalThis[KEY]
+// Motor compartido: una sola cola de red, cachés acotadas por conexión y
+// mutex de escritura. Los dos módulos pueden seguir cargándose por separado.
+const MOTOR_KEY = Symbol.for('whatsapp-bot.moderacion.unified.v1')
+const motor = globalThis[MOTOR_KEY] || (globalThis[MOTOR_KEY] = {
+    cola: new PQueue({ concurrency: 1 }),
+    escritura: new Mutex(),
+    ultima: 0,
+    conexiones: new WeakMap()
+})
+function estadoMotor(conn) {
+    let e = motor.conexiones.get(conn)
+    if (!e) {
+        e = { metas: new LRUCache({max: 150, ttl: 10000}),
+            eliminados: new LRUCache({max: 1500, ttl: 15000}),
+            mapeos: new LRUCache({max: 4000, ttl: 120000}),
+            versiones: new LRUCache({max: 300, ttl: 120000}),
+            pendientes: new Map(), reingresos: new LRUCache({max:300,ttl:120000}), cambios: 0 }
+        motor.conexiones.set(conn,e)
+    }
+    return e
+}
+function invalidarMotor(conn, chat, reingreso=false) {
+    const e=estadoMotor(conn)
+    e.metas.delete(chat)
+    e.pendientes.delete(chat)
+    e.versiones.set(chat,++e.cambios)
+    if(reingreso){
+        e.reingresos.set(chat,e.cambios)
+        for(const key of [...e.eliminados.keys()])if(key.startsWith(chat+'|'))e.eliminados.delete(key)
+    }
+}
+function resetMotor(conn) {
+    if(conn) motor.conexiones.delete(conn)
+}
+async function metaMotor(conn,chat,fresco=false) {
+    const e=estadoMotor(conn)
+    if(!fresco){
+        const c=e.metas.get(chat)
+        if(c)return structuredClone(c)
+        const enCurso=e.pendientes.get(chat)
+        if(enCurso)return structuredClone(await enCurso)
+    }
+    const tarea=api(async()=>{
+        const version=e.versiones.get(chat)||0
+        const meta=await lecturaMetaMotor(conn,chat)
+        if(!Array.isArray(meta?.participants))throw Error('Participantes no disponibles')
+        if((e.versiones.get(chat)||0)===version)e.metas.set(chat,structuredClone(meta))
+        else if(fresco)throw Error('Participantes cambiaron durante la consulta')
+        return meta
+    },fresco?5:0)
+    e.pendientes.set(chat,tarea)
+    try{return structuredClone(await tarea)}
+    finally{if(e.pendientes.get(chat)===tarea)e.pendientes.delete(chat)}
+}
+async function lecturaMetaMotor(conn,chat){
+    let timer
+    try{return await Promise.race([
+        Promise.resolve().then(()=>conn.groupMetadata(chat)),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Tiempo de espera metadata')),10000)})
+    ])}finally{clearTimeout(timer)}
+}
+async function consultarMapaMotor(conn,jid,method,ms=1500,fresco=false){
+    const e=estadoMotor(conn),key=method+'|'+jid
+    if(!fresco&&e.mapeos.has(key))return e.mapeos.get(key)
+    const mapa=conn.signalRepository?.lidMapping
+    if(typeof mapa?.[method]!=='function')return null
+    let timer
+    try{
+        const v=await Promise.race([
+            Promise.resolve().then(()=>mapa[method](jid)),
+            new Promise(r=>{timer=setTimeout(()=>r(null),ms)})
+        ])
+        // Solo almacenar respuestas directas del repositorio de Baileys.
+        // El consumidor valida dominio y contradicciones.
+        if(typeof v==='string'&&v)e.mapeos.set(key,v)
+        return v
+    }finally{clearTimeout(timer)}
+}
+function clavesRemocion(chat,refs){
+    return ids(refs).map(j=>chat+'|'+j)
+}
+function remocionReciente(conn,chat,refs){
+    const e=estadoMotor(conn)
+    return clavesRemocion(chat,refs).some(j=>e.eliminados.has(j))
+}
+function registrarRemocion(conn,chat,refs,entrada){
+    invalidarMotor(conn,chat)
+    const e=estadoMotor(conn)
+    if(entrada!==(e.reingresos.get(chat)||0))return
+    for(const key of clavesRemocion(chat,refs))e.eliminados.set(key,true)
+}
+function respuestaRemocion200(result,refs){
+    const rows=Array.isArray(result)?result:[result]
+    return rows.length===1&&Number(rows[0]?.status)===200&&
+        (!ids(rows[0]?.jid,rows[0]?.id,rows[0]?.participant).length||
+          same(ids(rows[0]?.jid,rows[0]?.id,rows[0]?.participant),ids(refs)))
+}
+async function rotarCopias(file,validar){
+    // No recuperar automáticamente copias antiguas: podrían contener
+    // bloqueos que ya fueron liberados. Solo historial de recuperación.
+    for(const [desde,hasta] of [['.bak.2','.bak.3'],['.bak','.bak.2']]){
+        let raw
+        try{raw=await fs.promises.readFile(file+desde,'utf8')}
+        catch(e){if(e.code==='ENOENT')continue;throw e}
+        try{validar(raw)}catch{continue}
+        await writeFileAtomic(file+hasta,raw,{mode:0o600,fsync:true})
+    }
+}
+
 
 // Un mismo mutex sobrevive a la recarga del plugin. Las operaciones
 // de red nunca se esperan dentro del bloqueo de la base.
@@ -485,11 +598,7 @@ async function resolver(conn, refs, reintento = false) {
     if (typeof method !== 'function') return base
 
     try {
-        const result = await timeout(
-            () => method.call(mapping, jid),
-            reintento ? CONFIG.timeoutLidReintento : CONFIG.timeoutLid,
-            null
-        )
+        const result = await consultarMapaMotor(conn,jid,esLid?'getPNForLID':'getLIDForPN',reintento?CONFIG.timeoutLidReintento:CONFIG.timeoutLid,reintento)
         const normalized = normalize(result, domain)
         if (normalized && normalized.endsWith('@' + domain)) {
             recordarPar(jid, normalized)
@@ -666,6 +775,9 @@ function readDB() {
 }
 
 async function saveDB(data) {
+    return motor.escritura.runExclusive(()=>guardarDBInterno(data))
+}
+async function guardarDBInterno(data) {
     if (!dbSnapshots.has(data)) throw Error('Transacción sin snapshot')
     const anterior = dbSnapshots.get(data)
     const nuevo = JSON.stringify(data, null, 2)
@@ -679,6 +791,7 @@ async function saveDB(data) {
     if (await leerActual() !== anterior) throw Error('La base cambió durante la operación')
     if (anterior !== null) {
         validarDB(anterior)
+        await rotarCopias(FILE,validarDB)
         await writeFileAtomic(FILE + '.bak', anterior, { encoding: 'utf8', mode: 0o600, fsync: true })
     }
     if (await leerActual() !== anterior) throw Error('La base cambió antes del guardado')
@@ -707,38 +820,37 @@ function rids(jid, data) {
 // 🔎 BUSCAR REGISTRO LOCAL
 // ============================================================
 
-function buscar(db, refs) {
-    let a = ids(refs)
-
-    const hits = []
-
-    for (let changed = true; changed;) {
-        changed = false
-
-        for (const [jid, data] of lista(db)) {
-            if (
-                hits.some(([key]) => key === jid) ||
-                !same(a, rids(jid, data))
-            ) {
-                continue
+const indicesBL=new WeakMap()
+function indiceBL(db){
+    let index=indicesBL.get(db)
+    if(!index){
+        const aliases=new Map(),orden=new Map()
+        for(const [jid,row] of lista(db)){
+            const refs=rids(jid,row)
+            const entrada={jid,row,refs}
+            orden.set(jid,orden.size)
+            for(const id of refs){
+                if(!aliases.has(id))aliases.set(id,[])
+                aliases.get(id).push(entrada)
             }
-
-            a = ids(a, rids(jid, data))
-
-            hits.push([jid, data])
-
-            changed = true
+        }
+        index={aliases,orden}
+        indicesBL.set(db,index)
+    }
+    return index
+}
+function buscar(db,refs){
+    const a=new Set(ids(refs)),hits=new Map(),index=indiceBL(db)
+    if(!valid([...a]))throw Error('Identidad ambigua')
+    for(const id of a){
+        for(const entrada of index.aliases.get(id)||[]){
+            if(hits.has(entrada.jid))continue
+            hits.set(entrada.jid,entrada.row)
+            for(const ref of entrada.refs)a.add(ref)
+            if(!valid([...a]))throw Error('Identidad ambigua')
         }
     }
-
-    if (!valid(a)) {
-        throw Error('Identidad ambigua')
-    }
-
-    return {
-        a,
-        hits
-    }
+    return {a:[...a],hits:[...hits.entries()].sort((x,y)=>index.orden.get(x[0])-index.orden.get(y[0]))}
 }
 
 // Coincidencia exclusivamente con registros activos que YA contienen el LID.
@@ -767,6 +879,7 @@ function combinarAliases(db, refs) {
     if (found.hits.length === 1 && Array.isArray(registro.aliases) &&
         registro.aliases.length === found.a.length && found.a.every(j => registro.aliases.includes(j))) return false
 
+    indicesBL.delete(db)
     db[key] = { ...registro, aliases: found.a }
     for (const [other] of found.hits) {
         if (other !== key) db[other].banned = false
@@ -825,54 +938,21 @@ function pause() {
 // 🌐 COLA DE OPERACIONES WHATSAPP
 // ============================================================
 
-function api(fn) {
-    const ejecutar = async () => {
-        if (paused()) {
-            throw Error('PAUSA_429')
-        }
-
-        await sleep(Math.max(
-            0,
-            mem.ultima +
-                CONFIG.intervalo -
-                Date.now()
-        ))
-
-        if (paused()) {
-            throw Error('PAUSA_429')
-        }
-
-        try {
-            return await fn()
-
-        } catch (error) {
-            if (rate(error)) pause()
-
-            throw error
-
-        } finally {
-            mem.ultima = Date.now()
-        }
-    }
-
-    const task = mem.apiTail.then(
-        ejecutar,
-        ejecutar
-    )
-
-    mem.apiTail = task.catch(() => {})
-
-    return task
+function api(fn,priority=0) {
+    if(motor.cola.size>=250)return Promise.reject(Error('Cola de red llena'))
+    return motor.cola.add(async()=>{
+        const otra=globalThis[Symbol.for('whatsapp-bot.blacklist.aviso')]
+        const enPausa=()=>Date.now()<Math.max(mem.pausa||0,otra?.pausa||0)
+        if(enPausa())throw Error('PAUSA_429')
+        await sleep(Math.max(0,Math.max(motor.ultima,mem.ultima||0,otra?.ultima||0)+CONFIG.intervalo-Date.now()))
+        if(enPausa())throw Error('PAUSA_429')
+        try{return await fn()}catch(e){if(rate(e))pause();throw e}
+        finally{motor.ultima=mem.ultima=Date.now()}
+    },{priority})
 }
-
-async function metadata(conn, chat) {
-    const meta = await api(() =>
-        timeout(
-            () => conn.groupMetadata(chat),
-            CONFIG.timeoutMetadata
-        )
-    )
-    await aprenderMetadata(meta, autorizado(chat))
+async function metadata(conn, chat, fresco=true) {
+    const meta=await metaMotor(conn,chat,fresco)
+    await aprenderMetadata(meta,autorizado(chat))
     return meta
 }
 
@@ -902,8 +982,8 @@ const panel = (titulo, cuerpo) =>
 function formatoAvisoExpulsion(usuarios) {
     const varios=usuarios.length>1
     const visibles=usuarios.slice(0,MAX_VISIBLES_AVISO)
-    return (varios?'🚫 *Expulsados: '+usuarios.length+'*':'🚫 *Expulsado del grupo*')+'\n'+
-        visibles.map(u=>(varios?'• ':'👤 ')+tag(u.jid)+' — '+motivo(u.reason)).join('\n')+
+    return (varios?'🚫 *Expulsados: '+usuarios.length+'*':'🚫 *Lista negra*')+'\n'+
+        visibles.map((u,i)=>(varios?'*'+(i+1)+'.* ':'👤 ')+tag(u.jid)+'\n📝 '+motivo(u.reason)).join('\n\n')+
         (usuarios.length>visibles.length?'\n… '+(usuarios.length-visibles.length)+' más.':'')
 }
 
@@ -1482,12 +1562,19 @@ function seleccionar(m, cmd, input, list) {
 // 📋 .VLN — CONSULTA LOCAL INSTANTÁNEA
 // ============================================================
 
+const listasLN = globalThis[Symbol.for('whatsapp-bot.blacklist.lista.v8')] ||
+    (globalThis[Symbol.for('whatsapp-bot.blacklist.lista.v8')] = new LRUCache({max:500,ttl:600000}))
+const claveListaLN=m=>m.chat+'|'+senderIds(m).sort().join('|')
+function filaListaLN(m,n){
+    return listasLN.get(claveListaLN(m))?.[n-1]||null
+}
 async function verLista(
     conn,
     m,
     input
 ) {
     const list = lista(readDB())
+    listasLN.delete(claveListaLN(m))
 
     if (!list.length) {
         await enviar(
@@ -1515,15 +1602,8 @@ ${detalleTelefono(rids(jid, data))} · ${fecha(data.addedAt)}`
 
         '\n\n💡 *.unln 1* — Liberar usuario\n*.motivo 1 texto* — Editar motivo'
 
-    await enviar(
-        conn,
-        m.chat,
-        panel(
-            '📋 *Lista negra*',
-            cuerpo
-        ),
-        registros.map(([jid]) => jid)
-    )
+    const ok=await enviar(conn,m.chat,panel('📋 *Lista negra*',cuerpo),registros.map(([jid])=>jid))
+    if(ok)listasLN.set(claveListaLN(m),registros.map(item=>rids(...item)))
 }
 
 // ============================================================
@@ -1554,6 +1634,7 @@ function cancelarPendientes(refs) {
             mem.revisiones.delete(key)
         }
     }
+    guardarRevisiones(arranqueBot.conn||global.conn)
 }
 
 // ============================================================
@@ -1568,9 +1649,8 @@ async function actualizarMotivo(conn, m, input) {
 
     // Capturar la identidad de la fila antes de esperar el mutex.
     // Si otra liberación renumera la lista, no editar a otra persona.
-    const item = lista(readDB())[Number(match[1]) - 1]
-    if (!item) return enviar(conn, m.chat, '🔍 Registro no encontrado. Usá *.vln*.')
-    const objetivo = rids(...item)
+    const objetivo=filaListaLN(m,Number(match[1]))
+    if(!objetivo)return enviar(conn,m.chat,'📋 Consultá *.vln* y elegí el número de la lista.')
     const actualizado = await transaccion(async () => {
         const db = readDB()
         const found = buscar(db, objetivo)
@@ -1579,6 +1659,7 @@ async function actualizarMotivo(conn, m, input) {
         const [jid, registro] = found.hits[0]
         const anterior = motivo(registro.reason)
         const nuevo = motivo(match[2])
+        indicesBL.delete(db)
         for (const [key, data] of found.hits) {
             db[key] = { ...data, reason: nuevo }
         }
@@ -1592,6 +1673,11 @@ async function actualizarMotivo(conn, m, input) {
     })
     if (!actualizado) return enviar(conn, m.chat, '🔍 Registro no encontrado. Usá *.vln*.')
     const { jid, anterior, nuevo } = actualizado
+    const SERVICIO_MOTIVOS=Symbol.for('whatsapp-bot.kicklid.motivos.v1')
+    const providers=[...new Set(Object.values(global.plugins||{}).filter(p=>typeof p==='function'&&!p.disabled&&typeof p[SERVICIO_MOTIVOS]==='function'))]
+    if(providers.length===1){
+        try{await providers[0][SERVICIO_MOTIVOS]()}catch(e){console.warn('[BLACKLIST MOTIVO] Sincronización diferida.')}
+    }
 
     await enviar(conn, m.chat, panel(
         '📝 *Motivo actualizado*',
@@ -1607,12 +1693,10 @@ async function liberar(
     const orden = ++mem.ordenLN
     let db = readDB()
 
-    const selected = seleccionar(
-        m,
-        'unln',
-        input,
-        lista(db)
-    )
+    const numero=input.match(/^#?(\d{1,6})$/)
+    const fila=numero?filaListaLN(m,Number(numero[1])):null
+    if(numero&&!fila)return enviar(conn,m.chat,'📋 Consultá *.vln* y elegí el número que querés liberar.')
+    const selected=fila?{refs:fila,reason:'',tipo:'indice'}:seleccionar(m,'unln',input,lista(db))
 
     if (!valid(selected.refs)) {
         await enviar(
@@ -1661,10 +1745,7 @@ async function liberar(
 
     if (!found.hits.length && !paused()) {
         try {
-            const meta = await metadata(
-                conn,
-                m.chat
-            )
+            const meta = await metadata(conn,m.chat,false)
 
             const p = persona(meta, refs)
 
@@ -1709,6 +1790,7 @@ async function liberar(
         if (!found.hits.length) return null
 
         const jid = found.hits[0][0]
+        indicesBL.delete(db)
         for (const [key, data] of found.hits) {
             db[key] = {
                 ...data,
@@ -1771,6 +1853,7 @@ async function limpiarLista(conn, m) {
         const db = readDB()
         const list = lista(db)
 
+        indicesBL.delete(db)
         for (const [, data] of list) {
             data.banned = false
             data.removedAt = Date.now()
@@ -1794,6 +1877,7 @@ async function limpiarLista(conn, m) {
         }
 
         mem.revisiones.clear()
+        guardarRevisiones(conn)
         mem.intentos.clear()
 
         console.log(
@@ -1857,13 +1941,18 @@ async function kickUser(
             ? ids(bloqueo.a,pids(exactos[0]))
             : await resolver(conn,refs,reintento)
         if(!valid(resolved))throw Error('Identidad contradictoria')
-        const p=persona(meta,resolved)
+        let p=persona(meta,resolved)
 
         if (!p) {
             return meta.participants.every(member =>
                 valid(pids(member)) && comparable(resolved, pids(member))
             ) ? 'ausente' : 'sin_resolver'
         }
+        // A scan snapshot may be stale. Get fresh permissions before removing.
+        meta=await metadata(conn,chat,true)
+        const versionPermisos=estadoMotor(conn).versiones.get(chat)||0
+        p=persona(meta,resolved)
+        if(!p)return meta.participants.every(member=>valid(pids(member))&&comparable(resolved,pids(member)))?'ausente':'sin_resolver'
         const a=directo?ids(resolved,pids(p)):await resolver(conn,ids(resolved,pids(p)),reintento)
         if(!valid(a))throw Error('Identidad contradictoria')
 
@@ -1902,6 +1991,7 @@ async function kickUser(
         // de solicitar la expulsión.
 
         let motivoConfirmado = motivo(registro[1].reason)
+        let entradaSolicitud=estadoMotor(conn).reingresos.get(chat)||0
         const result = await api(async () => {
             const decision = await transaccion(() => {
                 const vigente=readDB()
@@ -1913,14 +2003,19 @@ async function kickUser(
                 // Iniciar la solicitud mientras se verifica el registro.
                 // Devolver un objeto, no la promesa directamente: el mutex
                 // se libera antes de esperar la respuesta de WhatsApp.
+                if(remocionReciente(conn,chat,ids(user,a)))return {duplicado:true}
+                if((estadoMotor(conn).versiones.get(chat)||0)!==versionPermisos)throw Error('Permisos o participantes cambiaron; repetir revisión')
+                entradaSolicitud=estadoMotor(conn).reingresos.get(chat)||0
                 const operacion = Promise.resolve(conn.groupParticipantsUpdate(chat, [user], 'remove'))
+                    .then(r=>{if(respuestaRemocion200(r,ids(user,a)))registrarRemocion(conn,chat,ids(user,a),entradaSolicitud);return r})
                 operacion.catch(() => {})
                 return { operacion }
             })
-            if (decision.liberado) return decision
+            if (decision.liberado||decision.duplicado) return decision
             return decision.operacion
-        })
+        },10)
 
+        if(result?.duplicado)return 'ausente'
         if (result?.liberado) {
             return 'liberado'
         }
@@ -1947,7 +2042,7 @@ async function kickUser(
         if (status == null) {
             const fresh = await metadata(
                 conn,
-                chat
+                chat,true
             )
 
             if (
@@ -1960,6 +2055,7 @@ async function kickUser(
             }
         }
 
+        if(status==null)registrarRemocion(conn,chat,ids(user,a),entradaSolicitud)
         if (avisar) {
             const fila={jid:normalize(user),reason:motivoConfirmado}
             if(typeof opciones?.acumularAviso==='function')opciones.acumularAviso(chat,fila)
@@ -2177,6 +2273,57 @@ async function revisarGrupos(
 // ============================================================
 // 📊 INFORME DE REVISIÓN
 // ============================================================
+
+// Persistir exclusivamente revisiones de altas manuales .ln.
+// Al recuperar se comprueba la cuenta, la vigencia del bloqueo y los
+// miembros reales antes de solicitar una expulsión. No se reenvían avisos antiguos.
+const REVISIONES_FILE=path.resolve('./database/blacklist-revisiones.json')
+const logMotorBL=pino({name:'BLACKLIST V8.0'})
+const esquemaRevisiones=z.object({
+    version:z.literal(1),cuenta:z.array(z.string()).min(1).max(2),
+    tareas:z.array(z.object({chat:z.string(),refs:z.array(z.string()).min(1).max(2),
+        creado:z.number().finite()})).max(CONFIG.maxCola)
+})
+function cargarRevisiones(conn){
+    if(mem.revisionesCuentaV8)return mismoBotDiario(conn,mem.revisionesCuentaV8)
+    if(!conexionListaBot(conn))return false
+    const cuenta=refsBot(conn)
+    try{
+        const raw=fs.readFileSync(REVISIONES_FILE,'utf8'),d=esquemaRevisiones.parse(JSON.parse(raw))
+        if(d.version!==1||!Array.isArray(d.cuenta)||!mismoBotDiario(conn,ids(d.cuenta))||!Array.isArray(d.tareas))
+            throw Error('Diario de revisiones no verificable')
+        const db=readDB()
+        for(const t of d.tareas.slice(0,CONFIG.maxCola)){
+            if(!t||!Array.isArray(t.refs)||!valid(ids(t.refs))||!grupo(t.chat)||
+                !Number.isFinite(t.creado)||Date.now()-t.creado>VIDA_INGRESO||t.creado>Date.now())continue
+            const found=buscar(db,ids(t.refs))
+            if(!found.hits.length)continue
+            const [jid,row]=found.hits[0]
+            if(!mem.revisiones.has(jid))mem.revisiones.set(jid,{conn,chat:t.chat,refs:found.a,
+                jid,reason:motivo(row.reason),tipo:'mencion',creado:t.creado,cancelado:false})
+        }
+        mem.revisionesTextoV8=raw
+    }catch(e){
+        if(e.code!=='ENOENT'){logMotorBL.warn('No se recuperó el diario de revisiones; se conservó sin cambios');return false}
+    }
+    mem.revisionesCuentaV8=cuenta
+    return true
+}
+function guardarRevisiones(conn){
+    if(!conn||!cargarRevisiones(conn))return false
+    try{
+        const tareas=[...mem.revisiones.values()].filter(t=>!t.cancelado&&valid(t.refs)&&grupo(t.chat)&&
+            (!t.conn||mismoBotDiario(conn,refsBot(t.conn))))
+            .slice(0,CONFIG.maxCola).map(t=>({chat:t.chat,refs:t.refs,creado:t.creado||(t.creado=Date.now())}))
+        const raw=JSON.stringify({version:1,cuenta:mem.revisionesCuentaV8,tareas},null,2)
+        if(raw!==mem.revisionesTextoV8){
+            fs.mkdirSync(path.dirname(REVISIONES_FILE),{recursive:true})
+            writeFileAtomic.sync(REVISIONES_FILE,raw,{mode:0o600,fsync:true})
+            mem.revisionesTextoV8=raw
+        }
+        return true
+    }catch(e){logMotorBL.warn('No se pudo guardar la cola manual');return false}
+}
 
 async function ejecutarRevision(tarea) {
     const {
@@ -2424,6 +2571,7 @@ async function bloquear(
 
             if (altaCancelada(prep, found.a)) return { estado: 'cancelada' }
 
+            indicesBL.delete(db)
             db[jid] = {
                 ...db[jid],
                 banned: true,
@@ -2467,6 +2615,7 @@ async function bloquear(
                 jid,
                 tarea
             )
+            guardarRevisiones(conn)
 
             return { estado: 'guardado', jid, reason, found, tarea }
         })
@@ -3152,7 +3301,7 @@ async function revisarLidsEnGrupos(conn, origen, revision) {
     ].join('\n')
     if(typeof revision.finalizar==='function'){
         await revision.finalizar({estado:paused()?'pausa':'ok',consultados,total:grupos.length,
-            expulsados,protegidos,restantes:restantes.length,porRevisar,
+            expulsados,protegidos,restantes:restantes.length,porRevisar,diagResueltos,
             limite:operaciones>=saldo,
             detalles:detalles.map(d=>({chat:d.chat,consultado:accesible(d),expulsados:d.expulsados,
                 pendientes:d.pendientes+d.ambiguos+(pendientesPorChat.get(d.chat)||0)}))})
@@ -3305,14 +3454,11 @@ function iniciarProcesador() {
                 // Prioridad para revisiones
                 // solicitadas por owners.
 
-                const revision =
-                    mem.revisiones.entries()
-                        .next().value
+                const revision = [...mem.revisiones.entries()].find(([,t])=>conexionIngresos(t))
 
                 if (revision) {
-                    const [key, tarea] =
-                        revision
-
+                    const [key, tarea] = revision
+                    tarea.conn=conexionIngresos(tarea)
                     try {
                         if (!tarea.cancelado) {
                             await ejecutarRevision(
@@ -3352,6 +3498,7 @@ function iniciarProcesador() {
                         ) {
                             mem.revisiones.delete(key)
                         }
+                        guardarRevisiones(tarea.conn)
                     }
 
                     continue
@@ -3467,7 +3614,7 @@ function iniciarProcesador() {
                     mem.diagnosticoPendiente ||
                     mem.pendientesAuto.size ||
                     mem.cola.size ||
-                    mem.revisiones.size
+                    [...mem.revisiones.values()].some(t=>conexionIngresos(t))
                 )
             ) {
                 iniciarProcesador()
@@ -4148,6 +4295,7 @@ async function procesarIngresoBot(tarea) {
 }
 
 function procesarEventoParticipantes(conn, chat, accion, participantes) {
+    invalidarMotor(conn,chat,accion==='add')
     if (!autorizado(chat) || (mem.diarioIngresosCuentaV66 &&
         !mismoBotDiario(conn, mem.diarioIngresosCuentaV66))) return
     const listaEvento = Array.isArray(participantes) ? participantes : []
@@ -4183,6 +4331,7 @@ function conexionListaBot(conn) {
 }
 
 function observarConexionRevision(conn, cambio = null) {
+    if(cambio==='close'||cambio==='connecting')resetMotor(conn)
     if (!conn?.ev || mem.instanciaIngreso !== INSTANCIA_INGRESO) return
     const principal = global.conn
     if (principal?.ev && principal.ev !== conn.ev) return
@@ -4197,6 +4346,7 @@ function observarConexionRevision(conn, cambio = null) {
     if (cambio) { arranqueBot.cambio = cambio; arranqueBot.ultimoEv = conn.ev }
     if (arranqueBot.abierto) {
         cargarIngresosDisco(conn)
+        if(cargarRevisiones(conn)&&mem.revisiones.size&&!paused())iniciarProcesador()
         if (antes !== conn || !estabaAbierto || cambio === 'open') programarIngresos()
     }
     // Reconectar no genera una revisión. Solo se conserva la conexión
@@ -4313,7 +4463,7 @@ async function analizarGrupos(conn, origen, {
         verificados: 0, pendientes: 0, fallos: 0, completo: false,
         coincidencias: 0, expulsados: 0, lidsPendientes: [], pendientesSinLid: 0
     }))
-    const avisos = []
+    const avisos = [],confirmadosOrigen=[]
     if (!automatico) mem.pendientesSaturados = false
 
     for (const d of detalles) {
@@ -4422,7 +4572,7 @@ async function analizarGrupos(conn, origen, {
                         r.coincidencias++
                     }
                     // Metadatos nuevos antes de expulsar: no confiar en permisos viejos.
-                    const estado = await kickUser(conn, chat, found.a, null, false, confirmados, false, segundo)
+                    const estado = await kickUser(conn, chat, found.a, meta, false, confirmados, false, segundo)
                     if (estado === 'sin_resolver') return pendiente(original, 'No se pudo confirmar la identidad o descartar una cuenta protegida.', refs)
                     if (estado === 'expulsado') r.expulsados++
                     else if (estado === 'sin_admin') r.sinAdmin++
@@ -4504,7 +4654,8 @@ async function analizarGrupos(conn, origen, {
             d.expulsados = r.expulsados - antes.expulsados
             if (confirmados.length) {
                 const unicos = [...new Map(confirmados.map(u => [u.jid, u])).values()]
-                avisos.push(avisoUsuarios(conn,chat,unicos))
+                if(!automatico&&chat===origen)confirmadosOrigen.push(...unicos)
+                else avisos.push(avisoUsuarios(conn,chat,unicos))
             }
         }
     }
@@ -4523,7 +4674,11 @@ async function analizarGrupos(conn, origen, {
     if (automatico) return { r, detalles }
     // Dar tiempo al primer envío; no frenar el análisis por un aviso en backoff.
     const estado = await estadoAvisos(avisos)
-    await enviar(conn, origen, formatoAnalisis(r, estado, verificados, gruposSinAdmin, permisosPendientes, detalle, detalles.length))
+    const propias=[...new Map(confirmadosOrigen.map(u=>[u.jid,u])).values()]
+    const texto=formatoAnalisis(r,estado,verificados,gruposSinAdmin,permisosPendientes,detalle,detalles.length)
+    if(paused()){if(propias.length)avisoUsuarios(conn,origen,propias);return}
+    await enviar(conn,origen,texto+(propias.length?'\n\n'+formatoAvisoExpulsion(propias):''),
+        propias.slice(0,MAX_VISIBLES_AVISO).map(u=>u.jid))
 }
 
 function formatoAnalisis(r, estado, verificados, gruposSinAdmin, permisosPendientes, detalle, total) {

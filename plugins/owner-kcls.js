@@ -1,11 +1,13 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.7.1 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — KICKLID V3.8 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
 // Solo se analizan los bloqueos activos en sus grupos guardados.
 // Base independiente: database/kicklids.json
-// Basado en BLACKLIST V3.7.1 — bloqueo por alcance
+// Lee pares PN/LID activos de database/blacklist.json, sin copiar bloqueos.
+// .analizar2 delega la revisión de coincidencias pendientes a BLACKLIST.
+// Sincronización de identidades de BLACKLIST · bloqueos independientes
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,6 +30,8 @@ const INTERVALO = 1800
 const PAUSA_429 = 15 * 60 * 1000
 const PAUSA_FILE = path.resolve('./database/kicklids.pause.json')
 const PAUSA_BLACKLIST = path.resolve('./database/blacklist.json.pause.json')
+const FILE_BLACKLIST = path.resolve('./database/blacklist.json')
+const SERVICIO_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-lid.v1')
 
 // Compartir bloqueo y pausa con BLACKLIST V3.7.1.
 const KEY = Symbol.for('whatsapp-bot.blacklist.aviso')
@@ -41,7 +45,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.7.1]', ...args)
+const log = (...args) => console.warn('[KICKLID V3.8]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -142,6 +146,63 @@ function aprender(cache, filas) {
     if (!valid(a) || a.length !== 2) continue
     for (const j of a) cache.set(j, ids(cache.get(j) || [], a))
   }
+}
+
+// Solo los campos explícitos pueden aportar un par. No interpretar un LID
+// numérico como PN por coincidencia de dígitos. No importar registros liberados.
+function refsBlacklist(key, row) {
+  const explicito = v => typeof v === 'string' && /@(lid|s\.whatsapp\.net|c\.us)$/i.test(v.trim()) ? normalize(v) : ''
+  const lid = normalize(row.lid, 'lid')
+  const pn = normalize(row.phoneNumber)
+  if ((lid && !lid.endsWith('@lid')) || (pn && !pn.endsWith('@s.whatsapp.net'))) return []
+  const a = ids(explicito(key), lid, pn, Array.isArray(row.aliases) ? row.aliases.map(explicito) : [])
+  return valid(a) && a.length === 2 ? a : []
+}
+let ultimoErrorBlacklist = 0
+async function aprenderBlacklist(cache) {
+  try {
+    const raw = await fs.promises.readFile(FILE_BLACKLIST, 'utf8')
+    const data = JSON.parse(raw)
+    if (!obj(data) || Object.entries(data).some(([key,row]) =>
+      ['__proto__','prototype','constructor'].includes(key) || !obj(row))) throw Error('Formato no verificable')
+    const pares = new Map()
+    for (const [key,row] of Object.entries(data)) {
+      if (row.banned !== true) continue
+      const a = refsBlacklist(key,row)
+      if (a.length === 2) pares.set(a.slice().sort().join('|'), a)
+    }
+    // Si dos registros se contradicen, aprender conserva ambos y checked
+    // bloquea la identidad conflictiva. La lista externa nunca se escribe.
+    aprender(cache, [...pares.values()])
+    return { pares: pares.size, disponible: true }
+  } catch (e) {
+    if (e.code !== 'ENOENT' && Date.now()-ultimoErrorBlacklist>60000) {
+      ultimoErrorBlacklist=Date.now()
+      log('BLACKLIST no disponible; se conserva la lista independiente:', e.message)
+    }
+    return { pares:0, disponible:false }
+  }
+}
+
+// El propio BLACKLIST valida sus registros vigentes, gestiona los avisos,
+// la cola y el borrado de pendientes confirmados. No hacemos otra expulsión
+// solo porque un LID figure en blacklist-pendientes.json.
+async function revisarPendientesBlacklist(conn, m, isROwner) {
+  if (paused()) return
+  const servicios = [...new Set(Object.values(global.plugins || {}).filter(p =>
+    typeof p === 'function' && !p.disabled && typeof p[SERVICIO_PENDIENTES] === 'function'))]
+  if (servicios.length !== 1) {
+    return enviar(conn,m.chat,'ℹ️ Para revisar los pendientes de BLACKLIST, instalá la versión vinculada de lista negra.')
+  }
+  const r = await servicios[0][SERVICIO_PENDIENTES](m, { conn, isROwner })
+  if (!r || r.estado === 'denegado' || r.estado === 'en_cola') return
+  if (r.estado === 'ocupado') return enviar(conn,m.chat,'⏳ BLACKLIST ya está revisando identidades pendientes.')
+  if (r.estado === 'pausa') return
+  if (r.estado === 'error') return enviar(conn,m.chat,'⚠️ No pude verificar los pendientes de BLACKLIST. No se modificaron bloqueos.')
+  return enviar(conn,m.chat,panel('🪪 *Pendientes de BLACKLIST*',
+    'Coincidencias exactas con LID guardado: 0\n'+
+    'Identidades aún pendientes: '+r.pendientes+
+    '\n\n'+(r.pendientes?'Las identidades sin relación verificable se mantienen pendientes.':'✅ No hay identidades pendientes.')))
 }
 
 function aprenderGrupo(cache, meta) {
@@ -650,7 +711,7 @@ function textoLista(db, pagina = 1) {
   const desde = (pagina - 1) * porPagina
   const lista = rows.slice(desde, desde + porPagina)
 
-  if (!rows.length) return panel('📋 *Lista KICKLID*', '✅ No hay usuarios bloqueados.')
+  if (!rows.length) return panel('📋 *Lista KICKLID*', '✅ No hay bloqueos propios de KICKLID. Se consultarán los pendientes de BLACKLIST.')
 
   const cuerpo = lista.map((r, i) => {
     const scope = Object.entries(r.groups).filter(([, g]) => g.active)
@@ -842,6 +903,7 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
   automatico=false, soloGrupo=null, metadataInicial=null
 }={}){
   const rows=activeRows(db)
+  const origenBlacklist=await aprenderBlacklist(cache)
   aprender(cache,rows.map(r=>r.aliases))
   const porGrupo=new Map()
   for(const r of rows)for(const [g,data] of Object.entries(r.groups)){
@@ -852,7 +914,8 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
   // Solo revisar grupos con bloqueos registrados; .kc puede ser un grupo fuera de GRUPOS.
   const grupos=[...new Set([...GRUPOS.filter(g=>porGrupo.has(g)),...porGrupo.keys()])]
   const stats={revisados:0,verificados:0,coincidencias:0,expulsado:0,ausente:0,sinadmin:0,
-    protegido:0,noverificado:0,error:0,pendientes:0,avisosAceptados:0,avisosFallidos:0}
+    protegido:0,noverificado:0,error:0,pendientes:0,avisosAceptados:0,avisosFallidos:0,
+    paresBlacklist:origenBlacklist.pares}
   if(!grupos.length){
     if(!automatico)await enviar(conn,m.chat,panel('🔎 *ANÁLISIS KICKLID*','✅ No hay usuarios bloqueados.'))
     return {stats,detalle:[],total:0}
@@ -936,6 +999,7 @@ function formatoAnalisis(stats,total,detalle){
   const body=[
     '👥 Grupos revisados: '+stats.revisados+'/'+total,
     '🟢 Grupos verificados: '+stats.verificados+'/'+total,
+    '🔗 Pares PN/LID leídos de BLACKLIST: '+stats.paresBlacklist,
     '🔍 Coincidencias: '+stats.coincidencias,
     '🚫 Expulsiones: '+stats.expulsado,
     ...(stats.protegido?['🛡️ Protegidos: '+stats.protegido]:[]),
@@ -1006,7 +1070,9 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 
     if (cmd === 'analizar2') {
       if (input) return await enviar(conn,m.chat,'💡 Usá *.analizar2* sin argumentos.')
-      return await analizar2(conn,m,db,{cache,estado,protegidos,bot})
+      await analizar2(conn,m,db,{cache,estado,protegidos,bot})
+      await revisarPendientesBlacklist(conn,m,isROwner)
+      return
     }
 
     if (cmd === 'vls') {
@@ -1045,6 +1111,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
         r = buscar(db, refs)
 
         if (!r && !paused()) {
+          await aprenderBlacklist(cache)
           let a = await resolver(conn, cache, refs)
           r = buscar(db, a)
 
@@ -1084,6 +1151,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     }
 
     const { motivo } = objetivo
+    await aprenderBlacklist(cache)
     const grupos = cmd === 'kc' ? [m.chat] : GRUPOS
     const metas = new Map()
     const resumen = {
@@ -1217,12 +1285,15 @@ async function auto(conn, m, refs, entrada = false, onAttempt = null) {
     let r = activos.find(x => same(x.aliases, refs))
     let a = refs
     let metaEntrada = null
+    let cacheCruce = null
 
     // No consultar todos los grupos o WhatsApp por cada mensaje:
     // solo intentar el mapa local si las identidades no son comparables.
     if (!r && activos.some(x => !comparable(a, x.aliases))) {
       const c = new Map()
+      cacheCruce = c
       aprender(c, ALIAS_PROTEGIDOS)
+      await aprenderBlacklist(c)
       aprender(c, activos.map(x => x.aliases))
       a = await resolver(conn, c, a)
       r = activos.find(x => same(x.aliases, a))
@@ -1240,6 +1311,10 @@ async function auto(conn, m, refs, entrada = false, onAttempt = null) {
     if (!r || !permitirAuto(m.chat, r)) return
 
     const { cache, estado, protegidos, bot } = contexto(conn)
+    if (cacheCruce) {
+      for (const [id,refs] of cacheCruce) cache.set(id,ids(cache.get(id)||[],refs))
+    }
+    else await aprenderBlacklist(cache)
     aprender(cache, activos.map(x => x.aliases))
     a = await resolver(conn, cache, ids(a, r.aliases))
 
@@ -1414,7 +1489,7 @@ function cargarDiario(conn){
         creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
     }
     ingresoBot.diarioTextoV37=raw
-    console.log('[KICKLID V3.7.1] Diario de ingresos recuperado.')
+    console.log('[KICKLID V3.8] Diario de ingresos recuperado.')
   }catch(e){
     if(e.code!=='ENOENT'){
       if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
@@ -1767,6 +1842,6 @@ ingresoBot.timerConexion=setInterval(()=>{
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V3.7.1] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V3.8] Revisión inicial por ingreso real preparada.')
 
 export default handler

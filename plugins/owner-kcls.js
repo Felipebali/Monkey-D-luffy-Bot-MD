@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V4.1 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — KICKLID V4.2 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
@@ -33,6 +33,8 @@ const PAUSA_BLACKLIST = path.resolve('./database/blacklist.json.pause.json')
 const FILE_BLACKLIST = path.resolve('./database/blacklist.json')
 const SERVICIO_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-lid.v1')
 const SERVICIO_LS_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-ls.v1')
+const SERVICIO_AVISOS = Symbol.for('whatsapp-bot.blacklist.avisos-agrupados.v1')
+const MAX_VISIBLES_AVISO = 12
 const MAX_LID_PENDIENTES = 30
 
 // Compartir bloqueo y pausa con BLACKLIST V3.7.1.
@@ -47,7 +49,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V4.1]', ...args)
+const log = (...args) => console.warn('[KICKLID V4.2]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -158,7 +160,7 @@ function refsBlacklist(key, row) {
   const pn = normalize(row.phoneNumber)
   if ((lid && !lid.endsWith('@lid')) || (pn && !pn.endsWith('@s.whatsapp.net'))) return []
   const a = ids(explicito(key), lid, pn, Array.isArray(row.aliases) ? row.aliases.map(explicito) : [])
-  return valid(a) && a.length === 2 ? a : []
+  return valid(a) ? a : []
 }
 let ultimoErrorBlacklist = 0
 async function aprenderBlacklist(cache) {
@@ -167,44 +169,89 @@ async function aprenderBlacklist(cache) {
     const data = JSON.parse(raw)
     if (!obj(data) || Object.entries(data).some(([key,row]) =>
       ['__proto__','prototype','constructor'].includes(key) || !obj(row))) throw Error('Formato no verificable')
-    const pares = new Map()
+    const pares = new Map(), motivos = new Map()
     for (const [key,row] of Object.entries(data)) {
       if (row.banned !== true) continue
       const a = refsBlacklist(key,row)
       if (a.length === 2) pares.set(a.slice().sort().join('|'), a)
+      if (a.length && typeof row.reason==='string' && row.reason.trim()) {
+        const entrada={refs:a,motivo:motivoVisible(row.reason)}
+        for(const id of a){
+          if(!motivos.has(id))motivos.set(id,[])
+          motivos.get(id).push(entrada)
+        }
+      }
     }
     // Si dos registros se contradicen, aprender conserva ambos y checked
     // bloquea la identidad conflictiva. La lista externa nunca se escribe.
     aprender(cache, [...pares.values()])
-    return { pares: pares.size, disponible: true }
+    return { pares: pares.size, disponible: true, motivos }
   } catch (e) {
     if (e.code !== 'ENOENT' && Date.now()-ultimoErrorBlacklist>60000) {
       ultimoErrorBlacklist=Date.now()
       log('BLACKLIST no disponible; se conserva la lista independiente:', e.message)
     }
-    return { pares:0, disponible:false }
+    return { pares:0, disponible:false, motivos:new Map() }
   }
+}
+
+// Sincronizar exclusivamente el campo reason de bloqueos KICKLID
+// existentes. Una coincidencia parcial o contradictoria no transfiere motivos.
+function motivoBlacklist(origen,refs,cache){
+  if(!origen?.disponible)return null
+  let a=ids(refs)
+  if(!valid(a))return null
+  if(cache)a=ids(a,a.map(j=>cache.get(j)||[]))
+  if(!valid(a))return null
+  const filas=new Set()
+  for(let i=0;i<a.length;i++){
+    for(const fila of origen.motivos.get(a[i])||[]){
+      filas.add(fila)
+      a=ids(a,fila.refs)
+      if(!valid(a))return null
+    }
+  }
+  const valores=[...new Set([...filas].map(f=>f.motivo))]
+  return valores.length===1?valores[0]:null
+}
+async function sincronizarMotivos(db,origen,cache,seleccion=activeRows(db)){
+  let cambios=0
+  for(const r of seleccion){
+    const razon=motivoBlacklist(origen,r.aliases,cache)
+    if(!razon)continue
+    let actualizado=false
+    for(const g of Object.values(r.groups)){
+      if(g.active===true&&g.reason!==razon){
+        g.reason=razon
+        actualizado=true
+      }
+    }
+    if(actualizado)cambios++
+  }
+  if(cambios)await saveDB(db)
+  return cambios
 }
 
 // El propio BLACKLIST valida sus registros vigentes, gestiona los avisos,
 // la cola y el borrado de pendientes confirmados. No hacemos otra expulsión
 // solo porque un LID figure en blacklist-pendientes.json.
-async function revisarPendientesBlacklist(conn, m, isROwner, informe) {
-  if (paused()) return
-  const servicios = [...new Set(Object.values(global.plugins || {}).filter(p =>
-    typeof p === 'function' && !p.disabled && typeof p[SERVICIO_PENDIENTES] === 'function'))]
-  if (servicios.length !== 1) {
-    return enviar(conn,m.chat,'ℹ️ Para revisar los pendientes de BLACKLIST, instalá la versión vinculada de lista negra.')
+async function revisarPendientesBlacklist(conn,m,isROwner,informe){
+  const servicios=[...new Set(Object.values(global.plugins||{}).filter(p=>
+    typeof p==='function'&&!p.disabled&&typeof p[SERVICIO_PENDIENTES]==='function'))]
+  if(paused())return informe.finalizar?.({estado:'pausa'})
+  if(servicios.length!==1)return informe.finalizar?.({estado:'no_disponible'})
+  // El cierre conjunto requiere la nueva versión de BLACKLIST. Con una
+  // versión vieja no dejar el resumen esperando indefinidamente.
+  if(typeof servicios[0][SERVICIO_AVISOS]!=='function'){
+    return informe.finalizar?.({estado:'actualizar'})
   }
-  const r = await servicios[0][SERVICIO_PENDIENTES](m, { conn, isROwner, revision: informe })
-  if (!r || r.estado === 'denegado' || r.estado === 'en_cola') return
-  if (r.estado === 'ocupado') return enviar(conn,m.chat,'⏳ BLACKLIST ya está revisando identidades pendientes.')
-  if (r.estado === 'pausa') return
-  if (r.estado === 'error') return enviar(conn,m.chat,'⚠️ No pude verificar los pendientes de BLACKLIST. No se modificaron bloqueos.')
-  return enviar(conn,m.chat,panel('🪪 *Pendientes de BLACKLIST*',
-    'Coincidencias exactas con LID guardado: 0\n'+
-    'Identidades aún pendientes: '+r.pendientes+
-    '\n\n'+(r.pendientes?'Las identidades sin relación verificable se mantienen pendientes.':'✅ No hay identidades pendientes.')))
+  try{
+    const r=await servicios[0][SERVICIO_PENDIENTES](m,{conn,isROwner,revision:informe})
+    if(r?.estado!=='en_cola')return informe.finalizar?.({estado:r?.estado||'error',restantes:r?.pendientes})
+  }catch(e){
+    log('Revisión vinculada:',e?.message)
+    return informe.finalizar?.({estado:'error'})
+  }
 }
 
 function aprenderGrupo(cache, meta) {
@@ -509,37 +556,43 @@ const motivoVisible = v => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim
 
 // Avisos del mismo estilo que BLACKLIST V6.3, sin confundir los alcances.
 function formatoExpulsiones(confirmados) {
-  const varios = confirmados.length > 1
-  const cuerpo = confirmados.map((u,i) =>
-    (varios ? '*' + (i+1) + '.* ' : '👤 ') + tag(u.jid) +
-    '\n📝 Motivo: ' + motivoVisible(u.motivo)).join('\n\n')
-  return panel(varios ? '🚫 *Expulsiones confirmadas*' : '🚫 *Expulsado del grupo*',
-    cuerpo + '\n\n' + (varios
-      ? '🔒 Total: ' + confirmados.length + ' usuarios expulsados.'
-      : '_Bloqueo vigente en este grupo._'))
+  const varios=confirmados.length>1
+  const visibles=confirmados.slice(0,MAX_VISIBLES_AVISO)
+  return (varios?'🚫 *Expulsados: '+confirmados.length+'*':'🚫 *Expulsado del grupo*')+'\n'+
+    visibles.map(u=>(varios?'• ':'👤 ')+tag(u.jid)+' — '+motivoVisible(u.motivo??u.reason)).join('\n')+
+    (confirmados.length>visibles.length?'\n… '+(confirmados.length-visibles.length)+' más.':'')
 }
-function formatoExpulsion(jid, motivo) {
-  return formatoExpulsiones([{jid,motivo}])
+function formatoExpulsion(jid,motivo){return formatoExpulsiones([{jid,motivo}])}
+function juntarAvisos(avisos,chat,filas){
+  if(!avisos.has(chat))avisos.set(chat,new Map())
+  const grupo=avisos.get(chat)
+  for(const fila of filas){
+    const jid=normalize(fila?.jid)
+    if(jid)grupo.set(jid,{jid,motivo:motivoVisible(fila.motivo??fila.reason)})
+  }
+}
+async function notificarExpulsiones(conn,chat,filas){
+  if(!filas.length)return true
+  const providers=[...new Set(Object.values(global.plugins||{}).filter(p=>
+    typeof p==='function'&&!p.disabled&&typeof p[SERVICIO_AVISOS]==='function'))]
+  if(providers.length===1){
+    const r=providers[0][SERVICIO_AVISOS](conn,chat,filas)
+    if(r?.estado==='pendiente'||r?.estado==='enviado')return true
+    if(r?.estado!=='no_autorizado')return false
+  }
+  return enviar(conn,chat,formatoExpulsiones(filas),filas.slice(0,MAX_VISIBLES_AVISO).map(u=>u.jid))
 }
 
-function formatoBloqueo(registro, motivo, resumen, revisados, total) {
-  const incompleto = revisados < total || resumen.sinadmin || resumen.noverificado || resumen.error
-  return panel('🚫 *Usuario bloqueado*', [
-    '👤 ' + identidadTexto(registro),
-    '📝 Motivo: ' + motivoVisible(motivo),
-    '',
-    '🔒 Bloqueo activo en los grupos indicados.',
-    '👥 Grupos revisados: ' + revisados + '/' + total,
-    '🔒 Grupos con bloqueo activo: ' + resumen.guardados,
-    '🚫 Expulsiones: ' + resumen.expulsado,
-    ...(resumen.ausente ? ['🔎 No localizado: ' + resumen.ausente] : []),
-    ...(resumen.sinadmin ? ['⚠️ Sin administrador: ' + resumen.sinadmin] : []),
-    ...(resumen.protegido ? ['🛡️ Protegidos: ' + resumen.protegido] : []),
-    ...(resumen.noverificado ? ['🪪 Sin verificar: ' + resumen.noverificado] : []),
-    ...(resumen.error ? ['❌ Fallos: ' + resumen.error] : []),
-    '',
-    incompleto ? '⚠️ Revisión incompleta. El bloqueo sigue activo.' : '✅ Revisión completada.'
-  ].join('\n'))
+function formatoBloqueo(registro,motivo,resumen,revisados,total){
+  return [
+    '🔒 *Usuario bloqueado*',
+    identidadTexto(registro)+' — '+motivoVisible(motivo),
+    '👥 Grupos: '+revisados+'/'+total+' · Bloqueados: '+resumen.guardados,
+    '🚫 Expulsiones: '+resumen.expulsado,
+    ...(resumen.sinadmin?['⚠️ Sin permisos: '+resumen.sinadmin]:[]),
+    ...(resumen.protegido?['🛡️ Protegidos: '+resumen.protegido]:[]),
+    ...(resumen.noverificado||resumen.error?['⚠️ Por revisar: '+(resumen.noverificado+resumen.error)]:[])
+  ].join('\n')
 }
 
 function formatoLiberacion(registro, total) {
@@ -550,7 +603,7 @@ function formatoLiberacion(registro, total) {
 async function enviar(conn, chat, text, mentions = []) {
   if (paused()) return false
   try {
-    await api(() => conn.sendMessage(chat, { text, ...(mentions.length ? { mentions } : {}) }))
+    await api(() => conn.sendMessage(chat, { text, ...(mentions.length ? { mentions } : {}) }, { useCachedGroupMetadata:false }))
     return true
   } catch (e) {
     console.warn('[KICKLID] Aviso:', e.message)
@@ -892,7 +945,7 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
   if (Array.isArray(guardado?.confirmados)) {
     guardado.confirmados.push({ jid: normalize(jid), motivo: motivoVisible(motivo) })
   } else {
-    const avisado=await enviar(conn, chat, formatoExpulsion(jid, motivo), [normalize(jid)])
+    const avisado=await notificarExpulsiones(conn,chat,[{jid:normalize(jid),motivo}])
     guardado?.onNotice?.(avisado)
   }
   return 'expulsado'
@@ -909,7 +962,7 @@ function servicioPendientesLS(m,conn,isROwner){
   return datos=>proveedores[0][SERVICIO_LS_PENDIENTES](m,{conn,isROwner,...datos})
 }
 
-async function importarPendientesLS(conn,db,ctx,metas,servicio){
+async function importarPendientesLS(conn,db,ctx,metas,servicio,origen){
   const info={disponible:Boolean(servicio),total:0,guardados:0,yaActivos:0,protegidos:0,
     noverificados:0,omitidos:0,porRevisar:0,expulsados:0,limpiados:0,
     seleccionados:new Set(),todos:new Set()}
@@ -964,7 +1017,7 @@ async function importarPendientesLS(conn,db,ctx,metas,servicio){
     if(nuevos.length){
       // Si el guardado falla, abortar la revisión: no continuar con un
       // snapshot mutado y no confirmado.
-      await registrar(db,refs,nuevos,'Bloqueo manual por LID pendiente',actor[0])
+      await registrar(db,refs,nuevos,motivoBlacklist(origen,refs,cache)||'Bloqueo manual por LID pendiente',actor[0])
       info.guardados++
     }else info.yaActivos++
     info.seleccionados.add(lid)
@@ -981,7 +1034,7 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
   automatico=false, soloGrupo=null, metadataInicial=null, servicioLS=null
 }={}){
   const rows=activeRows(db)
-  const origenBlacklist=await aprenderBlacklist(cache)
+  let origenBlacklist=await aprenderBlacklist(cache)
   aprender(cache,rows.map(r=>r.aliases))
   const porGrupo=new Map()
   for(const r of rows)for(const [g,data] of Object.entries(r.groups)){
@@ -1004,7 +1057,7 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
     if(!automatico)await enviar(conn,m.chat,panel('🔎 *ANÁLISIS KICKLID*','✅ No hay usuarios bloqueados.'))
     return {stats,detalle:[],total:0}
   }
-  const metas=new Map()
+  const metas=new Map(),avisosPorGrupo=new Map()
   const detalle=grupos.map(id=>({
     id,name:id,consultado:false,intentado:false,admin:'sin verificar',
     total:(porGrupo.get(id)||[]).length,participantes:0,revisados:0,coincidencias:0,
@@ -1012,8 +1065,6 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
   }))
   if(!automatico){
     await reaccionar(conn,m,'🔎')
-    await enviar(conn,m.chat,panel('🛡️ *Revisión KICKLID iniciada*',
-      '🔍 Revisando '+grupos.length+(grupos.length===1?' grupo configurado.':' grupos configurados.')))
   }
   // Una lectura inicial por grupo. Aprender equivalencias verificadas antes de analizar.
   for(const d of detalle){
@@ -1043,7 +1094,8 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
   // transformar los LID pendientes en bloqueos propios de KICKLID.
   let pendientesLS=null
   if(!automatico&&servicioLS&&!paused()){
-    pendientesLS=await importarPendientesLS(conn,db,{cache,estado,protegidos,actor},metas,servicioLS)
+    origenBlacklist=await aprenderBlacklist(cache)
+    pendientesLS=await importarPendientesLS(conn,db,{cache,estado,protegidos,actor},metas,servicioLS,origenBlacklist)
     // Registros nuevos ya persistidos: ahora analizarlos normalmente.
     porGrupo.clear()
     for(const r of activeRows(db))for(const [g,data] of Object.entries(r.groups)){
@@ -1053,6 +1105,8 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
     }
     for(const d of detalle)d.total=(porGrupo.get(d.id)||[]).length
   }
+  stats.motivosSincronizados=await sincronizarMotivos(db,origenBlacklist,cache,
+    automatico?activeRows(db).filter(r=>activeIn(r,soloGrupo)):activeRows(db))
   for(const d of detalle){
     const g=d.id,meta=metas.get(g),targets=porGrupo.get(g)||[],confirmados=[]
     const seleccionado=r=>r.aliases.find(j=>pendientesLS?.seleccionados.has(j))
@@ -1088,9 +1142,12 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
     }
     if(confirmados.length){
       const unicos=[...new Map(confirmados.map(u=>[u.jid,u])).values()]
-      const ok=await enviar(conn,g,formatoExpulsiones(unicos),unicos.map(u=>u.jid))
-      if(ok)stats.avisosAceptados++
-      else stats.avisosFallidos++
+      if(!automatico)juntarAvisos(avisosPorGrupo,g,unicos)
+      else{
+        const ok=await notificarExpulsiones(conn,g,unicos)
+        if(ok)stats.avisosAceptados++
+        else stats.avisosFallidos++
+      }
     }
   }
   stats.verificados=detalle.filter(d=>d.consultado&&d.admin==='sí'&&!d.noverificado&&!d.sinadmin&&!d.error&&!d.pendientes).length
@@ -1108,64 +1165,60 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
     return 'permitido'
   }
   if(automatico)return informe
-  if(paused()){
-    log('Análisis parcial por límite de WhatsApp:',stats)
-    return informe
+  informe.agregarAviso=(chat,fila)=>juntarAvisos(avisosPorGrupo,chat,[fila])
+  let finalizado=false
+  informe.finalizar=async(resultado={})=>{
+    if(finalizado)return
+    finalizado=true
+    // Un aviso por grupo después de ambas revisiones; el grupo de origen
+    // recibe sus expulsiones dentro del propio resumen, nunca aparte.
+    for(const [chat,filas] of avisosPorGrupo){
+      if(chat===m.chat)continue
+      try{
+        const ok=await notificarExpulsiones(conn,chat,[...filas.values()])
+        if(ok)stats.avisosAceptados++
+        else stats.avisosFallidos++
+      }catch(e){stats.avisosFallidos++;log('Aviso agrupado:',e?.message)}
+    }
+    const propias=[...(avisosPorGrupo.get(m.chat)?.values()||[])]
+    if(paused()){
+      // No enviar solicitudes adicionales en pausa. Encolar el aviso
+      // confirmado si la cola compartida está disponible.
+      if(propias.length)await notificarExpulsiones(conn,m.chat,propias).catch(()=>{})
+      log('Análisis parcial por límite de WhatsApp:',stats)
+      return
+    }
+    const cuerpo=formatoAnalisis(stats,grupos.length,detalle,pendientesLS,resultado)
+    await enviar(conn,m.chat,cuerpo+(propias.length?'\n\n'+formatoExpulsiones(propias):''),
+      propias.slice(0,MAX_VISIBLES_AVISO).map(u=>u.jid))
   }
-  await enviar(conn,m.chat,formatoAnalisis(stats,grupos.length,detalle,pendientesLS))
   return informe
 }
 
-function formatoAnalisis(stats,total,detalle,pendientesLS=null){
-  const incompleto=stats.verificados<total||stats.noverificado||stats.sinadmin||stats.error||stats.pendientes
-  const body=[
-    '👥 Grupos revisados: '+stats.revisados+'/'+total,
-    '🟢 Grupos verificados: '+stats.verificados+'/'+total,
-    '🔗 Pares PN/LID leídos de BLACKLIST: '+stats.paresBlacklist,
-    '🔍 Coincidencias: '+stats.coincidencias,
-    '🚫 Expulsiones: '+stats.expulsado,
-    ...(pendientesLS?['','🪪 *LID pendientes · bloqueo manual*',
-      'LID encontrados: '+pendientesLS.total,
-      'Bloqueos nuevos o ampliados: '+pendientesLS.guardados,
-      'Ya bloqueados: '+pendientesLS.yaActivos,
-      'Expulsiones por LID pendiente: '+pendientesLS.expulsados,
-      'Diagnósticos resueltos: '+pendientesLS.limpiados,
-      ...(pendientesLS.protegidos?['🛡️ Protegidos: '+pendientesLS.protegidos]:[]),
-      ...(pendientesLS.noverificados||pendientesLS.omitidos?['⚠️ Por verificar: '+(pendientesLS.noverificados+pendientesLS.omitidos)]:[]),
-      ...(pendientesLS.porRevisar?['⏳ Pendientes para otra revisión: '+pendientesLS.porRevisar]:[]),
-      'Para liberar un bloqueo de esta lista: *.unls*.']:[]),
-    ...(stats.protegido?['🛡️ Protegidos: '+stats.protegido]:[]),
-    ...(stats.ausente?['🕊️ Ausentes: '+stats.ausente]:[]),
-    ...(stats.sinadmin?['⚠️ Sin permisos de expulsión: '+stats.sinadmin]:[]),
-    ...(stats.noverificado?['🪪 Identidades por verificar: '+stats.noverificado]:[]),
-    ...(stats.error?['❌ Fallos: '+stats.error]:[]),
-    ...(stats.pendientes?['⏳ Bloqueos por revisar: '+stats.pendientes]:[]),
-    ...(stats.avisosAceptados||stats.avisosFallidos?['','📨 *Notificaciones*',
-      ...(stats.avisosAceptados?['✅ Solicitudes aceptadas: '+stats.avisosAceptados]:[]),
-      ...(stats.avisosFallidos?['⚠️ Avisos sin confirmar: '+stats.avisosFallidos]:[])]:[]),
+function formatoAnalisis(stats,total,detalle,pendientesLS=null,bl={}){
+  const blPorGrupo=new Map((bl.detalles||[]).map(d=>[d.chat,d]))
+  const incidencias=stats.verificados<total||stats.noverificado||stats.sinadmin||
+    stats.error||stats.pendientes||pendientesLS?.noverificados||pendientesLS?.porRevisar||
+    bl.porRevisar||bl.restantes||bl.limite||bl.estado!=='ok'
+  return [
+    '🔎 *Análisis global*',
+    '👥 Grupos: '+stats.revisados+'/'+total,
+    '🚫 Expulsiones: '+(stats.expulsado+(bl.expulsados||0)),
+    ...(pendientesLS?['🪪 LID pendientes: '+pendientesLS.total+' · Bloqueos nuevos: '+pendientesLS.guardados,
+      '✅ Pendientes resueltos: '+pendientesLS.limpiados,'🚫 Expulsiones de pendientes: '+pendientesLS.expulsados]:[]),
+    '📝 Motivos actualizados: '+(stats.motivosSincronizados||0),
+    ...(bl.restantes?['⏳ LID por revisar: '+bl.restantes]:[]),
+    ...(stats.protegido||bl.protegidos?['🛡️ Protegidos: '+(stats.protegido+(bl.protegidos||0))]:[]),
+    ...(stats.avisosFallidos?['⚠️ Avisos sin confirmar: '+stats.avisosFallidos]:[]),
     '',
-    '📋 *Grupos revisados*',
-    ...detalle.map((d,i)=>{
-      const bien=d.consultado&&d.admin==='sí'&&!d.sinadmin&&!d.noverificado&&!d.error&&!d.pendientes
-      const icono=!d.intentado?'⚪':!d.consultado?'🔴':bien?'🟢':'🟡'
-      const lineas=[icono+' *'+String(i+1).padStart(2,'0')+'. '+d.name+'*',
-        '`'+d.id+'`']
-      if(!d.consultado)lineas.push(d.intentado?'No se pudo consultar el grupo.':'Sin revisar.')
-      else {
-        lineas.push('👥 Participantes: '+d.participantes,
-          d.total?'🔒 Bloqueos revisados: '+d.revisados+'/'+d.total:'🔒 Sin bloqueos propios de KICKLID',
-          '🔍 Coincidencias: '+d.coincidencias+' · 🚫 Expulsiones: '+d.expulsado)
-        if(d.admin!=='sí')lineas.push(d.admin==='no'?'⚠️ Sin administración.':'⚠️ Permisos por verificar.')
-        if(d.noverificado)lineas.push('🪪 Identidades por verificar: '+d.noverificado)
-        if(d.error)lineas.push('❌ Fallos: '+d.error)
-        if(d.pendientes)lineas.push('⏳ Pendientes: '+d.pendientes)
-      }
-      return lineas.join('\n')+'\n'
+    ...detalle.map(d=>{
+      const extra=blPorGrupo.get(d.id)
+      const ok=d.consultado&&d.admin==='sí'&&!d.error&&!d.noverificado&&!d.pendientes&&!extra?.pendientes
+      return (ok?'🟢 ':d.consultado?'🟡 ':'⚪ ')+d.name+' · '+(d.expulsado+(extra?.expulsados||0))+' expuls.'
     }),
-    incompleto?'⚠️ Revisión incompleta. No se expulsaron identidades dudosas.':'✅ Revisión completada.',
-    ...(incompleto?['🛡️ La protección automática sigue activa.']:[])
+    ...(bl.estado==='actualizar'||bl.estado==='no_disponible'?['','⚠️ Actualizá también BLACKLIST.']:[]),
+    ...(incidencias?['','⚠️ Revisión con pendientes o incidencias.']:['','✅ Revisión completada.'])
   ].join('\n')
-  return panel('🔎 *ANÁLISIS KICKLID*',body)
 }
 
 // ============================================================
@@ -1193,6 +1246,11 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
   // Permitir la liberación local del registro incluso en pausa 429.
   // No se hacen solicitudes a WhatsApp mientras dure la pausa.
   if (paused() && cmd !== 'unls') return
+  if(cmd==='analizar2'&&mem.informeAnalizar2Pendiente){
+    // La cola vinculada aún está trabajando: no abrir otra revisión.
+    if(blacklistActual()?.diagnosticoPendiente)return
+    mem.informeAnalizar2Pendiente=null
+  }
 
   mem.busy = true
 
@@ -1204,13 +1262,25 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     if (cmd === 'analizar2') {
       if (input) return await enviar(conn,m.chat,'💡 Usá *.analizar2* sin argumentos.')
       const servicioLS=servicioPendientesLS(m,conn,isROwner)
-      if(!servicioLS)await enviar(conn,m.chat,'⚠️ Instalá también BLACKLIST V7.0 para bloquear los LID pendientes como .ls.')
       const informe=await analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{servicioLS})
+      if(typeof informe.finalizar==='function'){
+        const finalizar=informe.finalizar
+        const token={}
+        mem.informeAnalizar2Pendiente=token
+        // Relevar la marca solo al terminar la segunda fase, no al
+        // soltar el handler principal.
+        informe.finalizar=async(...args)=>{
+          try{return await finalizar(...args)}
+          finally{if(mem.informeAnalizar2Pendiente===token)mem.informeAnalizar2Pendiente=null}
+        }
+      }
       await revisarPendientesBlacklist(conn,m,isROwner,informe)
       return
     }
 
     if (cmd === 'vls') {
+      const origen=await aprenderBlacklist(cache)
+      await sincronizarMotivos(db,origen,cache)
       if (input && !/^\d+$/.test(input)) throw Error('Usá .vls [página]')
       const pagina = input ? Number(input) : 1
       if (!Number.isSafeInteger(pagina)) throw Error('Página inválida')
@@ -1285,7 +1355,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
         '*.unls número* · *.vls* · *.analizar2*'))
     }
 
-    const { motivo } = objetivo
+    let { motivo } = objetivo
     await aprenderBlacklist(cache)
     const grupos = cmd === 'kc' ? [m.chat] : GRUPOS
     const metas = new Map()
@@ -1346,8 +1416,12 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 
     // Persistir antes de cualquier expulsión: aunque esté ausente,
     // el bloqueo queda activo para cuando vuelva a entrar.
+    const fuenteMotivos=await aprenderBlacklist(cache)
+    motivo=motivoBlacklist(fuenteMotivos,refs,cache)||motivo
+    await sincronizarMotivos(db,fuenteMotivos,cache)
     const registro = await registrar(db, refs, permitidos, motivo, actor[0])
     resumen.guardados = permitidos.length
+    const confirmadosOrigen=[]
 
     for (const g of permitidos) {
       if (paused()) break
@@ -1362,7 +1436,8 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
         const resultado = await expulsar(
           conn, cache, estado, g, meta, registro.aliases,
           protegidos, bot, motivo,
-          { db, registro, automatico: false }
+          { db, registro, automatico: false,
+            ...(cmd==='ls'&&g===m.chat?{confirmados:confirmadosOrigen}:{}) }
         )
         resumen[resultado]++
 
@@ -1375,6 +1450,7 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
     }
 
     if (paused()) {
+      if(confirmadosOrigen.length)await notificarExpulsiones(conn,m.chat,confirmadosOrigen).catch(()=>{})
       console.warn('[KICKLID] Bloqueos guardados; operación parcial por 429:', resumen)
       return
     }
@@ -1449,14 +1525,15 @@ async function auto(conn, m, refs, entrada = false, onAttempt = null) {
     if (cacheCruce) {
       for (const [id,refs] of cacheCruce) cache.set(id,ids(cache.get(id)||[],refs))
     }
-    else await aprenderBlacklist(cache)
+    const origenMotivos=await aprenderBlacklist(cache)
     aprender(cache, activos.map(x => x.aliases))
     a = await resolver(conn, cache, ids(a, r.aliases))
 
     const meta = metaEntrada || await api(() => conn.groupMetadata(m.chat))
     aprenderGrupo(cache, meta)
 
-    const motivo = r.groups[m.chat].reason || 'No especificado'
+    await sincronizarMotivos(db,origenMotivos,cache,[r])
+    const motivo = r.groups[m.chat].reason || 'No especificado' 
 
     const claveAuto = m.chat + ':' + r.id
     const resultado = await expulsar(
@@ -1624,7 +1701,7 @@ function cargarDiario(conn){
         creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
     }
     ingresoBot.diarioTextoV37=raw
-    console.log('[KICKLID V4.1] Diario de ingresos recuperado.')
+    console.log('[KICKLID V4.2] Diario de ingresos recuperado.')
   }catch(e){
     if(e.code!=='ENOENT'){
       if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
@@ -1977,6 +2054,6 @@ ingresoBot.timerConexion=setInterval(()=>{
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V4.1] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V4.2] Revisión inicial por ingreso real preparada.')
 
 export default handler

@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V6.8 — ENLACE KICKLID · PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — BLACKLIST V6.9 — ENLACE KICKLID · PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -2931,108 +2931,197 @@ async function diagnosticarPendientes(conn, origen, soloLidGuardado = false) {
         ].join('\n')))
 }
 
-// Revisión manual vinculada: aprovechar los metadatos ya consultados por
-// KICKLID. Los candidatos provienen exclusivamente de bloqueos activos
-// con LID guardado. Cada acción pasa por kickUser con metadata fresca.
+// Revisión manual vinculada: primero los LID pendientes, incluso si el
+// PN/LID todavía no está vinculado en blacklist.json; después coincidencias
+// directas con LID activo. Nunca expulsar por existir como pendiente.
 async function revisarLidsEnGrupos(conn, origen, revision) {
-    const grupos = gruposAutorizados()
-    const metas = revision.metas
-    const db = readDB()
-    const index = new Set()
-    for (const [jid,row] of lista(db)) {
-        const refs = rids(jid,row)
-        if (refs.some(id=>id.endsWith('@lid'))) for (const id of refs) index.add(id)
-    }
-    const detalles = grupos.map(chat=>({
-        chat, meta:metas.get(chat), candidatos:0, expulsados:0, pendientes:0, ambiguos:0
+    const grupos=gruposAutorizados()
+    const metas=revision.metas
+    const detalles=grupos.map(chat=>({
+        chat,meta:metas.get(chat),candidatos:0,expulsados:0,pendientes:0,ambiguos:0,
+        diag:0,diagRevisados:0,diagResueltos:0
     }))
-    const candidatos = new Map()
-    const clave = (chat,refs) => chat+'|'+refs.slice().sort().join('|')
-    for (const d of detalles) {
-        if (!autorizado(d.chat) || !Array.isArray(d.meta?.participants)) continue
-        for (const p of d.meta.participants) {
-            const refs = pids(p)
-            if (!refs.some(id=>index.has(id))) continue
-            const found = coincidenciaLidGuardado(db,refs)
-            if (!found) { d.ambiguos++; continue }
-            const key=clave(d.chat,found.a)
-            if (candidatos.has(key)) continue
-            candidatos.set(key,{d,refs:found.a,pendiente:null})
+    const porChat=new Map(detalles.map(d=>[d.chat,d]))
+    const accesible=d=>d&&autorizado(d.chat)&&Array.isArray(d.meta?.participants)
+    const saldo=MAX_PENDIENTES_VINCULADOS
+    let operaciones=0,expulsados=0,protegidos=0,resueltos=0
+    let diagLeidos=0,diagRevisados=0,diagResueltos=0,diagExpulsados=0,diagSinCoincidencia=0
+    // Aprovechar únicamente pares de metadatos oficiales de grupos
+    // autorizados. No escribir aliases de personas ajenas a la lista.
+    for(const d of detalles) if(accesible(d)) await aprenderMetadata(d.meta,false)
+    const inicial=readDB()
+    const pendientes=[...mem.pendientesIdentidad.values()].filter(item=>
+        autorizado(item.chat)&&lidsInforme(item.refs).length)
+    diagLeidos=pendientes.length
+    for(const item of pendientes){
+        const d=porChat.get(item.chat)
+        if(d)d.diag++
+    }
+    // Mantener la revisión equitativa entre grupos. Primero coincidencias
+    // con identidad guardada y después LID aún sin relación verificada.
+    function intercalar(items,getChat) {
+        const colas=new Map()
+        for(const item of items){
+            const chat=getChat(item)
+            if(!colas.has(chat))colas.set(chat,[])
+            colas.get(chat).push(item)
+        }
+        const filas=[...colas.values()],orden=[]
+        for(let i=0;i<Math.max(0,...filas.map(c=>c.length));i++)
+            for(const c of filas)if(c[i])orden.push(c[i])
+        return orden
+    }
+    const exactos=[],porResolver=[]
+    for(const item of pendientes){
+        if(!accesible(porChat.get(item.chat)))continue
+        if(!valid(item.refs))continue
+        if(coincidenciaLidGuardado(inicial,item.refs))exactos.push(item)
+        else porResolver.push(item)
+    }
+    const rotar=(items,key)=>{
+        if(!items.length)return items
+        const inicio=(Number.isSafeInteger(mem[key])&&mem[key]>=0?mem[key]:0)%items.length
+        return [...items.slice(inicio),...items.slice(0,inicio)]
+    }
+    const priorizados=[
+        ...rotar(intercalar(exactos,c=>c.chat),'cursorPendientesExactosV69'),
+        ...rotar(intercalar(porResolver,c=>c.chat),'cursorPendientesResolverV69')
+    ]
+    const intentadas=new Map()
+    const negativas=new Map(),frescos=new Map()
+    const anotar=(chat,refs)=>{
+        if(!intentadas.has(chat))intentadas.set(chat,new Set())
+        for(const ref of refs)intentadas.get(chat).add(ref)
+    }
+    function yaIntentado(chat,refs){
+        const set=intentadas.get(chat)
+        return Boolean(set&&refs.some(ref=>set.has(ref)))
+    }
+    let hechasExactas=0,hechasNuevas=0
+    const clavesExactas=new Set(exactos.map(i=>i.key))
+    // Reservar hasta cinco verificaciones para coincidencias directas,
+    // cuando existan muchas identidades pendientes. Se conserva el
+    // límite total de la revisión y el ritmo de la cola.
+    const limitePendientes=inicial&&lista(inicial).some(([jid,row])=>
+        rids(jid,row).some(id=>id.endsWith('@lid')))?saldo-5:saldo
+    async function revisarItem(item){
+        const d=porChat.get(item.chat)
+        if(!accesible(d)||mem.pendientesIdentidad.get(item.key)!==item)return
+        const refs=ids(item.refs)
+        if(yaIntentado(item.chat,refs))return
+        operaciones++
+        diagRevisados++
+        d.diagRevisados++
+        if(clavesExactas.has(item.key))hechasExactas++
+        else hechasNuevas++
+        anotar(item.chat,refs)
+        // Usar el diagnóstico normal (incluye reintentos de mapeo,
+        // metadatos frescos y búsqueda de PN bloqueados).
+        const estado=await revisarPendiente(conn,item,frescos,negativas,null,false)
+        // Si la revisión descubrió un par oficial, kickUser pudo guardarlo.
+        // Recordar solo la relación coherente y actual para evitar duplicados.
+        try{
+            const encontrado=buscar(readDB(),refs)
+            if(encontrado.hits.length)anotar(item.chat,encontrado.a)
+        }catch{}
+        if(!['pendiente','omitido'].includes(estado)){
+            diagResueltos++
+            d.diagResueltos++
+            resueltos++
+            if(estado==='sin_coincidencia')diagSinCoincidencia++
+        }
+        if(estado==='expulsado'){diagExpulsados++;expulsados++;d.expulsados++}
+        if(estado==='protegido')protegidos++
+    }
+    let cursor=0
+    for(;cursor<priorizados.length&&operaciones<limitePendientes&&!paused();cursor++){
+        await revisarItem(priorizados[cursor])
+    }
+    // Leer de nuevo: la revisión de pendientes puede haber guardado
+    // un PN/LID que permite detectar al mismo bloqueado en otros grupos.
+    const db=readDB(),index=new Set()
+    for(const [jid,row] of lista(db)){
+        const refs=rids(jid,row)
+        if(refs.some(id=>id.endsWith('@lid')))for(const id of refs)index.add(id)
+    }
+    const candidatos=new Map()
+    for(const d of detalles){
+        if(!accesible(d))continue
+        for(const p of d.meta.participants){
+            const refs=pids(p)
+            if(!refs.some(id=>index.has(id)))continue
+            const found=coincidenciaLidGuardado(db,refs)
+            if(!found){d.ambiguos++;continue}
+            if(yaIntentado(d.chat,found.a))continue
+            const key=d.chat+'|'+found.a.slice().sort().join('|')
+            if(candidatos.has(key))continue
+            candidatos.set(key,{d,refs:found.a})
             d.candidatos++
         }
     }
-    // También revisar los pendientes exactos guardados que ya no aparezcan
-    // en el snapshot (p. ej. KICKLID los acaba de retirar). Nada de
-    // consultar de nuevo grupos no accesibles ni borrar pendientes ambiguos.
-    for (const item of mem.pendientesIdentidad.values()) {
-        const d=detalles.find(x=>x.chat===item.chat)
-        if (!d||!Array.isArray(d.meta?.participants)) continue
-        const found=coincidenciaLidGuardado(db,item.refs)
-        if (!found) continue
-        const key=clave(d.chat,found.a)
-        const anterior=candidatos.get(key)
-        if (anterior) { anterior.pendiente=item; continue }
-        candidatos.set(key,{d,refs:found.a,pendiente:item})
-        d.candidatos++
-    }
-    let revisados=0,expulsados=0,protegidos=0,resueltos=0
-    // Los candidatos se toman por grupo en ronda para que un grupo grande
-    // no monopolice el límite de operaciones de una revisión.
-    const colas=detalles.map(d=>[...candidatos.values()].filter(c=>c.d===d))
-    const orden=[]
-    for(let i=0;i<Math.max(0,...colas.map(c=>c.length));i++)
-        for(const cola of colas) if(cola[i]) orden.push(cola[i])
-    const offset=orden.length?(mem.cursorRevisionLids||0)%orden.length:0
-    const rotado=[...orden.slice(offset),...orden.slice(0,offset)]
-    for (const c of rotado) {
-        const {d,refs,pendiente}=c
-        if (paused()||revisados>=MAX_PENDIENTES_VINCULADOS) { d.pendientes++; continue }
-        revisados++
-        if (!autorizado(d.chat)||!coincidenciaLidGuardado(readDB(),refs)) continue
-        let estado
-        if (pendiente && mem.pendientesIdentidad.get(pendiente.key)===pendiente) {
-            estado=await revisarPendiente(conn,pendiente,new Map(),new Map(),null,true)
-        } else {
-            estado=await kickUser(conn,d.chat,refs,null,true,null,true,true)
-        }
-        if (['expulsado','protegido','liberado','ausente'].includes(estado)) {
+    const orden=rotar(intercalar([...candidatos.values()],c=>c.d.chat),'cursorRevisionLids')
+    let directos=0
+    for(const c of orden){
+        const {d,refs}=c
+        if(paused()||operaciones>=saldo){d.pendientes++;continue}
+        operaciones++
+        directos++
+        anotar(d.chat,refs)
+        if(!autorizado(d.chat)||!coincidenciaLidGuardado(readDB(),refs))continue
+        const estado=await kickUser(conn,d.chat,refs,null,true,null,true,true)
+        if(['expulsado','protegido','liberado','ausente'].includes(estado)){
             resueltos++
-            if (estado==='expulsado') { expulsados++; d.expulsados++ }
-            if (estado==='protegido') protegidos++
-            // Eliminar únicamente registros compatibles con la identidad
-            // comprobada, nunca una relación PN/LID contradictoria.
-            for (const item of [...mem.pendientesIdentidad.values()]) {
-                if (item.chat===d.chat && same(item.refs,refs) && valid(ids(item.refs,refs))) quitarPendiente(item)
+            if(estado==='expulsado'){expulsados++;d.expulsados++}
+            if(estado==='protegido')protegidos++
+            // Quitar únicamente diagnósticos compatibles de ese grupo.
+            for(const item of [...mem.pendientesIdentidad.values()]){
+                if(item.chat===d.chat&&same(item.refs,refs)&&valid(ids(item.refs,refs)))quitarPendiente(item)
             }
-        } else d.pendientes++
+        }else d.pendientes++
     }
-    mem.cursorRevisionLids=orden.length?(offset+revisados)%orden.length:0
-    const consultados=detalles.filter(d=>Array.isArray(d.meta?.participants)).length
+    // Si no se necesitó la reserva, aprovecharla para más pendientes.
+    for(;cursor<priorizados.length&&operaciones<saldo&&!paused();cursor++){
+        await revisarItem(priorizados[cursor])
+    }
+    const avanzar=(key,n,total)=>{
+        const old=Number.isSafeInteger(mem[key])&&mem[key]>=0?mem[key]:0
+        mem[key]=total?(old+n)%total:0
+    }
+    avanzar('cursorPendientesExactosV69',hechasExactas,exactos.length)
+    avanzar('cursorPendientesResolverV69',hechasNuevas,porResolver.length)
+    avanzar('cursorRevisionLids',directos,orden.length)
+    const consultados=detalles.filter(accesible).length
+    const restantes=[...mem.pendientesIdentidad.values()].filter(item=>lidsInforme(item.refs).length)
+    const pendientesPorChat=new Map()
+    for(const item of restantes)pendientesPorChat.set(item.chat,(pendientesPorChat.get(item.chat)||0)+1)
     const porRevisar=detalles.reduce((n,d)=>n+d.pendientes+d.ambiguos,0)
-    const restantes=mem.pendientesIdentidad.size
     const body=[
         '👥 Grupos consultados: '+consultados+'/'+grupos.length,
-        '🔗 Coincidencias con LID guardado: '+candidatos.size,
-        '🔄 Revisadas: '+revisados+'/'+candidatos.size,
-        '✅ Resueltas: '+resueltos,
-        '🚫 Expulsiones: '+expulsados,
+        '🪪 LID pendientes encontrados: '+diagLeidos,
+        '🔄 Pendientes revisados: '+diagRevisados+'/'+diagLeidos,
+        '✅ Pendientes resueltos: '+diagResueltos,
+        '🚫 Expulsiones de pendientes: '+diagExpulsados,
+        ...(diagSinCoincidencia?['🕊️ Pendientes sin bloqueo confirmado: '+diagSinCoincidencia]:[]),
+        '🔗 Coincidencias adicionales con LID guardado: '+candidatos.size,
+        '🚫 Expulsiones totales: '+expulsados,
         ...(protegidos?['🛡️ Protegidos: '+protegidos]:[]),
-        '⏳ Identidades aún pendientes: '+restantes,
+        '⏳ LID aún pendientes: '+restantes.length,
         '', '📋 *Grupos*',
         ...detalles.map(d=>{
-            const ok=Array.isArray(d.meta?.participants)
-            return (ok?(d.pendientes||d.ambiguos?'🟡 ':'🟢 '):'⚪ ')+
+            const ok=accesible(d),faltan=pendientesPorChat.get(d.chat)||0
+            return (ok?(d.pendientes||d.ambiguos||faltan?'🟡 ':'🟢 '):'⚪ ')+
                 nombreInforme(d.meta?.subject||d.chat)+'\n'+
-                (ok?'Coincidencias: '+d.candidatos+' · Expulsiones: '+d.expulsados+
-                    (d.pendientes||d.ambiguos?' · Por revisar: '+(d.pendientes+d.ambiguos):''):'No consultado.')
+                (ok?'Pendientes revisados: '+d.diagRevisados+'/'+d.diag+
+                    ' · Expulsiones: '+d.expulsados+
+                    (faltan?' · LID restantes: '+faltan:'')+
+                    (d.pendientes||d.ambiguos?' · Otras coincidencias por revisar: '+(d.pendientes+d.ambiguos):''):'No consultado.')
         }),
-        ...(porRevisar||consultados<grupos.length?['','⚠️ Revisión parcial. Repetí .analizar2 cuando sea posible.']:[]),
-        ...(orden.length>MAX_PENDIENTES_VINCULADOS?['Hasta '+MAX_PENDIENTES_VINCULADOS+' coincidencias por revisión; se alternan los grupos.']:[]),
-        ...(restantes?['Las identidades no confirmadas se mantienen pendientes.']:[]),
+        ...(porRevisar||consultados<grupos.length||restantes.length?['','⚠️ Revisión parcial. Las identidades no confirmadas no fueron expulsadas.']:[]),
+        ...(operaciones>=saldo?['Se alcanzó el límite de '+saldo+' comprobaciones. Repetí .analizar2 para continuar.']:[]),
         ...(paused()?['⏸️ Consultas temporalmente pausadas.']:[])
     ].join('\n')
-    if(paused()) console.warn('[BLACKLIST LID GRUPOS] Revisión parcial:',consultados,'/',grupos.length)
-    else await enviar(conn,origen,panel('🪪 *Revisión BLACKLIST · LID guardados*',body))
+    if(paused())console.warn('[BLACKLIST LID GRUPOS] Revisión parcial:',consultados,'/',grupos.length)
+    else await enviar(conn,origen,panel('🪪 *Revisión BLACKLIST · LID pendientes*',body))
 }
 
 // Acceso privado entre plugins. Nunca procesa como bloqueo un LID que solo

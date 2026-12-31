@@ -1,5 +1,5 @@
 // 📂 plugins/owner-listanegra.js
-// 🤖 WHATSAPP-BOT — BLACKLIST V7.0 — ENLACE KICKLID · PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — BLACKLIST V7.1 — ENLACE KICKLID · PERSISTENCIA SEGURA
 // ⚡ Node.js 24 — PN/LID
 //
 // 🚀 Liberación rápida
@@ -51,6 +51,8 @@ const FILE = path.resolve('./database/blacklist.json')
 const PENDIENTES_FILE = path.resolve('./database/blacklist-pendientes.json')
 const SERVICIO_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-lid.v1')
 const SERVICIO_LS_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-ls.v1')
+const SERVICIO_AVISOS = Symbol.for('whatsapp-bot.blacklist.avisos-agrupados.v1')
+const MAX_VISIBLES_AVISO = 12
 const MAX_PENDIENTES_VINCULADOS = 30
 const INGRESOS_FILE = path.resolve('./database/blacklist-ingresos.json')
 const VIDA_INGRESO = 24 * 60 * 60 * 1000
@@ -69,7 +71,7 @@ const CONFIG = {
     maxLidsInformeGrupo: 12,
     intentosAviso: 5,
     esperaInformeAvisos: 16000,
-    esperaAvisoPostExpulsion: 1800,
+    esperaAvisoPostExpulsion: 5000,
     timeoutAvisoEnvio: 15000,
     timeoutAvisoAck: 12000,
     timeoutAvisoRecibo: 22000,
@@ -898,13 +900,11 @@ const panel = (titulo, cuerpo) =>
 // El envío, la comprobación de la expulsión y los recibos siguen a cargo
 // de las funciones de la V6.1.
 function formatoAvisoExpulsion(usuarios) {
-    const varios = usuarios.length > 1
-    const cuerpo = usuarios.map((u, i) =>
-        (varios ? '*' + (i + 1) + '.* ' : '👤 ') + tag(u.jid) +
-        '\n📝 Motivo: ' + motivo(u.reason)
-    ).join('\n\n')
-    return panel(varios ? '🚫 *Expulsiones confirmadas*' : '🚫 *Expulsado del grupo*',
-        cuerpo + '\n\n' + (varios ? '🔒 Total: ' + usuarios.length + ' usuarios expulsados.' : '_Bloqueo global vigente._'))
+    const varios=usuarios.length>1
+    const visibles=usuarios.slice(0,MAX_VISIBLES_AVISO)
+    return (varios?'🚫 *Expulsados: '+usuarios.length+'*':'🚫 *Expulsado del grupo*')+'\n'+
+        visibles.map(u=>(varios?'• ':'👤 ')+tag(u.jid)+' — '+motivo(u.reason)).join('\n')+
+        (usuarios.length>visibles.length?'\n… '+(usuarios.length-visibles.length)+' más.':'')
 }
 
 function permitir(map, key, ms) {
@@ -1193,6 +1193,29 @@ function avisoExpulsion(conn, chat, text, mentions) {
     return item
 }
 
+// Acumular avisos confirmados de BLACKLIST y KICKLID mientras el
+// aviso del grupo no haya empezado a transmitirse. Jamás duplicar un
+// envío incierto ni extender indefinidamente el primer plazo.
+function avisoUsuarios(conn,chat,usuarios){
+    if(!autorizado(chat))return {estado:'no_autorizado'}
+    const filas=(Array.isArray(usuarios)?usuarios:[]).map(u=>({
+        jid:normalize(u?.jid),reason:motivo(u?.reason??u?.motivo)
+    })).filter(u=>u.jid)
+    if(!filas.length)return {estado:'omitido'}
+    let item=mem.avisosPendientes.find(a=>a.chat===chat&&a.conn===conn&&
+        Array.isArray(a.usuarios)&&a.estado==='pendiente'&&!a.enCurso&&!a.sinMencion&&!a.intentos)
+    if(!item){
+        item={conn,chat,usuarios:[],intentos:0,proximo:Date.now()+CONFIG.esperaAvisoPostExpulsion,estado:'pendiente'}
+        mem.avisosPendientes.push(item)
+    }
+    item.usuarios=[...new Map([...item.usuarios,...filas].map(u=>[u.jid,u])).values()]
+    item.text=formatoAvisoExpulsion(item.usuarios)
+    item.mentions=item.usuarios.slice(0,MAX_VISIBLES_AVISO).map(u=>u.jid)
+    if(mem.timerAvisos){clearTimeout(mem.timerAvisos);mem.timerAvisos=null}
+    procesarAvisos()
+    return item
+}
+
 function procesarAvisos() {
     if (mem.enviandoAvisos || mem.timerAvisos || !mem.avisosPendientes.length) return
     const esperar = ms => {
@@ -1227,6 +1250,7 @@ function procesarAvisos() {
     }
 
     mem.enviandoAvisos = true
+    item.enCurso=true
     Promise.resolve().then(async () => {
         if (!autorizado(item.chat)) { finalizar(item, 'cancelado'); return }
         if (paused()) return
@@ -1254,6 +1278,7 @@ function procesarAvisos() {
         finalizar(item, 'sin_confirmar')
         console.warn('[BLACKLIST AVISOS V6.6.1]', detalleErrorAviso(error))
     }).finally(() => {
+        item.enCurso=false
         mem.enviandoAvisos = false
         if (mem.avisosPendientes.length) esperar(1000)
     })
@@ -1936,9 +1961,9 @@ async function kickUser(
         }
 
         if (avisar) {
-            avisoExpulsion(conn, chat,
-                formatoAvisoExpulsion([{ jid: user, reason: motivoConfirmado }]),
-                [user])
+            const fila={jid:normalize(user),reason:motivoConfirmado}
+            if(typeof opciones?.acumularAviso==='function')opciones.acumularAviso(chat,fila)
+            else avisoUsuarios(conn,chat,[fila])
         }
 
         if (Array.isArray(confirmados)) {
@@ -2940,7 +2965,7 @@ async function diagnosticarPendientes(conn, origen, soloLidGuardado = false) {
 async function revisarLidsEnGrupos(conn, origen, revision) {
     const grupos=gruposAutorizados()
     const metas=revision.metas
-    const opciones={lidDirecto:true,verificarProteccion:revision.verificarProteccion}
+    const opciones={lidDirecto:true,verificarProteccion:revision.verificarProteccion,acumularAviso:revision.agregarAviso}
     const detalles=grupos.map(chat=>({
         chat,meta:metas.get(chat),candidatos:0,expulsados:0,pendientes:0,ambiguos:0,
         diag:0,diagRevisados:0,diagResueltos:0
@@ -3125,7 +3150,13 @@ async function revisarLidsEnGrupos(conn, origen, revision) {
         ...(operaciones>=saldo?['Se alcanzó el límite de '+saldo+' comprobaciones. Repetí .analizar2 para continuar.']:[]),
         ...(paused()?['⏸️ Consultas temporalmente pausadas.']:[])
     ].join('\n')
-    if(paused())console.warn('[BLACKLIST LID GRUPOS] Revisión parcial:',consultados,'/',grupos.length)
+    if(typeof revision.finalizar==='function'){
+        await revision.finalizar({estado:paused()?'pausa':'ok',consultados,total:grupos.length,
+            expulsados,protegidos,restantes:restantes.length,porRevisar,
+            limite:operaciones>=saldo,
+            detalles:detalles.map(d=>({chat:d.chat,consultado:accesible(d),expulsados:d.expulsados,
+                pendientes:d.pendientes+d.ambiguos+(pendientesPorChat.get(d.chat)||0)}))})
+    }else if(paused())console.warn('[BLACKLIST LID GRUPOS] Revisión parcial:',consultados,'/',grupos.length)
     else await enviar(conn,origen,panel('🪪 *Revisión BLACKLIST · LID pendientes*',body))
 }
 
@@ -3176,7 +3207,7 @@ async function solicitarPendientesLid(m,{conn,isROwner,revision=null}={}) {
             // original continúa disponible para la versión anterior.
             const metas=new Map([...revision.metas].filter(([chat,meta])=>
                 autorizado(chat)&&Array.isArray(meta?.participants)&&(!meta.id||meta.id===chat)))
-            mem.diagnosticoPendiente={conn,chat:m.chat,revisionLids:{metas,verificarProteccion:typeof revision.verificarProteccion==='function'?revision.verificarProteccion:null,excluirPendientesLids:revision.excluirPendientesLids instanceof Set?new Set(revision.excluirPendientesLids):new Set()}}
+            mem.diagnosticoPendiente={conn,chat:m.chat,revisionLids:{metas,verificarProteccion:typeof revision.verificarProteccion==='function'?revision.verificarProteccion:null,excluirPendientesLids:revision.excluirPendientesLids instanceof Set?new Set(revision.excluirPendientesLids):new Set(),agregarAviso:typeof revision.agregarAviso==='function'?revision.agregarAviso:null,finalizar:typeof revision.finalizar==='function'?revision.finalizar:null}}
             iniciarProcesador()
             return {estado:'en_cola'}
         }
@@ -3265,6 +3296,7 @@ function iniciarProcesador() {
                     catch (error) {
                         if (rate(error)) pause()
                         console.warn('[BLACKLIST DIAGNÓSTICO]', error.message)
+                        if(typeof tarea.revisionLids?.finalizar==='function')await tarea.revisionLids.finalizar({estado:'error'}).catch(()=>{})
                     } finally {
                         if (mem.diagnosticoPendiente === tarea) mem.diagnosticoPendiente = null
                     }
@@ -4472,7 +4504,7 @@ async function analizarGrupos(conn, origen, {
             d.expulsados = r.expulsados - antes.expulsados
             if (confirmados.length) {
                 const unicos = [...new Map(confirmados.map(u => [u.jid, u])).values()]
-                avisos.push(avisoExpulsion(conn, chat, formatoAvisoExpulsion(unicos), unicos.map(u => u.jid)))
+                avisos.push(avisoUsuarios(conn,chat,unicos))
             }
         }
     }
@@ -4539,7 +4571,7 @@ async function solicitarAnalisis(conn, m) {
         return
     }
     mem.analisis = { conn, chat: m.chat }
-    await enviar(conn, m.chat, panel('🛡️ *Revisión global iniciada*', `🔍 Comprobando los participantes de los ${gruposAutorizados().length} grupos.`))
+    reaccionar(m,'🔎')
     if (paused() && !mem.procesando) {
         mem.analisis = null
         return
@@ -4764,6 +4796,7 @@ handler.help = [
 
 handler[SERVICIO_PENDIENTES] = solicitarPendientesLid
 handler[SERVICIO_LS_PENDIENTES] = pendientesParaLS
+handler[SERVICIO_AVISOS] = avisoUsuarios
 handler.tags = ['owner']
 handler.group = true
 

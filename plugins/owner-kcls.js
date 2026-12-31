@@ -1,5 +1,5 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V4.0 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — KICKLID V4.1 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
@@ -32,6 +32,8 @@ const PAUSA_FILE = path.resolve('./database/kicklids.pause.json')
 const PAUSA_BLACKLIST = path.resolve('./database/blacklist.json.pause.json')
 const FILE_BLACKLIST = path.resolve('./database/blacklist.json')
 const SERVICIO_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-lid.v1')
+const SERVICIO_LS_PENDIENTES = Symbol.for('whatsapp-bot.blacklist.pendientes-ls.v1')
+const MAX_LID_PENDIENTES = 30
 
 // Compartir bloqueo y pausa con BLACKLIST V3.7.1.
 const KEY = Symbol.for('whatsapp-bot.blacklist.aviso')
@@ -45,7 +47,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V4.0]', ...args)
+const log = (...args) => console.warn('[KICKLID V4.1]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -826,7 +828,7 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
   aprenderGrupo(cache, meta)
   const final = await resolver(conn, cache, ids(a, pids(inicial)))
   const p = persona(meta, final)
-  if (!p) return 'ausente'
+  if (!p) return meta.participants.every(x=>valid(pids(x))&&comparable(final,pids(x)))?'ausente':'noverificado'
 
   const yo = persona(meta, await resolver(conn, cache, bot))
   if (!yo) return 'noverificado'
@@ -897,10 +899,86 @@ async function expulsar(conn, cache, estado, chat, meta, refs, protegidos, bot, 
 }
 
 // ============================================================
+// 🪪 .ANALIZAR2 — LID PENDIENTES TRATADOS COMO .LS MANUAL
+// ============================================================
+
+function servicioPendientesLS(m,conn,isROwner){
+  const proveedores=[...new Set(Object.values(global.plugins||{}).filter(p=>
+    typeof p==='function'&&!p.disabled&&typeof p[SERVICIO_LS_PENDIENTES]==='function'))]
+  if(proveedores.length!==1)return null
+  return datos=>proveedores[0][SERVICIO_LS_PENDIENTES](m,{conn,isROwner,...datos})
+}
+
+async function importarPendientesLS(conn,db,ctx,metas,servicio){
+  const info={disponible:Boolean(servicio),total:0,guardados:0,yaActivos:0,protegidos:0,
+    noverificados:0,omitidos:0,porRevisar:0,expulsados:0,limpiados:0,
+    seleccionados:new Set(),todos:new Set()}
+  if(!servicio||paused())return info
+  const dato=await servicio({accion:'leer'})
+  if(dato?.estado!=='ok'){info.disponible=false;return info}
+  const lids=[...new Set((Array.isArray(dato.lids)?dato.lids:[]).filter(j=>typeof j==='string'&&/^\d+@lid$/.test(j)))]
+  info.total=lids.length
+  info.todos=new Set(lids)
+  info.omitidos=Number(dato.omitidos)||0
+  const {cache,estado,protegidos,actor}=ctx
+  // Rotar el orden para que pendientes protegidos o con problemas
+  // persistentes no impidan llegar a los demás.
+  const offset=lids.length?(Number.isSafeInteger(mem.cursorPendientesLS)?mem.cursorPendientesLS:0)%lids.length:0
+  const orden=[...lids.slice(offset),...lids.slice(0,offset)]
+  let revisados=0
+  for(const lid of orden){
+    if(paused()||revisados>=MAX_LID_PENDIENTES)break
+    revisados++
+    let refs,existente,permitidos
+    try{
+      refs=await resolver(conn,cache,[lid])
+      existente=buscar(db,refs)
+      if(existente)refs=await resolver(conn,cache,ids(refs,existente.aliases))
+      // Exactamente el control previo de .ls, incluso para owners
+      // ausentes de los nueve grupos.
+      if(await protegido(conn,cache,estado,{participants:[]},null,refs,protegidos)){
+        info.protegidos++
+        continue
+      }
+      refs=await resolver(conn,cache,refs)
+      permitidos=[]
+      const scope=[...new Set([...GRUPOS,...Object.keys(global.db?.data?.chats||{}).filter(g=>isGroup(g)&&global.db.data.chats[g]?.blacklistGlobal===true)])]
+      for(const g of scope){
+        const meta=metas.get(g)
+        const p=meta?persona(meta,refs):null
+        const creador=meta?ids(meta.owner,meta.ownerPn):[]
+        if(admin(p)||same(refs,creador))continue
+        permitidos.push(g)
+      }
+      if(!permitidos.length){info.protegidos++;continue}
+    }catch(e){
+      if(rate(e))pause()
+      info.noverificados++
+      log('Pendiente LS:',e?.message)
+      continue
+    }
+    if(paused())break
+    // Conservar motivo e historial de bloqueos ya activos; crear
+    // únicamente los que faltan, con el mismo registro que .ls.
+    const nuevos=permitidos.filter(g=>!existente||!activeIn(existente,g))
+    if(nuevos.length){
+      // Si el guardado falla, abortar la revisión: no continuar con un
+      // snapshot mutado y no confirmado.
+      await registrar(db,refs,nuevos,'Bloqueo manual por LID pendiente',actor[0])
+      info.guardados++
+    }else info.yaActivos++
+    info.seleccionados.add(lid)
+  }
+  mem.cursorPendientesLS=lids.length?(offset+revisados)%lids.length:0
+  info.porRevisar=Math.max(0,lids.length-revisados)
+  return info
+}
+
+// ============================================================
 // 🔎 ANALIZAR2 — SOLO BLOQUEOS KICKLID ACTIVOS
 // ============================================================
-async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
-  automatico=false, soloGrupo=null, metadataInicial=null
+async function analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{
+  automatico=false, soloGrupo=null, metadataInicial=null, servicioLS=null
 }={}){
   const rows=activeRows(db)
   const origenBlacklist=await aprenderBlacklist(cache)
@@ -961,8 +1039,25 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
       log('Metadata:',g,e?.message)
     }
   }
+  // Solo un .analizar2 ejecutado manualmente por un root owner puede
+  // transformar los LID pendientes en bloqueos propios de KICKLID.
+  let pendientesLS=null
+  if(!automatico&&servicioLS&&!paused()){
+    pendientesLS=await importarPendientesLS(conn,db,{cache,estado,protegidos,actor},metas,servicioLS)
+    // Registros nuevos ya persistidos: ahora analizarlos normalmente.
+    porGrupo.clear()
+    for(const r of activeRows(db))for(const [g,data] of Object.entries(r.groups)){
+      if(!data.active)continue
+      if(!porGrupo.has(g))porGrupo.set(g,[])
+      porGrupo.get(g).push(r)
+    }
+    for(const d of detalle)d.total=(porGrupo.get(d.id)||[]).length
+  }
   for(const d of detalle){
     const g=d.id,meta=metas.get(g),targets=porGrupo.get(g)||[],confirmados=[]
+    const seleccionado=r=>r.aliases.find(j=>pendientesLS?.seleccionados.has(j))
+    // Priorizar los LID que el owner acaba de ordenar bloquear.
+    targets.sort((a,b)=>Number(Boolean(seleccionado(b)))-Number(Boolean(seleccionado(a))))
     if(!meta||paused()){d.pendientes=targets.length;stats.pendientes+=targets.length;continue}
     for(const r of targets){
       if(paused()){stats.pendientes++;d.pendientes++;continue}
@@ -974,6 +1069,14 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
           {db,registro:r,automatico,confirmados,onMatch:()=>{stats.coincidencias++;d.coincidencias++}})
         stats[status]++
         if(Object.hasOwn(d,status))d[status]++
+        const lid=seleccionado(r)
+        if(lid&&['expulsado','ausente'].includes(status)){
+          if(status==='expulsado')pendientesLS.expulsados++
+          try{
+            const res=await servicioLS({accion:'resolver',lid,chat:g,resultado:status})
+            pendientesLS.limpiados+=Number(res?.limpiados)||0
+          }catch(e){log('Pendiente LS no limpiado:',e?.message)}
+        }
       }catch(e){
         if(rate(e))pause()
         const code=e?.code==='VINCULO_PNLID'||/contradictori|identidad|PN\/LID/i.test(e?.message||'')
@@ -991,17 +1094,29 @@ async function analizar2(conn,m,db,{cache,estado,protegidos,bot},{
     }
   }
   stats.verificados=detalle.filter(d=>d.consultado&&d.admin==='sí'&&!d.noverificado&&!d.sinadmin&&!d.error&&!d.pendientes).length
-  const informe={stats,detalle,total:grupos.length,grupos,metas}
+  const informe={stats,detalle,total:grupos.length,grupos,metas,
+    excluirPendientesLids:pendientesLS?.todos||new Set()}
+  // La revisión vinculada aplica exactamente la protección de .ls, con
+  // los aliases de owners confirmados, bot, autor y creador. No se copia
+  // el bloqueo global a KICKLID.
+  if(!automatico)informe.verificarProteccion=async(meta,p,refs)=>{
+    aprenderGrupo(cache,meta)
+    const yo=persona(meta,await resolver(conn,cache,bot))
+    if(!yo)return 'sin_resolver'
+    if(!admin(yo))return 'sin_admin'
+    if(await protegido(conn,cache,estado,meta,p,refs,protegidos))return 'protegido'
+    return 'permitido'
+  }
   if(automatico)return informe
   if(paused()){
     log('Análisis parcial por límite de WhatsApp:',stats)
     return informe
   }
-  await enviar(conn,m.chat,formatoAnalisis(stats,grupos.length,detalle))
+  await enviar(conn,m.chat,formatoAnalisis(stats,grupos.length,detalle,pendientesLS))
   return informe
 }
 
-function formatoAnalisis(stats,total,detalle){
+function formatoAnalisis(stats,total,detalle,pendientesLS=null){
   const incompleto=stats.verificados<total||stats.noverificado||stats.sinadmin||stats.error||stats.pendientes
   const body=[
     '👥 Grupos revisados: '+stats.revisados+'/'+total,
@@ -1009,6 +1124,16 @@ function formatoAnalisis(stats,total,detalle){
     '🔗 Pares PN/LID leídos de BLACKLIST: '+stats.paresBlacklist,
     '🔍 Coincidencias: '+stats.coincidencias,
     '🚫 Expulsiones: '+stats.expulsado,
+    ...(pendientesLS?['','🪪 *LID pendientes · bloqueo manual*',
+      'LID encontrados: '+pendientesLS.total,
+      'Bloqueos nuevos o ampliados: '+pendientesLS.guardados,
+      'Ya bloqueados: '+pendientesLS.yaActivos,
+      'Expulsiones por LID pendiente: '+pendientesLS.expulsados,
+      'Diagnósticos resueltos: '+pendientesLS.limpiados,
+      ...(pendientesLS.protegidos?['🛡️ Protegidos: '+pendientesLS.protegidos]:[]),
+      ...(pendientesLS.noverificados||pendientesLS.omitidos?['⚠️ Por verificar: '+(pendientesLS.noverificados+pendientesLS.omitidos)]:[]),
+      ...(pendientesLS.porRevisar?['⏳ Pendientes para otra revisión: '+pendientesLS.porRevisar]:[]),
+      'Para liberar un bloqueo de esta lista: *.unls*.']:[]),
     ...(stats.protegido?['🛡️ Protegidos: '+stats.protegido]:[]),
     ...(stats.ausente?['🕊️ Ausentes: '+stats.ausente]:[]),
     ...(stats.sinadmin?['⚠️ Sin permisos de expulsión: '+stats.sinadmin]:[]),
@@ -1078,7 +1203,9 @@ const handler = async (m, { conn, command, isROwner, text = '' } = {}) => {
 
     if (cmd === 'analizar2') {
       if (input) return await enviar(conn,m.chat,'💡 Usá *.analizar2* sin argumentos.')
-      const informe=await analizar2(conn,m,db,{cache,estado,protegidos,bot})
+      const servicioLS=servicioPendientesLS(m,conn,isROwner)
+      if(!servicioLS)await enviar(conn,m.chat,'⚠️ Instalá también BLACKLIST V7.0 para bloquear los LID pendientes como .ls.')
+      const informe=await analizar2(conn,m,db,{cache,estado,protegidos,bot,actor},{servicioLS})
       await revisarPendientesBlacklist(conn,m,isROwner,informe)
       return
     }
@@ -1497,7 +1624,7 @@ function cargarDiario(conn){
         creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
     }
     ingresoBot.diarioTextoV37=raw
-    console.log('[KICKLID V4.0] Diario de ingresos recuperado.')
+    console.log('[KICKLID V4.1] Diario de ingresos recuperado.')
   }catch(e){
     if(e.code!=='ENOENT'){
       if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
@@ -1850,6 +1977,6 @@ ingresoBot.timerConexion=setInterval(()=>{
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V4.0] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V4.1] Revisión inicial por ingreso real preparada.')
 
 export default handler

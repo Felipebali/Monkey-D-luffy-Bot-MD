@@ -1,12 +1,12 @@
 // 📂 plugins/propietario-kicklid.js
-// 🤖 WHATSAPP-BOT — KICKLID V3.9 — PERSISTENCIA SEGURA
+// 🤖 WHATSAPP-BOT — KICKLID V4.0 — PERSISTENCIA SEGURA
 // .kc = grupo actual | .ls = grupos configurados
 // .unls = liberar | .vls = ver lista | .analizar2 = revisión de bloqueos activos
 // Una revisión automática por ingreso confirmado del bot. Sin análisis de arranque ni conciliación periódica.
 // Manual: todos los grupos configurados y grupos con bloqueos activos; entrada: solo el grupo de ingreso.
 // Base independiente: database/kicklids.json
 // Lee pares PN/LID activos de database/blacklist.json, sin copiar bloqueos.
-// .analizar2 delega la revisión de LID guardados y pendientes a BLACKLIST.
+// .analizar2 prioriza el diagnóstico de LID pendientes de BLACKLIST y revisa coincidencias guardadas.
 // Sincronización de identidades de BLACKLIST · bloqueos independientes
 
 import fs from 'node:fs'
@@ -45,7 +45,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const blacklistActual = () => globalThis[Symbol.for('whatsapp-bot.blacklist.v44.fast')]
 // Si la otra lista está en pausa, respetar su pausa sin modificar sus datos.
 const paused = () => Date.now() < Math.max(mem.pausa || 0, blacklistActual()?.pausa || 0)
-const log = (...args) => console.warn('[KICKLID V3.9]', ...args)
+const log = (...args) => console.warn('[KICKLID V4.0]', ...args)
 const rate = e => [
   e, e?.message, e?.status, e?.statusCode, e?.output?.statusCode
 ].some(x => /(\b429\b|rate[-_ ]?overlimit|rate limit|too many requests)/i.test(String(x || '')))
@@ -1497,7 +1497,7 @@ function cargarDiario(conn){
         creado:row.creado,proximo:Math.max(ahora,Math.min(ahora+60000,Number(row.proximo)||ahora)),enCurso:false})
     }
     ingresoBot.diarioTextoV37=raw
-    console.log('[KICKLID V3.9] Diario de ingresos recuperado.')
+    console.log('[KICKLID V4.0] Diario de ingresos recuperado.')
   }catch(e){
     if(e.code!=='ENOENT'){
       if(!ingresoBot.errorDiarioV37)log('Diario conservado sin cambios:',e.message)
@@ -1850,6 +1850,6 @@ ingresoBot.timerConexion=setInterval(()=>{
 },2000)
 ingresoBot.timerConexion.unref?.()
 programarRelojIngreso()
-console.log('[KICKLID V3.9] Revisión inicial por ingreso real preparada.')
+console.log('[KICKLID V4.0] Revisión inicial por ingreso real preparada.')
 
 export default handler
